@@ -141,21 +141,29 @@ func (a *App) phoneDaySummary(ctx context.Context, chatID int64, date string, un
 		a.Log.Warn("отчёт о дне: сводки телефона недоступны", zap.Error(err))
 		return nil
 	}
-	var best *logic.PhoneDaySummary
+	var inside, after *logic.PhoneDaySummary
 	for _, ev := range evs {
 		occurred := ev.OccurredAt.UTC()
-		if occurred.After(until) || logic.LocalDate(occurred, loc) != date {
+		if logic.LocalDate(occurred, loc) != date {
 			continue
 		}
 		payload, ok := decodePhonePayload(ev.Payload)
 		if !ok || (payload.ChatID != 0 && payload.ChatID != chatID) || (payload.Today.Date != "" && payload.Today.Date != date) {
 			continue
 		}
-		if best == nil || occurred.After(best.At) {
-			best = phoneSummaryFromPayload(payload, occurred)
+		switch {
+		case !occurred.After(until):
+			if inside == nil || occurred.After(inside.At) {
+				inside = phoneSummaryFromPayload(payload, occurred)
+			}
+		case after == nil || occurred.Before(after.At):
+			after = phoneSummaryFromPayload(payload, occurred)
 		}
 	}
-	return best
+	if inside != nil {
+		return inside
+	}
+	return after
 }
 
 func decodePhonePayload(raw []byte) (phonePayload, bool) {

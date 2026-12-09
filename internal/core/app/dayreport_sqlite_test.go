@@ -229,3 +229,22 @@ func TestDayReportFallsBackToPhoneSnapshot(t *testing.T) {
 		t.Errorf("текст отчёта:\n%s", view.Message)
 	}
 }
+
+func TestDayReportTakesFirstSnapshotAfterWindowWhenNoneInside(t *testing.T) {
+	a := sqliteApp(t, "")
+	ctx := context.Background()
+	loc, _ := time.LoadLocation("Asia/Qyzylorda")
+	snapshotEvent(t, a, "late1", testChatID, time.Date(2026, 12, 8, 22, 10, 0, 0, loc), 9517)
+	snapshotEvent(t, a, "late2", testChatID, time.Date(2026, 12, 8, 22, 20, 0, 0, loc), 9900)
+	snapshotEvent(t, a, "next", testChatID, time.Date(2026, 12, 9, 0, 5, 0, 0, loc), 100)
+	view, err := a.DayReport(ctx, testChatID, "2026-12-08")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Report.PhoneSummaryAt != "22:10" || view.Report.DistractionMinutes != 186 {
+		t.Errorf("summary at %s, distraction %d", view.Report.PhoneSummaryAt, view.Report.DistractionMinutes)
+	}
+	if !strings.Contains(view.Message, "по сводке на 22:10") {
+		t.Errorf("report text:\n%s", view.Message)
+	}
+}

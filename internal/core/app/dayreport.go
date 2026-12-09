@@ -2,17 +2,22 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
 	"go.uber.org/zap"
 
+	"github.com/PaulRychkov/motivation-bot/internal/cloudevents"
 	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 	"github.com/PaulRychkov/motivation-bot/internal/core/pomoclient"
 )
 
-const dayReportBuildTimeout = 60 * time.Second
+const (
+	dayReportBuildTimeout  = 60 * time.Second
+	phoneSnapshotScanLimit = 400
+)
 
 func (a *App) dayReportMinute(p models.ChatProfile) int {
 	return logic.DayReportMinute(p.DayReportMin, a.Cfg.DayReportMin)
@@ -118,7 +123,70 @@ func (a *App) buildDayReport(ctx context.Context, p models.ChatProfile, loc *tim
 	} else {
 		a.Log.Warn("отчёт о дне: таймлайн телефона недоступен", zap.Error(err))
 	}
+	in.PhoneSummary = a.phoneDaySummary(ctx, p.ChatID, date, to, loc)
 	return logic.BuildDayReport(in), nil
+}
+
+func (a *App) phoneDaySummary(ctx context.Context, chatID int64, date string, until time.Time, loc *time.Location) *logic.PhoneDaySummary {
+	dayStart, dayEnd, err := logic.LocalDayBoundsUTC(loc, date)
+	if err != nil {
+		return nil
+	}
+	var evs []models.InboxEvent
+	if err := a.DB.WithContext(ctx).
+		Where("source = ? AND type = ? AND occurred_at >= ? AND occurred_at < ?",
+			models.SourcePhone, models.TypePhoneUsageSnapshot, dayStart.Add(-time.Hour).UTC(), dayEnd.Add(time.Hour).UTC()).
+		Order("occurred_at DESC").Limit(phoneSnapshotScanLimit).
+		Find(&evs).Error; err != nil {
+		a.Log.Warn("отчёт о дне: сводки телефона недоступны", zap.Error(err))
+		return nil
+	}
+	var best *logic.PhoneDaySummary
+	for _, ev := range evs {
+		occurred := ev.OccurredAt.UTC()
+		if occurred.After(until) || logic.LocalDate(occurred, loc) != date {
+			continue
+		}
+		payload, ok := decodePhonePayload(ev.Payload)
+		if !ok || (payload.ChatID != 0 && payload.ChatID != chatID) || (payload.Today.Date != "" && payload.Today.Date != date) {
+			continue
+		}
+		if best == nil || occurred.After(best.At) {
+			best = phoneSummaryFromPayload(payload, occurred)
+		}
+	}
+	return best
+}
+
+func decodePhonePayload(raw []byte) (phonePayload, bool) {
+	data := json.RawMessage(raw)
+	var env cloudevents.Envelope
+	if json.Unmarshal(raw, &env) == nil && len(env.Data) > 0 {
+		data = env.Data
+	}
+	var payload phonePayload
+	if json.Unmarshal(data, &payload) != nil {
+		return phonePayload{}, false
+	}
+	return payload, true
+}
+
+func phoneSummaryFromPayload(payload phonePayload, at time.Time) *logic.PhoneDaySummary {
+	s := &logic.PhoneDaySummary{
+		At:                at,
+		ForegroundSeconds: int(payload.Today.TotalForegroundSeconds),
+		Unlocks:           payload.Today.Unlocks,
+		Apps:              []logic.PhoneAppTotal{},
+	}
+	for _, app := range payload.Today.Apps {
+		if app.ForegroundSeconds <= 0 {
+			continue
+		}
+		s.Apps = append(s.Apps, logic.PhoneAppTotal{
+			Package: app.Package, Label: app.Label, Category: app.Category, Seconds: int(app.ForegroundSeconds),
+		})
+	}
+	return s
 }
 
 func focusSessions(sessions []pomoclient.Session, now time.Time) []logic.FocusSession {
@@ -137,19 +205,25 @@ func dayReportContext(r logic.DayReport, t logic.DayReportText) map[string]any {
 		youtube = youtube[:8]
 	}
 	return map[string]any{
-		"title":         t.Title,
-		"justification": t.Justification,
-		"facts_text":    t.Facts,
-		"insights_text": t.Insights,
-		"score":         r.Score,
-		"score_parts":   r.ScoreParts,
-		"missing":       r.Missing(),
+		"title":            t.Title,
+		"justification":    t.Justification,
+		"facts_text":       t.Facts,
+		"insights_text":    t.Insights,
+		"score":            r.Score,
+		"score_parts":      r.ScoreParts,
+		"missing":          r.Missing(),
+		"preliminary":      r.Preliminary,
+		"coverage_percent": r.CoveragePercent,
 		"metrics": map[string]any{
 			"window":                      r.From + "–" + r.To,
 			"window_minutes":              r.WindowMinutes,
 			"target_productive_minutes":   r.TargetMinutes,
 			"productive_minutes":          r.ProductiveMinutes,
 			"unplaced_productive_minutes": r.UnplacedProductive,
+			"unplaced_phone_minutes":      r.UnplacedPhone,
+			"phone_measured":              r.PhoneMeasured,
+			"phone_summary_at":            r.PhoneSummaryAt,
+			"laptop_by_hours":             r.LaptopByHours,
 			"distraction_minutes":         r.DistractionMinutes,
 			"sport_minutes":               r.SportMinutes,
 			"neutral_minutes":             r.NeutralMinutes,

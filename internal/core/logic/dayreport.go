@@ -30,6 +30,7 @@ const (
 	fullSportMinutes     = 60
 	freePickups          = 50
 	pickupsToFullPenalty = 100
+	preliminaryUnknown   = 0.25
 
 	weightVolume  = 4.5
 	weightFocus   = 1.5
@@ -143,6 +144,22 @@ type DayReportInput struct {
 	SessionsOK    bool
 	Laptop        *LaptopReport
 	Phone         *PhoneTimeline
+	PhoneSummary  *PhoneDaySummary
+}
+
+type PhoneDaySummary struct {
+	At                time.Time       `json:"at"`
+	ForegroundSeconds int             `json:"foreground_seconds"`
+	Unlocks           int             `json:"unlocks"`
+	Apps              []PhoneAppTotal `json:"apps"`
+}
+
+func (s PhoneDaySummary) TotalSeconds() int {
+	sum := 0
+	for _, a := range s.Apps {
+		sum += a.Seconds
+	}
+	return max(sum, s.ForegroundSeconds)
 }
 
 type ClassTotal struct {
@@ -229,6 +246,13 @@ type DayReport struct {
 	UnknownMinutes      int            `json:"unknown_minutes"`
 	UnplacedProductive  int            `json:"unplaced_productive_minutes"`
 	UnplacedDistraction int            `json:"unplaced_distraction_minutes"`
+	UnplacedPhone       int            `json:"unplaced_phone_minutes"`
+	UnplacedPhoneDistr  int            `json:"unplaced_phone_distraction_minutes"`
+	LaptopByHours       bool           `json:"laptop_by_hours"`
+	PhoneMeasured       bool           `json:"phone_measured"`
+	PhoneSummaryAt      string         `json:"phone_summary_at,omitempty"`
+	CoveragePercent     int            `json:"coverage_percent"`
+	Preliminary         bool           `json:"preliminary"`
 	FocusMinutes        int            `json:"focus_minutes"`
 	LaptopUsefulMinutes int            `json:"laptop_useful_minutes"`
 	LongestFocus        FocusStretch   `json:"longest_focus"`
@@ -305,6 +329,10 @@ func BuildDayReport(in DayReportInput) DayReport {
 			grid.add(iv.Start, iv.End, phoneAppClass(iv.Category), iv.Label)
 		}
 	}
+	laptopRecorded := in.Laptop != nil && in.Laptop.Recorded()
+	if laptopRecorded {
+		r.LaptopByHours = placeLaptopTimeline(grid, *in.Laptop)
+	}
 	events := plannedEvents(in.Tasks, in.Date, loc, in.To)
 	for _, ev := range events {
 		class := ClassNeutral
@@ -319,13 +347,20 @@ func BuildDayReport(in DayReportInput) DayReport {
 	for _, c := range classes {
 		counts[c]++
 	}
-	if in.Laptop != nil && in.Laptop.Recorded() {
+	useSummary := phoneSummaryUsable(in)
+	phoneExtra := phoneSummaryExtra(in, useSummary)
+	extraDistraction, extraNeutral := splitPhoneSeconds(phoneExtra)
+	r.UnplacedPhoneDistr = moveMinutes(counts, ClassDistraction, roundMinutes(extraDistraction), ClassUnknown, ClassNeutral)
+	if laptopRecorded {
 		r.LaptopUsefulMinutes = in.Laptop.UsefulSeconds() / 60
-		r.UnplacedProductive = moveUnknown(counts, ClassProductive, r.LaptopUsefulMinutes-counts[ClassProductive])
-		distraction, neutral := laptopClassMinutes(*in.Laptop)
-		r.UnplacedDistraction = moveUnknown(counts, ClassDistraction, distraction)
-		moveUnknown(counts, ClassNeutral, neutral)
+		if !r.LaptopByHours {
+			r.UnplacedProductive = moveMinutes(counts, ClassProductive, r.LaptopUsefulMinutes-counts[ClassProductive], ClassUnknown)
+			distraction, neutral := laptopClassMinutes(*in.Laptop)
+			r.UnplacedDistraction = moveMinutes(counts, ClassDistraction, distraction, ClassUnknown, ClassNeutral)
+			moveMinutes(counts, ClassNeutral, neutral, ClassUnknown)
+		}
 	}
+	r.UnplacedPhone = r.UnplacedPhoneDistr + moveMinutes(counts, ClassNeutral, roundMinutes(extraNeutral), ClassUnknown)
 	r.ProductiveMinutes = counts[ClassProductive]
 	r.SportMinutes = counts[ClassSport]
 	r.DistractionMinutes = counts[ClassDistraction]
@@ -336,25 +371,136 @@ func BuildDayReport(in DayReportInput) DayReport {
 	}
 
 	r.LongestFocus = longestFocus(classes, in.From, loc)
-	if in.Phone != nil && in.Phone.Events > 0 {
-		pickups := in.Phone.Pickups()
-		screen := in.Phone.ScreenOnSeconds / 60
+	phoneTimeline := in.Phone != nil && in.Phone.Events > 0
+	r.PhoneMeasured = phoneTimeline || useSummary
+	if r.PhoneMeasured {
+		pickups, screen := 0, 0
+		if phoneTimeline {
+			pickups = in.Phone.Pickups()
+			screen = in.Phone.ScreenOnSeconds / 60
+			if in.Phone.LastEventAt != nil {
+				r.PhoneDataUntil = in.Phone.LastEventAt.In(loc).Format("15:04")
+			}
+		}
+		if useSummary {
+			pickups = max(pickups, in.PhoneSummary.Unlocks)
+			screen = max(screen, in.PhoneSummary.TotalSeconds()/60)
+			r.PhoneSummaryAt = in.PhoneSummary.At.In(loc).Format("15:04")
+		}
 		r.Pickups = &pickups
 		r.PhoneScreenMinutes = &screen
-		if in.Phone.LastEventAt != nil {
-			r.PhoneDataUntil = in.Phone.LastEventAt.In(loc).Format("15:04")
-		}
 	}
+	if window > 0 {
+		r.CoveragePercent = percentOf(window-r.UnknownMinutes, window)
+	}
+	r.Preliminary = float64(r.UnknownMinutes) > preliminaryUnknown*float64(window) || !r.PhoneMeasured || !laptopRecorded
 	r.Plan = planStats(in.Tasks, in.Pomodoro)
 	r.ScoreParts, r.Score = scoreDay(r)
-	r.Activities = activityLines(in, events)
-	r.TopDistractions = topDistractions(in)
+	phoneApps := mergedPhoneApps(in, phoneExtra)
+	r.Activities = activityLines(in, events, phoneApps)
+	r.TopDistractions = topDistractions(in, phoneApps)
 	r.Hours = grid.hours(classes)
 	r.YouTube = youtubeLines(in, loc)
-	r.Games = categoryLines(in, "games", "games")
-	r.Social = categoryLines(in, "social", "social")
-	r.Sources = reportSources(in, loc)
+	r.Games = categoryLines(in, phoneApps, "games", "games")
+	r.Social = categoryLines(in, phoneApps, "social", "social")
+	r.Sources = reportSources(in, loc, useSummary)
 	return r
+}
+
+func placeLaptopTimeline(g *minuteGrid, rep LaptopReport) bool {
+	categories := map[string]string{}
+	for _, a := range rep.Activities {
+		if a.Category != "" {
+			categories[normalizeName(a.Activity)] = a.Category
+		}
+	}
+	placed := false
+	for _, s := range rep.Timeline {
+		category := s.Category
+		if category == "" {
+			category = categories[normalizeName(s.Activity)]
+		}
+		class := LaptopSpanClass(s.Kind, category)
+		if class == ClassUnknown || !s.End.After(s.Start) {
+			continue
+		}
+		g.add(s.Start, s.End, class, laptopSpanLabel(s))
+		placed = true
+	}
+	return placed
+}
+
+func phoneSummaryUsable(in DayReportInput) bool {
+	if in.PhoneSummary == nil {
+		return false
+	}
+	if in.Phone == nil || in.Phone.Events == 0 {
+		return true
+	}
+	placed := 0
+	for _, a := range in.Phone.AppTotals {
+		placed += a.Seconds
+	}
+	return max(placed, in.Phone.ForegroundSeconds)*2 < in.PhoneSummary.TotalSeconds()
+}
+
+func phoneSummaryExtra(in DayReportInput, use bool) []PhoneAppTotal {
+	if !use {
+		return nil
+	}
+	placed := map[string]int{}
+	if in.Phone != nil {
+		for _, a := range in.Phone.AppTotals {
+			placed[a.Package] += a.Seconds
+		}
+	}
+	var out []PhoneAppTotal
+	for _, a := range in.PhoneSummary.Apps {
+		extra := a.Seconds - placed[a.Package]
+		if extra <= 0 {
+			continue
+		}
+		label := a.Label
+		if label == "" {
+			label = a.Package
+		}
+		out = append(out, PhoneAppTotal{Package: a.Package, Label: label, Category: NormalizeCategory(a.Package, a.Category), Seconds: extra})
+	}
+	return out
+}
+
+func splitPhoneSeconds(apps []PhoneAppTotal) (int, int) {
+	distraction, neutral := 0, 0
+	for _, a := range apps {
+		if Distracting(a.Category) {
+			distraction += a.Seconds
+		} else {
+			neutral += a.Seconds
+		}
+	}
+	return distraction, neutral
+}
+
+func mergedPhoneApps(in DayReportInput, extra []PhoneAppTotal) []PhoneAppTotal {
+	var out []PhoneAppTotal
+	index := map[string]int{}
+	add := func(a PhoneAppTotal) {
+		if i, ok := index[a.Package]; ok {
+			out[i].Seconds += a.Seconds
+			return
+		}
+		index[a.Package] = len(out)
+		out = append(out, a)
+	}
+	if in.Phone != nil {
+		for _, a := range in.Phone.AppTotals {
+			add(a)
+		}
+	}
+	for _, a := range extra {
+		add(a)
+	}
+	return out
 }
 
 func phoneAppClass(category string) DayClass {
@@ -364,16 +510,18 @@ func phoneAppClass(category string) DayClass {
 	return ClassNeutral
 }
 
-func moveUnknown(counts map[DayClass]int, to DayClass, minutes int) int {
-	if minutes <= 0 {
-		return 0
+func moveMinutes(counts map[DayClass]int, to DayClass, minutes int, from ...DayClass) int {
+	moved := 0
+	for _, src := range from {
+		if minutes <= moved {
+			break
+		}
+		take := min(minutes-moved, counts[src])
+		counts[src] -= take
+		counts[to] += take
+		moved += take
 	}
-	if minutes > counts[ClassUnknown] {
-		minutes = counts[ClassUnknown]
-	}
-	counts[ClassUnknown] -= minutes
-	counts[to] += minutes
-	return minutes
+	return moved
 }
 
 func laptopClassMinutes(r LaptopReport) (int, int) {
@@ -657,9 +805,17 @@ func scoreDay(r DayReport) ([]ScorePart, float64) {
 	d := float64(r.DistractionMinutes)
 	volume := weightVolume * math.Min(p/float64(r.TargetMinutes), 1)
 	focus := weightFocus * math.Min(float64(r.LongestFocus.Minutes)/fullFocusMinutes, 1)
+	coverage := 0.0
+	if r.WindowMinutes > 0 {
+		coverage = float64(r.WindowMinutes-r.UnknownMinutes) / float64(r.WindowMinutes)
+	}
 	balance := 0.0
-	if p+d > 0 {
-		balance = weightBalance * p / (p + d)
+	balanceDetail := "отвлечения на телефоне не измерены"
+	if r.PhoneMeasured {
+		if p+d > 0 {
+			balance = weightBalance * p / (p + d) * coverage
+		}
+		balanceDetail = "продуктивно " + DurationText(r.ProductiveMinutes) + " против отвлечений " + DurationText(r.DistractionMinutes) + ", данных " + strconv.Itoa(r.CoveragePercent) + "%"
 	}
 	sport := weightSport * math.Min(float64(r.SportMinutes)/fullSportMinutes, 1)
 	plan := 0.0
@@ -679,7 +835,7 @@ func scoreDay(r DayReport) ([]ScorePart, float64) {
 	parts := []ScorePart{
 		{Key: "volume", Title: "объём", Points: round2(volume), Max: weightVolume, Detail: "продуктивно " + DurationText(r.ProductiveMinutes) + " из цели " + DurationText(r.TargetMinutes)},
 		{Key: "focus", Title: "фокус", Points: round2(focus), Max: weightFocus, Detail: "самый длинный фокус " + DurationText(r.LongestFocus.Minutes)},
-		{Key: "balance", Title: "баланс", Points: round2(balance), Max: weightBalance, Detail: "продуктивно " + DurationText(r.ProductiveMinutes) + " против отвлечений " + DurationText(r.DistractionMinutes)},
+		{Key: "balance", Title: "баланс", Points: round2(balance), Max: weightBalance, Detail: balanceDetail},
 		{Key: "sport", Title: "спорт", Points: round2(sport), Max: weightSport, Detail: "спорт " + DurationText(r.SportMinutes)},
 		{Key: "plan", Title: "план", Points: round2(plan), Max: weightPlan, Detail: planDetail},
 		{Key: "pickups", Title: "разблокировки", Points: round2(pickups), Max: 0, Detail: pickupDetail},
@@ -689,7 +845,7 @@ func scoreDay(r DayReport) ([]ScorePart, float64) {
 	return parts, math.Round(total*10) / 10
 }
 
-func activityLines(in DayReportInput, events []plannedEvent) []ActivityLine {
+func activityLines(in DayReportInput, events []plannedEvent, phoneApps []PhoneAppTotal) []ActivityLine {
 	lines := []ActivityLine{}
 	laptopProductive := false
 	if in.Laptop != nil && in.Laptop.Recorded() {
@@ -699,11 +855,7 @@ func activityLines(in DayReportInput, events []plannedEvent) []ActivityLine {
 			if class == ClassUnknown || minutes == 0 {
 				continue
 			}
-			name := strings.TrimSpace(a.Activity)
-			if name == "" {
-				name = a.Category
-			}
-			lines = append(lines, ActivityLine{Name: name, Source: sourceLaptop, Class: class, Minutes: minutes})
+			lines = append(lines, ActivityLine{Name: LaptopActivityName(a.Activity, a.Category), Source: sourceLaptop, Class: class, Minutes: minutes})
 			if class == ClassProductive {
 				laptopProductive = true
 			}
@@ -728,11 +880,9 @@ func activityLines(in DayReportInput, events []plannedEvent) []ActivityLine {
 			}
 		}
 	}
-	if in.Phone != nil {
-		for _, a := range in.Phone.AppTotals {
-			if m := roundMinutes(a.Seconds); m > 0 {
-				lines = append(lines, ActivityLine{Name: a.Label, Source: sourcePhone, Class: phoneAppClass(a.Category), Minutes: m})
-			}
+	for _, a := range phoneApps {
+		if m := roundMinutes(a.Seconds); m > 0 {
+			lines = append(lines, ActivityLine{Name: a.Label, Source: sourcePhone, Class: phoneAppClass(a.Category), Minutes: m})
 		}
 	}
 	for _, ev := range events {
@@ -746,6 +896,7 @@ func activityLines(in DayReportInput, events []plannedEvent) []ActivityLine {
 		}
 		lines = append(lines, ActivityLine{Name: ev.Title, Source: sourceSchedule, Class: class, Minutes: int(end.Sub(start) / time.Minute)})
 	}
+	lines = mergeActivities(lines)
 	sort.SliceStable(lines, func(i, j int) bool {
 		if lines[i].Minutes != lines[j].Minutes {
 			return lines[i].Minutes > lines[j].Minutes
@@ -753,6 +904,34 @@ func activityLines(in DayReportInput, events []plannedEvent) []ActivityLine {
 		return lines[i].Name < lines[j].Name
 	})
 	return lines
+}
+
+func mergeActivities(lines []ActivityLine) []ActivityLine {
+	out := []ActivityLine{}
+	index := map[string]int{}
+	for _, l := range lines {
+		key := normalizeName(l.Name) + "|" + string(l.Class)
+		i, ok := index[key]
+		if !ok {
+			index[key] = len(out)
+			out = append(out, l)
+			continue
+		}
+		out[i].Minutes += l.Minutes
+		if !containsSource(out[i].Source, l.Source) {
+			out[i].Source += ", " + l.Source
+		}
+	}
+	return out
+}
+
+func containsSource(list, source string) bool {
+	for _, s := range strings.Split(list, ", ") {
+		if s == source {
+			return true
+		}
+	}
+	return false
 }
 
 func clampSpan(start, end, from, to time.Time) (time.Time, time.Time) {
@@ -765,14 +944,12 @@ func clampSpan(start, end, from, to time.Time) (time.Time, time.Time) {
 	return start, end
 }
 
-func topDistractions(in DayReportInput) []NamedMinutes {
+func topDistractions(in DayReportInput, phoneApps []PhoneAppTotal) []NamedMinutes {
 	out := []NamedMinutes{}
-	if in.Phone != nil {
-		for _, a := range in.Phone.AppTotals {
-			if Distracting(a.Category) {
-				if m := roundMinutes(a.Seconds); m > 0 {
-					out = append(out, NamedMinutes{Name: a.Label, Source: sourcePhone, Minutes: m})
-				}
+	for _, a := range phoneApps {
+		if Distracting(a.Category) {
+			if m := roundMinutes(a.Seconds); m > 0 {
+				out = append(out, NamedMinutes{Name: a.Label, Source: sourcePhone, Minutes: m})
 			}
 		}
 	}
@@ -780,7 +957,7 @@ func topDistractions(in DayReportInput) []NamedMinutes {
 		for _, a := range in.Laptop.Activities {
 			if LaptopActivityClass(a.Kind, a.Category) == ClassDistraction {
 				if m := roundMinutes(a.Seconds); m > 0 {
-					out = append(out, NamedMinutes{Name: a.Activity, Source: sourceLaptop, Minutes: m})
+					out = append(out, NamedMinutes{Name: LaptopActivityName(a.Activity, a.Category), Source: sourceLaptop, Minutes: m})
 				}
 			}
 		}
@@ -858,14 +1035,12 @@ func browserSource(origin string) string {
 	return sourceLaptop
 }
 
-func categoryLines(in DayReportInput, phoneCategory, laptopCategory string) []NamedMinutes {
+func categoryLines(in DayReportInput, phoneApps []PhoneAppTotal, phoneCategory, laptopCategory string) []NamedMinutes {
 	out := []NamedMinutes{}
-	if in.Phone != nil {
-		for _, a := range in.Phone.AppTotals {
-			if a.Category == phoneCategory {
-				if m := roundMinutes(a.Seconds); m > 0 {
-					out = append(out, NamedMinutes{Name: a.Label, Source: sourcePhone, Minutes: m})
-				}
+	for _, a := range phoneApps {
+		if a.Category == phoneCategory {
+			if m := roundMinutes(a.Seconds); m > 0 {
+				out = append(out, NamedMinutes{Name: a.Label, Source: sourcePhone, Minutes: m})
 			}
 		}
 	}
@@ -873,7 +1048,7 @@ func categoryLines(in DayReportInput, phoneCategory, laptopCategory string) []Na
 		for _, a := range in.Laptop.Activities {
 			if a.Category == laptopCategory {
 				if m := roundMinutes(a.Seconds); m > 0 {
-					out = append(out, NamedMinutes{Name: a.Activity, Source: sourceLaptop, Minutes: m})
+					out = append(out, NamedMinutes{Name: LaptopActivityName(a.Activity, a.Category), Source: sourceLaptop, Minutes: m})
 				}
 			}
 		}
@@ -882,7 +1057,7 @@ func categoryLines(in DayReportInput, phoneCategory, laptopCategory string) []Na
 	return out
 }
 
-func reportSources(in DayReportInput, loc *time.Location) []SourceStatus {
+func reportSources(in DayReportInput, loc *time.Location, phoneSummary bool) []SourceStatus {
 	tasks := SourceStatus{Name: "задачи", OK: in.TasksOK}
 	if !tasks.OK {
 		tasks.Note = "сервис задач недоступен"
@@ -908,12 +1083,14 @@ func reportSources(in DayReportInput, loc *time.Location) []SourceStatus {
 			browser.Note = "история браузера пришла в непонятном формате"
 		}
 	}
-	phone := SourceStatus{Name: "телефон", OK: in.Phone != nil && in.Phone.Events > 0}
-	if phone.OK && in.Phone.LastEventAt != nil {
-		phone.Note = "до " + in.Phone.LastEventAt.In(loc).Format("15:04")
-	}
-	if !phone.OK {
+	phone := SourceStatus{Name: "телефон", OK: (in.Phone != nil && in.Phone.Events > 0) || phoneSummary}
+	switch {
+	case !phone.OK:
 		phone.Note = "события телефона за этот день не приходили"
+	case phoneSummary:
+		phone.Note = "сводка приложения на " + in.PhoneSummary.At.In(loc).Format("15:04") + ", без раскладки по часам"
+	case in.Phone.LastEventAt != nil:
+		phone.Note = "до " + in.Phone.LastEventAt.In(loc).Format("15:04")
 	}
 	return []SourceStatus{tasks, pomodoro, laptop, browser, phone}
 }

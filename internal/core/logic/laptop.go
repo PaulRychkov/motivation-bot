@@ -13,10 +13,15 @@ const (
 	BrowserAbsent     = "absent"
 	BrowserUnreadable = "unreadable"
 
-	laptopKindUseful = "useful"
-	laptopKindRemote = "remote"
-	laptopKindRest   = "rest"
-	laptopKindIdle   = "idle"
+	laptopKindUseful   = "useful"
+	laptopKindRemote   = "remote"
+	laptopKindRest     = "rest"
+	laptopKindIdle     = "idle"
+	laptopKindInactive = "inactive_screen"
+
+	laptopUnknownActivity = "не определено"
+	LaptopUnknownName     = "ноутбук: не определено"
+	LaptopInactiveName    = "ноутбук без ввода"
 )
 
 var laptopDistractingCategories = map[string]bool{
@@ -74,18 +79,30 @@ type BrowserReport struct {
 	ByDomain []BrowserDomain  `json:"by_domain"`
 }
 
+type LaptopSpan struct {
+	Start     time.Time `json:"start"`
+	End       time.Time `json:"end"`
+	Kind      string    `json:"kind"`
+	Activity  string    `json:"activity,omitempty"`
+	App       string    `json:"app,omitempty"`
+	Title     string    `json:"title,omitempty"`
+	Category  string    `json:"category,omitempty"`
+	SessionID string    `json:"session_id,omitempty"`
+}
+
 type LaptopReport struct {
 	Date         string           `json:"date"`
 	Totals       LaptopTotals     `json:"totals"`
 	Activities   []LaptopActivity `json:"activities"`
 	Segments     int              `json:"segments"`
+	Timeline     []LaptopSpan     `json:"timeline"`
 	Browser      *BrowserReport   `json:"browser,omitempty"`
 	BrowserState string           `json:"browser_state"`
 }
 
 func (r LaptopReport) Recorded() bool {
 	t := r.Totals
-	return r.Segments > 0 || t.Useful+t.Remote+t.Rest+t.Idle+t.Unknown > 0
+	return r.Segments > 0 || len(r.Timeline) > 0 || t.Useful+t.Remote+t.Rest+t.Idle+t.Unknown > 0
 }
 
 func (r LaptopReport) UsefulSeconds() int {
@@ -97,7 +114,19 @@ type rawLaptopReport struct {
 	Totals     LaptopTotals     `json:"totals"`
 	Activities []LaptopActivity `json:"activities"`
 	Segments   int              `json:"segments"`
+	Timeline   json.RawMessage  `json:"timeline"`
 	Browser    json.RawMessage  `json:"browser"`
+}
+
+type rawLaptopSpan struct {
+	Start     string          `json:"start"`
+	End       string          `json:"end"`
+	Kind      string          `json:"kind"`
+	Activity  string          `json:"activity"`
+	App       string          `json:"app"`
+	Title     string          `json:"title"`
+	Category  string          `json:"category"`
+	SessionID json.RawMessage `json:"session_id"`
 }
 
 type rawBrowserVisit struct {
@@ -145,6 +174,7 @@ func ParseLaptopReport(raw []byte, loc *time.Location) (LaptopReport, error) {
 		Totals:       base.Totals,
 		Activities:   base.Activities,
 		Segments:     base.Segments,
+		Timeline:     parseLaptopTimeline(base.Timeline, loc),
 		BrowserState: BrowserAbsent,
 	}
 	if out.Activities == nil {
@@ -179,6 +209,85 @@ func ParseLaptopReport(raw []byte, loc *time.Location) (LaptopReport, error) {
 	out.Browser = browser
 	out.BrowserState = BrowserOK
 	return out, nil
+}
+
+func parseLaptopTimeline(raw json.RawMessage, loc *time.Location) []LaptopSpan {
+	out := []LaptopSpan{}
+	var spans []json.RawMessage
+	if len(bytes.TrimSpace(raw)) == 0 || json.Unmarshal(raw, &spans) != nil {
+		return out
+	}
+	for _, item := range spans {
+		var rs rawLaptopSpan
+		if json.Unmarshal(item, &rs) != nil {
+			continue
+		}
+		start, end := parseFlexibleTime(rs.Start, loc), parseFlexibleTime(rs.End, loc)
+		if start == nil || end == nil || !end.After(*start) {
+			continue
+		}
+		out = append(out, LaptopSpan{
+			Start: *start, End: *end, Kind: strings.TrimSpace(rs.Kind),
+			Activity: strings.TrimSpace(rs.Activity), App: strings.TrimSpace(rs.App), Title: strings.TrimSpace(rs.Title),
+			Category: strings.TrimSpace(rs.Category), SessionID: rawIDText(rs.SessionID),
+		})
+	}
+	return out
+}
+
+func rawIDText(raw json.RawMessage) string {
+	text := strings.TrimSpace(string(raw))
+	if text == "" || text == "null" {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	return text
+}
+
+func LaptopSpanClass(kind, category string) DayClass {
+	switch kind {
+	case laptopKindUseful, laptopKindRemote:
+		return ClassProductive
+	case laptopKindInactive, laptopKindIdle:
+		return ClassNeutral
+	case laptopKindRest:
+		if laptopDistractingCategories[category] {
+			return ClassDistraction
+		}
+		return ClassNeutral
+	}
+	return ClassUnknown
+}
+
+func laptopSpanLabel(s LaptopSpan) string {
+	if s.Kind == laptopKindInactive || s.Kind == laptopKindIdle {
+		return LaptopInactiveName
+	}
+	for _, v := range []string{s.Activity, s.App, s.Title} {
+		if v != "" && normalizeName(v) != laptopUnknownActivity {
+			return v
+		}
+	}
+	return LaptopUnknownName
+}
+
+func LaptopActivityName(activity, category string) string {
+	name := strings.TrimSpace(activity)
+	if name == "" {
+		name = strings.TrimSpace(category)
+	}
+	if name == "" || normalizeName(name) == laptopUnknownActivity {
+		return LaptopUnknownName
+	}
+	return name
+}
+
+func normalizeName(s string) string {
+	s = strings.ToLower(strings.Join(strings.Fields(s), " "))
+	return strings.ReplaceAll(s, "ё", "е")
 }
 
 func parseFlexibleTime(value string, loc *time.Location) *time.Time {

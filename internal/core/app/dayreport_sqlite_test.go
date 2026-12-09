@@ -194,3 +194,38 @@ func TestScheduledDayReportCreatedOncePerDay(t *testing.T) {
 		t.Errorf("запрос агенту уходит один раз: %v", sender.topics)
 	}
 }
+
+func snapshotEvent(t *testing.T, a *App, id string, chatID int64, at time.Time, youtubeSeconds int) {
+	t.Helper()
+	payload := fmt.Sprintf(`{"specversion":"1.0","id":%q,"source":"phone","type":"phone.usage.snapshot","time":%q,"data":{
+		"device_id":"PKX110","chat_id":%d,"screen_on":true,"today":{"date":"2026-12-08","total_foreground_seconds":%d,"unlocks":47,"apps":[
+		{"package":"com.google.android.youtube","label":"YouTube","category":"video","foreground_seconds":%d},
+		{"package":"com.supercell.brawlstars","label":"Brawl Stars","category":"other","foreground_seconds":1642},
+		{"package":"org.telegram.messenger","label":"Telegram","category":"communication","foreground_seconds":670}]}}}`,
+		id, at.Format(time.RFC3339), chatID, youtubeSeconds+2312, youtubeSeconds)
+	ev := models.InboxEvent{EventID: id, Source: models.SourcePhone, Type: models.TypePhoneUsageSnapshot, OccurredAt: at.UTC(), Payload: []byte(payload)}
+	if err := a.DB.Create(&ev).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDayReportFallsBackToPhoneSnapshot(t *testing.T) {
+	a := sqliteApp(t, "")
+	ctx := context.Background()
+	loc, _ := time.LoadLocation("Asia/Qyzylorda")
+	snapshotEvent(t, a, "s1", testChatID, time.Date(2026, 12, 8, 21, 0, 0, 0, loc), 6000)
+	snapshotEvent(t, a, "s2", testChatID, time.Date(2026, 12, 8, 21, 58, 0, 0, loc), 9517)
+	snapshotEvent(t, a, "s3", testChatID, time.Date(2026, 12, 8, 23, 30, 0, 0, loc), 12000)
+	snapshotEvent(t, a, "s4", 777, time.Date(2026, 12, 8, 21, 59, 0, 0, loc), 30000)
+	view, err := a.DayReport(ctx, testChatID, "2026-12-08")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := view.Report
+	if r.PhoneSummaryAt != "21:58" || r.Pickups == nil || *r.Pickups != 47 || r.DistractionMinutes != 186 {
+		t.Errorf("берётся последняя сводка своего чата до конца окна: %s, %v, отвлечения %d", r.PhoneSummaryAt, r.Pickups, r.DistractionMinutes)
+	}
+	if !strings.Contains(view.Message, "по сводке на 21:58, по часам не разложено") || !strings.Contains(view.Message, "оценка предварительная: данных") {
+		t.Errorf("текст отчёта:\n%s", view.Message)
+	}
+}

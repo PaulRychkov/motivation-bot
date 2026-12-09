@@ -69,8 +69,12 @@ func reportDateText(date string) string {
 }
 
 func RenderDayReport(r DayReport) DayReportText {
+	title := fmt.Sprintf("Итог дня, %s %s (%s–%s): %s/10", r.Weekday, reportDateText(r.Date), r.From, r.To, decimalText(r.Score))
+	if r.Preliminary {
+		title += fmt.Sprintf(" (оценка предварительная: данных %d%%)", r.CoveragePercent)
+	}
 	return DayReportText{
-		Title:         fmt.Sprintf("Итог дня, %s %s (%s–%s): %s/10", r.Weekday, reportDateText(r.Date), r.From, r.To, decimalText(r.Score)),
+		Title:         title,
 		Justification: deterministicJustification(r),
 		Facts:         renderFacts(r),
 		Insights:      renderInsights(r),
@@ -80,10 +84,17 @@ func RenderDayReport(r DayReport) DayReportText {
 func deterministicJustification(r DayReport) string {
 	parts := []string{
 		"продуктивно " + DurationText(r.ProductiveMinutes) + " из цели " + DurationText(r.TargetMinutes),
-		"отвлечения " + DurationText(r.DistractionMinutes),
+		distractionText(r),
 		"самый длинный фокус " + DurationText(r.LongestFocus.Minutes),
 	}
 	return strings.Join(parts, ", ")
+}
+
+func distractionText(r DayReport) string {
+	if !r.PhoneMeasured {
+		return "отвлечения на телефоне не измерены"
+	}
+	return "отвлечения " + DurationText(r.DistractionMinutes)
 }
 
 func renderFacts(r DayReport) string {
@@ -91,11 +102,21 @@ func renderFacts(r DayReport) string {
 	fmt.Fprintf(&b, "Время по видам (%s):\n", DurationText(r.WindowMinutes))
 	for _, c := range r.Classes {
 		line := fmt.Sprintf("• %s — %s (%d%%)", c.Title, DurationText(c.Minutes), c.Percent)
+		var notes []string
 		if c.Class == ClassProductive && r.UnplacedProductive > 0 {
-			line += ", из них " + DurationText(r.UnplacedProductive) + " на ноутбуке вне помидоров"
+			notes = append(notes, DurationText(r.UnplacedProductive)+" на ноутбуке вне помидоров")
+		}
+		if c.Class == ClassDistraction && r.UnplacedPhoneDistr > 0 {
+			notes = append(notes, DurationText(r.UnplacedPhoneDistr)+" по сводке телефона")
 		}
 		if c.Class == ClassDistraction && r.UnplacedDistraction > 0 {
-			line += ", из них " + DurationText(r.UnplacedDistraction) + " на ноутбуке"
+			notes = append(notes, DurationText(r.UnplacedDistraction)+" на ноутбуке")
+		}
+		if len(notes) > 0 {
+			line += ", из них " + strings.Join(notes, ", ")
+		}
+		if c.Class == ClassDistraction && !r.PhoneMeasured {
+			line += ", телефон не измерен"
 		}
 		b.WriteString(line + "\n")
 	}
@@ -106,7 +127,12 @@ func renderFacts(r DayReport) string {
 	} else {
 		summary = append(summary, "Помидоров за день не было.")
 	}
-	if r.Pickups != nil && r.PhoneScreenMinutes != nil {
+	switch {
+	case r.Pickups == nil || r.PhoneScreenMinutes == nil:
+		summary = append(summary, "Телефон: данных нет, отвлечения на нём не измерены.")
+	case r.PhoneSummaryAt != "":
+		summary = append(summary, fmt.Sprintf("Телефон: в приложениях %s, разблокировок %d — по сводке на %s, по часам не разложено.", DurationText(*r.PhoneScreenMinutes), *r.Pickups, r.PhoneSummaryAt))
+	default:
 		summary = append(summary, fmt.Sprintf("Телефон: экран %s, разблокировок %d.", DurationText(*r.PhoneScreenMinutes), *r.Pickups))
 	}
 	b.WriteString(strings.Join(summary, " ") + "\n")
@@ -324,7 +350,7 @@ func badText(r DayReport) string {
 func tomorrowText(r DayReport) string {
 	weakest, weakestRatio := "", 2.0
 	for _, p := range r.ScoreParts {
-		if p.Max <= 0 {
+		if p.Max <= 0 || (p.Key == "balance" && !r.PhoneMeasured) {
 			continue
 		}
 		if ratio := p.Points / p.Max; ratio < weakestRatio {

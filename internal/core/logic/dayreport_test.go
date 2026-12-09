@@ -115,8 +115,11 @@ func TestBuildDayReportGoodDay(t *testing.T) {
 	if r.Plan.Percent == nil || *r.Plan.Percent != 79 || r.Plan.EffortDone != 1 || r.Plan.LargestLeftover != "Печать" {
 		t.Errorf("план: %+v", r.Plan)
 	}
-	if r.Score != 9.6 {
-		t.Errorf("оценка хорошего дня %.1f, ожидалось 9.6 (%+v)", r.Score, r.ScoreParts)
+	if r.Score != 8.9 {
+		t.Errorf("оценка хорошего дня %.1f, ожидалось 8.9 (%+v)", r.Score, r.ScoreParts)
+	}
+	if !r.Preliminary || r.CoveragePercent != 60 {
+		t.Errorf("40%% окна без данных — оценка предварительная: %v, данных %d%%", r.Preliminary, r.CoveragePercent)
 	}
 	if r.Pickups == nil || *r.Pickups != 40 {
 		t.Errorf("разблокировки: %v", r.Pickups)
@@ -148,8 +151,8 @@ func TestPlanCompletionAloneDoesNotMakeGoodDay(t *testing.T) {
 	if r.Score >= 3 {
 		t.Errorf("день с 50 мин работы и 3 ч YouTube не может быть хорошим при выполненном плане: %.1f %+v", r.Score, r.ScoreParts)
 	}
-	if r.Score != 2.0 {
-		t.Errorf("оценка %.1f, ожидалось 2.0 по формуле", r.Score)
+	if r.Score != 1.6 {
+		t.Errorf("оценка %.1f, ожидалось 1.6 по формуле", r.Score)
 	}
 }
 
@@ -238,7 +241,7 @@ func TestFocusSessionSpan(t *testing.T) {
 func TestRenderDayReport(t *testing.T) {
 	r := BuildDayReport(goodDayInput())
 	text := RenderDayReport(r)
-	if text.Title != "Итог дня, чт 10.12 (06:00–22:00): 9,6/10" {
+	if text.Title != "Итог дня, чт 10.12 (06:00–22:00): 8,9/10 (оценка предварительная: данных 60%)" {
 		t.Errorf("заголовок: %q", text.Title)
 	}
 	for _, want := range []string{
@@ -252,7 +255,7 @@ func TestRenderDayReport(t *testing.T) {
 		"06:00–07:00 без данных",
 		"18:00 спорт 30 (Зал), нейтрально 30 (Сборы в зал)",
 		"YouTube: «Лекция по Go» — 10 мин, ноутбук",
-		"Из чего оценка: объём 4,5 из 4,5 · фокус 1,5 из 1,5 · баланс 1,8 из 2 · спорт 1,0 из 1 · план 0,8 из 1.",
+		"Из чего оценка: объём 4,5 из 4,5 · фокус 1,5 из 1,5 · баланс 1,1 из 2 · спорт 1,0 из 1 · план 0,8 из 1.",
 	} {
 		if !strings.Contains(text.Facts, want) {
 			t.Errorf("в фактах нет %q:\n%s", want, text.Facts)

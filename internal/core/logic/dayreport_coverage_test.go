@@ -248,3 +248,19 @@ func TestSampleReport20261209(t *testing.T) {
 	}
 	t.Log("\n" + RenderDayReport(r).Fallback())
 }
+
+func TestFocusSessionDoesNotOverrideLaptopTimeline(t *testing.T) {
+	in := laptopTimelineInput()
+	in.Sessions = []FocusSession{focus("Работа", 12, 0, 12, 30), focus("Чтение", 16, 0, 16, 45)}
+	r := BuildDayReport(in)
+	if r.ProductiveMinutes != 225 {
+		t.Errorf("productive %d, want 180 from the laptop timeline plus 45 outside it", r.ProductiveMinutes)
+	}
+	text := RenderDayReport(r)
+	if !strings.Contains(text.Facts, "12:00 нейтрально 30 (ноутбук без ввода)") || !strings.Contains(text.Facts, "16:00 продуктивно 45 (Чтение)") {
+		t.Errorf("hours:\n%s", text.Facts)
+	}
+	if r.FocusMinutes != 75 {
+		t.Errorf("focus minutes %d", r.FocusMinutes)
+	}
+}

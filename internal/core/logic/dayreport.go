@@ -26,6 +26,7 @@ const (
 
 	minuteClassThreshold = 30 * time.Second
 	focusBridgeMinutes   = 2
+	laptopCoverageGap    = 5 * time.Minute
 	fullFocusMinutes     = 90
 	fullSportMinutes     = 60
 	freePickups          = 50
@@ -319,9 +320,17 @@ func BuildDayReport(in DayReportInput) DayReport {
 	}
 
 	grid := newMinuteGrid(in.From, window, loc)
+	laptopRecorded := in.Laptop != nil && in.Laptop.Recorded()
+	var covered []LaptopSpan
+	if laptopRecorded {
+		covered = laptopCoverage(in.Laptop.Timeline)
+	}
 	focusSeconds := 0
 	for _, s := range in.Sessions {
-		focusSeconds += grid.add(s.Start, s.End, ClassProductive, s.Title)
+		focusSeconds += int(s.End.Sub(s.Start) / time.Second)
+		for _, part := range outsideSpans(s.Start, s.End, covered) {
+			grid.add(part.Start, part.End, ClassProductive, s.Title)
+		}
 	}
 	r.FocusMinutes = focusSeconds / 60
 	if in.Phone != nil {
@@ -329,7 +338,6 @@ func BuildDayReport(in DayReportInput) DayReport {
 			grid.add(iv.Start, iv.End, phoneAppClass(iv.Category), iv.Label)
 		}
 	}
-	laptopRecorded := in.Laptop != nil && in.Laptop.Recorded()
 	if laptopRecorded {
 		r.LaptopByHours = placeLaptopTimeline(grid, *in.Laptop)
 	}
@@ -405,6 +413,48 @@ func BuildDayReport(in DayReportInput) DayReport {
 	r.Social = categoryLines(in, phoneApps, "social", "social")
 	r.Sources = reportSources(in, loc, useSummary)
 	return r
+}
+
+func laptopCoverage(spans []LaptopSpan) []LaptopSpan {
+	sorted := make([]LaptopSpan, 0, len(spans))
+	for _, s := range spans {
+		if s.End.After(s.Start) {
+			sorted = append(sorted, LaptopSpan{Start: s.Start, End: s.End})
+		}
+	}
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Start.Before(sorted[j].Start) })
+	var out []LaptopSpan
+	for _, s := range sorted {
+		if n := len(out); n > 0 && s.Start.Sub(out[n-1].End) <= laptopCoverageGap {
+			if s.End.After(out[n-1].End) {
+				out[n-1].End = s.End
+			}
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func outsideSpans(start, end time.Time, covered []LaptopSpan) []LaptopSpan {
+	parts := []LaptopSpan{{Start: start, End: end}}
+	for _, c := range covered {
+		var next []LaptopSpan
+		for _, p := range parts {
+			if !c.Start.Before(p.End) || !c.End.After(p.Start) {
+				next = append(next, p)
+				continue
+			}
+			if c.Start.After(p.Start) {
+				next = append(next, LaptopSpan{Start: p.Start, End: c.Start})
+			}
+			if c.End.Before(p.End) {
+				next = append(next, LaptopSpan{Start: c.End, End: p.End})
+			}
+		}
+		parts = next
+	}
+	return parts
 }
 
 func placeLaptopTimeline(g *minuteGrid, rep LaptopReport) bool {

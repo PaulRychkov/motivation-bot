@@ -118,4 +118,13 @@ func (a *App) retentionTick(ctx context.Context) {
 	} else if res.RowsAffected > 0 {
 		a.Log.Info("инбокс очищен", zap.Int64("rows", res.RowsAffected))
 	}
+	if days := a.Cfg.DeviceEventsRetentionDays; days > 0 {
+		cutoff := time.Now().UTC().AddDate(0, 0, -days)
+		res = a.DB.WithContext(ctx).Where("occurred_at < ?", cutoff).Delete(&models.DeviceEvent{})
+		if res.Error != nil {
+			a.Log.Error("retention событий телефона", zap.Error(res.Error))
+		} else if res.RowsAffected > 0 {
+			a.Log.Info("события телефона очищены", zap.Int64("rows", res.RowsAffected))
+		}
+	}
 }

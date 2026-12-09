@@ -29,6 +29,10 @@ services:
       BOT_KAFKA_BROKERS: kafka:29092
       BOT_TASKS_URL: http://host.docker.internal:8081
       BOT_POMODORO_URL: ${BOT_POMODORO_URL:-http://host.docker.internal:8082}
+      BOT_POMODORO_REPORT_URL: ${BOT_POMODORO_REPORT_URL:-}
+      BOT_POMODORO_REPORT_TOKEN: ${BOT_POMODORO_REPORT_TOKEN:-}
+      BOT_DAY_REPORT_MINUTES: ${BOT_DAY_REPORT_MINUTES:-1320}
+      BOT_DAY_REPORT_TARGET_MINUTES: ${BOT_DAY_REPORT_TARGET_MINUTES:-360}
       BOT_DEFAULT_TIMEZONE: ${BOT_DEFAULT_TIMEZONE:-Asia/Yekaterinburg}
     extra_hosts:
       - "host.docker.internal:host-gateway"

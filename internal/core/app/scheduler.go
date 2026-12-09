@@ -46,6 +46,9 @@ func (a *App) schedulerTick(ctx context.Context) {
 			continue
 		}
 		due := logic.DueScheduled(p.MorningPlanMin, p.EveningReviewMin, localMin, localDate)
+		if a.Cfg.DayReportEnabled {
+			due = append(due, logic.DueDayReport(a.dayReportMinute(p), localMin, localDate)...)
+		}
 		missing := logic.MissingScheduled(due, func(kind, ld string) bool {
 			var cnt int64
 			a.DB.WithContext(ctx).Model(&models.Intervention{}).
@@ -54,6 +57,12 @@ func (a *App) schedulerTick(ctx context.Context) {
 			return cnt > 0
 		})
 		for _, d := range missing {
+			if d.Kind == models.KindDayReport {
+				if err := a.createDayReport(ctx, p, loc, now, d.LocalDate); err != nil {
+					a.Log.Error("создание отчёта о дне", zap.Error(err))
+				}
+				continue
+			}
 			reqCtx := a.scheduledContext(ctx, p, d.Kind, localDate, loc)
 			if _, err := a.createIntervention(ctx, p, loc, now, createParams{
 				Kind:        d.Kind,

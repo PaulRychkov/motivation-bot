@@ -36,6 +36,16 @@ func ValidateProfilePatch(patch map[string]any) (map[string]any, error) {
 				return nil, err
 			}
 			updates[key] = m
+		case "day_report_min":
+			if val == nil {
+				updates[key] = nil
+				continue
+			}
+			m, err := toMinutes(key, val)
+			if err != nil {
+				return nil, err
+			}
+			updates[key] = m
 		case "morning_plan_min", "evening_review_min":
 			m, err := toMinutes(key, val)
 			if err != nil {

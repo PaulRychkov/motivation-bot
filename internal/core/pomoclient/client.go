@@ -6,16 +6,24 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"time"
 )
 
 type Client struct {
-	base string
-	http *http.Client
+	base  string
+	token string
+	http  *http.Client
 }
 
 func New(baseURL string) *Client {
 	return &Client{base: baseURL, http: &http.Client{Timeout: 15 * time.Second}}
+}
+
+func NewWithToken(baseURL, token string) *Client {
+	c := New(baseURL)
+	c.token = token
+	return c
 }
 
 func (c *Client) DayPlan(ctx context.Context) ([]map[string]any, error) {
@@ -77,4 +85,79 @@ func (c *Client) State(ctx context.Context) (*State, error) {
 		return nil, fmt.Errorf("decode pomodoro state: %w", err)
 	}
 	return &st, nil
+}
+
+type Session struct {
+	ID                     string     `json:"id"`
+	Kind                   string     `json:"kind"`
+	StartedAt              time.Time  `json:"started_at"`
+	EndedAt                *time.Time `json:"ended_at"`
+	PlannedDurationSeconds int        `json:"planned_duration_seconds"`
+	Outcome                *string    `json:"outcome"`
+	PausedTotalSeconds     int        `json:"paused_total_seconds"`
+	Label                  *string    `json:"label"`
+	TaskTitleSnapshot      *string    `json:"task_title_snapshot"`
+	FocusSeconds           *int       `json:"focus_seconds"`
+}
+
+func (s Session) Title() string {
+	if s.TaskTitleSnapshot != nil && *s.TaskTitleSnapshot != "" {
+		return *s.TaskTitleSnapshot
+	}
+	if s.Label != nil {
+		return *s.Label
+	}
+	return ""
+}
+
+func (c *Client) Sessions(ctx context.Context, from, to time.Time) ([]Session, error) {
+	q := url.Values{}
+	q.Set("from", from.UTC().Format(time.RFC3339))
+	q.Set("to", to.UTC().Format(time.RFC3339))
+	body, err := c.get(ctx, "/api/v1/sessions?"+q.Encode())
+	if err != nil {
+		return nil, err
+	}
+	var wrapped struct {
+		Sessions []Session `json:"sessions"`
+	}
+	if err := json.Unmarshal(body, &wrapped); err != nil {
+		return nil, fmt.Errorf("decode pomodoro sessions: %w", err)
+	}
+	return wrapped.Sessions, nil
+}
+
+func (c *Client) ActivityReport(ctx context.Context, date, timezone string) ([]byte, error) {
+	q := url.Values{}
+	q.Set("date", date)
+	if timezone != "" {
+		q.Set("tz", timezone)
+	}
+	return c.get(ctx, "/api/v1/activity/report?"+q.Encode())
+}
+
+func (c *Client) get(ctx context.Context, path string) ([]byte, error) {
+	if c == nil || c.base == "" {
+		return nil, fmt.Errorf("pomodoro url not configured")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build pomodoro request: %w", err)
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("pomodoro request %s: %w", path, err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, fmt.Errorf("read pomodoro response: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("pomodoro %s %s: %s", path, resp.Status, string(body))
+	}
+	return body, nil
 }

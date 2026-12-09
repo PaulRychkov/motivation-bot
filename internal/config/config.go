@@ -29,6 +29,8 @@ type Config struct {
 	CoreURL           string
 	TasksURL          string
 	PomodoroURL       string
+	PomodoroReportURL string
+	PomodoroReportKey string
 	TasksMCPURL       string
 	PomodoroMCPURL    string
 	PromptDir         string
@@ -64,6 +66,12 @@ type Config struct {
 	StallGapMin             int
 	StallCooldownMin        int
 	MeetingMaxDurMin        int
+
+	DayReportEnabled          bool
+	DayReportMin              int
+	DayReportTargetMin        int
+	PhoneOpenIntervalMin      int
+	DeviceEventsRetentionDays int
 
 	ChatPort   int
 	ChatToken  string
@@ -125,6 +133,11 @@ func Load() Config {
 	v.SetDefault("STALL_GAP_MINUTES", 60)
 	v.SetDefault("STALL_COOLDOWN_MINUTES", 150)
 	v.SetDefault("MEETING_MAX_DURATION_MINUTES", 240)
+	v.SetDefault("DAY_REPORT_ENABLED", true)
+	v.SetDefault("DAY_REPORT_MINUTES", 1320)
+	v.SetDefault("DAY_REPORT_TARGET_MINUTES", 360)
+	v.SetDefault("PHONE_OPEN_INTERVAL_MINUTES", 15)
+	v.SetDefault("DEVICE_EVENTS_RETENTION_DAYS", 90)
 	v.SetDefault("CHAT_PORT", 8084)
 	v.SetDefault("CHAT_TOKEN", "")
 	v.SetDefault("CHAT_CHAT_ID", 0)
@@ -148,6 +161,8 @@ func Load() Config {
 		CoreURL:           strings.TrimRight(v.GetString("CORE_URL"), "/"),
 		TasksURL:          strings.TrimRight(v.GetString("TASKS_URL"), "/"),
 		PomodoroURL:       strings.TrimRight(v.GetString("POMODORO_URL"), "/"),
+		PomodoroReportURL: strings.TrimRight(firstNonEmpty(v.GetString("POMODORO_REPORT_URL"), v.GetString("POMODORO_URL")), "/"),
+		PomodoroReportKey: strings.TrimSpace(v.GetString("POMODORO_REPORT_TOKEN")),
 		TasksMCPURL:       v.GetString("TASKS_MCP_URL"),
 		PomodoroMCPURL:    v.GetString("POMODORO_MCP_URL"),
 		PromptDir:         v.GetString("PROMPT_DIR"),
@@ -184,6 +199,12 @@ func Load() Config {
 		StallCooldownMin:        v.GetInt("STALL_COOLDOWN_MINUTES"),
 		MeetingMaxDurMin:        v.GetInt("MEETING_MAX_DURATION_MINUTES"),
 
+		DayReportEnabled:          v.GetBool("DAY_REPORT_ENABLED"),
+		DayReportMin:              v.GetInt("DAY_REPORT_MINUTES"),
+		DayReportTargetMin:        v.GetInt("DAY_REPORT_TARGET_MINUTES"),
+		PhoneOpenIntervalMin:      v.GetInt("PHONE_OPEN_INTERVAL_MINUTES"),
+		DeviceEventsRetentionDays: v.GetInt("DEVICE_EVENTS_RETENTION_DAYS"),
+
 		ChatPort:   v.GetInt("CHAT_PORT"),
 		ChatToken:  strings.TrimSpace(v.GetString("CHAT_TOKEN")),
 		ChatChatID: v.GetInt64("CHAT_CHAT_ID"),
@@ -198,6 +219,15 @@ func (c Config) DSN() string {
 func (c Config) MigrateURL() string {
 	return fmt.Sprintf("pgx5://%s:%s@%s:%d/%s?sslmode=%s",
 		url.QueryEscape(c.DBUser), url.QueryEscape(c.DBPassword), c.DBHost, c.DBPort, c.DBName, c.DBSSLMode)
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func splitCSV(s string) []string {

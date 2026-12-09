@@ -28,6 +28,7 @@ type createParams struct {
 	TaskExternalID *string
 	TargetDate     *string
 	Stage          *string
+	Body           string
 	Context        map[string]any
 }
 
@@ -62,13 +63,17 @@ func (a *App) createIntervention(ctx context.Context, p models.ChatProfile, loc 
 	if err != nil {
 		return nil, err
 	}
+	body := params.Body
+	if body == "" {
+		body = texts.FallbackBodies[params.Kind]
+	}
 	iv := models.Intervention{
 		ChatProfileID:  p.ID,
 		Kind:           params.Kind,
 		TriggeredBy:    params.TriggeredBy,
 		TaskSource:     params.TaskSource,
 		TaskExternalID: params.TaskExternalID,
-		Body:           texts.FallbackBodies[params.Kind],
+		Body:           body,
 		Tone:           p.DefaultTone,
 		SentAt:         now,
 		WindowEndsAt:   logic.WindowEnd(params.Kind, now, loc, localDate, p.EveningReviewMin, params.TargetDate),

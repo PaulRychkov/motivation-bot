@@ -19,6 +19,30 @@ func DueScheduled(morningMin, eveningMin, localMin int, localDate string) []Sche
 	return out
 }
 
+func DayReportMinute(profileMin *int, defaultMin int) int {
+	if profileMin != nil && *profileMin >= 0 && *profileMin <= 1439 {
+		return *profileMin
+	}
+	if defaultMin >= 0 && defaultMin <= 1439 {
+		return defaultMin
+	}
+	return DefaultDayReportMinute
+}
+
+func DueDayReport(reportMin, localMin int, localDate string) []ScheduledDue {
+	if localMin < reportMin {
+		return nil
+	}
+	return []ScheduledDue{{Kind: models.KindDayReport, LocalDate: localDate}}
+}
+
+func DayReportStartMinute(dayStartMin, reportMin int) int {
+	if dayStartMin >= 0 && dayStartMin < reportMin {
+		return dayStartMin
+	}
+	return 0
+}
+
 func MissingScheduled(due []ScheduledDue, exists func(kind, localDate string) bool) []ScheduledDue {
 	var out []ScheduledDue
 	for _, d := range due {

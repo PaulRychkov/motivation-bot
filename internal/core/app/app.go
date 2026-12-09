@@ -23,12 +23,13 @@ import (
 )
 
 type App struct {
-	DB    *gorm.DB
-	Prod  kafkax.Sender
-	Cfg   config.Config
-	Log   *zap.Logger
-	Tasks *tasksclient.Client
-	Pomo  *pomoclient.Client
+	DB         *gorm.DB
+	Prod       kafkax.Sender
+	Cfg        config.Config
+	Log        *zap.Logger
+	Tasks      *tasksclient.Client
+	Pomo       *pomoclient.Client
+	PomoReport *pomoclient.Client
 
 	dispatchMu sync.Mutex
 	pushMu     sync.Mutex
@@ -37,13 +38,14 @@ type App struct {
 
 func New(db *gorm.DB, prod kafkax.Sender, cfg config.Config, log *zap.Logger) *App {
 	return &App{
-		DB:       db,
-		Prod:     prod,
-		Cfg:      cfg,
-		Log:      log,
-		Tasks:    tasksclient.New(cfg.TasksURL),
-		Pomo:     pomoclient.New(cfg.PomodoroURL),
-		lastPush: map[uuid.UUID]time.Time{},
+		DB:         db,
+		Prod:       prod,
+		Cfg:        cfg,
+		Log:        log,
+		Tasks:      tasksclient.New(cfg.TasksURL),
+		Pomo:       pomoclient.New(cfg.PomodoroURL),
+		PomoReport: pomoclient.NewWithToken(cfg.PomodoroReportURL, cfg.PomodoroReportKey),
+		lastPush:   map[uuid.UUID]time.Time{},
 	}
 }
 

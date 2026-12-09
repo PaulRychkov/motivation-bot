@@ -14,10 +14,11 @@ import (
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 
+	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
-const maxIngestBytes = 1 << 20
+const maxIngestBytes = 4 << 20
 
 type Service interface {
 	EnsureProfile(ctx context.Context, chatID int64) (models.ChatProfile, bool, error)
@@ -32,9 +33,11 @@ type Service interface {
 	Notes(ctx context.Context) ([]models.AgentNote, error)
 	UpsertNote(ctx context.Context, key string, value json.RawMessage, expiresAt *time.Time) error
 	EffectivenessStats(ctx context.Context, chatID int64) ([]models.KindStat, error)
-	IngestPhoneUsage(ctx context.Context, raw []byte) error
+	IngestPhoneUsage(ctx context.Context, raw []byte) (models.IngestResult, error)
 	PhoneActivity(ctx context.Context, chatID int64) (models.PhoneActivity, error)
+	PhoneTimeline(ctx context.Context, chatID int64, date string) (logic.PhoneTimeline, error)
 	DaySnapshot(ctx context.Context, chatID int64) (models.DaySnapshot, error)
+	DayReport(ctx context.Context, chatID int64, date string) (logic.DayReportView, error)
 }
 
 var allowedOutcomes = map[string]bool{
@@ -84,6 +87,8 @@ func New(svc Service, log *zap.Logger, ingestToken string) *gin.Engine {
 	in.GET("/stats/effectiveness", h.stats)
 	in.GET("/phone/activity/:chat_id", h.phoneActivity)
 	in.GET("/day/:chat_id", h.daySnapshot)
+	in.GET("/activity/:chat_id/phone", h.phoneTimeline)
+	in.GET("/day-report/:chat_id", h.dayReport)
 
 	ingest := r.Group("/ingest/v1")
 	ingest.POST("/phone-usage", h.ingestPhoneUsage)
@@ -96,18 +101,31 @@ func (h *Handler) ingestPhoneUsage(c *gin.Context) {
 		errResp(c, http.StatusUnauthorized, "unauthorized", "неверный токен")
 		return
 	}
-	raw, err := io.ReadAll(io.LimitReader(c.Request.Body, maxIngestBytes))
+	raw, err := io.ReadAll(io.LimitReader(c.Request.Body, maxIngestBytes+1))
 	if err != nil {
 		errResp(c, http.StatusBadRequest, "bad_body", err.Error())
+		return
+	}
+	if len(raw) > maxIngestBytes {
+		errResp(c, http.StatusRequestEntityTooLarge, "too_large", "тело запроса больше 4 МБ")
 		return
 	}
 	if len(raw) == 0 {
 		errResp(c, http.StatusBadRequest, "empty_body", "пустое тело запроса")
 		return
 	}
-	if err := h.svc.IngestPhoneUsage(c.Request.Context(), raw); err != nil {
+	res, err := h.svc.IngestPhoneUsage(c.Request.Context(), raw)
+	if err != nil {
 		h.log.Warn("приём данных телефона", zap.Error(err))
+		if errors.Is(err, models.ErrUnavailable) {
+			errResp(c, http.StatusServiceUnavailable, "unavailable", err.Error())
+			return
+		}
 		errResp(c, http.StatusBadRequest, "bad_event", err.Error())
+		return
+	}
+	if res.Status == models.IngestStored {
+		c.JSON(http.StatusOK, res)
 		return
 	}
 	c.JSON(http.StatusAccepted, gin.H{"status": "accepted"})
@@ -370,6 +388,52 @@ func (h *Handler) phoneActivity(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, activity)
+}
+
+func dateQuery(c *gin.Context) (string, bool) {
+	date := c.Query("date")
+	if date == "" {
+		return "", true
+	}
+	if _, err := time.Parse("2006-01-02", date); err != nil {
+		errResp(c, http.StatusBadRequest, "bad_date", "date должна быть в формате YYYY-MM-DD")
+		return "", false
+	}
+	return date, true
+}
+
+func (h *Handler) phoneTimeline(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	date, ok := dateQuery(c)
+	if !ok {
+		return
+	}
+	timeline, err := h.svc.PhoneTimeline(c.Request.Context(), chatID, date)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, timeline)
+}
+
+func (h *Handler) dayReport(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	date, ok := dateQuery(c)
+	if !ok {
+		return
+	}
+	view, err := h.svc.DayReport(c.Request.Context(), chatID, date)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, view)
 }
 
 func (h *Handler) daySnapshot(c *gin.Context) {

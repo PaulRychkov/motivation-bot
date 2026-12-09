@@ -1,0 +1,196 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ncruces/go-sqlite3/gormlite"
+	"go.uber.org/zap"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
+
+	"github.com/PaulRychkov/motivation-bot/internal/config"
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
+	"github.com/PaulRychkov/motivation-bot/internal/sqlitemigrate"
+	migrationssqlite "github.com/PaulRychkov/motivation-bot/migrations_sqlite"
+)
+
+const testChatID = int64(1986746872)
+
+type recordingSender struct {
+	mu     sync.Mutex
+	topics []string
+}
+
+func (s *recordingSender) Send(topic, _ string, _ []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.topics = append(s.topics, topic)
+	return nil
+}
+
+func sqliteApp(t *testing.T, reportURL string) *App {
+	t.Helper()
+	path := "file:" + strings.ReplaceAll(filepath.Join(t.TempDir(), "bot.db"), "\\", "/") + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"
+	db, err := gorm.Open(gormlite.Open(path), &gorm.Config{TranslateError: true, Logger: gormlogger.Default.LogMode(gormlogger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := sqlitemigrate.Up(sqlDB, migrationssqlite.FS); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{
+		DefaultTimezone:      "Asia/Qyzylorda",
+		DayReportEnabled:     true,
+		DayReportMin:         1320,
+		DayReportTargetMin:   360,
+		PhoneOpenIntervalMin: 15,
+		PomodoroReportURL:    reportURL,
+		PomodoroReportKey:    "secret",
+	}
+	a := New(db, nil, cfg, zap.NewNop())
+	if _, _, err := a.EnsureProfile(context.Background(), testChatID); err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func activityBatch(id string) []byte {
+	return []byte(fmt.Sprintf(`{"specversion":"1.0","id":%q,"source":"phone","type":"phone.activity.events","subject":"PKX110",
+		"time":"2026-12-08T11:00:00+05:00","datacontenttype":"application/json","data":{
+		"device_id":"PKX110","chat_id":%d,"timezone":"Asia/Qyzylorda",
+		"from":"2026-12-08T09:55:00+05:00","to":"2026-12-08T11:00:00+05:00","events":[
+		{"t":"2026-12-08T10:00:00.000+05:00","kind":"screen_on"},
+		{"t":"2026-12-08T10:00:05.000+05:00","kind":"unlocked"},
+		{"t":"2026-12-08T10:00:10.000+05:00","kind":"app_resumed","package":"com.google.android.youtube","label":"YouTube","category":"video"},
+		{"t":"2026-12-08T10:01:00.500+05:00","kind":"media","package":"com.google.android.youtube","state":"playing","title":"Как работает Kafka","artist":"Канал"},
+		{"t":"2026-12-08T10:30:10.000+05:00","kind":"app_paused","package":"com.google.android.youtube","label":"YouTube","category":"video"},
+		{"t":"2026-12-08T10:30:12.000+05:00","kind":"media","package":"com.google.android.youtube","state":"paused","title":"Как работает Kafka","artist":"Канал"},
+		{"t":"2026-12-08T10:30:15.000+05:00","kind":"screen_off"}
+	]}}`, id, testChatID))
+}
+
+func TestActivityEventsIngestAndTimelineOnSQLite(t *testing.T) {
+	a := sqliteApp(t, "")
+	ctx := context.Background()
+	first, err := a.IngestPhoneUsage(ctx, activityBatch("b1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Status != models.IngestStored || first.Received != 7 || first.Stored != 7 || first.Duplicates != 0 {
+		t.Fatalf("первая пачка: %+v", first)
+	}
+	again, err := a.IngestPhoneUsage(ctx, activityBatch("b2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Stored != 0 || again.Duplicates != 7 {
+		t.Fatalf("повторная отправка той же пачки должна целиком уйти в дубликаты: %+v", again)
+	}
+	tl, err := a.PhoneTimeline(ctx, testChatID, "2026-12-08")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tl.Events != 7 || tl.Unlocks != 1 || tl.ForegroundSeconds != 1800 || tl.DistractingSeconds != 1800 || tl.ScreenOnSeconds != 1815 {
+		t.Errorf("таймлайн: события %d, разблокировки %d, передний план %d, отвлечения %d, экран %d",
+			tl.Events, tl.Unlocks, tl.ForegroundSeconds, tl.DistractingSeconds, tl.ScreenOnSeconds)
+	}
+	if len(tl.Media) != 1 || tl.Media[0].Title != "Как работает Kafka" || tl.Media[0].Start.Format("15:04:05") != "10:01:00" {
+		t.Errorf("медиа: %+v", tl.Media)
+	}
+	if tl.Timezone != "Asia/Qyzylorda" || tl.Date != "2026-12-08" {
+		t.Errorf("дата/зона: %s %s", tl.Date, tl.Timezone)
+	}
+}
+
+func TestDayReportToleratesMissingSources(t *testing.T) {
+	var mu sync.Mutex
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.Header.Get("Authorization")+" "+r.URL.RawQuery)
+		mu.Unlock()
+		http.Error(w, "no such table: browser_visits", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	a := sqliteApp(t, srv.URL)
+	ctx := context.Background()
+	if _, err := a.IngestPhoneUsage(ctx, activityBatch("b1")); err != nil {
+		t.Fatal(err)
+	}
+	view, err := a.DayReport(ctx, testChatID, "2026-12-08")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	if len(seen) != 1 || seen[0] != "Bearer secret date=2026-12-08&tz=Asia%2FQyzylorda" {
+		t.Errorf("запрос отчёта ноутбука: %v", seen)
+	}
+	mu.Unlock()
+	r := view.Report
+	if r.From != "09:00" || r.To != "22:00" || r.DistractionMinutes != 30 || r.Pickups == nil || *r.Pickups != 1 {
+		t.Errorf("окно %s–%s, отвлечения %d, поднятия %v", r.From, r.To, r.DistractionMinutes, r.Pickups)
+	}
+	var missing []string
+	for _, s := range r.Missing() {
+		missing = append(missing, s.Name)
+	}
+	if strings.Join(missing, ",") != "задачи,помидоры,ноутбук,браузер" {
+		t.Errorf("недоступные источники: %v", missing)
+	}
+	if !strings.Contains(view.Message, "Нет данных:") || !strings.Contains(view.Message, "YouTube") {
+		t.Errorf("детерминированный текст:\n%s", view.Message)
+	}
+}
+
+func TestScheduledDayReportCreatedOncePerDay(t *testing.T) {
+	a := sqliteApp(t, "")
+	sender := &recordingSender{}
+	a.Prod = sender
+	ctx := context.Background()
+	if _, err := a.IngestPhoneUsage(ctx, activityBatch("b1")); err != nil {
+		t.Fatal(err)
+	}
+	p, err := a.ProfileByChatID(ctx, testChatID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loc, _ := time.LoadLocation(p.Timezone)
+	now := time.Date(2026, 12, 8, 22, 0, 30, 0, loc).UTC()
+	for i := 0; i < 2; i++ {
+		if err := a.createDayReport(ctx, p, loc, now, "2026-12-08"); err != nil {
+			t.Fatalf("запуск %d: %v", i+1, err)
+		}
+	}
+	var ivs []models.Intervention
+	if err := a.DB.Where("kind = ?", models.KindDayReport).Find(&ivs).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(ivs) != 1 {
+		t.Fatalf("отчёт о дне за день должен быть один, получено %d", len(ivs))
+	}
+	if !strings.HasPrefix(ivs[0].Body, "Итог дня, вт 08.12 (09:00–22:00):") || !strings.Contains(ivs[0].Body, "YouTube") ||
+		!strings.Contains(ivs[0].Body, "Хорошо: заметных плюсов по данным нет.") {
+		t.Errorf("тело интервенции — детерминированный отчёт:\n%s", ivs[0].Body)
+	}
+	if !ivs[0].WindowEndsAt.After(ivs[0].SentAt) {
+		t.Errorf("окно ответа должно идти после отправки: %s / %s", ivs[0].SentAt, ivs[0].WindowEndsAt)
+	}
+	sender.mu.Lock()
+	defer sender.mu.Unlock()
+	if len(sender.topics) != 1 {
+		t.Errorf("запрос агенту уходит один раз: %v", sender.topics)
+	}
+}

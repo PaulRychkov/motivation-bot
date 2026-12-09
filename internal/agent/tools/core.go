@@ -16,7 +16,7 @@ func NewCoreTools(core *coreclient.Client, chatID int64) *Static {
 	s := NewStatic()
 
 	s.Add("get_profile",
-		"Получить профиль пользователя: таймзона, времена утреннего плана и вечернего итога (минуты от полуночи), тихие часы, бюджет пингов, тон, персона, пауза.",
+		"Получить профиль пользователя: таймзона, времена утреннего плана, вечернего итога и отчёта о дне (минуты от полуночи; day_report_min = null — время отчёта по умолчанию из конфига), тихие часы, бюджет пингов, тон, персона, пауза.",
 		nil,
 		func(ctx context.Context, _ json.RawMessage) (string, error) {
 			p, err := core.Profile(ctx, chatID)
@@ -34,6 +34,7 @@ func NewCoreTools(core *coreclient.Client, chatID int64) *Static {
 				"timezone":               map[string]any{"type": "string", "description": "IANA-таймзона, например Asia/Yekaterinburg"},
 				"morning_plan_min":       map[string]any{"type": "integer", "description": "минуты от полуночи, 540 = 09:00"},
 				"evening_review_min":     map[string]any{"type": "integer"},
+				"day_report_min":         map[string]any{"type": []string{"integer", "null"}, "description": "время отчёта о дне с оценкой, минуты от полуночи (1320 = 22:00); null — по умолчанию"},
 				"quiet_start_min":        map[string]any{"type": []string{"integer", "null"}},
 				"quiet_end_min":          map[string]any{"type": []string{"integer", "null"}},
 				"free_ping_daily_budget": map[string]any{"type": "integer"},

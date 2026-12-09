@@ -32,18 +32,22 @@ func (a *App) daySnapshot(ctx context.Context, loc *time.Location) (models.DaySn
 		return snap, fmt.Errorf("задачи дня: %w", err)
 	}
 	snap.Tasks = logic.BuildDayTasks(occs)
+	snap.Pomodoro = a.pomodoroSummary(ctx)
+	return snap, nil
+}
+
+func (a *App) pomodoroSummary(ctx context.Context) *models.PomodoroSummary {
 	if a.Pomo == nil {
-		return snap, nil
+		return nil
 	}
 	slots, err := a.Pomo.DayPlan(ctx)
 	if err != nil {
 		a.Log.Warn("план помидоров недоступен для снимка дня", zap.Error(err))
-		return snap, nil
+		return nil
 	}
 	credit, phase := 0.0, ""
 	if st, err := a.Pomo.State(ctx); err == nil && st != nil {
 		credit, phase = st.CreditToday, st.Phase
 	}
-	snap.Pomodoro = logic.SummarizePomodoroPlan(slots, credit, phase)
-	return snap, nil
+	return logic.SummarizePomodoroPlan(slots, credit, phase)
 }

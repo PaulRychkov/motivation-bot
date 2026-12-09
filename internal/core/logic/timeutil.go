@@ -74,7 +74,7 @@ func WindowEnd(kind string, now time.Time, loc *time.Location, localDate string,
 			return end
 		}
 		return now.Add(time.Hour)
-	case models.KindEveningReview:
+	case models.KindEveningReview, models.KindDayReport:
 		_, end, err := LocalDayBoundsUTC(loc, localDate)
 		if err == nil && end.After(now.Add(30*time.Minute)) {
 			return end

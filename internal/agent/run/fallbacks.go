@@ -14,4 +14,5 @@ var Fallbacks = map[string]string{
 	"fallback_free_ping":         texts.FallbackBodies[models.KindFreePing],
 	"fallback_question":          texts.FallbackBodies[models.KindQuestion],
 	"fallback_praise":            texts.FallbackBodies[models.KindPraise],
+	"fallback_day_report":        texts.FallbackBodies[models.KindDayReport],
 }

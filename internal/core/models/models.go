@@ -15,6 +15,7 @@ const (
 	KindFreePing         = "free_ping"
 	KindQuestion         = "question"
 	KindPraise           = "praise"
+	KindDayReport        = "day_report"
 
 	TriggerSchedule = "schedule"
 	TriggerAgent    = "agent"
@@ -37,7 +38,8 @@ const (
 	SourceBot      = "bot"
 	SourcePhone    = "phone"
 
-	TypePhoneUsageSnapshot = "phone.usage.snapshot"
+	TypePhoneUsageSnapshot  = "phone.usage.snapshot"
+	TypePhoneActivityEvents = "phone.activity.events"
 
 	DefaultMorningPlanMin      = 540
 	DefaultEveningReviewMin    = 1290
@@ -52,6 +54,7 @@ type ChatProfile struct {
 	QuietEndMin         *int      `json:"quiet_end_min"`
 	MorningPlanMin      int       `gorm:"not null;default:540" json:"morning_plan_min"`
 	EveningReviewMin    int       `gorm:"not null;default:1290" json:"evening_review_min"`
+	DayReportMin        *int      `json:"day_report_min"`
 	FreePingDailyBudget int       `gorm:"not null;default:3" json:"free_ping_daily_budget"`
 	DefaultTone         string    `gorm:"type:tone;not null;default:'neutral'" json:"default_tone"`
 	Persona             *string   `json:"persona"`
@@ -130,6 +133,23 @@ type OutboxEvent struct {
 	LastError     *string
 }
 
+type DeviceEvent struct {
+	ID         uuid.UUID      `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
+	ChatID     int64          `gorm:"not null" json:"chat_id"`
+	DeviceID   string         `gorm:"not null" json:"device_id"`
+	Source     string         `gorm:"not null" json:"source"`
+	Kind       string         `gorm:"not null" json:"kind"`
+	Package    string         `gorm:"not null" json:"package"`
+	Label      string         `gorm:"not null" json:"label"`
+	Category   string         `gorm:"not null" json:"category"`
+	State      string         `gorm:"not null" json:"state"`
+	Title      string         `gorm:"not null" json:"title"`
+	Artist     string         `gorm:"not null" json:"artist"`
+	Detail     datatypes.JSON `gorm:"not null" json:"detail"`
+	OccurredAt time.Time      `gorm:"not null" json:"occurred_at"`
+	CreatedAt  time.Time      `json:"created_at"`
+}
+
 type PhoneActivity struct {
 	UpdatedAt                  *time.Time        `json:"updated_at"`
 	TodayMinutes               int               `json:"today_minutes"`
@@ -153,6 +173,7 @@ func (InboxEvent) TableName() string    { return "inbox_events" }
 func (DialogMessage) TableName() string { return "dialog_messages" }
 func (AgentNote) TableName() string     { return "agent_notes" }
 func (OutboxEvent) TableName() string   { return "events_outbox" }
+func (DeviceEvent) TableName() string   { return "device_events" }
 
 func ensureUUID(id *uuid.UUID) {
 	if *id == uuid.Nil {
@@ -166,3 +187,4 @@ func (m *InboxEvent) BeforeCreate(*gorm.DB) error    { ensureUUID(&m.ID); return
 func (m *DialogMessage) BeforeCreate(*gorm.DB) error { ensureUUID(&m.ID); return nil }
 func (m *AgentNote) BeforeCreate(*gorm.DB) error     { ensureUUID(&m.ID); return nil }
 func (m *OutboxEvent) BeforeCreate(*gorm.DB) error   { ensureUUID(&m.ID); return nil }
+func (m *DeviceEvent) BeforeCreate(*gorm.DB) error   { ensureUUID(&m.ID); return nil }

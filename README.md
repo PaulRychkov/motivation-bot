@@ -1,10 +1,10 @@
-# activization bot
+# motivation-bot — Telegram motivation bot with a ReAct agent
 
-Telegram-бот мотивации: помогает доводить задачи до конца — утренний план, вечерний итог, напоминания о дедлайнах, похвала за сделанное и свободные пинги в рамках дневного бюджета. Часть экосистемы activization (tasks + pomodoro + bot), сервисы общаются через Kafka событиями CloudEvents 1.0.
+A Telegram bot that helps finish tasks: a morning plan, an evening review, deadline reminders, praise for done work, free pings within a daily budget and a nightly day report with an objective productivity score. It is part of the activization ecosystem (tasks + pomodoro + bot); services talk over Kafka with CloudEvents 1.0.
 
-Концепция «Гибрид»: гарантированные точки касания (расписание, дедлайны) создаёт core-service, а содержание и тон каждого сообщения генерирует ReAct-агент (LLM через OpenRouter; модель настраивается `BOT_LLM_MODEL`, дефолт и живой деплой — z-ai/glm-5.3-flash).
+The "hybrid" concept: core-service creates the guaranteed touch points (schedule, deadlines, day report facts), while a ReAct agent writes the content and tone of every message (LLM via OpenRouter; the model is set by `BOT_LLM_MODEL`, default and production — z-ai/glm-5.3-flash).
 
-## Архитектура
+## Architecture
 
 ```
 Telegram <—long polling—> telegram-service
@@ -17,64 +17,65 @@ core-service (8083, PG 5435) <—> agent-service (ReAct, OpenRouter, MCP)
    tasks REST (8081)                    tasks MCP (8081/mcp), pomodoro MCP (8082/mcp)
 ```
 
-- **cmd/telegram-service** — мост Telegram ⇄ Kafka (long polling через github.com/go-telegram/bot).
-- **cmd/core-service** — единственный владелец БД bot (PostgreSQL 5435): профили, интервенции, инбокс событий, диалог, память агента, outbox; планировщик, матчер активаций, воркеры.
-- **cmd/agent-service** — ReAct-агент: диалог с пользователем и генерация текстов интервенций; тулы — внутренние (core REST) и MCP-клиенты tasks/pomodoro.
-- **cmd/chat-service** (8084) — свой чат-канал бота **параллельно Telegram**: WebSocket-сервер принимает сообщения пользователя и публикует в `bot.tg-updates` (тот же вход, что и Telegram), а ответы из `bot.tg-outgoing` (группа `bot-chat-group`) рассылает клиентам. История — из core `/internal/v1/dialog`. Раздаёт свой SPA (`chat-desktop/frontend`). Ответ приходит и в чат, и в Telegram — каналы равноправны.
-- **chat-desktop/** — Windows-приложение чата (Wails, отдельный go.mod): встраивает тот же чат-SPA, `GetBackendURL` → chat-service (по умолчанию `localhost:18084` через SSH-туннель к VM). Аналог Telegram-клиента под винду.
+- **cmd/telegram-service** — Telegram ⇄ Kafka bridge (long polling via github.com/go-telegram/bot).
+- **cmd/core-service** — the only owner of the bot database (PostgreSQL 5435): profiles, interventions, event inbox, dialog, agent memory, outbox, phone device events; scheduler, activation matcher, workers, day report.
+- **cmd/agent-service** — the ReAct agent: dialog with the user and intervention texts; tools are internal (core REST) plus MCP clients for tasks/pomodoro.
+- **cmd/chat-service** (8084) — the bot's own chat channel **in parallel with Telegram**: a WebSocket server publishes user messages to `bot.tg-updates` (the same input as Telegram) and broadcasts replies from `bot.tg-outgoing` (group `bot-chat-group`). History comes from core `/internal/v1/dialog`. It serves its own SPA (`chat-desktop/frontend`). A reply arrives both in the chat and in Telegram — the channels are equal.
+- **chat-desktop/** — a Windows chat app (Wails, separate go.mod): embeds the same chat SPA, `GetBackendURL` → chat-service (default `localhost:18084` through an SSH tunnel to the server).
 
-Один go.mod (кроме chat-desktop), общие пакеты в `internal/` (config, logger, kafkax, cloudevents, contracts, bootstrap).
+One go.mod (except chat-desktop), shared packages live in `internal/` (config, logger, kafkax, cloudevents, contracts, bootstrap).
 
-## Структура
+## Structure
 
 ```
-bot/
+motivation-bot/
 ├── cmd/
 │   ├── core-service/      main + Dockerfile + README
 │   ├── agent-service/     main + Dockerfile + README
 │   └── telegram-service/  main + Dockerfile + README
 ├── internal/
 │   ├── agent/             openrouter, prompts, react, tools (core+MCP), coreclient, run
-│   ├── core/              models, logic (чистая бизнес-логика), app, handler, tasksclient
-│   ├── bootstrap/         retry-подключения к Kafka/PG
-│   ├── cloudevents/       конверт CloudEvents 1.0
-│   ├── config/            viper + .env, префикс BOT_
-│   ├── contracts/         сообщения внутренних топиков
-│   ├── kafkax/            producer/consumer (IBM/sarama) + имена топиков
+│   ├── core/              models, logic (pure business logic), app, handler, tasksclient, pomoclient
+│   ├── bootstrap/         retrying connections to Kafka/PG
+│   ├── cloudevents/       CloudEvents 1.0 envelope
+│   ├── config/            viper + .env, prefix BOT_
+│   ├── contracts/         internal topic messages
+│   ├── kafkax/            producer/consumer (IBM/sarama) + topic names
 │   ├── logger/            zap
-│   └── texts/             общие фолбэк-тексты core и агента
-├── migrations/            SQL-миграции БД bot (golang-migrate)
-├── prompts/               промпты агента (*.md, hot-reload без пересборки)
-├── embed.go               go:embed промптов — фолбэк, если каталога нет рядом с бинарём
-├── docker-compose.yml     postgres 5435 + три сервиса
-└── .env                   секреты (не в git), образец — .env.example
+│   └── texts/             shared fallback texts for core and agent
+├── migrations/            SQL migrations of the bot database (golang-migrate)
+├── migrations_sqlite/     SQLite migrations for the single-process phone build
+├── prompts/               agent prompts (*.md, hot reload without rebuild)
+├── embed.go               go:embed of prompts — fallback when the directory is missing next to the binary
+├── docker-compose.yml     postgres 5435 + three services
+└── .env                   secrets (not in git), template — .env.example
 ```
 
-Бот однопользовательский по дизайну: одна БД, один владелец; профили чатов существуют для стройности модели, praise рассылается всем профилям.
+The bot is single-user by design: one database, one owner; chat profiles exist to keep the model clean, praise is sent to every profile.
 
-## Запуск
+## Getting started
 
-Секреты: скопируйте `.env.example` в `.env` и заполните `TELEGRAM_BOT_TOKEN`, `OPENROUTER_API_KEY`.
+Secrets: copy `.env.example` to `.env` and fill `TELEGRAM_BOT_TOKEN`, `OPENROUTER_API_KEY`.
 
-Один раз создайте общую docker-сеть экосистемы (compose-файлы объявляют её как external):
-
-```
-wsl -d Ubuntu-22.04 -- docker network create ecosystem
-```
-
-Сначала общая Kafka экосистемы (из корня экосистемы):
+Create the shared ecosystem docker network once (compose files declare it as external):
 
 ```
-wsl -d Ubuntu-22.04 -- bash -c "cd /mnt/c/Users/Pavel/Documents/Projects/activization_bot/infra && docker compose up -d"
+docker network create ecosystem
 ```
 
-Затем бот (Docker только в WSL):
+Start the shared ecosystem Kafka first (from the ecosystem root):
 
 ```
-wsl -d Ubuntu-22.04 -- bash -c "cd /mnt/c/Users/Pavel/Documents/Projects/activization_bot/bot && docker compose up -d --build"
+cd infra && docker compose up -d
 ```
 
-Локально без Docker (нужны запущенные Kafka 9092 и PostgreSQL 5435):
+Then the bot:
+
+```
+docker compose up -d --build
+```
+
+Locally without Docker (Kafka 9092 and PostgreSQL 5435 must be running):
 
 ```
 go run ./cmd/core-service
@@ -82,98 +83,169 @@ go run ./cmd/agent-service
 go run ./cmd/telegram-service
 ```
 
-Тесты и проверки:
+## Tests
 
 ```
 go test ./...
 go vet ./...
 ```
 
-## Конфигурация (env, префикс BOT_, поверх .env)
+Pure logic (activation matcher, schedule, phone timeline, day report metrics and score) is covered by table-driven tests in `internal/core/logic`; `internal/core/app` and `internal/sqlitemigrate` run end-to-end checks on a temporary SQLite database; the agent pipeline is tested with a mock LLM in `internal/agent/...`.
 
-| Переменная | Default | Смысл |
+## Configuration (env, prefix BOT_, on top of .env)
+
+| Variable | Default | Meaning |
 |---|---|---|
-| TELEGRAM_BOT_TOKEN | — | токен BotFather (без префикса BOT_) |
-| OPENROUTER_API_KEY | — | ключ OpenRouter (без префикса BOT_) |
-| BOT_LLM_MODEL | z-ai/glm-5.3-flash | модель агента |
-| BOT_HTTP_PORT | 8083 | порт core REST |
+| TELEGRAM_BOT_TOKEN | — | BotFather token (no BOT_ prefix) |
+| OPENROUTER_API_KEY | — | OpenRouter key (no BOT_ prefix) |
+| BOT_LLM_MODEL | z-ai/glm-5.3-flash | agent model |
+| BOT_HTTP_PORT | 8083 | core REST port |
 | BOT_DB_HOST/PORT/USER/PASSWORD/NAME | localhost/5435/bot/bot/bot | PostgreSQL |
-| BOT_KAFKA_BROKERS | localhost:9094 | брокеры через запятую |
-| BOT_CORE_URL | http://localhost:8083 | core для агента |
-| BOT_TASKS_URL / BOT_POMODORO_URL | :8081 / :8082 | REST соседних проектов |
-| BOT_TASKS_MCP_URL / BOT_POMODORO_MCP_URL | …/mcp | MCP-эндпоинты |
-| BOT_DEFAULT_TIMEZONE | Europe/Moscow | таймзона новых профилей |
-| BOT_LLM_TIMEOUT_SECONDS | 90 | таймаут одного вызова LLM |
-| BOT_LLM_MAX_TOKENS | 4096 | потолок ответа за один вызов LLM; без него OpenRouter резервирует максимум модели (65536 у Sonnet 5) под лимит ключа и отвечает 402 |
-| BOT_REACT_MAX_ITERATIONS | 8 | лимит итераций ReAct-цикла |
-| BOT_SCHEDULER_SECONDS | 60 | тик планировщика |
-| BOT_DEADLINE_POLL_SECONDS | 900 | опрос дедлайнов tasks |
-| BOT_WINDOW_WORKER_SECONDS | 300 | закрытие просроченных окон |
-| BOT_OUTBOX_RELAY_SECONDS | 5 | релей outbox → bot.events |
-| BOT_PROMPT_DIR | prompts | каталог промптов агента |
-| BOT_MIGRATIONS_DIR | migrations | каталог миграций |
-| BOT_PHONE_INGEST_TOKEN | — | токен для приёма данных с телефона; пустой — приём без проверки |
-| BOT_DISTRACTION_MINUTES | 15 | сколько минут в отвлекающем приложении до напоминания |
-| BOT_DISTRACTION_COOLDOWN_MINUTES | 60 | перерыв между напоминаниями об отвлечении |
-| BOT_CHAT_PORT | 8084 | порт chat-service (WebSocket + SPA) |
-| BOT_CHAT_CHAT_ID | 0 | chat_id профиля, с которым работает свой чат-канал |
-| BOT_CHAT_TOKEN | — | bearer-токен chat-service (пусто — без проверки) |
+| BOT_KAFKA_BROKERS | localhost:9094 | comma-separated brokers |
+| BOT_CORE_URL | http://localhost:8083 | core URL for the agent |
+| BOT_TASKS_URL / BOT_POMODORO_URL | :8081 / :8082 | REST of the sibling projects |
+| BOT_TASKS_MCP_URL / BOT_POMODORO_MCP_URL | …/mcp | MCP endpoints |
+| BOT_DEFAULT_TIMEZONE | Europe/Moscow | timezone of new profiles |
+| BOT_LLM_TIMEOUT_SECONDS | 90 | timeout of one LLM call |
+| BOT_LLM_MAX_TOKENS | 4096 | answer cap per LLM call; without it OpenRouter reserves the model maximum against the key limit and answers 402 |
+| BOT_REACT_MAX_ITERATIONS | 8 | ReAct loop iteration limit |
+| BOT_SCHEDULER_SECONDS | 60 | scheduler tick |
+| BOT_DEADLINE_POLL_SECONDS | 900 | tasks deadline polling |
+| BOT_WINDOW_WORKER_SECONDS | 300 | closing expired answer windows |
+| BOT_OUTBOX_RELAY_SECONDS | 5 | outbox → bot.events relay |
+| BOT_PROMPT_DIR | prompts | agent prompt directory |
+| BOT_MIGRATIONS_DIR | migrations | migration directory |
+| BOT_PHONE_INGEST_TOKEN | — | bearer token for phone ingest; empty — no check |
+| BOT_DISTRACTION_MINUTES | 15 | minutes in a distracting app before a nudge |
+| BOT_DISTRACTION_COOLDOWN_MINUTES | 60 | pause between distraction nudges |
+| BOT_PHONE_OPEN_INTERVAL_MINUTES | 15 | cap for a phone interval without a closing event (app or screen left "open") |
+| BOT_DEVICE_EVENTS_RETENTION_DAYS | 90 | how long raw phone events are kept |
+| BOT_DAY_REPORT_ENABLED | true | nightly day report on/off |
+| BOT_DAY_REPORT_MINUTES | 1320 | day report time in minutes from local midnight (22:00); a profile can override it with `day_report_min` |
+| BOT_DAY_REPORT_TARGET_MINUTES | 360 | productive minutes that give the full "volume" part of the score |
+| BOT_POMODORO_REPORT_URL | = BOT_POMODORO_URL | base URL of the laptop activity report (`/api/v1/activity/report`), e.g. the pomodoro sync server |
+| BOT_POMODORO_REPORT_TOKEN | — | bearer token for that report (the sync server token); empty — no header |
+| BOT_CHAT_PORT | 8084 | chat-service port (WebSocket + SPA) |
+| BOT_CHAT_CHAT_ID | 0 | chat_id of the profile served by the own chat channel |
+| BOT_CHAT_TOKEN | — | chat-service bearer token (empty — no check) |
 
-## Свой чат-канал (аналог Telegram)
+## Own chat channel
 
-`cmd/chat-service` даёт боту второй канал общения рядом с Telegram — на случай, когда Telegram недоступен или не нужен. Сборка и деплой:
+`cmd/chat-service` gives the bot a second channel next to Telegram — for when Telegram is unavailable or not wanted. Build and deploy:
 
 ```powershell
-deploy\build-chat.ps1   # фронт → webdist chat-service → linux-бинарь для VM → Windows-exe
+deploy\build-chat.ps1   # frontend → chat-service webdist → linux binary for the server → Windows exe
 ```
 
-На VM chat-service поднимается в `docker-compose` (порт 8084) из готового бинаря (`Dockerfile.prebuilt`) — VM не качает Go-модули (в РФ прокси Go режется). Windows-клиент `chat-desktop/build/bin/motivator-chat.exe` ходит на chat-service через SSH-туннель `localhost:18084`.
+On the server chat-service runs in `docker-compose` (port 8084) from a prebuilt binary (`Dockerfile.prebuilt`), so the server never downloads Go modules. The Windows client `chat-desktop/build/bin/motivator-chat.exe` reaches chat-service through the SSH tunnel `localhost:18084`.
 
-## Бот на телефоне (весь бэкенд одним процессом)
+## Bot on the phone (whole backend in one process)
 
-`mobile/` — gomobile-пакет: **весь бот в одном процессе на телефоне**, без Kafka и Postgres. Три сервиса (core + agent + доставка/чат) склеены не Kafka, а внутрипроцессной шиной `internal/inproc` (реализует `kafkax.Sender`: `Send` публикует сообщение подписчикам топика в отдельных горутинах). БД — SQLite (`ncruces/go-sqlite3`, миграции `migrations_sqlite`; UUID генерятся в `BeforeCreate`-хуках — в SQLite нет `gen_random_uuid()`). core-HTTP слушает `127.0.0.1:18085` (для `coreclient` агента), чат UI + WebSocket — `127.0.0.1:18086`. LLM — напрямую в OpenRouter (нужен VPN на телефоне, иначе РФ режет). MCP-инструменты агента (`tasks_*`/`pomodoro_*`) указывают на локальные приложения tasks/pomodoro на телефоне, если они запущены; если нет — агент работает без них.
+`mobile/` is a gomobile package: **the whole bot in one process on the phone**, without Kafka and Postgres. The three services (core + agent + delivery/chat) are glued by the in-process bus `internal/inproc` instead of Kafka (it implements `kafkax.Sender`: `Send` publishes to topic subscribers in separate goroutines). The database is SQLite (`ncruces/go-sqlite3`, migrations in `migrations_sqlite`; UUIDs are generated in `BeforeCreate` hooks because SQLite has no `gen_random_uuid()`). Core HTTP listens on `127.0.0.1:18085` (for the agent's `coreclient`), chat UI + WebSocket on `127.0.0.1:18086`. The LLM is called directly at OpenRouter. The agent's MCP tools (`tasks_*`/`pomodoro_*`) point to local tasks/pomodoro apps on the phone when they run; otherwise the agent works without them.
 
-`android/` — Kotlin-обёртка (WebView + меню настроек: ключ OpenRouter, модель, MCP-адреса). Сборка: `deploy\build-bot-android.ps1`.
+`android/` is a Kotlin wrapper (WebView + settings menu: OpenRouter key, model, MCP addresses). Build: `deploy\build-bot-android.ps1`.
 
-Так на телефоне доступны и проактивные напоминания (планировщик/поллеры core), и чат с агентом, который видит локальные задачи и помидоры. Данные телефонного бота отдельны от VM-бота (синхронизацию можно добавить тем же приёмом, что в tasks/pomodoro).
+The phone build has the proactive reminders (core scheduler and pollers), the day report and the chat with an agent that sees local tasks and pomodoros. Its data is separate from the server bot.
 
-## Топики Kafka
+## Kafka topics
 
-`tasks.events`, `pomodoro.events`, `phone.events` (вход, CloudEvents) · `bot.events` (выход: intervention.sent, activation.detected) · внутренние: `bot.tg-updates`, `bot.tg-outgoing`, `bot.tg-sent`, `bot.agent-requests`, `bot.agent-responses`. Consumer group core — `bot-core-group`.
+`tasks.events`, `pomodoro.events`, `phone.events` (input, CloudEvents) · `bot.events` (output: intervention.sent, activation.detected) · internal: `bot.tg-updates`, `bot.tg-outgoing`, `bot.tg-sent`, `bot.agent-requests`, `bot.agent-responses`. The core consumer group is `bot-core-group`.
 
-## Приём данных с телефона
+## Phone ingest
 
-`POST /ingest/v1/phone-usage` — принимает CloudEvent `source=phone`, `type=phone.usage.snapshot` от приложения [phone-focus](https://github.com/PaulRychkov/phone-focus). Авторизация — заголовок `Authorization: Bearer <BOT_PHONE_INGEST_TOKEN>`. Событие публикуется в топик `phone.events`, оттуда попадает в инбокс тем же путём, что задачи и помидор.
+`POST /ingest/v1/phone-usage` accepts CloudEvents with `source=phone` from the [phone-focus](https://github.com/PaulRychkov/phone-focus) app. Authorization: `Authorization: Bearer <BOT_PHONE_INGEST_TOKEN>`. The body is limited to 4 MB. Two event types share the endpoint.
 
-Дальше `internal/core/app/phone.go` смотрит снимок: если экран включён, текущее приложение из отвлекающей категории (social, video, games) и человек сидит в нём дольше `BOT_DISTRACTION_MINUTES` подряд (или суммарно за окно), создаётся интервенция `question` с триггером `schedule` и контекстом `reason=distraction`. Текст пишет агент по `prompts/intervention.md`. Действуют общие ограничения `createIntervention`: тихие часы, пауза профиля и перерыв между напоминаниями. Решение вынесено в чистую функцию `logic.EvaluateDistraction` и покрыто table-driven-тестами.
+**`phone.usage.snapshot`** — a periodic usage snapshot. It is published to `phone.events` and reaches the inbox the same way as tasks and pomodoro events; the answer is `202 {"status":"accepted"}`. `internal/core/app/phone.go` then checks the snapshot: when the screen is on, the foreground app is in a distracting category (social, video, games) and the user stays there longer than `BOT_DISTRACTION_MINUTES` in a row (or in total over the window), it creates a `question` intervention with trigger `schedule` and context `reason=distraction`. The agent writes the text with `prompts/intervention.md`. The usual `createIntervention` limits apply: quiet hours, profile pause and the nudge cooldown. The decision is the pure function `logic.EvaluateDistraction` with table-driven tests.
 
-## Ключевые правила (docs/data-model.md §4)
+**`phone.activity.events`** — the raw device event log for a full timeline of the day. Core stores it directly in the `device_events` table without Kafka and answers when the rows are written, so the phone can drop the batch only after a 2xx. `subject` is the device id and is used when `data.device_id` is empty.
 
-- Матчинг активаций — строго по payload (task_id/date у tasks, task{source,external_id} у pomodoro), все 9 правил покрыты table-driven-тестами в `internal/core/logic`.
-- `plan.committed` активирует morning_plan при `committed_by=app` или при коммите через явную реплику пользователя: ответ реплаем в Telegram на сообщение интервенции связывает реплику с ней (`dialog_messages.intervention_id`).
-- Инбокс — at-least-once: при ошибке обработки событие не закрывается, а уходит в отложенный ретрай (attempts / last_error / next_attempt_at); consumer внешних событий не коммитит offset при ошибке вставки.
-- Антидубль планировщика — partial UNIQUE (chat_profile_id, kind, local_date) + предварительная проверка.
-- Бюджет free_ping — count() по interventions за локальные сутки профиля; praise и question вне бюджета; free_ping/question инициирует агент тулом send_ping (POST /internal/v1/interventions).
-- Тихие часы поддерживают интервал через полночь; paused_until останавливает все касания.
-- Окна: pending → ignored при пустом evidence (воркер ~5 мин); refused/rescheduled ставит только агент.
-- Retention: диалог 30 дней (последние 200 всегда живут), инбокс 90 дней.
+```json
+{
+  "device_id": "device-1", "chat_id": 123456789, "timezone": "UTC",
+  "from": "2026-12-10T05:00:00Z", "to": "2026-12-10T10:00:00Z",
+  "events": [
+    {"t": "2026-12-10T06:01:02.345Z", "kind": "app_resumed", "package": "com.google.android.youtube", "label": "YouTube", "category": "video"},
+    {"t": "2026-12-10T06:02:00Z", "kind": "media", "package": "com.google.android.youtube", "state": "playing", "title": "Video title", "artist": "Channel", "duration_ms": 600000},
+    {"t": "2026-12-10T06:04:00Z", "kind": "unlocked"}
+  ]
+}
+```
 
-## Снимок дня и понимание задач
+- Kinds: `app_resumed`, `app_paused`, `app_stopped`, `screen_on`, `screen_off`, `unlocked`, `locked`, `startup`, `shutdown`, `media` (`state` = playing, paused, stopped, buffering). Fields other than `t, kind, package, label, category, state, title, artist` are kept in the `detail` JSON column.
+- Idempotency: the unique key is `(device_id, occurred_at, kind, package, title)` and inserts ignore conflicts, so resending a batch or a backfill never duplicates rows.
+- Answer `200 {"status":"stored","received":N,"stored":N,"duplicates":N,"skipped":N}`; events with an unparsable time or empty kind are skipped and counted. Up to 1000 events per batch.
+- Errors: `400 bad_event` (no chat_id, bad JSON, batch too large), `401`, `413 too_large`, `503 unavailable` when the database write fails (the phone should retry).
+- `to` tells how far the log is complete. Core remembers it per chat (agent note `phone_coverage:<chat_id>`), so an app that is still in the foreground at the end of a batch extends to `to` instead of being cut or stretched forever.
+- Raw events are deleted after `BOT_DEVICE_EVENTS_RETENTION_DAYS`.
 
-`GET /internal/v1/day/{chat_id}` отдаёт компактный снимок дня в таймзоне профиля: задачи дня из tasks и сводку плана помидоров из pomodoro (всего слотов, пройдено, засчитано с учётом долей досрочных помидоров, слоты по задачам). У каждой задачи вид:
+## Phone timeline
 
-- `event` — фиксированное время, `requires_pomodoro=false` (сборы, зал, дорога, обед): просто расписание;
-- `window` — фиксированное время с помидорами («Работа»): часть помидоров окна отдана ей;
-- `effort` — задача на объём по `effort_minutes`, с прогрессом в минутах фокуса.
+`GET /internal/v1/activity/{chat_id}/phone?date=YYYY-MM-DD` (date defaults to today in the profile timezone) returns the phone day built by the pure function `logic.BuildPhoneTimeline`:
 
-Рядом флаги `reschedulable` и вид повторения. Снимок строит `logic.BuildDayTasks` и `logic.SummarizePomodoroPlan`, собирает его `app.DaySnapshot`.
+- foreground app intervals: `app_resumed` until the next app, `app_paused`/`app_stopped`, `screen_off`, `locked` or `shutdown`; neighbouring intervals of the same app closer than 5 s are merged;
+- screen-on intervals and total, unlock count (`pickups` falls back to screen-ons when the phone sends no unlocks);
+- media playback intervals with title and artist;
+- totals per app, per category and per media title, distracting seconds.
 
-Снимок используют три места. Агент добавляет его в системный промпт каждого диалога разделом «Сегодня», поэтому на «что у меня осталось» отвечает по живым данным, а не угадывает. Утренний план получает его в `context.day`. Вечерний итог получает его без событий, чтобы в итог не попадали зал и обед.
+An interval without a closing event ends at the last event + `BOT_PHONE_OPEN_INTERVAL_MINUTES`, or at the batch coverage when that is later. Events are read with a 3-hour margin around the day, so intervals crossing midnight are clipped correctly.
 
-Правила, которые держит код, а не только промпт:
+## Day report
 
-- для событий без помидоров уходит одно напоминание «скоро начнётся», без «начинается сейчас» и без «помидор не запущен»; если в этот момент идёт предыдущее такое событие (сборы → зал → дорога), напоминание не шлётся;
-- нуджи «давно нет помидоров» и «залипаешь в телефоне» молчат, пока идёт событие без помидоров;
-- `BOT_MEETING_MAX_DURATION_MINUTES` на VPS поднят до 600, иначе рабочее окно 10:00–19:00 выпадало бы из напоминаний.
+At `day_report_min` of the profile (default `BOT_DAY_REPORT_MINUTES` = 22:00) the bot sends a readable report of the day with an objective score. The 20:00 evening review stays as is.
 
-Промпты запрещают предлагать перенос задач с `reschedulable=false`: ежедневная задача завтра придёт сама, перенос бывает только у повторений и разовых задач. Этого же правила держится бэкенд tasks, где `reschedule-missed` для непереносимой задачи ничего не делает.
+**Trigger.** The core scheduler ticks every `BOT_SCHEDULER_SECONDS`. When the local time of a profile is past the report minute and there is no `day_report` intervention for that local date yet, core builds the report and creates the intervention. A pre-check plus the partial unique index `(chat_profile_id, kind, local_date)` keep it to one report per day; if core was down at 22:00 the report goes out on the first tick before midnight. Quiet hours and the profile pause apply as for every intervention, so a quiet window covering the report time suppresses it.
+
+**Window and sources.** The day window runs from the profile `morning_plan_min` to the report minute (capped at the current time). Each source is optional; a failing source becomes one line under "Нет данных" and the report is built from the rest.
+
+- tasks: the day's occurrences; fixed-time events (`requires_pomodoro=false`) count as neutral time, or as sport when the title names a workout (gym, training, run, yoga, swim…; commute and preparation titles are excluded);
+- pomodoro: focus sessions (productive time placed on the clock) and today's plan credit;
+- laptop: `GET {BOT_POMODORO_REPORT_URL}/api/v1/activity/report?date=YYYY-MM-DD&tz=<profile timezone>` with `Authorization: Bearer <BOT_POMODORO_REPORT_TOKEN>`; activity totals plus the optional `browser` section (visits, cleaned YouTube titles, time by domain). Errors and timeouts are tolerated;
+- phone: the timeline above.
+
+**Minute classification.** The window is split into minutes and every source paints its spans: focus sessions as productive, phone apps of distracting categories as distraction and other apps as neutral, task events as neutral or sport. A minute takes the highest-priority class that covers at least 30 s of it (distraction > productive > sport > neutral); if none does but the minute is covered for 30 s in total, it takes the dominant class; otherwise it stays "no data". Laptop activity comes as day totals without times, so it fills "no data" minutes: useful and remote work beyond the minutes already placed as productive becomes productive, rest activities in entertainment video, games, social, news and shopping become distraction, the remaining rest becomes neutral. The longest focus is the longest run of productive minutes where gaps of up to 2 minutes are bridged and any distraction breaks the run.
+
+**Score from 0 to 10.**
+
+- volume, up to 4.5: `4.5 × min(productive / BOT_DAY_REPORT_TARGET_MINUTES, 1)`;
+- focus, up to 1.5: `1.5 × min(longest focus / 90 min, 1)`;
+- balance, up to 2: `2 × productive / (productive + distraction)`, zero when both are zero;
+- sport, up to 1: `min(sport / 60 min, 1)`;
+- plan, up to 1: the average of today's pomodoro credit / planned pomodoros and the completion of effort tasks;
+- phone penalty, down to −0.5: `−0.5 × min((pickups − 50) / 100, 1)` when there are more than 50 pickups.
+
+The sum is clamped to 0–10 and rounded to 0.1. Plan completion is worth at most one point, so a day that only ticks the plan without measured work scores about 2, while missing data counts as zero rather than as work and is shown as "без данных" time. The report text lists every part as "Из чего оценка".
+
+**Text.** Core renders the facts deterministically: the title with the score, time by class, focus, phone and plan lines, activities by time (descending), an hour-by-hour timeline, YouTube, games and social titles, the score breakdown and missing sources, then deterministic "Хорошо / Плохо / Завтра" lines. That text is the intervention body. agent-service with `prompts/day_report.md` (model `BOT_LLM_MODEL`) writes only a one-line justification of the score and the "Хорошо / Плохо / Завтра" lines from the given numbers; the facts block is always inserted by code, never written by the LLM. If the LLM fails or answers nothing, the deterministic text goes out; if the agent does not answer at all, the resend worker delivers the stored body. The message is kept under Telegram's 4096-character limit by trimming the facts, never the conclusions.
+
+**Preview.** `GET /internal/v1/day-report/{chat_id}?date=YYYY-MM-DD` builds the same report without creating an intervention and returns `{"report": {...metrics...}, "text": {"title","justification","facts_text","insights_text"}, "message": "..."}`.
+
+## Key rules (docs/data-model.md §4)
+
+- Activation matching is strictly by payload (task_id/date for tasks, task{source,external_id} for pomodoro); all 9 rules are covered by table-driven tests in `internal/core/logic`.
+- `plan.committed` activates morning_plan when `committed_by=app` or when the commit follows an explicit user reply: a Telegram reply to the intervention message links the reply to it (`dialog_messages.intervention_id`).
+- The inbox is at-least-once: on a processing error the event stays open and goes to a delayed retry (attempts / last_error / next_attempt_at); the external event consumer does not commit the offset when the insert fails.
+- Scheduler anti-duplication — partial UNIQUE (chat_profile_id, kind, local_date) for morning_plan, evening_review and day_report plus a pre-check.
+- The free_ping budget is a count() of interventions over the profile's local day; praise and question are outside the budget; free_ping/question are started by the agent with the send_ping tool (POST /internal/v1/interventions).
+- Quiet hours support an interval across midnight; paused_until stops every touch.
+- Windows: pending → ignored with empty evidence (worker every ~5 min); refused/rescheduled are set only by the agent.
+- Retention: dialog 30 days (the last 200 messages always stay), inbox 90 days, phone device events `BOT_DEVICE_EVENTS_RETENTION_DAYS`.
+
+## Day snapshot and task understanding
+
+`GET /internal/v1/day/{chat_id}` returns a compact snapshot of the day in the profile timezone: the day's tasks from tasks and the pomodoro plan summary from pomodoro (total slots, done, credited with fractional early pomodoros, slots per task). Every task has a kind:
+
+- `event` — fixed time, `requires_pomodoro=false` (preparation, gym, commute, lunch): just a schedule;
+- `window` — fixed time with pomodoros ("Work"): part of the window's pomodoros belongs to it;
+- `effort` — a volume task by `effort_minutes`, with progress in focus minutes.
+
+Next to it are the `reschedulable` flag and the repeat kind. The snapshot is built by `logic.BuildDayTasks` and `logic.SummarizePomodoroPlan` and assembled by `app.DaySnapshot`.
+
+Three places use it. The agent adds it to the system prompt of every dialog as the "Сегодня" section, so "what is left for me" is answered from live data instead of guesses. The morning plan gets it in `context.day`. The evening review gets it without events, so the gym and lunch do not end up in the review.
+
+Rules enforced by code, not only by the prompt:
+
+- an event without pomodoros gets one "starting soon" reminder, without "starting now" and without "pomodoro not started"; if a previous such event is still running (preparation → gym → commute), the reminder is not sent;
+- the "no pomodoros for a while" and "stuck in the phone" nudges stay silent while an event without pomodoros is running;
+- `BOT_MEETING_MAX_DURATION_MINUTES` on the server is raised to 600, otherwise the 10:00–19:00 work window would fall out of reminders.
+
+The prompts forbid suggesting to move tasks with `reschedulable=false`: a daily task comes back tomorrow by itself, only repeats and one-off tasks can be moved. The tasks backend keeps the same rule: `reschedule-missed` does nothing for a non-reschedulable task.

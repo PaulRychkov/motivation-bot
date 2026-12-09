@@ -8,7 +8,10 @@ import (
 	"github.com/google/uuid"
 )
 
-var ErrNotFound = errors.New("not found")
+var (
+	ErrNotFound    = errors.New("not found")
+	ErrUnavailable = errors.New("storage unavailable")
+)
 
 type DialogAppend struct {
 	Role                     string          `json:"role"`
@@ -42,6 +45,19 @@ type AgentInterventionRequest struct {
 	TaskExternalID *string        `json:"task_external_id,omitempty"`
 	TargetDate     *string        `json:"target_date,omitempty"`
 	Context        map[string]any `json:"context,omitempty"`
+}
+
+const (
+	IngestAccepted = "accepted"
+	IngestStored   = "stored"
+)
+
+type IngestResult struct {
+	Status     string `json:"status"`
+	Received   int    `json:"received"`
+	Stored     int    `json:"stored"`
+	Duplicates int    `json:"duplicates"`
+	Skipped    int    `json:"skipped"`
 }
 
 type AgentInterventionResult struct {

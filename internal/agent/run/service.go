@@ -17,6 +17,7 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/agent/tools"
 	"github.com/PaulRychkov/motivation-bot/internal/config"
 	"github.com/PaulRychkov/motivation-bot/internal/contracts"
+	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 	"github.com/PaulRychkov/motivation-bot/internal/kafkax"
 )
@@ -157,6 +158,9 @@ func (s *Service) buildSystemPrompt(p models.ChatProfile, notes []models.AgentNo
 	b.WriteString("\n\n## Профиль пользователя\n")
 	b.WriteString(fmt.Sprintf("- Таймзона: %s\n", p.Timezone))
 	b.WriteString(fmt.Sprintf("- Утренний план: %s, вечерний итог: %s\n", minutesToHHMM(p.MorningPlanMin), minutesToHHMM(p.EveningReviewMin)))
+	if s.Cfg.DayReportEnabled {
+		b.WriteString(fmt.Sprintf("- Отчёт о дне с оценкой продуктивности: %s\n", minutesToHHMM(logic.DayReportMinute(p.DayReportMin, s.Cfg.DayReportMin))))
+	}
 	b.WriteString(fmt.Sprintf("- Бюджет свободных пингов в день: %d\n", p.FreePingDailyBudget))
 	b.WriteString(fmt.Sprintf("- Тон по умолчанию: %s\n", p.DefaultTone))
 	if p.QuietStartMin != nil && p.QuietEndMin != nil {
@@ -211,6 +215,9 @@ func (s *Service) handleAgentRequest(ctx context.Context, value []byte) error {
 }
 
 func (s *Service) generateInterventionText(ctx context.Context, req contracts.AgentRequest, tone string) string {
+	if req.Kind == models.KindDayReport {
+		return s.generateDayReport(ctx, req)
+	}
 	fallback := s.Prompts.Get("fallback_" + req.Kind)
 	if fallback == "" {
 		fallback = s.Prompts.Get("fallback_dialog")

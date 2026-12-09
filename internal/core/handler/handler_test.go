@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -124,12 +125,29 @@ func (f *fakeService) EffectivenessStats(context.Context, int64) ([]models.KindS
 	return []models.KindStat{{Kind: "free_ping", Outcome: "activated", Count: 2}}, nil
 }
 
-func (f *fakeService) IngestPhoneUsage(_ context.Context, raw []byte) error {
+func (f *fakeService) IngestPhoneUsage(_ context.Context, raw []byte) (models.IngestResult, error) {
 	if f.ingestErr != nil {
-		return f.ingestErr
+		return models.IngestResult{}, f.ingestErr
 	}
 	f.ingested = append(f.ingested, raw)
-	return nil
+	if strings.Contains(string(raw), models.TypePhoneActivityEvents) {
+		return models.IngestResult{Status: models.IngestStored, Received: 3, Stored: 2, Duplicates: 1}, nil
+	}
+	return models.IngestResult{Status: models.IngestAccepted}, nil
+}
+
+func (f *fakeService) PhoneTimeline(_ context.Context, chatID int64, date string) (logic.PhoneTimeline, error) {
+	if chatID != 42 {
+		return logic.PhoneTimeline{}, models.ErrNotFound
+	}
+	return logic.PhoneTimeline{Date: date, Unlocks: 7, AppTotals: []logic.PhoneAppTotal{{Package: "com.google.android.youtube", Label: "YouTube", Category: "video", Seconds: 600}}}, nil
+}
+
+func (f *fakeService) DayReport(_ context.Context, chatID int64, date string) (logic.DayReportView, error) {
+	if chatID != 42 {
+		return logic.DayReportView{}, models.ErrNotFound
+	}
+	return logic.DayReportView{Report: logic.DayReport{Date: date, Score: 6.5}, Message: "Итог дня: 6,5/10"}, nil
 }
 
 func (f *fakeService) PhoneActivity(context.Context, int64) (models.PhoneActivity, error) {
@@ -423,5 +441,60 @@ func TestIngestPhoneUsage(t *testing.T) {
 				t.Errorf("сохранено событий %d, ожидалось %d", len(svc.ingested), tc.stored)
 			}
 		})
+	}
+}
+
+func TestIngestPhoneActivityEvents(t *testing.T) {
+	const batch = `{"specversion":"1.0","id":"b1","source":"phone","type":"phone.activity.events","subject":"PKX110","data":{"chat_id":42,"events":[]}}`
+	svc, r := setup(t)
+	w := ingestRequest(r, testIngestToken, batch)
+	if w.Code != http.StatusOK {
+		t.Fatalf("пачка событий: код %d (%s)", w.Code, w.Body.String())
+	}
+	var res models.IngestResult
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+		t.Fatalf("ответ не JSON: %v", err)
+	}
+	if res.Status != models.IngestStored || res.Stored != 2 || res.Duplicates != 1 {
+		t.Errorf("неожиданный результат приёма: %+v", res)
+	}
+	if len(svc.ingested) != 1 {
+		t.Errorf("пачка должна дойти до сервиса один раз, дошла %d", len(svc.ingested))
+	}
+
+	svc.ingestErr = fmt.Errorf("%w: база недоступна", models.ErrUnavailable)
+	if w := ingestRequest(r, testIngestToken, batch); w.Code != http.StatusServiceUnavailable {
+		t.Errorf("сбой хранилища должен давать 503 для повтора, получено %d", w.Code)
+	}
+
+	svc.ingestErr = nil
+	huge := strings.Repeat("x", maxIngestBytes+1)
+	if w := ingestRequest(r, testIngestToken, huge); w.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("тело больше лимита должно давать 413, получено %d", w.Code)
+	}
+}
+
+func TestPhoneTimelineEndpoint(t *testing.T) {
+	_, r := setup(t)
+	w := doRequest(r, http.MethodGet, "/internal/v1/activity/42/phone?date=2026-12-10", "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "YouTube") || !strings.Contains(w.Body.String(), "2026-12-10") {
+		t.Fatalf("таймлайн телефона: %d %s", w.Code, w.Body.String())
+	}
+	if w := doRequest(r, http.MethodGet, "/internal/v1/activity/42/phone?date=10.12.2026", ""); w.Code != http.StatusBadRequest {
+		t.Errorf("кривая дата должна давать 400, получено %d", w.Code)
+	}
+	if w := doRequest(r, http.MethodGet, "/internal/v1/activity/7/phone", ""); w.Code != http.StatusNotFound {
+		t.Errorf("неизвестный chat_id должен давать 404, получено %d", w.Code)
+	}
+}
+
+func TestDayReportEndpoint(t *testing.T) {
+	_, r := setup(t)
+	w := doRequest(r, http.MethodGet, "/internal/v1/day-report/42?date=2026-12-10", "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "6,5/10") {
+		t.Fatalf("отчёт о дне: %d %s", w.Code, w.Body.String())
+	}
+	if w := doRequest(r, http.MethodGet, "/internal/v1/day-report/42?date=bad", ""); w.Code != http.StatusBadRequest {
+		t.Errorf("кривая дата должна давать 400, получено %d", w.Code)
 	}
 }

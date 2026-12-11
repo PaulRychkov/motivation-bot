@@ -413,7 +413,7 @@ func (a *App) nudgeAt(ctx context.Context, key, localDate string) time.Time {
 }
 
 func (a *App) maybeLaptopRestNudge(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, byID map[string]map[string]any, occs []map[string]any, localDate string, localMin int) {
-	if a.PomoReport == nil || localMin < p.MorningPlanMin || localMin >= p.EveningReviewMin {
+	if localMin < p.MorningPlanMin || localMin >= p.EveningReviewMin {
 		return
 	}
 	if logic.InDailyWindow(localMin, a.Cfg.PhoneRestStartMin, a.Cfg.PhoneRestEndMin) {
@@ -422,7 +422,7 @@ func (a *App) maybeLaptopRestNudge(ctx context.Context, p models.ChatProfile, lo
 	if _, busy := nonPomodoroEventAt(byID, occs, localMin, ""); busy {
 		return
 	}
-	st, err := a.PomoReport.ActivityStatus(ctx)
+	st, err := a.laptopStatus(ctx)
 	if err != nil {
 		a.Log.Debug("активность ноутбука недоступна", zap.Error(err))
 		return
@@ -431,7 +431,7 @@ func (a *App) maybeLaptopRestNudge(ctx context.Context, p models.ChatProfile, lo
 	if !rest || restMin < positiveOr(a.Cfg.LaptopRestNudgeMin, 20) {
 		return
 	}
-	if ps, err := a.PomoReport.State(ctx); err == nil && ps != nil && (ps.Phase == "short_break" || ps.Phase == "long_break") {
+	if a.pomodoroOnBreak(ctx) {
 		return
 	}
 	key := laptopRestNudgeKey(p.ChatID)
@@ -461,6 +461,47 @@ func (a *App) maybeLaptopRestNudge(ctx context.Context, p models.ChatProfile, lo
 	}
 	a.setNudgeAt(ctx, key, localDate, now)
 	a.Log.Info("нудж по отдыху на ноутбуке", zap.Int("минут_отдыха", restMin), zap.String("активность", st.Activity))
+}
+
+func (a *App) laptopSources() []*pomoclient.Client {
+	var out []*pomoclient.Client
+	for _, c := range []*pomoclient.Client{a.Pomo, a.PomoReport} {
+		if c != nil {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func (a *App) laptopStatus(ctx context.Context) (*pomoclient.ActivityStatus, error) {
+	var found *pomoclient.ActivityStatus
+	lastErr := fmt.Errorf("no laptop source configured")
+	for _, c := range a.laptopSources() {
+		st, err := c.ActivityStatus(ctx)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if st != nil && st.Tracking {
+			return st, nil
+		}
+		found = st
+	}
+	if found != nil {
+		return found, nil
+	}
+	return nil, lastErr
+}
+
+func (a *App) pomodoroOnBreak(ctx context.Context) bool {
+	for _, c := range a.laptopSources() {
+		st, err := c.State(ctx)
+		if err != nil || st == nil {
+			continue
+		}
+		return st.Phase == "short_break" || st.Phase == "long_break"
+	}
+	return false
 }
 
 func laptopRestMinutes(st *pomoclient.ActivityStatus, now time.Time) (int, bool) {

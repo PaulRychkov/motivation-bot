@@ -68,6 +68,9 @@ type Config struct {
 	LaptopRestNudgeMin      int
 	LaptopRestCooldownMin   int
 	MeetingMaxDurMin        int
+	EventStartRepeatMin     int
+	EventStartMaxAsks       int
+	EventWorkoutGraceMin    int
 
 	DayReportEnabled          bool
 	DayReportMin              int
@@ -137,6 +140,9 @@ func Load() Config {
 	v.SetDefault("LAPTOP_REST_NUDGE_MINUTES", 20)
 	v.SetDefault("LAPTOP_REST_COOLDOWN_MINUTES", 30)
 	v.SetDefault("MEETING_MAX_DURATION_MINUTES", 240)
+	v.SetDefault("EVENT_START_REPEAT_MINUTES", 10)
+	v.SetDefault("EVENT_START_MAX_ASKS", 6)
+	v.SetDefault("EVENT_WORKOUT_GRACE_MINUTES", 30)
 	v.SetDefault("DAY_REPORT_ENABLED", true)
 	v.SetDefault("DAY_REPORT_MINUTES", 1320)
 	v.SetDefault("DAY_REPORT_TARGET_MINUTES", 360)
@@ -204,6 +210,9 @@ func Load() Config {
 		LaptopRestNudgeMin:      v.GetInt("LAPTOP_REST_NUDGE_MINUTES"),
 		LaptopRestCooldownMin:   v.GetInt("LAPTOP_REST_COOLDOWN_MINUTES"),
 		MeetingMaxDurMin:        v.GetInt("MEETING_MAX_DURATION_MINUTES"),
+		EventStartRepeatMin:     v.GetInt("EVENT_START_REPEAT_MINUTES"),
+		EventStartMaxAsks:       v.GetInt("EVENT_START_MAX_ASKS"),
+		EventWorkoutGraceMin:    v.GetInt("EVENT_WORKOUT_GRACE_MINUTES"),
 
 		DayReportEnabled:          v.GetBool("DAY_REPORT_ENABLED"),
 		DayReportMin:              v.GetInt("DAY_REPORT_MINUTES"),

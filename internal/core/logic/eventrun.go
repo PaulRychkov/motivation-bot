@@ -25,6 +25,8 @@ type PlanEvent struct {
 	ActivityKind string
 	ConfirmStart bool
 	MeasuredBy   string
+	// RequiresPomodoro marks work blocks; events without pomodoros (gym, road, lunch) are offline time.
+	RequiresPomodoro bool
 }
 
 func (e PlanEvent) EndMin() int { return e.StartMin + e.DurationMin }
@@ -84,6 +86,10 @@ func PlanEventsFrom(byID map[string]map[string]any, occs []map[string]any, open 
 		kind, _ := task["activity_kind"].(string)
 		confirm, _ := task["confirm_start"].(bool)
 		measured, _ := task["measured_by"].(string)
+		requires := true
+		if v, ok := task["requires_pomodoro"].(bool); ok {
+			requires = v
+		}
 		out = append(out, PlanEvent{
 			TaskID:       taskID,
 			Title:        title,
@@ -92,6 +98,8 @@ func PlanEventsFrom(byID map[string]map[string]any, occs []map[string]any, open 
 			ActivityKind: EffectiveActivityKind(kind),
 			ConfirmStart: confirm,
 			MeasuredBy:   measured,
+
+			RequiresPomodoro: requires,
 		})
 	}
 	sortPlanEvents(out)

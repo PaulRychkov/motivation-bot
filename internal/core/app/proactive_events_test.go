@@ -37,7 +37,7 @@ func TestNonPomodoroEventAt(t *testing.T) {
 		{"после обеда снова работа", 900, "", "", false},
 	}
 	for _, tc := range cases {
-		title, busy := nonPomodoroEventAt(byID, occs, tc.minute, tc.except)
+		title, busy := eventAt(byID, occs, tc.minute, tc.except, false)
 		if busy != tc.busy || title != tc.want {
 			t.Errorf("%s: получено (%q, %v), ожидалось (%q, %v)", tc.name, title, busy, tc.want, tc.busy)
 		}

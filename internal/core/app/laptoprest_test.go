@@ -74,25 +74,25 @@ func TestLaptopRestNudgeRemindsToWorkAndWaitsBetweenReminders(t *testing.T) {
 	}
 
 	laptop.set(rest(10, "rest"), "focus")
-	a.maybeLaptopRestNudge(ctx, p, loc, now, byID, occs, localDate, localMin)
+	a.maybeLaptopRestNudge(ctx, p, loc, now, byID, occs, localDate, localMin, logic.EventDay{})
 	if n := len(laptopRestNudges(t, a)); n != 0 {
 		t.Fatalf("10 minutes of rest is not a reason to nudge yet, got %d", n)
 	}
 
 	laptop.set(rest(25, "rest"), "short_break")
-	a.maybeLaptopRestNudge(ctx, p, loc, now, byID, occs, localDate, localMin)
+	a.maybeLaptopRestNudge(ctx, p, loc, now, byID, occs, localDate, localMin, logic.EventDay{})
 	if n := len(laptopRestNudges(t, a)); n != 0 {
 		t.Fatalf("rest during a pomodoro break is allowed, got %d", n)
 	}
 
 	laptop.set(rest(25, "useful"), "focus")
-	a.maybeLaptopRestNudge(ctx, p, loc, now, byID, occs, localDate, localMin)
+	a.maybeLaptopRestNudge(ctx, p, loc, now, byID, occs, localDate, localMin, logic.EventDay{})
 	if n := len(laptopRestNudges(t, a)); n != 0 {
 		t.Fatalf("useful work is not rest, got %d", n)
 	}
 
 	laptop.set(rest(25, "rest"), "focus")
-	a.maybeLaptopRestNudge(ctx, p, loc, now, byID, occs, localDate, localMin)
+	a.maybeLaptopRestNudge(ctx, p, loc, now, byID, occs, localDate, localMin, logic.EventDay{})
 	got := laptopRestNudges(t, a)
 	if len(got) != 1 {
 		t.Fatalf("25 minutes of rest must bring one nudge, got %d", len(got))
@@ -104,14 +104,14 @@ func TestLaptopRestNudgeRemindsToWorkAndWaitsBetweenReminders(t *testing.T) {
 
 	later := now.Add(10 * time.Minute)
 	laptop.set(rest(35, "rest"), "focus")
-	a.maybeLaptopRestNudge(ctx, p, loc, later, byID, occs, localDate, logic.LocalMinutes(later, loc))
+	a.maybeLaptopRestNudge(ctx, p, loc, later, byID, occs, localDate, logic.LocalMinutes(later, loc), logic.EventDay{})
 	if n := len(laptopRestNudges(t, a)); n != 1 {
 		t.Fatalf("a second nudge 10 minutes later is spam, got %d", n)
 	}
 
 	evening := time.Date(2026, 12, 11, 22, 0, 0, 0, loc).UTC()
 	laptop.set(map[string]any{"tracking": true, "kind": "rest", "rest_since": evening.Add(-2 * time.Hour)}, "focus")
-	a.maybeLaptopRestNudge(ctx, p, loc, evening, byID, occs, localDate, logic.LocalMinutes(evening, loc))
+	a.maybeLaptopRestNudge(ctx, p, loc, evening, byID, occs, localDate, logic.LocalMinutes(evening, loc), logic.EventDay{})
 	if n := len(laptopRestNudges(t, a)); n != 1 {
 		t.Fatalf("rest after the evening review is free time, got %d", n)
 	}

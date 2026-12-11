@@ -27,12 +27,14 @@ const testChatID = int64(1986746872)
 type recordingSender struct {
 	mu     sync.Mutex
 	topics []string
+	values [][]byte
 }
 
-func (s *recordingSender) Send(topic, _ string, _ []byte) error {
+func (s *recordingSender) Send(topic, _ string, value []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.topics = append(s.topics, topic)
+	s.values = append(s.values, value)
 	return nil
 }
 

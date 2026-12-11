@@ -175,6 +175,10 @@ func (AgentNote) TableName() string     { return "agent_notes" }
 func (OutboxEvent) TableName() string   { return "events_outbox" }
 func (DeviceEvent) TableName() string   { return "device_events" }
 
+func (EventRun) TableName() string    { return "event_runs" }
+func (BotQuestion) TableName() string { return "bot_questions" }
+func (NudgeClaim) TableName() string  { return "nudge_claims" }
+
 func ensureUUID(id *uuid.UUID) {
 	if *id == uuid.Nil {
 		*id = uuid.New()
@@ -186,5 +190,55 @@ func (m *Intervention) BeforeCreate(*gorm.DB) error  { ensureUUID(&m.ID); return
 func (m *InboxEvent) BeforeCreate(*gorm.DB) error    { ensureUUID(&m.ID); return nil }
 func (m *DialogMessage) BeforeCreate(*gorm.DB) error { ensureUUID(&m.ID); return nil }
 func (m *AgentNote) BeforeCreate(*gorm.DB) error     { ensureUUID(&m.ID); return nil }
+func (m *EventRun) BeforeCreate(*gorm.DB) error      { ensureUUID(&m.ID); return nil }
+func (m *BotQuestion) BeforeCreate(*gorm.DB) error   { ensureUUID(&m.ID); return nil }
+func (m *NudgeClaim) BeforeCreate(*gorm.DB) error    { ensureUUID(&m.ID); return nil }
 func (m *OutboxEvent) BeforeCreate(*gorm.DB) error   { ensureUUID(&m.ID); return nil }
 func (m *DeviceEvent) BeforeCreate(*gorm.DB) error   { ensureUUID(&m.ID); return nil }
+
+const (
+	EventRunSourceButton = "button"
+	EventRunSourceChat   = "chat"
+
+	QuestionEventStart = "event_start"
+
+	AnswerYes = "yes"
+	AnswerNo  = "no"
+)
+
+type EventRun struct {
+	ID        uuid.UUID  `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
+	ChatID    int64      `gorm:"not null" json:"chat_id"`
+	TaskID    string     `gorm:"not null" json:"task_id"`
+	LocalDate string     `gorm:"not null" json:"local_date"`
+	StartedAt time.Time  `gorm:"not null" json:"started_at"`
+	EndedAt   *time.Time `json:"ended_at,omitempty"`
+	Source    string     `gorm:"not null" json:"source"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
+}
+
+type BotQuestion struct {
+	ID                uuid.UUID  `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
+	ChatID            int64      `gorm:"not null" json:"chat_id"`
+	Kind              string     `gorm:"not null" json:"kind"`
+	TaskID            string     `gorm:"not null" json:"task_id"`
+	LocalDate         string     `gorm:"not null" json:"local_date"`
+	Body              string     `gorm:"not null" json:"body"`
+	TelegramMessageID *int64     `json:"telegram_message_id,omitempty"`
+	AskedAt           time.Time  `gorm:"not null" json:"asked_at"`
+	Answer            *string    `json:"answer,omitempty"`
+	AnsweredAt        *time.Time `json:"answered_at,omitempty"`
+	CreatedAt         time.Time  `json:"created_at"`
+}
+
+type NudgeClaim struct {
+	ID             uuid.UUID  `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
+	InterventionID uuid.UUID  `gorm:"type:uuid;not null" json:"intervention_id"`
+	Reason         string     `gorm:"not null" json:"reason"`
+	ClaimFrom      time.Time  `gorm:"not null" json:"claim_from"`
+	ClaimTo        time.Time  `gorm:"not null" json:"claim_to"`
+	CorrectedAt    *time.Time `json:"corrected_at,omitempty"`
+	Correction     *string    `json:"correction,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
+}

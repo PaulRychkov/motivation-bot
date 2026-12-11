@@ -2,6 +2,7 @@ package sqlitemigrate
 
 import (
 	"database/sql"
+	"io/fs"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -106,8 +107,12 @@ func TestUpgradeKeepsDataAndAddsDayReport(t *testing.T) {
 	if n, _ := second.RowsAffected(); n != 0 {
 		t.Errorf("повтор события должен игнорироваться: %d", n)
 	}
+	ups, err := fs.Glob(migrationssqlite.FS, "*.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
 	var versions int
-	if err := db.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&versions); err != nil || versions != 3 {
-		t.Errorf("применённых миграций: %d %v", versions, err)
+	if err := db.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&versions); err != nil || versions != len(ups) {
+		t.Errorf("применённых миграций: %d из %d %v", versions, len(ups), err)
 	}
 }

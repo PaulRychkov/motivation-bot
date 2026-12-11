@@ -30,7 +30,11 @@ func New(token string, prod kafkax.Sender, log *zap.Logger) (*Service, error) {
 	return s, nil
 }
 
-func (s *Service) onUpdate(_ context.Context, _ *tgbot.Bot, update *tgmodels.Update) {
+func (s *Service) onUpdate(ctx context.Context, _ *tgbot.Bot, update *tgmodels.Update) {
+	if update != nil && update.CallbackQuery != nil {
+		s.onCallback(ctx, update)
+		return
+	}
 	if update == nil || update.Message == nil || update.Message.Text == "" {
 		return
 	}
@@ -74,6 +78,9 @@ func (s *Service) HandleOutgoing(ctx context.Context, topic string, _, value []b
 		return nil
 	}
 	params := &tgbot.SendMessageParams{ChatID: msg.ChatID, Text: msg.Text}
+	if markup := inlineKeyboard(msg.Buttons); markup != nil {
+		params.ReplyMarkup = markup
+	}
 	if msg.ReplyToMessageID != nil {
 		params.ReplyParameters = &tgmodels.ReplyParameters{MessageID: int(*msg.ReplyToMessageID)}
 	}
@@ -100,4 +107,70 @@ func (s *Service) HandleOutgoing(ctx context.Context, topic string, _, value []b
 		return fmt.Errorf("publish tg sent: %w", err)
 	}
 	return nil
+}
+
+func (s *Service) onCallback(ctx context.Context, update *tgmodels.Update) {
+	msg, ok := callbackUpdate(update)
+	if _, err := s.Bot.AnswerCallbackQuery(ctx, &tgbot.AnswerCallbackQueryParams{CallbackQueryID: update.CallbackQuery.ID}); err != nil {
+		s.Log.Warn("ответ на нажатие кнопки", zap.Error(err))
+	}
+	if !ok {
+		return
+	}
+	if _, err := s.Bot.EditMessageReplyMarkup(ctx, &tgbot.EditMessageReplyMarkupParams{
+		ChatID:      msg.ChatID,
+		MessageID:   int(msg.MessageID),
+		ReplyMarkup: &tgmodels.InlineKeyboardMarkup{InlineKeyboard: [][]tgmodels.InlineKeyboardButton{}},
+	}); err != nil {
+		s.Log.Warn("снятие кнопок", zap.Error(err))
+	}
+	b, err := json.Marshal(msg)
+	if err != nil {
+		s.Log.Error("marshal tg callback", zap.Error(err))
+		return
+	}
+	if err := s.Prod.Send(kafkax.TopicTgUpdates, fmt.Sprint(msg.ChatID), b); err != nil {
+		s.Log.Error("публикация нажатия кнопки", zap.Error(err))
+		return
+	}
+	s.Log.Info("нажатие кнопки опубликовано", zap.Int64("chat_id", msg.ChatID))
+}
+
+func callbackUpdate(update *tgmodels.Update) (contracts.TgUpdate, bool) {
+	q := update.CallbackQuery
+	if q == nil || q.Data == "" {
+		return contracts.TgUpdate{}, false
+	}
+	msg := contracts.TgUpdate{
+		UpdateID:     update.ID,
+		CallbackID:   q.ID,
+		CallbackData: q.Data,
+		Username:     q.From.Username,
+		Date:         time.Now().UTC(),
+	}
+	switch {
+	case q.Message.Message != nil:
+		msg.ChatID = q.Message.Message.Chat.ID
+		msg.MessageID = int64(q.Message.Message.ID)
+	case q.Message.InaccessibleMessage != nil:
+		msg.ChatID = q.Message.InaccessibleMessage.Chat.ID
+		msg.MessageID = int64(q.Message.InaccessibleMessage.MessageID)
+	default:
+		return contracts.TgUpdate{}, false
+	}
+	return msg, msg.ChatID != 0
+}
+
+func inlineKeyboard(buttons []contracts.TgButton) *tgmodels.InlineKeyboardMarkup {
+	row := make([]tgmodels.InlineKeyboardButton, 0, len(buttons))
+	for _, b := range buttons {
+		if b.Text == "" || b.Data == "" || len(b.Data) > 64 {
+			continue
+		}
+		row = append(row, tgmodels.InlineKeyboardButton{Text: b.Text, CallbackData: b.Data})
+	}
+	if len(row) == 0 {
+		return nil
+	}
+	return &tgmodels.InlineKeyboardMarkup{InlineKeyboard: [][]tgmodels.InlineKeyboardButton{row}}
 }

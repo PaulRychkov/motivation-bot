@@ -9,14 +9,26 @@ type TgUpdate struct {
 	Text             string    `json:"text"`
 	Username         string    `json:"username,omitempty"`
 	ReplyToMessageID *int64    `json:"reply_to_message_id,omitempty"`
+	CallbackID       string    `json:"callback_id,omitempty"`
+	CallbackData     string    `json:"callback_data,omitempty"`
 	Date             time.Time `json:"date"`
 }
 
+func (u TgUpdate) IsCallback() bool {
+	return u.CallbackData != ""
+}
+
+type TgButton struct {
+	Text string `json:"text"`
+	Data string `json:"data"`
+}
+
 type TgOutgoing struct {
-	CorrelationID    string `json:"correlation_id"`
-	ChatID           int64  `json:"chat_id"`
-	Text             string `json:"text"`
-	ReplyToMessageID *int64 `json:"reply_to_message_id,omitempty"`
+	CorrelationID    string     `json:"correlation_id"`
+	ChatID           int64      `json:"chat_id"`
+	Text             string     `json:"text"`
+	ReplyToMessageID *int64     `json:"reply_to_message_id,omitempty"`
+	Buttons          []TgButton `json:"buttons,omitempty"`
 }
 
 type TgSent struct {

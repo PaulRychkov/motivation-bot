@@ -65,6 +65,8 @@ type Config struct {
 	WorkNudgePhoneMin       int
 	StallGapMin             int
 	StallCooldownMin        int
+	LaptopRestNudgeMin      int
+	LaptopRestCooldownMin   int
 	MeetingMaxDurMin        int
 
 	DayReportEnabled          bool
@@ -95,8 +97,8 @@ func Load() Config {
 	v.SetDefault("DB_NAME", "bot")
 	v.SetDefault("DB_SSLMODE", "disable")
 	v.SetDefault("KAFKA_BROKERS", "localhost:9094")
-	v.SetDefault("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
-	v.SetDefault("LLM_MODEL", "z-ai/glm-5.3-flash")
+	v.SetDefault("OPENROUTER_BASE_URL", "https://ai-gateway.vercel.sh/v1")
+	v.SetDefault("LLM_MODEL", "alibaba/qwen3.8-flash")
 	v.SetDefault("LLM_TIMEOUT_SECONDS", 90)
 	v.SetDefault("LLM_MAX_TOKENS", 4096)
 	v.SetDefault("REACT_MAX_ITERATIONS", 8)
@@ -132,6 +134,8 @@ func Load() Config {
 	v.SetDefault("WORK_NUDGE_PHONE_MINUTES", 5)
 	v.SetDefault("STALL_GAP_MINUTES", 60)
 	v.SetDefault("STALL_COOLDOWN_MINUTES", 150)
+	v.SetDefault("LAPTOP_REST_NUDGE_MINUTES", 20)
+	v.SetDefault("LAPTOP_REST_COOLDOWN_MINUTES", 30)
 	v.SetDefault("MEETING_MAX_DURATION_MINUTES", 240)
 	v.SetDefault("DAY_REPORT_ENABLED", true)
 	v.SetDefault("DAY_REPORT_MINUTES", 1320)
@@ -197,6 +201,8 @@ func Load() Config {
 		WorkNudgePhoneMin:       v.GetInt("WORK_NUDGE_PHONE_MINUTES"),
 		StallGapMin:             v.GetInt("STALL_GAP_MINUTES"),
 		StallCooldownMin:        v.GetInt("STALL_COOLDOWN_MINUTES"),
+		LaptopRestNudgeMin:      v.GetInt("LAPTOP_REST_NUDGE_MINUTES"),
+		LaptopRestCooldownMin:   v.GetInt("LAPTOP_REST_COOLDOWN_MINUTES"),
 		MeetingMaxDurMin:        v.GetInt("MEETING_MAX_DURATION_MINUTES"),
 
 		DayReportEnabled:          v.GetBool("DAY_REPORT_ENABLED"),

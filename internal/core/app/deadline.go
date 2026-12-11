@@ -56,7 +56,6 @@ func (a *App) deadlineTick(ctx context.Context) {
 		for _, t := range tasks {
 			a.maybeRemindDue(ctx, p, loc, now, t, tomorrow)
 		}
-		a.maybeRemindTodayOccurrences(ctx, p, loc, now, tasks, localDate, localMin)
 	}
 }
 
@@ -78,36 +77,6 @@ func (a *App) maybeRemindDue(ctx context.Context, p models.ChatProfile, loc *tim
 	}
 	title, _ := task["title"].(string)
 	a.createDeadlineReminder(ctx, p, loc, now, taskID, title, due, "дедлайн задачи")
-}
-
-func (a *App) maybeRemindTodayOccurrences(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, tasks []map[string]any, localDate string, localMin int) {
-	occs, err := a.Tasks.Occurrences(ctx, localDate, localDate, "pending")
-	if err != nil {
-		a.Log.Warn("tasks occurrences недоступны", zap.Error(err))
-		return
-	}
-	byID := map[string]map[string]any{}
-	for _, t := range tasks {
-		if id, _ := t["id"].(string); id != "" {
-			byID[id] = t
-		}
-	}
-	for _, occ := range occs {
-		taskID, _ := occ["task_id"].(string)
-		task, ok := byID[taskID]
-		if !ok || !taskOpen(task) {
-			continue
-		}
-		startRaw, ok := task["start_time_minutes"].(float64)
-		if !ok {
-			continue
-		}
-		if localMin <= int(startRaw)+60 {
-			continue
-		}
-		title, _ := task["title"].(string)
-		a.createDeadlineReminder(ctx, p, loc, now, taskID, title, localDate, "запланированное на сегодня вхождение просрочено")
-	}
 }
 
 func (a *App) createDeadlineReminder(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, taskID, title, targetDate, reason string) {

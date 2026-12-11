@@ -10,6 +10,7 @@ import (
 
 	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
+	"github.com/PaulRychkov/motivation-bot/internal/core/pomoclient"
 )
 
 func (a *App) RunProactivePoller(ctx context.Context) {
@@ -65,6 +66,7 @@ func (a *App) proactiveTick(ctx context.Context) {
 		a.remindMeetingsSoon(ctx, p, loc, now, byID, occs, localMin, localDate)
 		a.maybeWorkNudge(ctx, p, loc, now, byID, occs, localDate, localMin)
 		a.maybeStallNudge(ctx, p, loc, now, byID, occs, localDate, localMin)
+		a.maybeLaptopRestNudge(ctx, p, loc, now, byID, occs, localDate, localMin)
 	}
 }
 
@@ -121,7 +123,7 @@ func (a *App) remindMeetingsSoon(ctx context.Context, p models.ChatProfile, loc 
 			if localMin < start-lead || localMin >= start {
 				continue
 			}
-			if _, busy := nonPomodoroEventAt(byID, occs, localMin, taskID); busy {
+			if _, busy := eventAt(byID, occs, localMin, taskID, true); busy {
 				continue
 			}
 			a.createMeetingReminder(ctx, p, loc, now, taskID, title, localDate, start, start-localMin, stageSoon, false)
@@ -156,13 +158,17 @@ func requiresPomodoro(task map[string]any) bool {
 }
 
 func nonPomodoroEventAt(byID map[string]map[string]any, occs []map[string]any, minute int, exceptTaskID string) (string, bool) {
+	return eventAt(byID, occs, minute, exceptTaskID, false)
+}
+
+func eventAt(byID map[string]map[string]any, occs []map[string]any, minute int, exceptTaskID string, withPomodoro bool) (string, bool) {
 	for _, occ := range occs {
 		taskID, _ := occ["task_id"].(string)
 		if taskID == exceptTaskID {
 			continue
 		}
 		task, ok := byID[taskID]
-		if !ok || !taskOpen(task) || requiresPomodoro(task) {
+		if !ok || !taskOpen(task) || (!withPomodoro && requiresPomodoro(task)) {
 			continue
 		}
 		startRaw, ok := task["start_time_minutes"].(float64)
@@ -383,23 +389,92 @@ func (a *App) nudgeCooldownPassed(ctx context.Context, chatID int64, localDate s
 
 func (a *App) lastNudgeAt(ctx context.Context, chatID int64, localDate string) time.Time {
 	var latest time.Time
-	for _, key := range []string{workNudgeKey(chatID), stallNudgeKey(chatID)} {
-		var note models.AgentNote
-		if err := a.DB.WithContext(ctx).Where("key = ?", key).First(&note).Error; err != nil {
-			continue
-		}
-		var v struct {
-			Date string    `json:"date"`
-			At   time.Time `json:"at"`
-		}
-		if json.Unmarshal(note.Value, &v) != nil || v.Date != localDate {
-			continue
-		}
-		if v.At.After(latest) {
-			latest = v.At
+	for _, key := range []string{workNudgeKey(chatID), stallNudgeKey(chatID), laptopRestNudgeKey(chatID)} {
+		if at := a.nudgeAt(ctx, key, localDate); at.After(latest) {
+			latest = at
 		}
 	}
 	return latest
+}
+
+func (a *App) nudgeAt(ctx context.Context, key, localDate string) time.Time {
+	var note models.AgentNote
+	if err := a.DB.WithContext(ctx).Where("key = ?", key).First(&note).Error; err != nil {
+		return time.Time{}
+	}
+	var v struct {
+		Date string    `json:"date"`
+		At   time.Time `json:"at"`
+	}
+	if json.Unmarshal(note.Value, &v) != nil || v.Date != localDate {
+		return time.Time{}
+	}
+	return v.At
+}
+
+func (a *App) maybeLaptopRestNudge(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, byID map[string]map[string]any, occs []map[string]any, localDate string, localMin int) {
+	if a.PomoReport == nil || localMin < p.MorningPlanMin || localMin >= p.EveningReviewMin {
+		return
+	}
+	if logic.InDailyWindow(localMin, a.Cfg.PhoneRestStartMin, a.Cfg.PhoneRestEndMin) {
+		return
+	}
+	if _, busy := nonPomodoroEventAt(byID, occs, localMin, ""); busy {
+		return
+	}
+	st, err := a.PomoReport.ActivityStatus(ctx)
+	if err != nil {
+		a.Log.Debug("активность ноутбука недоступна", zap.Error(err))
+		return
+	}
+	restMin, rest := laptopRestMinutes(st, now)
+	if !rest || restMin < positiveOr(a.Cfg.LaptopRestNudgeMin, 20) {
+		return
+	}
+	if ps, err := a.PomoReport.State(ctx); err == nil && ps != nil && (ps.Phase == "short_break" || ps.Phase == "long_break") {
+		return
+	}
+	key := laptopRestNudgeKey(p.ChatID)
+	if last := a.nudgeAt(ctx, key, localDate); !last.IsZero() && now.Sub(last) < time.Duration(positiveOr(a.Cfg.LaptopRestCooldownMin, 30))*time.Minute {
+		return
+	}
+	_, titles := pendingWork(byID, occs)
+	iv, err := a.createIntervention(ctx, p, loc, now, createParams{
+		Kind:        models.KindQuestion,
+		TriggeredBy: models.TriggerSchedule,
+		Context: map[string]any{
+			"reason":         "laptop_rest",
+			"rest_minutes":   restMin,
+			"activity":       st.Activity,
+			"category":       st.Category,
+			"app":            st.App,
+			"title":          st.Title,
+			"pending_titles": titles,
+		},
+	})
+	if err != nil {
+		a.Log.Error("нудж по отдыху на ноутбуке", zap.Error(err))
+		return
+	}
+	if iv == nil {
+		return
+	}
+	a.setNudgeAt(ctx, key, localDate, now)
+	a.Log.Info("нудж по отдыху на ноутбуке", zap.Int("минут_отдыха", restMin), zap.String("активность", st.Activity))
+}
+
+func laptopRestMinutes(st *pomoclient.ActivityStatus, now time.Time) (int, bool) {
+	if st == nil || !st.Tracking || st.Kind != "rest" || st.RestSince == nil || st.RestSince.After(now) {
+		return 0, false
+	}
+	return int(now.Sub(*st.RestSince) / time.Minute), true
+}
+
+func positiveOr(v, def int) int {
+	if v > 0 {
+		return v
+	}
+	return def
 }
 
 func (a *App) setNudgeAt(ctx context.Context, key, localDate string, now time.Time) {
@@ -418,4 +493,8 @@ func workNudgeKey(chatID int64) string {
 
 func stallNudgeKey(chatID int64) string {
 	return fmt.Sprintf("stall_nudge:%d", chatID)
+}
+
+func laptopRestNudgeKey(chatID int64) string {
+	return fmt.Sprintf("laptop_rest_nudge:%d", chatID)
 }

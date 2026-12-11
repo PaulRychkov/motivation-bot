@@ -2,7 +2,7 @@
 
 A Telegram bot that helps finish tasks: a morning plan, an evening review, deadline reminders, praise for done work, free pings within a daily budget and a nightly day report with an objective productivity score. It is part of the activization ecosystem (tasks + pomodoro + bot); services talk over Kafka with CloudEvents 1.0.
 
-The "hybrid" concept: core-service creates the guaranteed touch points (schedule, deadlines, day report facts), while a ReAct agent writes the content and tone of every message (LLM via OpenRouter; the model is set by `BOT_LLM_MODEL`, default and production — z-ai/glm-5.3-flash).
+The "hybrid" concept: core-service creates the guaranteed touch points (schedule, deadlines, day report facts), while a ReAct agent writes the content and tone of every message (LLM through an OpenAI-compatible gateway, Vercel AI Gateway by default; the model is set by `BOT_LLM_MODEL`, default and production — alibaba/qwen3.8-flash).
 
 ## Architecture
 
@@ -11,7 +11,7 @@ Telegram <—long polling—> telegram-service
                               |  bot.tg-updates / bot.tg-outgoing / bot.tg-sent
                             Kafka
                               |  bot.agent-requests / bot.agent-responses
-core-service (8083, PG 5435) <—> agent-service (ReAct, OpenRouter, MCP)
+core-service (8083, PG 5435) <—> agent-service (ReAct, LLM gateway, MCP)
         ^  tasks.events / pomodoro.events            |
         |                                            v
    tasks REST (8081)                    tasks MCP (8081/mcp), pomodoro MCP (8082/mcp)
@@ -97,8 +97,9 @@ Pure logic (activation matcher, schedule, phone timeline, day report metrics and
 | Variable | Default | Meaning |
 |---|---|---|
 | TELEGRAM_BOT_TOKEN | — | BotFather token (no BOT_ prefix) |
-| OPENROUTER_API_KEY | — | OpenRouter key (no BOT_ prefix) |
-| BOT_LLM_MODEL | z-ai/glm-5.3-flash | agent model |
+| OPENROUTER_API_KEY | — | key of the LLM gateway, a Vercel AI Gateway key by default (no BOT_ prefix; the name is historical) |
+| BOT_OPENROUTER_BASE_URL | https://ai-gateway.vercel.sh/v1 | OpenAI-compatible chat API (Vercel AI Gateway, OpenRouter or another gateway) |
+| BOT_LLM_MODEL | alibaba/qwen3.8-flash | agent model, in the id format of the gateway |
 | BOT_HTTP_PORT | 8083 | core REST port |
 | BOT_DB_HOST/PORT/USER/PASSWORD/NAME | localhost/5435/bot/bot/bot | PostgreSQL |
 | BOT_KAFKA_BROKERS | localhost:9094 | comma-separated brokers |
@@ -107,7 +108,7 @@ Pure logic (activation matcher, schedule, phone timeline, day report metrics and
 | BOT_TASKS_MCP_URL / BOT_POMODORO_MCP_URL | …/mcp | MCP endpoints |
 | BOT_DEFAULT_TIMEZONE | Europe/Moscow | timezone of new profiles |
 | BOT_LLM_TIMEOUT_SECONDS | 90 | timeout of one LLM call |
-| BOT_LLM_MAX_TOKENS | 4096 | answer cap per LLM call; without it OpenRouter reserves the model maximum against the key limit and answers 402 |
+| BOT_LLM_MAX_TOKENS | 4096 | answer cap per LLM call; without it a gateway may reserve the model maximum against the key limit and answer 402 |
 | BOT_REACT_MAX_ITERATIONS | 8 | ReAct loop iteration limit |
 | BOT_SCHEDULER_SECONDS | 60 | scheduler tick |
 | BOT_DEADLINE_POLL_SECONDS | 900 | tasks deadline polling |
@@ -141,9 +142,9 @@ On the server chat-service runs in `docker-compose` (port 8084) from a prebuilt 
 
 ## Bot on the phone (whole backend in one process)
 
-`mobile/` is a gomobile package: **the whole bot in one process on the phone**, without Kafka and Postgres. The three services (core + agent + delivery/chat) are glued by the in-process bus `internal/inproc` instead of Kafka (it implements `kafkax.Sender`: `Send` publishes to topic subscribers in separate goroutines). The database is SQLite (`ncruces/go-sqlite3`, migrations in `migrations_sqlite`; UUIDs are generated in `BeforeCreate` hooks because SQLite has no `gen_random_uuid()`). Core HTTP listens on `127.0.0.1:18085` (for the agent's `coreclient`), chat UI + WebSocket on `127.0.0.1:18086`. The LLM is called directly at OpenRouter. The agent's MCP tools (`tasks_*`/`pomodoro_*`) point to local tasks/pomodoro apps on the phone when they run; otherwise the agent works without them.
+`mobile/` is a gomobile package: **the whole bot in one process on the phone**, without Kafka and Postgres. The three services (core + agent + delivery/chat) are glued by the in-process bus `internal/inproc` instead of Kafka (it implements `kafkax.Sender`: `Send` publishes to topic subscribers in separate goroutines). The database is SQLite (`ncruces/go-sqlite3`, migrations in `migrations_sqlite`; UUIDs are generated in `BeforeCreate` hooks because SQLite has no `gen_random_uuid()`). Core HTTP listens on `127.0.0.1:18085` (for the agent's `coreclient`), chat UI + WebSocket on `127.0.0.1:18086`. The LLM gateway is called directly from the phone. The agent's MCP tools (`tasks_*`/`pomodoro_*`) point to local tasks/pomodoro apps on the phone when they run; otherwise the agent works without them.
 
-`android/` is a Kotlin wrapper (WebView + settings menu: OpenRouter key, model, MCP addresses). Build: `deploy\build-bot-android.ps1`.
+`android/` is a Kotlin wrapper (WebView + settings menu: LLM gateway key, model, MCP addresses). Build: `deploy\build-bot-android.ps1`.
 
 The phone build has the proactive reminders (core scheduler and pollers), the day report and the chat with an agent that sees local tasks and pomodoros. Its data is separate from the server bot.
 
@@ -250,8 +251,12 @@ Three places use it. The agent adds it to the system prompt of every dialog as t
 
 Rules enforced by code, not only by the prompt:
 
-- an event without pomodoros gets one "starting soon" reminder, without "starting now" and without "pomodoro not started"; if a previous such event is still running (preparation → gym → commute), the reminder is not sent;
-- the "no pomodoros for a while" and "stuck in the phone" nudges stay silent while an event without pomodoros is running;
+- an event without pomodoros gets one "starting soon" reminder, without "starting now" and without "pomodoro not started"; if any other timed task is still running at that minute (preparation → gym → commute, or lunch inside the 10:00–19:00 work window), the reminder is not sent, so only the start of a block is announced;
+- there is no "overdue occurrence" reminder for timed tasks: they are covered by the start reminders above, and an event that simply happens by the clock is never reported as overdue;
+- the "no pomodoros for a while", "stuck in the phone" and "resting at the laptop" nudges stay silent while an event without pomodoros is running;
+- every reminder and nudge has a deterministic text built from its facts (task title and time, minutes of rest or distraction, apps, the day's open tasks); it goes out when the LLM fails, so a message never says "a task" without naming it;
 - `BOT_MEETING_MAX_DURATION_MINUTES` on the server is raised to 600, otherwise the 10:00–19:00 work window would fall out of reminders.
+
+**Rest at the laptop.** Every proactive tick core asks the laptop pomodoro (`BOT_POMODORO_REPORT_URL`, the same token as the day report) for `GET /api/v1/activity/status`. When the tracker reports `kind=rest` for at least `BOT_LAPTOP_REST_NUDGE_MINUTES` (20) since `rest_since`, between the morning plan and the evening review of the profile, outside the phone rest window and outside events without pomodoros, and the pomodoro is not in a break, core sends a `question` with reason `laptop_rest` ("25 min of rest at the laptop (entertainment video: «…»). Planned: «…». Time to work — start a pomodoro."). The next one comes no earlier than `BOT_LAPTOP_REST_COOLDOWN_MINUTES` (30) later, and it also delays the other work nudges.
 
 The prompts forbid suggesting to move tasks with `reschedulable=false`: a daily task comes back tomorrow by itself, only repeats and one-off tasks can be moved. The tasks backend keeps the same rule: `reschedule-missed` does nothing for a non-reschedulable task.

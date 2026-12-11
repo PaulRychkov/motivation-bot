@@ -20,6 +20,7 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 	"github.com/PaulRychkov/motivation-bot/internal/kafkax"
+	"github.com/PaulRychkov/motivation-bot/internal/texts"
 )
 
 const reactRunTimeout = 5 * time.Minute
@@ -218,7 +219,10 @@ func (s *Service) generateInterventionText(ctx context.Context, req contracts.Ag
 	if req.Kind == models.KindDayReport {
 		return s.generateDayReport(ctx, req)
 	}
-	fallback := s.Prompts.Get("fallback_" + req.Kind)
+	fallback := texts.Fallback(req.Kind, req.Context)
+	if fallback == texts.FallbackBodies[req.Kind] {
+		fallback = s.Prompts.Get("fallback_" + req.Kind)
+	}
 	if fallback == "" {
 		fallback = s.Prompts.Get("fallback_dialog")
 	}

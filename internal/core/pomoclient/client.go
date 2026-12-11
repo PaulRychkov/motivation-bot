@@ -68,6 +68,9 @@ func (c *Client) State(ctx context.Context) (*State, error) {
 	if err != nil {
 		return nil, fmt.Errorf("build state request: %w", err)
 	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("fetch pomodoro state: %w", err)
@@ -125,6 +128,28 @@ func (c *Client) Sessions(ctx context.Context, from, to time.Time) ([]Session, e
 		return nil, fmt.Errorf("decode pomodoro sessions: %w", err)
 	}
 	return wrapped.Sessions, nil
+}
+
+type ActivityStatus struct {
+	Tracking  bool       `json:"tracking"`
+	Kind      string     `json:"kind"`
+	Activity  string     `json:"activity"`
+	Category  string     `json:"category"`
+	App       string     `json:"app"`
+	Title     string     `json:"title"`
+	RestSince *time.Time `json:"rest_since"`
+}
+
+func (c *Client) ActivityStatus(ctx context.Context) (*ActivityStatus, error) {
+	raw, err := c.get(ctx, "/api/v1/activity/status")
+	if err != nil {
+		return nil, err
+	}
+	var st ActivityStatus
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return nil, fmt.Errorf("decode activity status: %w", err)
+	}
+	return &st, nil
 }
 
 func (c *Client) ActivityReport(ctx context.Context, date, timezone string) ([]byte, error) {

@@ -65,7 +65,7 @@ func (a *App) createIntervention(ctx context.Context, p models.ChatProfile, loc 
 	}
 	body := params.Body
 	if body == "" {
-		body = texts.FallbackBodies[params.Kind]
+		body = texts.Fallback(params.Kind, params.Context)
 	}
 	iv := models.Intervention{
 		ChatProfileID:  p.ID,

@@ -8,3 +8,6 @@ coverage.out
 *.log
 node_modules/
 dist/
+
+# Claude Code tooling lives in the private dev-scripts repo
+.claude/

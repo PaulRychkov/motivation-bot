@@ -52,7 +52,7 @@ func (s *Service) handleUpdate(ctx context.Context, value []byte) error {
 		s.Log.Warn("невалидный tg update", zap.Error(err))
 		return nil
 	}
-	if upd.ChatID == 0 || strings.TrimSpace(upd.Text) == "" {
+	if upd.ChatID == 0 || upd.IsCallback() || strings.TrimSpace(upd.Text) == "" {
 		return nil
 	}
 	s.Log.Info("сообщение пользователя", zap.Int64("chat_id", upd.ChatID))

@@ -35,6 +35,8 @@ func (a *App) HandleKafka(ctx context.Context, topic string, key, value []byte) 
 		return a.HandleAgentResponse(ctx, value)
 	case kafkax.TopicTgSent:
 		return a.HandleTgSent(ctx, value)
+	case kafkax.TopicTgUpdates:
+		return a.HandleTgUpdate(ctx, value)
 	}
 	return nil
 }

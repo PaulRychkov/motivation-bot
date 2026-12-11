@@ -34,8 +34,8 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/core/handler"
 	"github.com/PaulRychkov/motivation-bot/internal/inproc"
 	"github.com/PaulRychkov/motivation-bot/internal/kafkax"
-	migrationssqlite "github.com/PaulRychkov/motivation-bot/migrations_sqlite"
 	"github.com/PaulRychkov/motivation-bot/internal/sqlitemigrate"
+	migrationssqlite "github.com/PaulRychkov/motivation-bot/migrations_sqlite"
 )
 
 //go:embed all:webdist
@@ -66,8 +66,13 @@ type hub struct {
 	conns map[*websocket.Conn]bool
 }
 
-func (h *hub) add(c *websocket.Conn)    { h.mu.Lock(); h.conns[c] = true; h.mu.Unlock() }
-func (h *hub) remove(c *websocket.Conn) { h.mu.Lock(); delete(h.conns, c); h.mu.Unlock(); _ = c.Close() }
+func (h *hub) add(c *websocket.Conn) { h.mu.Lock(); h.conns[c] = true; h.mu.Unlock() }
+func (h *hub) remove(c *websocket.Conn) {
+	h.mu.Lock()
+	delete(h.conns, c)
+	h.mu.Unlock()
+	_ = c.Close()
+}
 func (h *hub) broadcast(v any) {
 	b, _ := json.Marshal(v)
 	h.mu.Lock()
@@ -138,6 +143,7 @@ func Start(dataDir, openrouterKey, model, tasksMCP, pomodoroMCP string) string {
 	bus.Subscribe(kafkax.TopicPhoneEvents, a.HandleKafka)
 	bus.Subscribe(kafkax.TopicAgentResponses, a.HandleKafka)
 	bus.Subscribe(kafkax.TopicTgSent, a.HandleKafka)
+	bus.Subscribe(kafkax.TopicTgUpdates, a.HandleKafka)
 
 	go a.RunScheduler(ctx)
 	go a.RunDeadlinePoller(ctx)

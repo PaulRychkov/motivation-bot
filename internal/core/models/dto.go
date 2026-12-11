@@ -11,6 +11,7 @@ import (
 var (
 	ErrNotFound    = errors.New("not found")
 	ErrUnavailable = errors.New("storage unavailable")
+	ErrInvalid     = errors.New("invalid request")
 )
 
 type DialogAppend struct {
@@ -104,4 +105,11 @@ type DaySnapshot struct {
 	Now      string           `json:"now"`
 	Tasks    []DayTask        `json:"tasks"`
 	Pomodoro *PomodoroSummary `json:"pomodoro,omitempty"`
+}
+
+// EventStartRequest is a start of a timed event the user reported in the dialog: by task id or by title.
+type EventStartRequest struct {
+	TaskID    string     `json:"task_id,omitempty"`
+	Title     string     `json:"title,omitempty"`
+	StartedAt *time.Time `json:"started_at,omitempty"`
 }

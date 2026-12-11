@@ -67,13 +67,14 @@ func main() {
 		kafkax.TopicPhoneEvents,
 		kafkax.TopicAgentResponses,
 		kafkax.TopicTgSent,
+		kafkax.TopicTgUpdates,
 	}
 	consumer, err := bootstrap.Consumer(ctx, cfg.KafkaBrokers, "bot-core-group", topics, a.HandleKafka, log)
 	if err != nil {
 		log.Fatal("kafka consumer", zap.Error(err))
 	}
 	defer consumer.Close()
-	consumer.RequireSuccess(kafkax.TopicTasksEvents, kafkax.TopicPomodoroEvents, kafkax.TopicPhoneEvents, kafkax.TopicAgentResponses, kafkax.TopicTgSent)
+	consumer.RequireSuccess(kafkax.TopicTasksEvents, kafkax.TopicPomodoroEvents, kafkax.TopicPhoneEvents, kafkax.TopicAgentResponses, kafkax.TopicTgSent, kafkax.TopicTgUpdates)
 
 	go consumer.Run(ctx)
 	go a.RunScheduler(ctx)

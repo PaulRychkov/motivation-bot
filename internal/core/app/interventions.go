@@ -249,6 +249,9 @@ func (a *App) HandleTgSent(ctx context.Context, value []byte) error {
 	if err := json.Unmarshal(value, &sent); err != nil {
 		return fmt.Errorf("parse tg sent: %w", err)
 	}
+	if strings.HasPrefix(sent.CorrelationID, correlationQuestion) {
+		return a.setQuestionMessage(ctx, sent.CorrelationID, sent.MessageID)
+	}
 	id, err := uuid.Parse(sent.CorrelationID)
 	if err != nil {
 		return nil

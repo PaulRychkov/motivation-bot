@@ -219,6 +219,9 @@ func (a *App) AppendDialogMessage(ctx context.Context, chatID int64, in models.D
 			if err := a.deferOnReply(tx, p, in.Content); err != nil {
 				return err
 			}
+			if err := a.answerQuestionByText(tx, p, in.Content, in.ReplyToTelegramMessageID); err != nil {
+				return err
+			}
 			return a.activateOnReply(tx, p.ID, in.Content)
 		}
 		return nil

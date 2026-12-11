@@ -142,6 +142,9 @@ func renderFacts(r DayReport) string {
 	if line := workoutsText(r.Workouts); line != "" {
 		b.WriteString(line + "\n")
 	}
+	if line := eventsText(r.Events); line != "" {
+		b.WriteString(line + "\n")
+	}
 	b.WriteString(planLine(r.Plan) + "\n")
 
 	if lines := r.Activities; len(lines) > 0 {
@@ -214,6 +217,44 @@ func workoutsText(ws []WorkoutLine) string {
 		parts = append(parts, fmt.Sprintf("%s–%s %s (%s)", w.From, w.To, w.Title, DurationText(w.Minutes)))
 	}
 	return "Тренировки по браслету: " + strings.Join(parts, "; ") + "."
+}
+
+var eventSourceTexts = map[string]string{
+	EventByPlan:      "по плану",
+	EventByConfirmed: "старт подтверждён",
+	EventByWorkout:   "по браслету",
+	EventByChain:     "сдвинуто за фактом",
+}
+
+// eventsText lists the day's offline events with where their times come from. Days where every
+// event simply followed the plan get no line: the activities already show them.
+func eventsText(events []EventLine) string {
+	factual := false
+	for _, e := range events {
+		if e.Source != EventByPlan {
+			factual = true
+			break
+		}
+	}
+	if !factual {
+		return ""
+	}
+	parts := make([]string, 0, len(events))
+	for _, e := range events {
+		switch e.Source {
+		case EventByDeclined:
+			parts = append(parts, e.Title+" — старт не подтверждён")
+		case EventByPending:
+			parts = append(parts, e.Title+" — время пока не известно")
+		default:
+			to := e.To
+			if e.Open {
+				to = "сейчас"
+			}
+			parts = append(parts, fmt.Sprintf("%s–%s %s (%s)", e.From, to, e.Title, eventSourceTexts[e.Source]))
+		}
+	}
+	return "События по факту: " + strings.Join(parts, "; ") + "."
 }
 
 func planLine(p PlanStats) string {

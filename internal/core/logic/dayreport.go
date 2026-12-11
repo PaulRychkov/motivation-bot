@@ -44,6 +44,7 @@ const (
 	sourceLaptop   = "ноутбук"
 	sourcePomodoro = "помидоры"
 	sourceSchedule = "по расписанию"
+	sourceFact     = "по факту"
 	// sourceUnmarked is a sport event that stayed on the plan: nobody marked it done and the band
 	// recorded nothing, so the report shows it but does not count it as sport.
 	sourceUnmarked = "по расписанию без отметки"
@@ -151,6 +152,10 @@ type DayReportInput struct {
 	PhoneSummary  *PhoneDaySummary
 	Health        []HealthSession
 	HealthOK      bool
+	// Events is the timed-event plan of the date with what actually happened (confirmed starts,
+	// band workouts, declined starts). When it has events, offline events are placed by their
+	// realized times instead of the plan.
+	Events *EventDay
 }
 
 type PhoneDaySummary struct {
@@ -276,6 +281,7 @@ type DayReport struct {
 	Social              []NamedMinutes `json:"social"`
 	Sleep               *SleepLine     `json:"sleep,omitempty"`
 	Workouts            []WorkoutLine  `json:"workouts"`
+	Events              []EventLine    `json:"events"`
 	Sources             []SourceStatus `json:"sources"`
 }
 
@@ -290,17 +296,19 @@ func (r DayReport) Missing() []SourceStatus {
 }
 
 type plannedEvent struct {
-	Title string
-	Start time.Time
-	End   time.Time
-	Sport bool
-	// Done is set when the occurrence was marked completed.
+	Title  string
+	Start  time.Time
+	End    time.Time
+	Sport  bool
+	Source string
+	// Done is set when the event happened: the occurrence was marked completed, or the event was
+	// placed by what actually happened (a confirmed start, its chain or a band workout).
 	Done bool
 }
 
-// class is how the report counts the planned time of an event. A sport event counts as sport
-// only once it is marked done: a plan alone says nothing about whether the workout happened,
-// and a band workout is counted from the band at its real time.
+// class is how the report counts the time of an event. A sport event counts as sport only once
+// it is done: a plan alone says nothing about whether the workout happened, and a band workout
+// is counted from the band at its real time.
 func (ev plannedEvent) class() DayClass {
 	if ev.Sport && ev.Done {
 		return ClassSport
@@ -337,6 +345,7 @@ func BuildDayReport(in DayReportInput) DayReport {
 		Games:           []NamedMinutes{},
 		Social:          []NamedMinutes{},
 		Workouts:        []WorkoutLine{},
+		Events:          []EventLine{},
 	}
 
 	grid := newMinuteGrid(in.From, window, loc)
@@ -371,7 +380,8 @@ func BuildDayReport(in DayReportInput) DayReport {
 		grid.add(w.Start, w.End, ClassSport, "Тренировка: "+ExerciseTitle(w.Exercise))
 	}
 	workoutOutsideSeconds := workoutSecondsBefore(workouts, in.From)
-	events := plannedEvents(in.Tasks, in.Date, loc, in.To)
+	events, eventLines := reportEvents(in, loc)
+	r.Events = eventLines
 	for _, ev := range events {
 		grid.add(ev.Start, ev.End, ev.class(), ev.Title)
 	}
@@ -662,7 +672,7 @@ func plannedEvents(tasks []models.DayTask, date string, loc *time.Location, unti
 		if end.After(until) {
 			end = until
 		}
-		out = append(out, plannedEvent{Title: t.Title, Start: start, End: end, Sport: IsSportTitle(t.Title), Done: t.Status == "completed"})
+		out = append(out, plannedEvent{Title: t.Title, Start: start, End: end, Sport: IsSportTitle(t.Title), Source: EventByPlan, Done: t.Status == "completed"})
 	}
 	return out
 }
@@ -1002,7 +1012,10 @@ func activityLines(in DayReportInput, events []plannedEvent, phoneApps []PhoneAp
 			continue
 		}
 		source := sourceSchedule
-		if ev.Sport && !ev.Done {
+		switch {
+		case ev.Source != EventByPlan:
+			source = sourceFact
+		case ev.Sport && !ev.Done:
 			source = sourceUnmarked
 		}
 		lines = append(lines, ActivityLine{Name: ev.Title, Source: source, Class: ev.class(), Minutes: int(end.Sub(start) / time.Minute)})

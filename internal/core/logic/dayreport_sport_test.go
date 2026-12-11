@@ -114,3 +114,20 @@ func TestWorkoutSecondsBefore(t *testing.T) {
 		t.Errorf("до окна 30 + 10 минут, вложенная запись не добавляет: %d", got/60)
 	}
 }
+
+func TestCompletedPlanEventCountsWithEventDay(t *testing.T) {
+	day := realizedDay(nil, nil, nil)
+	in := eventReportInput(day, nil)
+	for _, e := range day.Events {
+		if e.Title == "Зал" {
+			in.Tasks = append(in.Tasks, doneEvent(e.Title, clock(e.StartMin), clock(e.EndMin())))
+		}
+	}
+	if len(in.Tasks) != 1 {
+		t.Fatalf("в плане нет зала: %+v", day.Events)
+	}
+	r := BuildDayReport(in)
+	if r.SportMinutes != 70 {
+		t.Errorf("зал по плану, отмеченный выполненным, — спорт: %d", r.SportMinutes)
+	}
+}

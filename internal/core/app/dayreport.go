@@ -97,6 +97,9 @@ func (a *App) buildDayReport(ctx context.Context, p models.ChatProfile, loc *tim
 	if occs, err := a.Tasks.Occurrences(ctx, date, date, ""); err == nil {
 		in.Tasks = logic.BuildDayTasks(occs)
 		in.TasksOK = true
+		byID, planOccs := occurrencePlan(occs)
+		day := a.eventDay(ctx, p, loc, now, date, byID, planOccs)
+		in.Events = &day
 	} else {
 		a.Log.Warn("отчёт о дне: задачи недоступны", zap.Error(err))
 	}
@@ -131,6 +134,29 @@ func (a *App) buildDayReport(ctx context.Context, p models.ChatProfile, loc *tim
 		a.Log.Warn("отчёт о дне: сон и тренировки недоступны", zap.Error(err))
 	}
 	return logic.BuildDayReport(in), nil
+}
+
+// occurrencePlan turns occurrences with the task embedded into the task index and occurrence list
+// that the event plan is built from.
+func occurrencePlan(occs []map[string]any) (map[string]map[string]any, []map[string]any) {
+	byID := make(map[string]map[string]any, len(occs))
+	out := make([]map[string]any, 0, len(occs))
+	for _, occ := range occs {
+		task, _ := occ["task"].(map[string]any)
+		if task == nil {
+			continue
+		}
+		id, _ := occ["task_id"].(string)
+		if id == "" {
+			id, _ = task["id"].(string)
+		}
+		if id == "" {
+			continue
+		}
+		byID[id] = task
+		out = append(out, map[string]any{"task_id": id, "status": occ["status"]})
+	}
+	return byID, out
 }
 
 func (a *App) phoneDaySummary(ctx context.Context, chatID int64, date string, until time.Time, loc *time.Location) *logic.PhoneDaySummary {
@@ -240,6 +266,7 @@ func dayReportContext(r logic.DayReport, t logic.DayReportText) map[string]any {
 			"laptop_by_hours":             r.LaptopByHours,
 			"distraction_minutes":         r.DistractionMinutes,
 			"sport_minutes":               r.SportMinutes,
+			"events":                      r.Events,
 			"neutral_minutes":             r.NeutralMinutes,
 			"unknown_minutes":             r.UnknownMinutes,
 			"longest_focus":               r.LongestFocus,

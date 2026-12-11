@@ -98,7 +98,7 @@ func Load() Config {
 	v.SetDefault("DB_SSLMODE", "disable")
 	v.SetDefault("KAFKA_BROKERS", "localhost:9094")
 	v.SetDefault("OPENROUTER_BASE_URL", "https://ai-gateway.vercel.sh/v1")
-	v.SetDefault("LLM_MODEL", "alibaba/qwen3.8-flash")
+	v.SetDefault("LLM_MODEL", "thinkingmachines/inkling-2-small")
 	v.SetDefault("LLM_TIMEOUT_SECONDS", 90)
 	v.SetDefault("LLM_MAX_TOKENS", 4096)
 	v.SetDefault("REACT_MAX_ITERATIONS", 8)

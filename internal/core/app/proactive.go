@@ -257,6 +257,9 @@ func (a *App) maybeWorkNudge(ctx context.Context, p models.ChatProfile, loc *tim
 	if !last.IsZero() && now.Sub(last) < time.Duration(gap)*time.Minute {
 		return
 	}
+	if a.laptopBusy(ctx) {
+		return
+	}
 
 	activity, err := a.PhoneActivity(ctx, p.ChatID)
 	if err != nil {
@@ -304,7 +307,11 @@ func (a *App) maybeStallNudge(ctx context.Context, p models.ChatProfile, loc *ti
 	if gap <= 0 {
 		gap = 120
 	}
-	if localMin < p.MorningPlanMin+gap {
+	since := p.MorningPlanMin
+	if end, ok := lastNonPomodoroEnd(byID, occs, localMin); ok && end > since {
+		since = end
+	}
+	if localMin < since+gap {
 		return
 	}
 	if _, busy := nonPomodoroEventAt(byID, occs, localMin, ""); busy {
@@ -318,10 +325,13 @@ func (a *App) maybeStallNudge(ctx context.Context, p models.ChatProfile, loc *ti
 	if !last.IsZero() && now.Sub(last) < time.Duration(gap)*time.Minute {
 		return
 	}
+	if a.laptopBusy(ctx) {
+		return
+	}
 	if !a.nudgeCooldownPassed(ctx, p.ChatID, localDate, now, a.Cfg.StallCooldownMin, 150) {
 		return
 	}
-	stallMin := localMin - p.MorningPlanMin
+	stallMin := localMin - since
 	if !last.IsZero() && int(now.Sub(last).Minutes()) < stallMin {
 		stallMin = int(now.Sub(last).Minutes())
 	}
@@ -345,6 +355,27 @@ func (a *App) maybeStallNudge(ctx context.Context, p models.ChatProfile, loc *ti
 	}
 	a.setNudgeAt(ctx, stallNudgeKey(p.ChatID), localDate, now)
 	a.Log.Info("нудж по простою", zap.Int("дел", pending), zap.Int("минут_без_помидоров", stallMin))
+}
+
+func lastNonPomodoroEnd(byID map[string]map[string]any, occs []map[string]any, minute int) (int, bool) {
+	latest, found := 0, false
+	for _, occ := range occs {
+		taskID, _ := occ["task_id"].(string)
+		task, ok := byID[taskID]
+		if !ok || !taskOpen(task) || requiresPomodoro(task) {
+			continue
+		}
+		startRaw, ok := task["start_time_minutes"].(float64)
+		if !ok {
+			continue
+		}
+		durRaw, _ := task["estimated_duration_minutes"].(float64)
+		end := int(startRaw) + int(durRaw)
+		if end <= minute && (!found || end > latest) {
+			latest, found = end, true
+		}
+	}
+	return latest, found
 }
 
 func pendingWork(byID map[string]map[string]any, occs []map[string]any) (int, []string) {
@@ -491,6 +522,11 @@ func (a *App) laptopStatus(ctx context.Context) (*pomoclient.ActivityStatus, err
 		return found, nil
 	}
 	return nil, lastErr
+}
+
+func (a *App) laptopBusy(ctx context.Context) bool {
+	st, err := a.laptopStatus(ctx)
+	return err == nil && st != nil && st.Tracking && logic.LaptopKindBusy(st.Kind)
 }
 
 func (a *App) pomodoroOnBreak(ctx context.Context) bool {

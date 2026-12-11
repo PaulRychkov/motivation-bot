@@ -13,11 +13,12 @@ const (
 	BrowserAbsent     = "absent"
 	BrowserUnreadable = "unreadable"
 
-	laptopKindUseful   = "useful"
-	laptopKindRemote   = "remote"
-	laptopKindRest     = "rest"
-	laptopKindIdle     = "idle"
-	laptopKindInactive = "inactive_screen"
+	laptopKindUseful    = "useful"
+	laptopKindUnplanned = "unplanned"
+	laptopKindRemote    = "remote"
+	laptopKindRest      = "rest"
+	laptopKindIdle      = "idle"
+	laptopKindInactive  = "inactive_screen"
 
 	laptopUnknownActivity = "не определено"
 	LaptopUnknownName     = "ноутбук: не определено"
@@ -33,11 +34,12 @@ var laptopDistractingCategories = map[string]bool{
 }
 
 type LaptopTotals struct {
-	Useful  int `json:"useful_seconds"`
-	Remote  int `json:"remote_seconds"`
-	Rest    int `json:"rest_seconds"`
-	Idle    int `json:"inactive_screen_seconds"`
-	Unknown int `json:"unknown_seconds"`
+	Useful    int `json:"useful_seconds"`
+	Unplanned int `json:"unplanned_seconds"`
+	Remote    int `json:"remote_seconds"`
+	Rest      int `json:"rest_seconds"`
+	Idle      int `json:"inactive_screen_seconds"`
+	Unknown   int `json:"unknown_seconds"`
 }
 
 type LaptopActivity struct {
@@ -102,7 +104,7 @@ type LaptopReport struct {
 
 func (r LaptopReport) Recorded() bool {
 	t := r.Totals
-	return r.Segments > 0 || len(r.Timeline) > 0 || t.Useful+t.Remote+t.Rest+t.Idle+t.Unknown > 0
+	return r.Segments > 0 || len(r.Timeline) > 0 || t.Useful+t.Unplanned+t.Remote+t.Rest+t.Idle+t.Unknown > 0
 }
 
 func (r LaptopReport) UsefulSeconds() int {
@@ -247,11 +249,19 @@ func rawIDText(raw json.RawMessage) string {
 	return text
 }
 
+func LaptopKindBusy(kind string) bool {
+	switch kind {
+	case laptopKindUseful, laptopKindUnplanned, laptopKindRemote:
+		return true
+	}
+	return false
+}
+
 func LaptopSpanClass(kind, category string) DayClass {
 	switch kind {
 	case laptopKindUseful, laptopKindRemote:
 		return ClassProductive
-	case laptopKindInactive, laptopKindIdle:
+	case laptopKindUnplanned, laptopKindInactive, laptopKindIdle:
 		return ClassNeutral
 	case laptopKindRest:
 		if laptopDistractingCategories[category] {
@@ -310,6 +320,8 @@ func LaptopActivityClass(kind, category string) DayClass {
 	switch kind {
 	case laptopKindUseful, laptopKindRemote:
 		return ClassProductive
+	case laptopKindUnplanned:
+		return ClassNeutral
 	case laptopKindRest:
 		if laptopDistractingCategories[category] {
 			return ClassDistraction

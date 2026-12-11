@@ -2,7 +2,7 @@
 
 A Telegram bot that helps finish tasks: a morning plan, an evening review, deadline reminders, praise for done work, free pings within a daily budget and a nightly day report with an objective productivity score. It is part of the activization ecosystem (tasks + pomodoro + bot); services talk over Kafka with CloudEvents 1.0.
 
-The "hybrid" concept: core-service creates the guaranteed touch points (schedule, deadlines, day report facts), while a ReAct agent writes the content and tone of every message (LLM through an OpenAI-compatible gateway, Vercel AI Gateway by default; the model is set by `BOT_LLM_MODEL`, default and production — alibaba/qwen3.8-flash).
+The "hybrid" concept: core-service creates the guaranteed touch points (schedule, deadlines, day report facts), while a ReAct agent writes the content and tone of every message (LLM through an OpenAI-compatible gateway, Vercel AI Gateway by default; the model is set by `BOT_LLM_MODEL`, default and production — thinkingmachines/inkling-2-small).
 
 ## Architecture
 
@@ -99,7 +99,7 @@ Pure logic (activation matcher, schedule, phone timeline, day report metrics and
 | TELEGRAM_BOT_TOKEN | — | BotFather token (no BOT_ prefix) |
 | OPENROUTER_API_KEY | — | key of the LLM gateway, a Vercel AI Gateway key by default (no BOT_ prefix; the name is historical) |
 | BOT_OPENROUTER_BASE_URL | https://ai-gateway.vercel.sh/v1 | OpenAI-compatible chat API (Vercel AI Gateway, OpenRouter or another gateway) |
-| BOT_LLM_MODEL | alibaba/qwen3.8-flash | agent model, in the id format of the gateway |
+| BOT_LLM_MODEL | thinkingmachines/inkling-2-small | agent model, in the id format of the gateway |
 | BOT_HTTP_PORT | 8083 | core REST port |
 | BOT_DB_HOST/PORT/USER/PASSWORD/NAME | localhost/5435/bot/bot/bot | PostgreSQL |
 | BOT_KAFKA_BROKERS | localhost:9094 | comma-separated brokers |
@@ -205,7 +205,7 @@ At `day_report_min` of the profile (default `BOT_DAY_REPORT_MINUTES` = 22:00) th
 - band: the night sleep (the longest sleep record ending on the report date before 15:00) and the workouts from local midnight to the end of the window, read from the `sleep` and `workout` phone events starting 24 hours before the window;
 - phone: the timeline above; when it is missing for the day, or covers less than half of the app time of the last `phone.usage.snapshot` of that local day (taken before the end of the window), the snapshot's `today` totals fill the gap — app time beyond the timeline, unlocks and app time as screen time. Snapshot totals count from local midnight and carry no times, so the report says that phone time is not placed by hour.
 
-**Minute classification.** The window is split into minutes and every source paints its spans: focus sessions as productive only outside the time the laptop `timeline` covers (inside it the timeline is the minute-accurate record, and a session drawn from its start would paint its pauses as work), phone apps of distracting categories as distraction and other apps as neutral, task events as neutral or sport, band sleep as neutral and band workouts as sport. Laptop `timeline` spans are painted too: useful and remote as productive, inactive_screen as neutral (laptop without input), rest as distraction when its activity category is entertainment video, games, social, news or shopping and as neutral otherwise; unknown spans are skipped. A minute takes the highest-priority class that covers at least 30 s of it (distraction > productive > sport > neutral); if none does but the minute is covered for 30 s in total, it takes the dominant class; otherwise it stays "no data".
+**Minute classification.** The window is split into minutes and every source paints its spans: focus sessions as productive only outside the time the laptop `timeline` covers (inside it the timeline is the minute-accurate record, and a session drawn from its start would paint its pauses as work), phone apps of distracting categories as distraction and other apps as neutral, task events as neutral or sport, band sleep as neutral and band workouts as sport. Laptop `timeline` spans are painted too: useful and remote as productive, unplanned (useful work outside the plan) and inactive_screen as neutral, rest as distraction when its activity category is entertainment video, games, social, news or shopping and as neutral otherwise; unknown spans are skipped. A minute takes the highest-priority class that covers at least 30 s of it (distraction > productive > sport > neutral); if none does but the minute is covered for 30 s in total, it takes the dominant class; otherwise it stays "no data".
 
 Totals without times are then moved into the remaining minutes, so the classes always add up to the window. Phone snapshot distraction (video, games, social) goes first and takes "no data" minutes, then neutral ones. Without a laptop timeline the laptop day totals follow: useful and remote work beyond the minutes already placed as productive becomes productive, rest activities in the distracting categories become distraction, the remaining rest becomes neutral. Neutral phone snapshot time comes last. Moved minutes are reported as an "of which … from the phone summary / on the laptop" note and do not appear in the hourly timeline. The longest focus is the longest run of productive minutes where gaps of up to 2 minutes are bridged and any distraction breaks the run.
 
@@ -253,7 +253,8 @@ Rules enforced by code, not only by the prompt:
 
 - an event without pomodoros gets one "starting soon" reminder, without "starting now" and without "pomodoro not started"; if any other timed task is still running at that minute (preparation → gym → commute, or lunch inside the 10:00–19:00 work window), the reminder is not sent, so only the start of a block is announced;
 - there is no "overdue occurrence" reminder for timed tasks: they are covered by the start reminders above, and an event that simply happens by the clock is never reported as overdue;
-- the "no pomodoros for a while", "stuck in the phone" and "resting at the laptop" nudges stay silent while an event without pomodoros is running;
+- the "no pomodoros for a while", "stuck in the phone" and "resting at the laptop" nudges stay silent while an event without pomodoros is running; being offline then (commute, gym, lunch) is normal, so the "no pomodoros for a while" gap counts from the end of the last such event, not from the morning plan;
+- the "no pomodoros for a while" and "stuck in the phone" nudges also stay silent while the laptop tracker reports planned work, remote work or useful work outside the plan (`kind` `useful`, `remote` or `unplanned`: mail, chats, calls, popular science); only rest counts as rest;
 - every reminder and nudge has a deterministic text built from its facts (task title and time, minutes of rest or distraction, apps, the day's open tasks); it goes out when the LLM fails, so a message never says "a task" without naming it;
 - `BOT_MEETING_MAX_DURATION_MINUTES` on the server is raised to 600, otherwise the 10:00–19:00 work window would fall out of reminders.
 

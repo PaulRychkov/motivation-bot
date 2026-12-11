@@ -326,6 +326,7 @@ func TestLaptopActivityClass(t *testing.T) {
 	}{
 		{"useful", "programming", ClassProductive},
 		{"remote", "work", ClassProductive},
+		{"unplanned", "mail", ClassNeutral},
 		{"rest", "entertainment_video", ClassDistraction},
 		{"rest", "news", ClassDistraction},
 		{"rest", "messaging", ClassNeutral},
@@ -335,6 +336,30 @@ func TestLaptopActivityClass(t *testing.T) {
 	for _, c := range cases {
 		if got := LaptopActivityClass(c.kind, c.category); got != c.want {
 			t.Errorf("%s/%s = %s, ожидалось %s", c.kind, c.category, got, c.want)
+		}
+	}
+}
+
+func TestLaptopSpanClassAndBusy(t *testing.T) {
+	cases := []struct {
+		kind, category string
+		class          DayClass
+		busy           bool
+	}{
+		{"useful", "programming", ClassProductive, true},
+		{"remote", "call", ClassProductive, true},
+		{"unplanned", "call", ClassNeutral, true},
+		{"unplanned", "popular_science", ClassNeutral, true},
+		{"rest", "games", ClassDistraction, false},
+		{"inactive_screen", "", ClassNeutral, false},
+		{"unknown", "other", ClassUnknown, false},
+	}
+	for _, c := range cases {
+		if got := LaptopSpanClass(c.kind, c.category); got != c.class {
+			t.Errorf("%s/%s = %s, ожидалось %s", c.kind, c.category, got, c.class)
+		}
+		if got := LaptopKindBusy(c.kind); got != c.busy {
+			t.Errorf("%s занят = %v, ожидалось %v", c.kind, got, c.busy)
 		}
 	}
 }

@@ -42,6 +42,12 @@ func event(title, start, end string) models.DayTask {
 	return models.DayTask{Title: title, Kind: models.DayTaskEvent, Start: start, End: end, Status: "pending"}
 }
 
+func doneEvent(title, start, end string) models.DayTask {
+	e := event(title, start, end)
+	e.Status = "completed"
+	return e
+}
+
 func goodDayInput() DayReportInput {
 	return DayReportInput{
 		Date:          "2026-12-10",
@@ -58,7 +64,7 @@ func goodDayInput() DayReportInput {
 		}},
 		Tasks: []models.DayTask{
 			event("Сборы в зал", "18:00", "18:30"),
-			event("Зал", "18:30", "19:40"),
+			doneEvent("Зал", "18:30", "19:40"),
 			event("Дорога из зала", "19:40", "20:00"),
 			{Title: "Работа", Kind: models.DayTaskWindow, Start: "10:00", End: "19:00", Status: "pending"},
 			{Title: "Английский", Kind: models.DayTaskEffort, EffortMinutes: 60, ProgressMinutes: 60, Status: "completed"},
@@ -182,7 +188,7 @@ func TestEmptyDayScoresZeroAndReportsMissingSources(t *testing.T) {
 func TestDistractionDuringFocusAndSportWins(t *testing.T) {
 	in := DayReportInput{
 		Date: "2026-12-10", Location: time.UTC, From: at(6, 0, 0), To: at(22, 0, 0), SessionsOK: true, TasksOK: true,
-		Tasks:    []models.DayTask{event("Зал", "07:00", "08:00")},
+		Tasks:    []models.DayTask{doneEvent("Зал", "07:00", "08:00")},
 		Sessions: []FocusSession{focus("Работа", 10, 0, 11, 0)},
 		Phone: phoneOf(10,
 			phoneApp("Instagram", "social", 7, 0, 7, 20),

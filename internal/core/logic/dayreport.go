@@ -44,6 +44,9 @@ const (
 	sourceLaptop   = "ноутбук"
 	sourcePomodoro = "помидоры"
 	sourceSchedule = "по расписанию"
+	// sourceUnmarked is a sport event that stayed on the plan: nobody marked it done and the band
+	// recorded nothing, so the report shows it but does not count it as sport.
+	sourceUnmarked = "по расписанию без отметки"
 )
 
 var dayClasses = []DayClass{ClassProductive, ClassSport, ClassDistraction, ClassNeutral, ClassUnknown}
@@ -291,6 +294,18 @@ type plannedEvent struct {
 	Start time.Time
 	End   time.Time
 	Sport bool
+	// Done is set when the occurrence was marked completed.
+	Done bool
+}
+
+// class is how the report counts the planned time of an event. A sport event counts as sport
+// only once it is marked done: a plan alone says nothing about whether the workout happened,
+// and a band workout is counted from the band at its real time.
+func (ev plannedEvent) class() DayClass {
+	if ev.Sport && ev.Done {
+		return ClassSport
+	}
+	return ClassNeutral
 }
 
 func BuildDayReport(in DayReportInput) DayReport {
@@ -350,19 +365,15 @@ func BuildDayReport(in DayReportInput) DayReport {
 		r.Sleep = sleepLine(*night, loc)
 		grid.add(night.Start, night.End, ClassNeutral, "Сон")
 	}
-	workoutOutsideSeconds := 0
-	for _, w := range Workouts(in.Health, localMidnight(in.Date, in.From, loc), in.To) {
+	workouts := Workouts(in.Health, localMidnight(in.Date, in.From, loc), in.To)
+	for _, w := range workouts {
 		r.Workouts = append(r.Workouts, workoutLine(w, loc))
-		placed := grid.add(w.Start, w.End, ClassSport, "Тренировка: "+ExerciseTitle(w.Exercise))
-		workoutOutsideSeconds += int(w.End.Sub(w.Start)/time.Second) - placed
+		grid.add(w.Start, w.End, ClassSport, "Тренировка: "+ExerciseTitle(w.Exercise))
 	}
+	workoutOutsideSeconds := workoutSecondsBefore(workouts, in.From)
 	events := plannedEvents(in.Tasks, in.Date, loc, in.To)
 	for _, ev := range events {
-		class := ClassNeutral
-		if ev.Sport {
-			class = ClassSport
-		}
-		grid.add(ev.Start, ev.End, class, ev.Title)
+		grid.add(ev.Start, ev.End, ev.class(), ev.Title)
 	}
 
 	classes := grid.resolve()
@@ -651,9 +662,44 @@ func plannedEvents(tasks []models.DayTask, date string, loc *time.Location, unti
 		if end.After(until) {
 			end = until
 		}
-		out = append(out, plannedEvent{Title: t.Title, Start: start, End: end, Sport: IsSportTitle(t.Title)})
+		out = append(out, plannedEvent{Title: t.Title, Start: start, End: end, Sport: IsSportTitle(t.Title), Done: t.Status == "completed"})
 	}
 	return out
+}
+
+// workoutSecondsBefore is the band workout time before the report window, each second once: the
+// same workout often arrives twice (the band app and the phone both write it).
+func workoutSecondsBefore(workouts []HealthSession, from time.Time) int {
+	spans := make([]LaptopSpan, 0, len(workouts))
+	for _, w := range workouts {
+		end := w.End
+		if end.After(from) {
+			end = from
+		}
+		if end.After(w.Start) {
+			spans = append(spans, LaptopSpan{Start: w.Start, End: end})
+		}
+	}
+	sort.Slice(spans, func(i, j int) bool { return spans[i].Start.Before(spans[j].Start) })
+	total := time.Duration(0)
+	var cur LaptopSpan
+	for i, s := range spans {
+		switch {
+		case i == 0:
+			cur = s
+		case !s.Start.After(cur.End):
+			if s.End.After(cur.End) {
+				cur.End = s.End
+			}
+		default:
+			total += cur.End.Sub(cur.Start)
+			cur = s
+		}
+	}
+	if len(spans) > 0 {
+		total += cur.End.Sub(cur.Start)
+	}
+	return int(total / time.Second)
 }
 
 type minuteGrid struct {
@@ -955,11 +1001,11 @@ func activityLines(in DayReportInput, events []plannedEvent, phoneApps []PhoneAp
 		if !end.After(start) {
 			continue
 		}
-		class := ClassNeutral
-		if ev.Sport {
-			class = ClassSport
+		source := sourceSchedule
+		if ev.Sport && !ev.Done {
+			source = sourceUnmarked
 		}
-		lines = append(lines, ActivityLine{Name: ev.Title, Source: sourceSchedule, Class: class, Minutes: int(end.Sub(start) / time.Minute)})
+		lines = append(lines, ActivityLine{Name: ev.Title, Source: source, Class: ev.class(), Minutes: int(end.Sub(start) / time.Minute)})
 	}
 	lines = mergeActivities(lines)
 	sort.SliceStable(lines, func(i, j int) bool {

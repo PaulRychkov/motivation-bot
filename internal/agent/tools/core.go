@@ -203,5 +203,27 @@ func NewCoreTools(core *coreclient.Client, chatID int64) *Static {
 			return MustJSON(activity), nil
 		})
 
+	s.Add("mark_event_started",
+		"Записать фактический старт события по времени (сборы в зал, зал, дорога, встреча), когда пользователь сам говорит, что уже начал или начал в какое-то время. От этого бот считает фактическое время события, глушит напоминания на это время и не принимает его за простой. Укажи task_id или название события из снимка дня; started_at — только если пользователь назвал время, иначе старт = сейчас.",
+		map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"task_id":    map[string]any{"type": "string", "description": "UUID задачи-события из tasks"},
+				"title":      map[string]any{"type": "string", "description": "название события, если task_id неизвестен"},
+				"started_at": map[string]any{"type": "string", "description": "RFC3339 с часовым поясом, когда событие фактически началось"},
+			},
+		},
+		func(ctx context.Context, args json.RawMessage) (string, error) {
+			var in models.EventStartRequest
+			if err := json.Unmarshal(args, &in); err != nil {
+				return "", fmt.Errorf("невалидные аргументы: %w", err)
+			}
+			run, err := core.MarkEventStarted(ctx, chatID, in)
+			if err != nil {
+				return "", err
+			}
+			return MustJSON(run), nil
+		})
+
 	return s
 }

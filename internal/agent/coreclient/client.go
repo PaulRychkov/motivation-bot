@@ -116,6 +116,12 @@ func (c *Client) DaySnapshot(ctx context.Context, chatID int64) (models.DaySnaps
 	return res, err
 }
 
+func (c *Client) MarkEventStarted(ctx context.Context, chatID int64, in models.EventStartRequest) (models.EventRun, error) {
+	var run models.EventRun
+	err := c.do(ctx, http.MethodPost, fmt.Sprintf("/internal/v1/events/%d/start", chatID), in, &run)
+	return run, err
+}
+
 func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
 	var reader io.Reader
 	if body != nil {

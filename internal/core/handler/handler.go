@@ -38,6 +38,7 @@ type Service interface {
 	PhoneTimeline(ctx context.Context, chatID int64, date string) (logic.PhoneTimeline, error)
 	DaySnapshot(ctx context.Context, chatID int64) (models.DaySnapshot, error)
 	DayReport(ctx context.Context, chatID int64, date string) (logic.DayReportView, error)
+	MarkEventStarted(ctx context.Context, chatID int64, in models.EventStartRequest) (models.EventRun, error)
 }
 
 var allowedOutcomes = map[string]bool{
@@ -89,6 +90,7 @@ func New(svc Service, log *zap.Logger, ingestToken string) *gin.Engine {
 	in.GET("/day/:chat_id", h.daySnapshot)
 	in.GET("/activity/:chat_id/phone", h.phoneTimeline)
 	in.GET("/day-report/:chat_id", h.dayReport)
+	in.POST("/events/:chat_id/start", h.markEventStarted)
 
 	ingest := r.Group("/ingest/v1")
 	ingest.POST("/phone-usage", h.ingestPhoneUsage)
@@ -434,6 +436,28 @@ func (h *Handler) dayReport(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, view)
+}
+
+func (h *Handler) markEventStarted(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	var in models.EventStartRequest
+	if err := c.ShouldBindJSON(&in); err != nil {
+		errResp(c, http.StatusBadRequest, "bad_json", err.Error())
+		return
+	}
+	run, err := h.svc.MarkEventStarted(c.Request.Context(), chatID, in)
+	if err != nil {
+		if errors.Is(err, models.ErrInvalid) {
+			errResp(c, http.StatusBadRequest, "bad_event", err.Error())
+			return
+		}
+		h.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, run)
 }
 
 func (h *Handler) daySnapshot(c *gin.Context) {

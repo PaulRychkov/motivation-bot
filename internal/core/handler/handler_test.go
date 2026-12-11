@@ -154,6 +154,35 @@ func (f *fakeService) PhoneActivity(context.Context, int64) (models.PhoneActivit
 	return models.PhoneActivity{TodayMinutes: 120, TodayDistractingMinutes: 45}, nil
 }
 
+func (f *fakeService) MarkEventStarted(_ context.Context, chatID int64, in models.EventStartRequest) (models.EventRun, error) {
+	if chatID != 42 {
+		return models.EventRun{}, models.ErrNotFound
+	}
+	if in.TaskID == "" && in.Title == "" {
+		return models.EventRun{}, models.ErrInvalid
+	}
+	return models.EventRun{ChatID: chatID, TaskID: "gym", Source: models.EventRunSourceChat}, nil
+}
+
+func TestMarkEventStartedEndpoint(t *testing.T) {
+	_, r := setup(t)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/internal/v1/events/42/start", strings.NewReader(`{"title":"Зал"}`)))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"task_id":"gym"`) {
+		t.Fatalf("старт события: %d %s", w.Code, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/internal/v1/events/42/start", strings.NewReader(`{}`)))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("без события должно быть 400, получено %d", w.Code)
+	}
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/internal/v1/events/7/start", strings.NewReader(`{"title":"Зал"}`)))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("неизвестный chat_id должен давать 404, получено %d", w.Code)
+	}
+}
+
 func (f *fakeService) DaySnapshot(_ context.Context, chatID int64) (models.DaySnapshot, error) {
 	if chatID != 42 {
 		return models.DaySnapshot{}, models.ErrNotFound

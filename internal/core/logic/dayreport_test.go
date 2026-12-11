@@ -51,6 +51,11 @@ func goodDayInput() DayReportInput {
 		TargetMinutes: 360,
 		TasksOK:       true,
 		SessionsOK:    true,
+		HealthOK:      true,
+		Health: []HealthSession{{
+			Kind: PhoneSleep, RecordID: "night", Source: "Mi Fitness",
+			Start: time.Date(2026, 12, 9, 22, 30, 0, 0, time.UTC), End: time.Date(2026, 12, 10, 5, 50, 0, 0, time.UTC),
+		}},
 		Tasks: []models.DayTask{
 			event("Сборы в зал", "18:00", "18:30"),
 			event("Зал", "18:30", "19:40"),
@@ -161,8 +166,8 @@ func TestEmptyDayScoresZeroAndReportsMissingSources(t *testing.T) {
 	if r.Score != 0 || r.UnknownMinutes != 960 {
 		t.Errorf("день без данных: оценка %.1f, без данных %d", r.Score, r.UnknownMinutes)
 	}
-	if len(r.Missing()) != 5 {
-		t.Fatalf("все пять источников отсутствуют: %+v", r.Missing())
+	if len(r.Missing()) != 6 {
+		t.Fatalf("все шесть источников отсутствуют: %+v", r.Missing())
 	}
 	text := RenderDayReport(r)
 	if !strings.Contains(text.Facts, "Нет данных: задачи — сервис задач недоступен") ||

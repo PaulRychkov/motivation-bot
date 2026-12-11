@@ -147,7 +147,7 @@ func TestDayReportToleratesMissingSources(t *testing.T) {
 	for _, s := range r.Missing() {
 		missing = append(missing, s.Name)
 	}
-	if strings.Join(missing, ",") != "задачи,помидоры,ноутбук,браузер" {
+	if strings.Join(missing, ",") != "задачи,помидоры,ноутбук,браузер,браслет" {
 		t.Errorf("недоступные источники: %v", missing)
 	}
 	if !strings.Contains(view.Message, "Нет данных:") || !strings.Contains(view.Message, "YouTube") {
@@ -246,5 +246,50 @@ func TestDayReportTakesFirstSnapshotAfterWindowWhenNoneInside(t *testing.T) {
 	}
 	if !strings.Contains(view.Message, "по сводке на 22:10") {
 		t.Errorf("report text:\n%s", view.Message)
+	}
+}
+
+func healthBatch(t *testing.T, a *App, id string, events string) models.IngestResult {
+	t.Helper()
+	payload := fmt.Sprintf(`{"specversion":"1.0","id":%q,"source":"phone","type":"phone.activity.events","subject":"PKX110","time":"2026-12-09T08:00:00Z","datacontenttype":"application/json","data":{"device_id":"PKX110","chat_id":%d,"timezone":"Asia/Qyzylorda","from":"2026-12-08T18:00:00Z","to":"2026-12-09T04:00:00Z","events":[%s]}}`, id, testChatID, events)
+	res, err := a.IngestPhoneUsage(context.Background(), []byte(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func TestDayReportShowsBandSleepAndWorkouts(t *testing.T) {
+	a := sqliteApp(t, "")
+	ctx := context.Background()
+	healthBatch(t, a, "h1", `{"t":"2026-12-08T18:40:00.000Z","kind":"sleep","package":"com.mi.health","label":"Mi Fitness","end":"2026-12-09T01:20:00.000Z","record_id":"night","modified_ms":1,"stages":[{"start":"2026-12-08T18:40:00.000Z","end":"2026-12-08T20:00:00.000Z","stage":"deep"}]},
+		{"t":"2026-12-09T02:15:00.000Z","kind":"workout","package":"com.mi.health","label":"Mi Fitness","end":"2026-12-09T03:25:00.000Z","record_id":"gym","modified_ms":1,"exercise":"strength_training"}`)
+	healthBatch(t, a, "h2", `{"t":"2026-12-08T18:40:00.000Z","kind":"sleep","package":"com.mi.health","label":"Mi Fitness","end":"2026-12-09T01:35:00.000Z","record_id":"night","modified_ms":2,"stages":[{"start":"2026-12-08T18:40:00.000Z","end":"2026-12-08T20:00:00.000Z","stage":"deep"}]}`)
+	var rows int64
+	a.DB.Model(&models.DeviceEvent{}).Where("kind = ?", "sleep").Count(&rows)
+	if rows != 1 {
+		t.Fatalf("an updated sleep record must replace the old one, rows %d", rows)
+	}
+	view, err := a.DayReport(ctx, testChatID, "2026-12-09")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := view.Report
+	if r.Sleep == nil || r.Sleep.From != "23:40" || r.Sleep.To != "06:35" || r.Sleep.DeepMinutes != 80 {
+		t.Fatalf("night sleep %+v", r.Sleep)
+	}
+	if len(r.Workouts) != 1 || r.Workouts[0].From != "07:15" || r.Workouts[0].Title != "силовая" || r.Workouts[0].Minutes != 70 {
+		t.Fatalf("workouts %+v", r.Workouts)
+	}
+	if r.SportMinutes < 70 {
+		t.Fatalf("band workout must count as sport: %d min", r.SportMinutes)
+	}
+	if r.Pickups != nil && *r.Pickups != 0 {
+		t.Fatalf("band records are not phone pickups: %d", *r.Pickups)
+	}
+	for _, want := range []string{"Сон по браслету: 23:40–06:35", "Тренировки по браслету: 07:15–08:25 силовая (1 ч 10 мин)"} {
+		if !strings.Contains(view.Message, want) {
+			t.Fatalf("report misses %q:\n%s", want, view.Message)
+		}
 	}
 }

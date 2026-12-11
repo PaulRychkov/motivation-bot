@@ -183,6 +183,9 @@ func (b *timelineBuilder) inWindow(t time.Time) bool {
 }
 
 func (b *timelineBuilder) apply(ev models.DeviceEvent) {
+	if IsHealthKind(ev.Kind) {
+		return
+	}
 	t := ev.OccurredAt
 	if b.inWindow(t) {
 		b.out.Events++

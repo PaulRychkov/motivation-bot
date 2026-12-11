@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"go.uber.org/zap"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/PaulRychkov/motivation-bot/internal/cloudevents"
@@ -28,12 +30,20 @@ func (a *App) storeActivityEvents(ctx context.Context, env cloudevents.Envelope)
 	}
 	result := models.IngestResult{Status: models.IngestStored, Received: batch.Received, Skipped: batch.Skipped}
 	if len(batch.Events) > 0 {
-		res := a.DB.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).
-			CreateInBatches(&batch.Events, deviceEventsInsertBatch)
-		if res.Error != nil {
-			return models.IngestResult{}, fmt.Errorf("%w: сохранение событий телефона: %v", models.ErrUnavailable, res.Error)
+		err := a.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := replaceHealthRecords(tx, batch); err != nil {
+				return err
+			}
+			res := tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(&batch.Events, deviceEventsInsertBatch)
+			if res.Error != nil {
+				return res.Error
+			}
+			result.Stored = int(res.RowsAffected)
+			return nil
+		})
+		if err != nil {
+			return models.IngestResult{}, fmt.Errorf("%w: сохранение событий телефона: %v", models.ErrUnavailable, err)
 		}
-		result.Stored = int(res.RowsAffected)
 	}
 	result.Duplicates = len(batch.Events) - result.Stored
 	a.notePhoneCoverage(ctx, batch)
@@ -42,6 +52,52 @@ func (a *App) storeActivityEvents(ctx context.Context, env cloudevents.Envelope)
 		zap.Int("received", result.Received), zap.Int("stored", result.Stored),
 		zap.Int("duplicates", result.Duplicates), zap.Int("skipped", result.Skipped))
 	return result, nil
+}
+
+func replaceHealthRecords(tx *gorm.DB, batch logic.ActivityBatch) error {
+	incoming := map[string]bool{}
+	var since time.Time
+	for _, ev := range batch.Events {
+		id := logic.HealthRecordID(ev)
+		if id == "" {
+			continue
+		}
+		incoming[ev.Kind+"|"+id] = true
+		if since.IsZero() || ev.OccurredAt.Before(since) {
+			since = ev.OccurredAt
+		}
+	}
+	if len(incoming) == 0 {
+		return nil
+	}
+	var existing []models.DeviceEvent
+	if err := tx.Where("chat_id = ? AND device_id = ? AND kind IN ? AND occurred_at >= ?",
+		batch.ChatID, batch.DeviceID, []string{logic.PhoneSleep, logic.PhoneWorkout}, since.Add(-logic.HealthReplaceWindow)).
+		Find(&existing).Error; err != nil {
+		return err
+	}
+	var stale []uuid.UUID
+	for _, ev := range existing {
+		if id := logic.HealthRecordID(ev); id != "" && incoming[ev.Kind+"|"+id] {
+			stale = append(stale, ev.ID)
+		}
+	}
+	if len(stale) == 0 {
+		return nil
+	}
+	return tx.Where("id IN ?", stale).Delete(&models.DeviceEvent{}).Error
+}
+
+func (a *App) healthSessions(ctx context.Context, chatID int64, from, to time.Time) ([]logic.HealthSession, error) {
+	var events []models.DeviceEvent
+	if err := a.DB.WithContext(ctx).
+		Where("chat_id = ? AND kind IN ? AND occurred_at >= ? AND occurred_at < ?",
+			chatID, []string{logic.PhoneSleep, logic.PhoneWorkout}, from.UTC(), to.UTC()).
+		Order("occurred_at").
+		Find(&events).Error; err != nil {
+		return nil, fmt.Errorf("выборка сна и тренировок: %w", err)
+	}
+	return logic.HealthSessions(events), nil
 }
 
 func phoneCoverageKey(chatID int64) string {

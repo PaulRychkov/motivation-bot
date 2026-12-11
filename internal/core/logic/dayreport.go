@@ -146,6 +146,8 @@ type DayReportInput struct {
 	Laptop        *LaptopReport
 	Phone         *PhoneTimeline
 	PhoneSummary  *PhoneDaySummary
+	Health        []HealthSession
+	HealthOK      bool
 }
 
 type PhoneDaySummary struct {
@@ -269,6 +271,8 @@ type DayReport struct {
 	YouTube             []TitleLine    `json:"youtube"`
 	Games               []NamedMinutes `json:"games"`
 	Social              []NamedMinutes `json:"social"`
+	Sleep               *SleepLine     `json:"sleep,omitempty"`
+	Workouts            []WorkoutLine  `json:"workouts"`
 	Sources             []SourceStatus `json:"sources"`
 }
 
@@ -317,6 +321,7 @@ func BuildDayReport(in DayReportInput) DayReport {
 		YouTube:         []TitleLine{},
 		Games:           []NamedMinutes{},
 		Social:          []NamedMinutes{},
+		Workouts:        []WorkoutLine{},
 	}
 
 	grid := newMinuteGrid(in.From, window, loc)
@@ -340,6 +345,16 @@ func BuildDayReport(in DayReportInput) DayReport {
 	}
 	if laptopRecorded {
 		r.LaptopByHours = placeLaptopTimeline(grid, *in.Laptop)
+	}
+	if night := NightSleep(in.Health, in.Date, loc); night != nil {
+		r.Sleep = sleepLine(*night, loc)
+		grid.add(night.Start, night.End, ClassNeutral, "Сон")
+	}
+	workoutOutsideSeconds := 0
+	for _, w := range Workouts(in.Health, localMidnight(in.Date, in.From, loc), in.To) {
+		r.Workouts = append(r.Workouts, workoutLine(w, loc))
+		placed := grid.add(w.Start, w.End, ClassSport, "Тренировка: "+ExerciseTitle(w.Exercise))
+		workoutOutsideSeconds += int(w.End.Sub(w.Start)/time.Second) - placed
 	}
 	events := plannedEvents(in.Tasks, in.Date, loc, in.To)
 	for _, ev := range events {
@@ -370,7 +385,7 @@ func BuildDayReport(in DayReportInput) DayReport {
 	}
 	r.UnplacedPhone = r.UnplacedPhoneDistr + moveMinutes(counts, ClassNeutral, roundMinutes(extraNeutral), ClassUnknown)
 	r.ProductiveMinutes = counts[ClassProductive]
-	r.SportMinutes = counts[ClassSport]
+	r.SportMinutes = counts[ClassSport] + workoutOutsideSeconds/60
 	r.DistractionMinutes = counts[ClassDistraction]
 	r.NeutralMinutes = counts[ClassNeutral]
 	r.UnknownMinutes = counts[ClassUnknown]
@@ -1142,5 +1157,12 @@ func reportSources(in DayReportInput, loc *time.Location, phoneSummary bool) []S
 	case in.Phone.LastEventAt != nil:
 		phone.Note = "до " + in.Phone.LastEventAt.In(loc).Format("15:04")
 	}
-	return []SourceStatus{tasks, pomodoro, laptop, browser, phone}
+	band := SourceStatus{Name: "браслет", OK: in.HealthOK && len(in.Health) > 0}
+	switch {
+	case !in.HealthOK:
+		band.Note = "сон и тренировки не прочитаны"
+	case !band.OK:
+		band.Note = "сон и тренировки из Health Connect за сутки не приходили"
+	}
+	return []SourceStatus{tasks, pomodoro, laptop, browser, phone, band}
 }

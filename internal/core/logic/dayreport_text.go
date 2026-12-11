@@ -136,6 +136,12 @@ func renderFacts(r DayReport) string {
 		summary = append(summary, fmt.Sprintf("Телефон: экран %s, разблокировок %d.", DurationText(*r.PhoneScreenMinutes), *r.Pickups))
 	}
 	b.WriteString(strings.Join(summary, " ") + "\n")
+	if line := sleepText(r.Sleep); line != "" {
+		b.WriteString(line + "\n")
+	}
+	if line := workoutsText(r.Workouts); line != "" {
+		b.WriteString(line + "\n")
+	}
 	b.WriteString(planLine(r.Plan) + "\n")
 
 	if lines := r.Activities; len(lines) > 0 {
@@ -176,6 +182,38 @@ func renderFacts(r DayReport) string {
 		b.WriteString("\nНет данных: " + strings.Join(parts, "; ") + ".")
 	}
 	return strings.TrimSpace(b.String())
+}
+
+func sleepText(s *SleepLine) string {
+	if s == nil {
+		return ""
+	}
+	line := fmt.Sprintf("Сон по браслету: %s–%s, %s", s.From, s.To, DurationText(s.Minutes))
+	var stages []string
+	if s.DeepMinutes > 0 {
+		stages = append(stages, "глубокий "+DurationText(s.DeepMinutes))
+	}
+	if s.RemMinutes > 0 {
+		stages = append(stages, "быстрый "+DurationText(s.RemMinutes))
+	}
+	if s.AwakeMinutes > 0 {
+		stages = append(stages, "без сна "+DurationText(s.AwakeMinutes))
+	}
+	if len(stages) > 0 {
+		line += " (" + strings.Join(stages, ", ") + ")"
+	}
+	return line + "."
+}
+
+func workoutsText(ws []WorkoutLine) string {
+	if len(ws) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(ws))
+	for _, w := range ws {
+		parts = append(parts, fmt.Sprintf("%s–%s %s (%s)", w.From, w.To, w.Title, DurationText(w.Minutes)))
+	}
+	return "Тренировки по браслету: " + strings.Join(parts, "; ") + "."
 }
 
 func planLine(p PlanStats) string {

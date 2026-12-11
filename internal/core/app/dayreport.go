@@ -124,6 +124,12 @@ func (a *App) buildDayReport(ctx context.Context, p models.ChatProfile, loc *tim
 		a.Log.Warn("отчёт о дне: таймлайн телефона недоступен", zap.Error(err))
 	}
 	in.PhoneSummary = a.phoneDaySummary(ctx, p.ChatID, date, to, loc)
+	if health, err := a.healthSessions(ctx, p.ChatID, from.Add(-logic.HealthLookback), to); err == nil {
+		in.Health = health
+		in.HealthOK = true
+	} else {
+		a.Log.Warn("отчёт о дне: сон и тренировки недоступны", zap.Error(err))
+	}
 	return logic.BuildDayReport(in), nil
 }
 

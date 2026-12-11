@@ -1,0 +1,257 @@
+package logic
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
+)
+
+const (
+	PhoneSleep   = "sleep"
+	PhoneWorkout = "workout"
+
+	nightSleepEndsBefore = 15 * time.Hour
+	HealthLookback       = 24 * time.Hour
+	HealthReplaceWindow  = 3 * 24 * time.Hour
+)
+
+var exerciseTitles = map[string]string{
+	"strength_training":   "силовая",
+	"weightlifting":       "штанга",
+	"calisthenics":        "с весом тела",
+	"hiit":                "интервальная",
+	"running":             "бег",
+	"treadmill":           "беговая дорожка",
+	"walking":             "ходьба",
+	"hiking":              "поход",
+	"biking":              "велосипед",
+	"stationary_bike":     "велотренажёр",
+	"elliptical":          "эллипс",
+	"rowing_machine":      "гребной тренажёр",
+	"stair_climbing":      "лестница",
+	"stair_machine":       "степпер",
+	"swimming_pool":       "бассейн",
+	"swimming_open_water": "плавание",
+	"yoga":                "йога",
+	"pilates":             "пилатес",
+	"stretching":          "растяжка",
+	"boxing":              "бокс",
+	"martial_arts":        "единоборства",
+	"dancing":             "танцы",
+	"exercise_class":      "групповая",
+	"boot_camp":           "кроссфит",
+	"other":               "тренировка",
+}
+
+type HealthStage struct {
+	Start time.Time `json:"start"`
+	End   time.Time `json:"end"`
+	Stage string    `json:"stage"`
+}
+
+type HealthSession struct {
+	Kind     string        `json:"kind"`
+	RecordID string        `json:"record_id"`
+	Start    time.Time     `json:"start"`
+	End      time.Time     `json:"end"`
+	Source   string        `json:"source"`
+	Exercise string        `json:"exercise,omitempty"`
+	Stages   []HealthStage `json:"stages,omitempty"`
+	Modified int64         `json:"-"`
+}
+
+type SleepLine struct {
+	From         string `json:"from"`
+	To           string `json:"to"`
+	Minutes      int    `json:"minutes"`
+	DeepMinutes  int    `json:"deep_minutes"`
+	LightMinutes int    `json:"light_minutes"`
+	RemMinutes   int    `json:"rem_minutes"`
+	AwakeMinutes int    `json:"awake_minutes"`
+	Source       string `json:"source"`
+}
+
+type WorkoutLine struct {
+	From    string `json:"from"`
+	To      string `json:"to"`
+	Minutes int    `json:"minutes"`
+	Title   string `json:"title"`
+	Source  string `json:"source"`
+}
+
+func IsHealthKind(kind string) bool {
+	return kind == PhoneSleep || kind == PhoneWorkout
+}
+
+type healthDetail struct {
+	End        string `json:"end"`
+	RecordID   string `json:"record_id"`
+	ModifiedMs int64  `json:"modified_ms"`
+	Exercise   string `json:"exercise"`
+	Stages     []struct {
+		Start string `json:"start"`
+		End   string `json:"end"`
+		Stage string `json:"stage"`
+	} `json:"stages"`
+}
+
+func HealthRecordID(ev models.DeviceEvent) string {
+	if !IsHealthKind(ev.Kind) {
+		return ""
+	}
+	var d healthDetail
+	if err := json.Unmarshal(ev.Detail, &d); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(d.RecordID)
+}
+
+func HealthSessions(events []models.DeviceEvent) []HealthSession {
+	latest := map[string]HealthSession{}
+	for _, ev := range events {
+		if !IsHealthKind(ev.Kind) {
+			continue
+		}
+		var d healthDetail
+		if err := json.Unmarshal(ev.Detail, &d); err != nil {
+			continue
+		}
+		end, err := time.Parse(time.RFC3339Nano, d.End)
+		if err != nil || !end.After(ev.OccurredAt) {
+			continue
+		}
+		id := strings.TrimSpace(d.RecordID)
+		if id == "" {
+			id = fmt.Sprintf("%s|%s|%d", ev.Kind, ev.DeviceID, ev.OccurredAt.UnixMilli())
+		}
+		s := HealthSession{
+			Kind:     ev.Kind,
+			RecordID: id,
+			Start:    ev.OccurredAt.UTC(),
+			End:      end.UTC(),
+			Source:   healthSource(ev),
+			Exercise: strings.TrimSpace(d.Exercise),
+			Modified: d.ModifiedMs,
+		}
+		for _, st := range d.Stages {
+			from, ferr := time.Parse(time.RFC3339Nano, st.Start)
+			to, terr := time.Parse(time.RFC3339Nano, st.End)
+			if ferr != nil || terr != nil || !to.After(from) {
+				continue
+			}
+			s.Stages = append(s.Stages, HealthStage{Start: from.UTC(), End: to.UTC(), Stage: st.Stage})
+		}
+		key := ev.Kind + "|" + id
+		if prev, ok := latest[key]; ok && prev.Modified > s.Modified {
+			continue
+		}
+		latest[key] = s
+	}
+	out := make([]HealthSession, 0, len(latest))
+	for _, s := range latest {
+		out = append(out, s)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].Start.Equal(out[j].Start) {
+			return out[i].Start.Before(out[j].Start)
+		}
+		return out[i].RecordID < out[j].RecordID
+	})
+	return out
+}
+
+func healthSource(ev models.DeviceEvent) string {
+	if label := strings.TrimSpace(ev.Label); label != "" {
+		return label
+	}
+	if pkg := strings.TrimSpace(ev.Package); pkg != "" {
+		return pkg
+	}
+	return "браслет"
+}
+
+func NightSleep(sessions []HealthSession, date string, loc *time.Location) *HealthSession {
+	if loc == nil {
+		loc = time.UTC
+	}
+	day, err := time.ParseInLocation("2006-01-02", date, loc)
+	if err != nil {
+		return nil
+	}
+	latestEnd := day.Add(nightSleepEndsBefore)
+	var best *HealthSession
+	for i := range sessions {
+		s := sessions[i]
+		if s.Kind != PhoneSleep || s.End.Before(day) || !s.End.Before(latestEnd) {
+			continue
+		}
+		if best == nil || s.End.Sub(s.Start) > best.End.Sub(best.Start) {
+			best = &sessions[i]
+		}
+	}
+	return best
+}
+
+func Workouts(sessions []HealthSession, from, to time.Time) []HealthSession {
+	var out []HealthSession
+	for _, s := range sessions {
+		if s.Kind == PhoneWorkout && s.End.After(from) && s.Start.Before(to) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func localMidnight(date string, fallback time.Time, loc *time.Location) time.Time {
+	if day, err := time.ParseInLocation("2006-01-02", date, loc); err == nil {
+		return day
+	}
+	return fallback
+}
+
+func ExerciseTitle(exercise string) string {
+	if t, ok := exerciseTitles[exercise]; ok {
+		return t
+	}
+	return "тренировка"
+}
+
+func sleepLine(s HealthSession, loc *time.Location) *SleepLine {
+	line := &SleepLine{
+		From:    s.Start.In(loc).Format("15:04"),
+		To:      s.End.In(loc).Format("15:04"),
+		Minutes: int(s.End.Sub(s.Start) / time.Minute),
+		Source:  s.Source,
+	}
+	for _, st := range s.Stages {
+		m := int(st.End.Sub(st.Start) / time.Minute)
+		switch st.Stage {
+		case "deep":
+			line.DeepMinutes += m
+		case "light":
+			line.LightMinutes += m
+		case "rem":
+			line.RemMinutes += m
+		case "awake", "awake_in_bed", "out_of_bed":
+			line.AwakeMinutes += m
+		}
+	}
+	if line.AwakeMinutes > 0 && len(s.Stages) > 0 {
+		line.Minutes = max(0, line.Minutes-line.AwakeMinutes)
+	}
+	return line
+}
+
+func workoutLine(s HealthSession, loc *time.Location) WorkoutLine {
+	return WorkoutLine{
+		From:    s.Start.In(loc).Format("15:04"),
+		To:      s.End.In(loc).Format("15:04"),
+		Minutes: int(s.End.Sub(s.Start) / time.Minute),
+		Title:   ExerciseTitle(s.Exercise),
+		Source:  s.Source,
+	}
+}

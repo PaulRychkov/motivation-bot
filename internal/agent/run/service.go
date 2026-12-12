@@ -34,6 +34,10 @@ type Service struct {
 	LLM     react.LLM
 	Prompts *prompts.Store
 	Shared  []tools.Source
+	// TasksBase and PomodoroBase are the REST bases of the sibling services (tools.RestBase of their MCP URLs):
+	// the agent's own tools there cover what their MCP servers lack.
+	TasksBase    string
+	PomodoroBase string
 }
 
 func (s *Service) HandleMessage(ctx context.Context, topic string, _, value []byte) error {
@@ -90,7 +94,7 @@ func (s *Service) handleUpdate(ctx context.Context, value []byte) error {
 	system := s.buildSystemPrompt(profile, notes, created) + renderDay(day, dayErr == nil)
 	msgs := append([]openrouter.Message{{Role: "system", Content: system}}, historyToMessages(history)...)
 
-	src := tools.NewCombined(append([]tools.Source{tools.NewCoreTools(s.Core, upd.ChatID)}, s.Shared...)...)
+	src := tools.NewCombined(s.dialogSources(upd.ChatID, profile.Timezone)...)
 
 	runCtx, cancel := context.WithTimeout(ctx, reactRunTimeout)
 	defer cancel()
@@ -109,6 +113,29 @@ func (s *Service) handleUpdate(ctx context.Context, value []byte) error {
 	}
 	s.sendText(upd.ChatID, final)
 	return nil
+}
+
+// dialogSources are the tools of one dialog turn: the bot's own, the REST tools for tasks and pomodoro, then the
+// MCP servers. The own tools come first, so a name both define is served by the own one.
+func (s *Service) dialogSources(chatID int64, timezone string) []tools.Source {
+	sources := []tools.Source{tools.NewCoreTools(s.Core, chatID)}
+	if s.TasksBase != "" {
+		sources = append(sources, tools.NewTasksTools(s.TasksBase, todayIn(timezone)))
+	}
+	if s.PomodoroBase != "" {
+		sources = append(sources, tools.NewPomodoroTools(s.PomodoroBase))
+	}
+	return append(sources, s.Shared...)
+}
+
+func todayIn(timezone string) func() string {
+	return func() string {
+		loc, err := time.LoadLocation(timezone)
+		if err != nil {
+			loc = time.Local
+		}
+		return time.Now().In(loc).Format("2006-01-02")
+	}
 }
 
 func (s *Service) persistStep(ctx context.Context, chatID int64, m openrouter.Message) {
@@ -166,6 +193,9 @@ func (s *Service) buildSystemPrompt(p models.ChatProfile, notes []models.AgentNo
 	b.WriteString(fmt.Sprintf("- Тон по умолчанию: %s\n", p.DefaultTone))
 	if p.QuietStartMin != nil && p.QuietEndMin != nil {
 		b.WriteString(fmt.Sprintf("- Тихие часы: %s–%s\n", minutesToHHMM(*p.QuietStartMin), minutesToHHMM(*p.QuietEndMin)))
+	}
+	if p.PausedUntil != nil {
+		b.WriteString(fmt.Sprintf("- Проактивные сообщения на паузе до %s включительно\n", p.PausedUntil.String()))
 	}
 	if p.Persona != nil && *p.Persona != "" {
 		b.WriteString("\n## Персона\n")

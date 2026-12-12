@@ -225,5 +225,97 @@ func NewCoreTools(core *coreclient.Client, chatID int64) *Static {
 			return MustJSON(run), nil
 		})
 
+	s.Add("get_day_report",
+		"Отчёт о дне с оценкой продуктивности (тот же, что бот присылает вечером): оценка и её части, продуктивные минуты, спорт, отвлечения, покрытие данными, выполнение плана и готовый текст. По умолчанию — сегодня (предварительный).",
+		map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"date": map[string]any{"type": "string", "description": "YYYY-MM-DD, по умолчанию сегодня"},
+			},
+		},
+		func(ctx context.Context, args json.RawMessage) (string, error) {
+			var in struct {
+				Date string `json:"date"`
+			}
+			if len(args) > 0 {
+				if err := json.Unmarshal(args, &in); err != nil {
+					return "", fmt.Errorf("невалидные аргументы: %w", err)
+				}
+			}
+			raw, err := core.DayReport(ctx, chatID, in.Date)
+			if err != nil {
+				return "", err
+			}
+			return CompactDayReport(raw), nil
+		})
+
+	s.Add("list_recent_interventions",
+		"Последние сообщения, которые бот отправлял сам (утренний план, вечерний итог, напоминания о дедлайнах, пинги, похвала, подталкивания), с исходом: activated/partial/ignored/refused/rescheduled/pending. Помогает понять, о чём бот уже напоминал.",
+		map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"limit": map[string]any{"type": "integer", "description": "сколько последних, по умолчанию 15"},
+			},
+		},
+		func(ctx context.Context, args json.RawMessage) (string, error) {
+			var in struct {
+				Limit int `json:"limit"`
+			}
+			if len(args) > 0 {
+				if err := json.Unmarshal(args, &in); err != nil {
+					return "", fmt.Errorf("невалидные аргументы: %w", err)
+				}
+			}
+			if in.Limit <= 0 || in.Limit > 50 {
+				in.Limit = 15
+			}
+			list, err := core.Interventions(ctx, chatID, in.Limit)
+			if err != nil {
+				return "", err
+			}
+			type item struct {
+				ID      string `json:"id"`
+				Kind    string `json:"kind"`
+				Stage   string `json:"stage,omitempty"`
+				SentAt  string `json:"sent_at"`
+				Outcome string `json:"outcome"`
+				Body    string `json:"body"`
+			}
+			out := make([]item, 0, len(list))
+			for _, iv := range list {
+				it := item{ID: iv.ID.String(), Kind: iv.Kind, SentAt: iv.SentAt.Format(time.RFC3339), Outcome: iv.Outcome, Body: iv.Body}
+				if iv.Stage != nil {
+					it.Stage = *iv.Stage
+				}
+				out = append(out, it)
+			}
+			return MustJSON(out), nil
+		})
+
 	return s
+}
+
+var dayReportView = []string{
+	"date", "from", "to", "score", "score_parts", "productive_minutes", "sport_minutes", "distraction_minutes",
+	"neutral_minutes", "unknown_minutes", "focus_minutes", "laptop_useful_minutes", "longest_focus", "pickups",
+	"phone_screen_minutes", "coverage_percent", "preliminary", "plan",
+}
+
+// CompactDayReport keeps the figures and the text of a day report and drops its timelines.
+func CompactDayReport(raw json.RawMessage) string {
+	var view struct {
+		Report  map[string]any `json:"report"`
+		Message string         `json:"message"`
+	}
+	if err := json.Unmarshal(raw, &view); err != nil || view.Report == nil {
+		return string(raw)
+	}
+	out := map[string]any{}
+	for _, k := range dayReportView {
+		if v, ok := view.Report[k]; ok {
+			out[k] = v
+		}
+	}
+	out["message"] = view.Message
+	return MustJSON(out)
 }

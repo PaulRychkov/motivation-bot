@@ -73,6 +73,9 @@ func main() {
 		LLM:     llm,
 		Prompts: store,
 		Shared:  []tools.Source{tasksMCP, pomodoroMCP},
+
+		TasksBase:    tools.RestBase(cfg.TasksMCPURL, cfg.TasksURL),
+		PomodoroBase: tools.RestBase(cfg.PomodoroMCPURL, cfg.PomodoroURL),
 	}
 
 	topics := []string{kafkax.TopicTgUpdates, kafkax.TopicAgentRequests}

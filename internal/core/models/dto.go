@@ -73,6 +73,8 @@ const (
 )
 
 type DayTask struct {
+	TaskID           string `json:"task_id,omitempty"`
+	OccurrenceID     string `json:"occurrence_id,omitempty"`
 	Title            string `json:"title"`
 	Kind             string `json:"kind"`
 	Start            string `json:"start,omitempty"`
@@ -98,6 +100,22 @@ type PomodoroSummary struct {
 	Credit   float64     `json:"credit"`
 	Phase    string      `json:"phase,omitempty"`
 	ByTask   []TaskSlots `json:"by_task"`
+	Slots    []PlanSlot  `json:"slots,omitempty"`
+}
+
+// PlanSlot is one slot of the pomodoro day plan as the agent sees it: its index for set_plan_slot / start_slot.
+type PlanSlot struct {
+	Idx          int    `json:"idx"`
+	Start        string `json:"start,omitempty"`
+	End          string `json:"end,omitempty"`
+	Title        string `json:"title"`
+	TaskID       string `json:"task_id,omitempty"`
+	FocusMinutes int    `json:"focus_minutes,omitempty"`
+	Window       string `json:"window,omitempty"`
+	Pinned       bool   `json:"pinned,omitempty"`
+	Done         bool   `json:"done,omitempty"`
+	Overflow     bool   `json:"overflow,omitempty"`
+	State        string `json:"state,omitempty"`
 }
 
 type DaySnapshot struct {

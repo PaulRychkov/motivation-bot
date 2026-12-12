@@ -80,3 +80,41 @@ func TestSummarizePomodoroPlan(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildDayTasksKeepsIDs(t *testing.T) {
+	occs := []map[string]any{
+		{"id": "occ-1", "task_id": "task-1", "status": "pending", "task": map[string]any{"title": "Английский", "effort_minutes": 60.0}},
+		{"id": "occ-2", "status": "pending", "task": map[string]any{"id": "task-2", "title": "Зал", "start_time_minutes": 420.0}},
+	}
+	got := BuildDayTasks(occs)
+	ids := map[string][2]string{}
+	for _, t := range got {
+		ids[t.Title] = [2]string{t.TaskID, t.OccurrenceID}
+	}
+	if ids["Английский"] != [2]string{"task-1", "occ-1"} || ids["Зал"] != [2]string{"task-2", "occ-2"} {
+		t.Fatalf("id задач и вхождений должны доходить до снимка: %+v", got)
+	}
+}
+
+func TestSummarizePomodoroPlanListsSlots(t *testing.T) {
+	slots := []map[string]any{
+		{"idx": 0.0, "done": true, "start_minutes": 540.0, "end_minutes": 565.0, "focus_minutes": 25.0, "task": map[string]any{"external_id": "task-1", "title_snapshot": "Английский"}},
+		{"idx": 1.0, "pinned": true, "session_state": "running", "label": "почта", "window_title": "Работа", "start_minutes": 570.0},
+		{"idx": 2.0, "overflow": true},
+	}
+	s := SummarizePomodoroPlan(slots, 1, "focus")
+	if len(s.Slots) != 3 {
+		t.Fatalf("в сводке должны быть все слоты: %+v", s.Slots)
+	}
+	first := s.Slots[0]
+	if first.Idx != 0 || first.Start != "09:00" || first.End != "09:25" || first.Title != "Английский" || first.TaskID != "task-1" || first.FocusMinutes != 25 || !first.Done {
+		t.Fatalf("первый слот: %+v", first)
+	}
+	second := s.Slots[1]
+	if second.Idx != 1 || second.Title != "почта" || !second.Pinned || second.State != "running" || second.Window != "Работа" || second.End != "" {
+		t.Fatalf("второй слот: %+v", second)
+	}
+	if !s.Slots[2].Overflow {
+		t.Fatalf("третий слот не влез в день: %+v", s.Slots[2])
+	}
+}

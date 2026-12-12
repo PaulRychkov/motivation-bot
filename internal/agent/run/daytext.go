@@ -51,13 +51,13 @@ func renderDay(day models.DaySnapshot, ok bool) string {
 			if t.Kind == models.DayTaskWindow {
 				kind = "рабочее окно: часть помидоров внутри отдана этой задаче"
 			}
-			b.WriteString(fmt.Sprintf("- %s %s — %s%s\n", span, t.Title, kind, statusSuffix(t.Status)))
+			b.WriteString(fmt.Sprintf("- %s %s — %s%s%s\n", span, t.Title, kind, statusSuffix(t.Status), idsText(t)))
 		}
 	}
 	if len(effort) > 0 {
 		b.WriteString("\nЗадачи на объём:\n")
 		for _, t := range effort {
-			b.WriteString(fmt.Sprintf("- %s — %s; %s; %s%s\n", t.Title, effortText(t), recurrenceLabel(t.Recurrence), moveText(t), statusSuffix(t.Status)))
+			b.WriteString(fmt.Sprintf("- %s — %s; %s; %s%s%s\n", t.Title, effortText(t), recurrenceLabel(t.Recurrence), moveText(t), statusSuffix(t.Status), idsText(t)))
 		}
 	}
 	if p := day.Pomodoro; p != nil {
@@ -75,6 +75,12 @@ func renderDay(day models.DaySnapshot, ok bool) string {
 				parts = append(parts, fmt.Sprintf("%s %d (сделано %d)", s.Title, s.Slots, s.Done))
 			}
 			b.WriteString("Слоты по задачам: " + strings.Join(parts, ", ") + ".\n")
+		}
+		if len(p.Slots) > 0 {
+			b.WriteString("\nСлоты плана помидоров (idx — для pomodoro_set_plan_slot и pomodoro_start_slot):\n")
+			for _, sl := range p.Slots {
+				b.WriteString(slotLine(sl))
+			}
 		}
 	} else {
 		b.WriteString("\nПлан помидоров сейчас недоступен (приложение помидора на ноутбуке не на связи).\n")
@@ -111,4 +117,61 @@ func statusSuffix(status string) string {
 		return " — " + text
 	}
 	return ""
+}
+
+func idsText(t models.DayTask) string {
+	var parts []string
+	if t.TaskID != "" {
+		parts = append(parts, "task_id="+t.TaskID)
+	}
+	if t.OccurrenceID != "" {
+		parts = append(parts, "occurrence_id="+t.OccurrenceID)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " [" + strings.Join(parts, " ") + "]"
+}
+
+func slotLine(sl models.PlanSlot) string {
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf("- #%d", sl.Idx))
+	switch {
+	case sl.Start != "" && sl.End != "":
+		b.WriteString(" " + sl.Start + "–" + sl.End)
+	case sl.Start != "":
+		b.WriteString(" " + sl.Start)
+	}
+	b.WriteString(" " + sl.Title)
+	if sl.FocusMinutes > 0 {
+		b.WriteString(fmt.Sprintf(", %d мин", sl.FocusMinutes))
+	}
+	if sl.Window != "" {
+		b.WriteString(", в окне «" + sl.Window + "»")
+	}
+	var marks []string
+	switch {
+	case sl.Done:
+		marks = append(marks, "сделан")
+	case sl.State == "running":
+		marks = append(marks, "идёт сейчас")
+	case sl.State == "paused":
+		marks = append(marks, "на паузе")
+	case sl.State == "stopped":
+		marks = append(marks, "остановлен без зачёта")
+	}
+	if sl.Pinned {
+		marks = append(marks, "закреплён вручную")
+	}
+	if sl.Overflow {
+		marks = append(marks, "не влез в день")
+	}
+	if len(marks) > 0 {
+		b.WriteString(" — " + strings.Join(marks, ", "))
+	}
+	if sl.TaskID != "" {
+		b.WriteString(" [task_id=" + sl.TaskID + "]")
+	}
+	b.WriteString("\n")
+	return b.String()
 }

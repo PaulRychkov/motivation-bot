@@ -15,6 +15,8 @@ func BuildDayTasks(occs []map[string]any) []models.DayTask {
 			continue
 		}
 		dt := models.DayTask{
+			TaskID:           firstString(stringOf(o["task_id"]), stringOf(task["id"])),
+			OccurrenceID:     stringOf(o["id"]),
 			Title:            stringOf(task["title"]),
 			Status:           stringOf(o["status"]),
 			ProgressMinutes:  intOf(o["progress_minutes"]),
@@ -65,6 +67,7 @@ func SummarizePomodoroPlan(slots []map[string]any, credit float64, phase string)
 	s := &models.PomodoroSummary{Credit: credit, Phase: phase, ByTask: []models.TaskSlots{}}
 	index := map[string]int{}
 	for _, sl := range slots {
+		s.Slots = append(s.Slots, planSlot(sl))
 		if b, _ := sl["overflow"].(bool); b {
 			s.Overflow++
 			continue
@@ -87,6 +90,38 @@ func SummarizePomodoroPlan(slots []map[string]any, credit float64, phase string)
 		}
 	}
 	return s
+}
+
+func planSlot(sl map[string]any) models.PlanSlot {
+	ps := models.PlanSlot{
+		Idx:          intOf(sl["idx"]),
+		Title:        slotTitle(sl),
+		FocusMinutes: intOf(sl["focus_minutes"]),
+		Window:       stringOf(sl["window_title"]),
+		Pinned:       boolOr(sl["pinned"], false),
+		Done:         boolOr(sl["done"], false),
+		Overflow:     boolOr(sl["overflow"], false),
+		State:        stringOf(sl["session_state"]),
+	}
+	if task, ok := sl["task"].(map[string]any); ok {
+		ps.TaskID = stringOf(task["external_id"])
+	}
+	if start, ok := sl["start_minutes"].(float64); ok {
+		ps.Start = clock(int(start))
+	}
+	if end, ok := sl["end_minutes"].(float64); ok {
+		ps.End = clock(int(end))
+	}
+	return ps
+}
+
+func firstString(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func slotTitle(sl map[string]any) string {

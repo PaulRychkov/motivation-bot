@@ -59,10 +59,19 @@ func NewCombined(sources ...Source) *Combined {
 	return &Combined{sources: sources}
 }
 
+// Definitions lists the tools of all sources; a name defined twice keeps the first source's definition,
+// which is also the source Execute reaches first.
 func (c *Combined) Definitions(ctx context.Context) []openrouter.Tool {
 	var out []openrouter.Tool
+	seen := map[string]bool{}
 	for _, s := range c.sources {
-		out = append(out, s.Definitions(ctx)...)
+		for _, d := range s.Definitions(ctx) {
+			if seen[d.Function.Name] {
+				continue
+			}
+			seen[d.Function.Name] = true
+			out = append(out, d)
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Function.Name < out[j].Function.Name })
 	return out

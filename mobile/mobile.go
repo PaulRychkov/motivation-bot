@@ -182,6 +182,9 @@ func Start(dataDir, openrouterKey, model, tasksMCP, pomodoroMCP string) string {
 		LLM:     llm,
 		Prompts: store,
 		Shared:  []tools.Source{tasksSrc, pomoSrc},
+
+		TasksBase:    tools.RestBase(cfg.TasksMCPURL, cfg.TasksURL),
+		PomodoroBase: tools.RestBase(cfg.PomodoroMCPURL, cfg.PomodoroURL),
 	}
 	bus.Subscribe(kafkax.TopicTgUpdates, svc.HandleMessage)
 	bus.Subscribe(kafkax.TopicAgentRequests, svc.HandleMessage)

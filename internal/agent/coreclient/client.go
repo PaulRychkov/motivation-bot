@@ -122,6 +122,27 @@ func (c *Client) MarkEventStarted(ctx context.Context, chatID int64, in models.E
 	return run, err
 }
 
+// DayReport is the day report with its score for a local date (empty — today), as core builds it at night.
+func (c *Client) DayReport(ctx context.Context, chatID int64, date string) (json.RawMessage, error) {
+	var res json.RawMessage
+	path := "/internal/v1/day-report/" + strconv.FormatInt(chatID, 10)
+	if date != "" {
+		path += "?date=" + url.QueryEscape(date)
+	}
+	err := c.do(ctx, http.MethodGet, path, nil, &res)
+	return res, err
+}
+
+// Interventions lists the latest messages the bot sent on its own, newest first.
+func (c *Client) Interventions(ctx context.Context, chatID int64, limit int) ([]models.Intervention, error) {
+	var res struct {
+		Interventions []models.Intervention `json:"interventions"`
+	}
+	path := fmt.Sprintf("/api/v1/interventions?chat_id=%d&limit=%d", chatID, limit)
+	err := c.do(ctx, http.MethodGet, path, nil, &res)
+	return res.Interventions, err
+}
+
 func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
 	var reader io.Reader
 	if body != nil {

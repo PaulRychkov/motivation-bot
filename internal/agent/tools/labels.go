@@ -1,0 +1,29 @@
+package tools
+
+// actionLabels name, in the user's words, what a tool that changes something did. The engine uses them to
+// tell the user what was done when the model fails to write its own answer. Read-only tools are not listed.
+var actionLabels = map[string]string{
+	"tasks_create_task":        "создал задачу",
+	"tasks_update_task":        "изменил задачу",
+	"tasks_delete_task":        "удалил задачу",
+	"tasks_mark":               "отметил задачу",
+	"tasks_reschedule_missed":  "перенёс пропущенные дни",
+	"tasks_topics":             "обновил темы",
+	"pomodoro_start":           "запустил помидор",
+	"pomodoro_control":         "переключил таймер",
+	"pomodoro_set_slot":        "поменял слот плана",
+	"pomodoro_update_settings": "сохранил настройки помидоров",
+	"pomodoro_relabel_session": "переподписал сессию",
+	"pomodoro_presets":         "обновил пресеты",
+	"pomodoro_plan":            "обновил план помидоров",
+	"update_profile":           "сохранил настройки профиля",
+	"save_note":                "запомнил",
+	"send_ping":                "отправил сообщение",
+	"set_intervention_outcome": "отметил реакцию",
+	"mark_event_started":       "отметил начало события",
+}
+
+// ActionLabel says what a tool that changes something did, or "" for a read-only tool.
+func ActionLabel(name string) string {
+	return actionLabels[name]
+}

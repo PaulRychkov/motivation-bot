@@ -102,7 +102,7 @@ func main() {
 			if err := json.Unmarshal(value, &out); err != nil {
 				return nil
 			}
-			if out.ChatID != cfg.ChatChatID {
+			if out.ChatID != cfg.ChatChatID || out.Text == "" {
 				return nil
 			}
 			hub.broadcast(chatEvent{Type: "message", Role: "assistant", Text: out.Text, CreatedAt: time.Now().UTC()})

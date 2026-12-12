@@ -51,13 +51,13 @@ func renderDay(day models.DaySnapshot, ok bool) string {
 			if t.Kind == models.DayTaskWindow {
 				kind = "рабочее окно: часть помидоров внутри отдана этой задаче"
 			}
-			b.WriteString(fmt.Sprintf("- %s %s — %s%s%s\n", span, t.Title, kind, statusSuffix(t.Status), idsText(t)))
+			b.WriteString(fmt.Sprintf("- %s %s — %s%s\n", span, t.Title, kind, statusSuffix(t.Status)))
 		}
 	}
 	if len(effort) > 0 {
 		b.WriteString("\nЗадачи на объём:\n")
 		for _, t := range effort {
-			b.WriteString(fmt.Sprintf("- %s — %s; %s; %s%s%s\n", t.Title, effortText(t), recurrenceLabel(t.Recurrence), moveText(t), statusSuffix(t.Status), idsText(t)))
+			b.WriteString(fmt.Sprintf("- %s — %s; %s; %s%s\n", t.Title, effortText(t), recurrenceLabel(t.Recurrence), moveText(t), statusSuffix(t.Status)))
 		}
 	}
 	if p := day.Pomodoro; p != nil {
@@ -77,7 +77,7 @@ func renderDay(day models.DaySnapshot, ok bool) string {
 			b.WriteString("Слоты по задачам: " + strings.Join(parts, ", ") + ".\n")
 		}
 		if len(p.Slots) > 0 {
-			b.WriteString("\nСлоты плана помидоров (idx — для pomodoro_set_plan_slot и pomodoro_start_slot):\n")
+			b.WriteString("\nСлоты плана помидоров (номер — для pomodoro_start и pomodoro_set_slot):\n")
 			for _, sl := range p.Slots {
 				b.WriteString(slotLine(sl))
 			}
@@ -119,23 +119,9 @@ func statusSuffix(status string) string {
 	return ""
 }
 
-func idsText(t models.DayTask) string {
-	var parts []string
-	if t.TaskID != "" {
-		parts = append(parts, "task_id="+t.TaskID)
-	}
-	if t.OccurrenceID != "" {
-		parts = append(parts, "occurrence_id="+t.OccurrenceID)
-	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return " [" + strings.Join(parts, " ") + "]"
-}
-
 func slotLine(sl models.PlanSlot) string {
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("- #%d", sl.Idx))
+	b.WriteString(fmt.Sprintf("- #%d", sl.Idx+1))
 	switch {
 	case sl.Start != "" && sl.End != "":
 		b.WriteString(" " + sl.Start + "–" + sl.End)
@@ -168,9 +154,6 @@ func slotLine(sl models.PlanSlot) string {
 	}
 	if len(marks) > 0 {
 		b.WriteString(" — " + strings.Join(marks, ", "))
-	}
-	if sl.TaskID != "" {
-		b.WriteString(" [task_id=" + sl.TaskID + "]")
 	}
 	b.WriteString("\n")
 	return b.String()

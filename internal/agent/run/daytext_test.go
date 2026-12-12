@@ -41,7 +41,7 @@ func TestRenderDayUnavailable(t *testing.T) {
 	}
 }
 
-func TestRenderDayShowsIDsAndPlanSlots(t *testing.T) {
+func TestRenderDayShowsPlanSlots(t *testing.T) {
 	day := models.DaySnapshot{
 		Date: "2026-12-12",
 		Tasks: []models.DayTask{
@@ -55,11 +55,9 @@ func TestRenderDayShowsIDsAndPlanSlots(t *testing.T) {
 	}
 	text := renderDay(day, true)
 	for _, want := range []string{
-		"[task_id=task-1 occurrence_id=occ-1]",
-		"[task_id=task-2 occurrence_id=occ-2]",
 		"Слоты плана помидоров",
-		"- #0 09:00–09:25 Английский, 25 мин — сделан [task_id=task-1]",
-		"- #1 09:30 почта, в окне «Работа» — идёт сейчас, закреплён вручную",
+		"- #1 09:00–09:25 Английский, 25 мин — сделан\n",
+		"- #2 09:30 почта, в окне «Работа» — идёт сейчас, закреплён вручную",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("в снимке нет %q:\n%s", want, text)

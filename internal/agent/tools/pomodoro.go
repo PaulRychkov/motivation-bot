@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -18,103 +19,191 @@ var pomodoroSettingsView = []string{
 	"day_end_minutes", "window_share_percent", "auto_start_break", "auto_start_focus", "sound_enabled",
 }
 
-// NewPomodoroTools gives the agent the timer controls and settings the pomodoro MCP server lacks: pause and
-// resume, starting a given plan slot, breaks, durations and auto-start, relabelling sessions and day presets.
-// They call the pomodoro REST API of the same app the MCP tools reach.
-func NewPomodoroTools(base string) *Static {
-	c := newRestClient("pomodoro", base)
+// TaskRef resolves a task the user named (a title or an id) to its id and title.
+type TaskRef func(ctx context.Context, ref string) (id, title string, err error)
+
+// TaskResolver gives the pomodoro tools the tasks lookup of the same dialog.
+func TaskResolver(base string, now Clock) TaskRef {
+	t := &tasksAPI{c: newRestClient("tasks", base), now: now}
+	return func(ctx context.Context, ref string) (string, string, error) {
+		r, err := t.resolve(ctx, ref)
+		return r.ID, r.Title, err
+	}
+}
+
+// NewPomodoroTools is the pomodoro timer as the dialog sees it: state, start/pause/stop, the day plan, settings,
+// sessions and presets, on top of the REST API of the pomodoro app.
+func NewPomodoroTools(base string, tasks TaskRef, now Clock) *Static {
+	p := &pomodoroAPI{c: newRestClient("pomodoro", base), tasks: tasks, now: now}
 	s := NewStatic()
 
-	state := func(ctx context.Context, method, path string, body any) (string, error) {
-		raw, err := c.do(ctx, method, path, body)
-		if err != nil {
-			return "", err
-		}
-		return compactState(raw), nil
-	}
-
-	s.Add("pomodoro_get_state",
-		"Состояние таймера помидора: фаза (idle/focus/short_break/long_break), пауза, остаток, к чему привязан, пройдено слотов и засчитано за день.",
+	s.Add("pomodoro_status",
+		"Что сейчас с таймером помидора: фаза (idle — ничего не идёт, focus — помидор, short_break/long_break — перерыв), пауза, сколько осталось, на какую задачу, сколько помидоров сделано и засчитано сегодня.",
 		nil,
 		func(ctx context.Context, _ json.RawMessage) (string, error) {
-			return state(ctx, http.MethodGet, "/api/v1/state", nil)
+			return p.state(ctx, http.MethodGet, "/api/v1/rpc/state", nil)
 		})
 
-	s.Add("pomodoro_pause", "Поставить идущий помидор или перерыв на паузу.", nil,
-		func(ctx context.Context, _ json.RawMessage) (string, error) {
-			return state(ctx, http.MethodPost, "/api/v1/rpc/pause", map[string]any{})
-		})
-
-	s.Add("pomodoro_resume", "Продолжить помидор или перерыв после паузы.", nil,
-		func(ctx context.Context, _ json.RawMessage) (string, error) {
-			return state(ctx, http.MethodPost, "/api/v1/rpc/resume", map[string]any{})
-		})
-
-	s.Add("pomodoro_start_slot",
-		"Запустить конкретный слот плана помидоров по idx (из раздела «Сегодня» или pomodoro_get_day_plan). Идущий фокус паркуется и продолжится позже.",
-		obj(map[string]any{"idx": prop("integer", "индекс слота плана")}, "idx"),
+	s.Add("pomodoro_start",
+		"Запустить помидор. Без аргументов — следующий слот плана дня. task — на конкретную задачу (название или id), label — на дело вне задач («почта»), slot — конкретный слот плана по номеру.",
+		obj(map[string]any{
+			"task":  prop("string", "название задачи или её id"),
+			"label": prop("string", "свободная метка, если это не задача"),
+			"slot":  prop("integer", "номер слота плана (с 1, как в плане)"),
+		}),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			var in struct {
-				Idx *int `json:"idx"`
+				Task  string `json:"task"`
+				Label string `json:"label"`
+				Slot  *int   `json:"slot"`
 			}
 			if err := decodeArgs(args, &in); err != nil {
 				return "", err
 			}
-			if in.Idx == nil {
-				return "", fmt.Errorf("нужен idx слота")
+			if in.Slot != nil {
+				if *in.Slot < 1 {
+					return "", fmt.Errorf("slot — номер слота с 1")
+				}
+				return p.state(ctx, http.MethodPost, "/api/v1/rpc/start-slot", map[string]any{"idx": *in.Slot - 1})
 			}
-			return state(ctx, http.MethodPost, "/api/v1/rpc/start-slot", map[string]any{"idx": *in.Idx})
+			if strings.TrimSpace(in.Task) != "" || strings.TrimSpace(in.Label) != "" {
+				body, err := p.binding(ctx, in.Task, in.Label)
+				if err != nil {
+					return "", err
+				}
+				return p.state(ctx, http.MethodPost, "/api/v1/rpc/start-focus", body)
+			}
+			if idx, ok := p.nextSlot(ctx); ok {
+				return p.state(ctx, http.MethodPost, "/api/v1/rpc/start-slot", map[string]any{"idx": idx})
+			}
+			return p.state(ctx, http.MethodPost, "/api/v1/rpc/start-next", map[string]any{})
 		})
 
-	s.Add("pomodoro_start_next",
-		"Начать следующую сессию по плану (после перерыва — фокус, после фокуса — перерыв). Можно привязать метку или задачу tasks.",
+	s.Add("pomodoro_control",
+		"Управлять идущим помидором или перерывом: pause — пауза, resume — продолжить, stop — завершить досрочно с зачётом доли по времени, cancel — отменить без зачёта, start_break — начать перерыв, skip_break — пропустить перерыв.",
 		obj(map[string]any{
-			"label":      prop("string", "свободная метка вместо задачи"),
-			"task_id":    prop("string", "UUID задачи из tasks"),
-			"task_title": prop("string", "название задачи для отображения"),
-		}),
+			"action": enumProp([]string{"pause", "resume", "stop", "cancel", "start_break", "skip_break"}, ""),
+		}, "action"),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
-			body, err := bindingBody(args)
+			var in struct {
+				Action string `json:"action"`
+			}
+			if err := decodeArgs(args, &in); err != nil {
+				return "", err
+			}
+			switch in.Action {
+			case "pause", "resume", "start_break", "skip_break":
+				return p.state(ctx, http.MethodPost, "/api/v1/rpc/"+strings.ReplaceAll(in.Action, "_", "-"), map[string]any{})
+			case "stop":
+				return p.state(ctx, http.MethodPost, "/api/v1/rpc/stop", map[string]any{"outcome": "completed"})
+			case "cancel":
+				return p.state(ctx, http.MethodPost, "/api/v1/rpc/stop", map[string]any{"outcome": "abandoned"})
+			}
+			return "", fmt.Errorf("action: pause, resume, stop, cancel, start_break или skip_break")
+		})
+
+	s.Add("pomodoro_plan",
+		"План помидоров на сегодня: слоты с номером (slot), временем, задачей, длиной и отметкой, сделан ли. refresh=true заново раскладывает свободные слоты по задачам.",
+		obj(map[string]any{"refresh": prop("boolean", "пересобрать план")}),
+		func(ctx context.Context, args json.RawMessage) (string, error) {
+			var in struct {
+				Refresh bool `json:"refresh"`
+			}
+			if err := decodeArgs(args, &in); err != nil {
+				return "", err
+			}
+			method, path := http.MethodGet, "/api/v1/rpc/day-plan"
+			if in.Refresh {
+				method, path = http.MethodPost, "/api/v1/rpc/refresh-day-plan"
+			}
+			raw, err := p.c.do(ctx, method, path, nil)
 			if err != nil {
 				return "", err
 			}
-			return state(ctx, http.MethodPost, "/api/v1/rpc/start-next", body)
+			return compactPlan(raw), nil
 		})
 
-	s.Add("pomodoro_start_break", "Начать перерыв сейчас.", nil,
-		func(ctx context.Context, _ json.RawMessage) (string, error) {
-			return state(ctx, http.MethodPost, "/api/v1/rpc/start-break", map[string]any{})
-		})
-
-	s.Add("pomodoro_skip_break", "Пропустить положенный перерыв и перейти к следующему помидору.", nil,
-		func(ctx context.Context, _ json.RawMessage) (string, error) {
-			return state(ctx, http.MethodPost, "/api/v1/rpc/skip-break", map[string]any{})
+	s.Add("pomodoro_set_slot",
+		"Изменить слот плана помидоров по номеру: отдать задаче (task) или метке (label), вернуть авто-выбор (clear=true), поменять длину фокуса или перерыва в минутах.",
+		obj(map[string]any{
+			"slot":          prop("integer", "номер слота (с 1, как в плане)"),
+			"task":          prop("string", "название задачи или её id"),
+			"label":         prop("string", "метка"),
+			"clear":         prop("boolean", "снять ручную привязку"),
+			"focus_minutes": prop("integer", "длина фокуса"),
+			"break_minutes": prop("integer", "длина перерыва после"),
+		}, "slot"),
+		func(ctx context.Context, args json.RawMessage) (string, error) {
+			var in struct {
+				Slot         *int   `json:"slot"`
+				Task         string `json:"task"`
+				Label        string `json:"label"`
+				Clear        bool   `json:"clear"`
+				FocusMinutes *int   `json:"focus_minutes"`
+				BreakMinutes *int   `json:"break_minutes"`
+			}
+			if err := decodeArgs(args, &in); err != nil {
+				return "", err
+			}
+			if in.Slot == nil {
+				return "", fmt.Errorf("нужен slot — номер слота плана")
+			}
+			if *in.Slot < 1 {
+				return "", fmt.Errorf("slot — номер слота с 1")
+			}
+			body := map[string]any{"idx": *in.Slot - 1}
+			if in.Task != "" || in.Label != "" {
+				b, err := p.binding(ctx, in.Task, in.Label)
+				if err != nil {
+					return "", err
+				}
+				for k, v := range b {
+					body[k] = v
+				}
+			}
+			if in.Clear {
+				body["clear_binding"] = true
+			}
+			if in.FocusMinutes != nil {
+				body["focus_minutes"] = *in.FocusMinutes
+			}
+			if in.BreakMinutes != nil {
+				body["break_minutes"] = *in.BreakMinutes
+			}
+			if len(body) == 1 {
+				return "", fmt.Errorf("нечего менять в слоте: task, label, clear, focus_minutes или break_minutes")
+			}
+			raw, err := p.c.do(ctx, http.MethodPost, "/api/v1/rpc/set-plan-slot", body)
+			if err != nil {
+				return "", err
+			}
+			return compactPlan(raw), nil
 		})
 
 	s.Add("pomodoro_get_settings",
-		"Настройки таймера: длительности фокуса и перерывов (секунды), блоки дня (ритм длинных перерывов), начало и конец активного дня (минуты от полуночи), доля помидоров окна его задаче, автостарт перерыва и фокуса, звук.",
+		"Настройки таймера: длины фокуса и перерывов (секунды), блоки помидоров до длинного перерыва, начало и конец активного дня (минуты от полуночи), доля окна под задачу окна, автостарт, звук.",
 		nil,
 		func(ctx context.Context, _ json.RawMessage) (string, error) {
-			current, err := c.getObject(ctx, "/api/v1/settings")
+			current, err := p.c.getObject(ctx, "/api/v1/settings")
 			if err != nil {
 				return "", err
 			}
-			return MustJSON(pick(current, pomodoroSettingsView)), nil
+			return MustJSON(p.settingsView(current)), nil
 		})
 
 	s.Add("pomodoro_update_settings",
-		"Изменить настройки таймера. Передавай только меняемые поля, остальное сохранится. План дня после этого пересобирается сам. Длину одного конкретного помидора меняй через pomodoro_set_plan_slot, а не здесь.",
+		"Изменить настройки таймера по умолчанию. Передавай только то, что меняется. План дня пересоберётся сам.",
 		obj(map[string]any{
-			"focus_minutes":        prop("integer", "длина фокуса по умолчанию, минуты (обычно 25)"),
-			"short_break_minutes":  prop("integer", "короткий перерыв, минуты"),
-			"long_break_minutes":   prop("integer", "длинный перерыв, минуты"),
-			"day_blocks":           map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "помидоров в блоке до длинного перерыва, например [4,4]"},
-			"day_start_minutes":    prop("integer", "начало активного дня, минуты от полуночи (06:00 = 360)"),
-			"day_end_minutes":      prop("integer", "конец активного дня, минуты от полуночи (20:00 = 1200)"),
-			"window_share_percent": prop("integer", "0..100 — доля помидоров рабочего окна, отданная его задаче"),
-			"auto_start_break":     prop("boolean", "перерыв стартует сам после фокуса"),
-			"auto_start_focus":     prop("boolean", "фокус стартует сам после перерыва"),
-			"sound_enabled":        prop("boolean", "звук окончания"),
+			"focus_minutes":        prop("integer", "длина помидора"),
+			"short_break_minutes":  prop("integer", "короткий перерыв"),
+			"long_break_minutes":   prop("integer", "длинный перерыв"),
+			"day_blocks":           map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "помидоров в блоке до длинного перерыва, по блокам, например [4,4]"},
+			"day_start":            prop("string", "начало активного дня HH:MM"),
+			"day_end":              prop("string", "конец активного дня HH:MM"),
+			"window_share_percent": prop("integer", "сколько процентов помидоров в рабочем окне отдавать самой работе"),
+			"auto_start_break":     prop("boolean", "перерыв стартует сам"),
+			"auto_start_focus":     prop("boolean", "следующий помидор стартует сам"),
+			"sound_enabled":        prop("boolean", "звук"),
 		}),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			patch, err := settingsPatch(args)
@@ -122,172 +211,240 @@ func NewPomodoroTools(base string) *Static {
 				return "", err
 			}
 			if len(patch) == 0 {
-				return "", fmt.Errorf("нечего менять: передай хотя бы одно поле")
+				return "", fmt.Errorf("нечего менять: передай хотя бы одну настройку")
 			}
-			current, err := c.getObject(ctx, "/api/v1/settings")
+			current, err := p.c.getObject(ctx, "/api/v1/settings")
 			if err != nil {
 				return "", err
 			}
 			for k, v := range patch {
 				current[k] = v
 			}
-			raw, err := c.do(ctx, http.MethodPut, "/api/v1/settings", current)
+			raw, err := p.c.do(ctx, http.MethodPut, "/api/v1/settings", current)
 			if err != nil {
 				return "", err
 			}
 			var saved map[string]any
-			if json.Unmarshal(raw, &saved) != nil {
-				return `{"status":"ok"}`, nil
+			if err := json.Unmarshal(raw, &saved); err != nil {
+				return string(raw), nil
 			}
-			return MustJSON(pick(saved, pomodoroSettingsView)), nil
+			return MustJSON(map[string]any{"status": "сохранено", "settings": p.settingsView(saved)}), nil
 		})
 
-	s.Add("pomodoro_list_sessions",
-		"Сессии помидора (фокусы и перерывы) за период с id, временем, исходом, засчитанной долей и привязкой. По умолчанию — сегодня.",
-		obj(map[string]any{
-			"from": prop("string", "YYYY-MM-DD или RFC3339, по умолчанию начало сегодняшнего дня"),
-			"to":   prop("string", "YYYY-MM-DD или RFC3339, по умолчанию конец сегодняшнего дня"),
-		}),
+	s.Add("pomodoro_sessions",
+		"Прошедшие помидоры и перерывы за день: id, время, длина, на какую задачу, исход. Нужно, чтобы перепривязать сессию через pomodoro_relabel_session.",
+		obj(map[string]any{"date": prop("string", "день, по умолчанию сегодня")}),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
-			var in struct{ From, To string }
+			var in struct {
+				Date string `json:"date"`
+			}
 			if err := decodeArgs(args, &in); err != nil {
 				return "", err
 			}
-			q := url.Values{}
-			if in.From != "" {
-				q.Set("from", in.From)
-			}
-			if in.To != "" {
-				q.Set("to", in.To)
-			}
-			path := "/api/v1/sessions"
-			if len(q) > 0 {
-				path += "?" + q.Encode()
-			}
-			raw, err := c.do(ctx, http.MethodGet, path, nil)
-			return string(raw), err
-		})
-
-	s.Add("pomodoro_relabel_session",
-		"Перепривязать сессию (в том числе завершённую сегодня) к другой задаче или метке — прогресс уйдёт в нужную задачу.",
-		obj(map[string]any{
-			"session_id": prop("string", "UUID сессии из pomodoro_list_sessions"),
-			"label":      prop("string", "свободная метка вместо задачи"),
-			"task_id":    prop("string", "UUID задачи из tasks"),
-			"task_title": prop("string", "название задачи для отображения"),
-		}, "session_id"),
-		func(ctx context.Context, args json.RawMessage) (string, error) {
-			id, err := uuidArg(args, "session_id")
+			date, err := ParseDay(in.Date, p.today())
 			if err != nil {
 				return "", err
 			}
-			body, err := bindingBody(args)
+			q := url.Values{}
+			q.Set("from", date)
+			q.Set("to", date)
+			raw, err := p.c.do(ctx, http.MethodGet, "/api/v1/sessions?"+q.Encode(), nil)
+			if err != nil {
+				return "", err
+			}
+			return compactSessions(raw), nil
+		})
+
+	s.Add("pomodoro_relabel_session",
+		"Перепривязать прошедший или идущий помидор к другой задаче (task) или метке (label). session_id — из pomodoro_sessions.",
+		obj(map[string]any{
+			"session_id": prop("string", "id сессии"),
+			"task":       prop("string", "название задачи или её id"),
+			"label":      prop("string", "метка"),
+		}, "session_id"),
+		func(ctx context.Context, args json.RawMessage) (string, error) {
+			var in struct {
+				SessionID string `json:"session_id"`
+				Task      string `json:"task"`
+				Label     string `json:"label"`
+			}
+			if err := decodeArgs(args, &in); err != nil {
+				return "", err
+			}
+			if _, err := uuid.Parse(in.SessionID); err != nil {
+				return "", fmt.Errorf("session_id должен быть id сессии из pomodoro_sessions")
+			}
+			body, err := p.binding(ctx, in.Task, in.Label)
 			if err != nil {
 				return "", err
 			}
 			if len(body) == 0 {
-				return "", fmt.Errorf("нужна label или task_id")
+				return "", fmt.Errorf("укажи task или label")
 			}
-			raw, err := c.do(ctx, http.MethodPatch, "/api/v1/sessions/"+id, body)
-			return string(raw), err
-		})
-
-	s.Add("pomodoro_list_presets",
-		"Пресеты дня (сохранённые раскладки помидоров) и какие дни недели за ними закреплены.",
-		nil,
-		func(ctx context.Context, _ json.RawMessage) (string, error) {
-			presets, err := c.do(ctx, http.MethodGet, "/api/v1/rpc/presets", nil)
+			raw, err := p.c.do(ctx, http.MethodPatch, "/api/v1/sessions/"+in.SessionID, body)
 			if err != nil {
 				return "", err
 			}
-			schedule, err := c.do(ctx, http.MethodGet, "/api/v1/rpc/preset-schedule", nil)
-			if err != nil {
-				return "", err
-			}
-			return MustJSON(map[string]json.RawMessage{"presets": presets, "schedule": schedule}), nil
+			return compactSessions(raw), nil
 		})
 
-	s.Add("pomodoro_save_preset",
-		"Сохранить текущий план помидоров (число слотов и их длины) как пресет под именем.",
-		obj(map[string]any{"name": prop("string", "имя пресета")}, "name"),
-		func(ctx context.Context, args json.RawMessage) (string, error) {
-			var in struct{ Name string }
-			if err := decodeArgs(args, &in); err != nil {
-				return "", err
-			}
-			if strings.TrimSpace(in.Name) == "" {
-				return "", fmt.Errorf("нужно имя пресета")
-			}
-			raw, err := c.do(ctx, http.MethodPost, "/api/v1/rpc/presets", map[string]any{"name": in.Name})
-			return string(raw), err
-		})
-
-	s.Add("pomodoro_delete_preset",
-		"Удалить пресет дня по имени. Только по прямой просьбе.",
-		obj(map[string]any{"name": prop("string", "имя пресета")}, "name"),
-		func(ctx context.Context, args json.RawMessage) (string, error) {
-			var in struct{ Name string }
-			if err := decodeArgs(args, &in); err != nil {
-				return "", err
-			}
-			if strings.TrimSpace(in.Name) == "" {
-				return "", fmt.Errorf("нужно имя пресета")
-			}
-			raw, err := c.do(ctx, http.MethodDelete, "/api/v1/rpc/presets/"+url.PathEscape(in.Name), nil)
-			return string(raw), err
-		})
-
-	s.Add("pomodoro_assign_preset",
-		"Закрепить пресет за днём недели (1 = понедельник … 7 = воскресенье); пустое имя снимает пресет с этого дня.",
+	s.Add("pomodoro_presets",
+		"Пресеты дня (сохранённые раскладки плана): list — список и за какими днями недели закреплены; save — сохранить текущую раскладку под name; delete — удалить; assign — закрепить name за weekday (1 — понедельник … 7 — воскресенье; пустое name снимает).",
 		obj(map[string]any{
-			"weekday":     prop("integer", "1..7"),
-			"preset_name": prop("string", "имя пресета или пусто"),
-		}, "weekday"),
+			"action":  enumProp([]string{"list", "save", "delete", "assign"}, ""),
+			"name":    prop("string", "имя пресета"),
+			"weekday": prop("integer", "1..7"),
+		}, "action"),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			var in struct {
-				Weekday    int    `json:"weekday"`
-				PresetName string `json:"preset_name"`
+				Action  string `json:"action"`
+				Name    string `json:"name"`
+				Weekday int    `json:"weekday"`
 			}
 			if err := decodeArgs(args, &in); err != nil {
 				return "", err
 			}
-			if in.Weekday < 1 || in.Weekday > 7 {
-				return "", fmt.Errorf("weekday должен быть 1..7")
+			switch in.Action {
+			case "list":
+				presets, err := p.c.do(ctx, http.MethodGet, "/api/v1/rpc/presets", nil)
+				if err != nil {
+					return "", err
+				}
+				schedule, err := p.c.do(ctx, http.MethodGet, "/api/v1/rpc/preset-schedule", nil)
+				if err != nil {
+					return "", err
+				}
+				return MustJSON(map[string]any{"presets": presets, "schedule": schedule}), nil
+			case "save":
+				if strings.TrimSpace(in.Name) == "" {
+					return "", fmt.Errorf("нужно имя пресета")
+				}
+				raw, err := p.c.do(ctx, http.MethodPost, "/api/v1/rpc/presets", map[string]any{"name": in.Name})
+				return string(raw), err
+			case "delete":
+				if strings.TrimSpace(in.Name) == "" {
+					return "", fmt.Errorf("нужно имя пресета")
+				}
+				raw, err := p.c.do(ctx, http.MethodDelete, "/api/v1/rpc/presets/"+url.PathEscape(in.Name), nil)
+				return string(raw), err
+			case "assign":
+				if in.Weekday < 1 || in.Weekday > 7 {
+					return "", fmt.Errorf("weekday должен быть 1..7")
+				}
+				raw, err := p.c.do(ctx, http.MethodPut, "/api/v1/rpc/preset-schedule", map[string]any{"weekday": in.Weekday, "preset_name": in.Name})
+				return string(raw), err
 			}
-			raw, err := c.do(ctx, http.MethodPut, "/api/v1/rpc/preset-schedule", map[string]any{"weekday": in.Weekday, "preset_name": in.PresetName})
-			return string(raw), err
+			return "", fmt.Errorf("action: list, save, delete или assign")
+		})
+
+	s.Add("pomodoro_activity",
+		"Что реально происходило на ноутбуке за день по трекеру: минуты полезного по плану, полезного вне плана, отдыха и простоя, главные занятия. Проверяй этим, когда пользователь спорит с напоминанием.",
+		obj(map[string]any{"date": prop("string", "день, по умолчанию сегодня")}),
+		func(ctx context.Context, args json.RawMessage) (string, error) {
+			var in struct {
+				Date string `json:"date"`
+			}
+			if err := decodeArgs(args, &in); err != nil {
+				return "", err
+			}
+			date, err := ParseDay(in.Date, p.today())
+			if err != nil {
+				return "", err
+			}
+			raw, err := p.c.do(ctx, http.MethodGet, "/api/v1/activity/report?date="+url.QueryEscape(date), nil)
+			if err != nil {
+				return "", err
+			}
+			return compactActivity(raw), nil
 		})
 
 	return s
 }
 
-func bindingBody(args json.RawMessage) (map[string]any, error) {
-	var in struct {
-		Label     string `json:"label"`
-		TaskID    string `json:"task_id"`
-		TaskTitle string `json:"task_title"`
-	}
-	if err := decodeArgs(args, &in); err != nil {
-		return nil, err
-	}
-	body := map[string]any{}
-	switch {
-	case in.TaskID != "":
-		if _, err := uuid.Parse(in.TaskID); err != nil {
-			return nil, fmt.Errorf("task_id должен быть UUID")
-		}
-		body["task"] = map[string]any{"source": "tasks", "external_id": in.TaskID, "title_snapshot": in.TaskTitle}
-	case strings.TrimSpace(in.Label) != "":
-		body["label"] = in.Label
-	}
-	return body, nil
+type pomodoroAPI struct {
+	c     *restClient
+	tasks TaskRef
+	now   Clock
 }
 
-// settingsPatch turns the agent's minutes into the seconds the pomodoro settings keep.
+func (p *pomodoroAPI) today() time.Time {
+	if p.now == nil {
+		return time.Now()
+	}
+	return p.now()
+}
+
+func (p *pomodoroAPI) state(ctx context.Context, method, path string, body any) (string, error) {
+	raw, err := p.c.do(ctx, method, path, body)
+	if err != nil {
+		return "", err
+	}
+	return compactState(raw), nil
+}
+
+// binding is the pomodoro body that ties a session or a slot to a task of tasks or to a free label. A task the
+// tasks service does not know becomes a label, so "помидор на чтение" works without a task named so.
+func (p *pomodoroAPI) binding(ctx context.Context, task, label string) (map[string]any, error) {
+	task, label = strings.TrimSpace(task), strings.TrimSpace(label)
+	if task != "" && p.tasks != nil {
+		id, title, err := p.tasks(ctx, task)
+		if err == nil {
+			return map[string]any{"task": map[string]any{"source": "tasks", "external_id": id, "title_snapshot": title}}, nil
+		}
+		if strings.Contains(err.Error(), "несколько") || strings.Contains(err.Error(), "недоступен") {
+			return nil, err
+		}
+		if label == "" {
+			label = task
+		}
+	} else if task != "" && label == "" {
+		label = task
+	}
+	if label == "" {
+		return map[string]any{}, nil
+	}
+	return map[string]any{"label": label}, nil
+}
+
+func (p *pomodoroAPI) nextSlot(ctx context.Context) (int, bool) {
+	raw, err := p.c.do(ctx, http.MethodGet, "/api/v1/rpc/day-plan", nil)
+	if err != nil {
+		return 0, false
+	}
+	var slots []planSlot
+	if json.Unmarshal(raw, &slots) != nil {
+		return 0, false
+	}
+	for _, sl := range slots {
+		if !sl.Done && !sl.Overflow && (sl.SessionState == "" || sl.SessionState == "paused") {
+			return sl.Idx, true
+		}
+	}
+	return 0, false
+}
+
+func (p *pomodoroAPI) settingsView(m map[string]any) map[string]any {
+	v := pick(m, pomodoroSettingsView)
+	for _, k := range []string{"day_start_minutes", "day_end_minutes"} {
+		if n, ok := currentInt(v[k]); ok {
+			v[strings.TrimSuffix(k, "_minutes")] = clockText(n)
+			delete(v, k)
+		}
+	}
+	for _, k := range []string{"focus_duration_seconds", "short_break_seconds", "long_break_seconds"} {
+		if n, ok := currentInt(v[k]); ok {
+			v[strings.TrimSuffix(strings.TrimSuffix(k, "_seconds"), "_duration")+"_minutes"] = n / 60
+			delete(v, k)
+		}
+	}
+	return v
+}
+
+// settingsPatch turns the agent's minutes and HH:MM into the seconds and minutes the pomodoro settings keep.
 func settingsPatch(args json.RawMessage) (map[string]any, error) {
 	patch, err := patchArgs(args, []string{
-		"focus_minutes", "short_break_minutes", "long_break_minutes", "day_blocks", "day_start_minutes",
-		"day_end_minutes", "window_share_percent", "auto_start_break", "auto_start_focus", "sound_enabled",
+		"focus_minutes", "short_break_minutes", "long_break_minutes", "day_blocks", "day_start", "day_end",
+		"window_share_percent", "auto_start_break", "auto_start_focus", "sound_enabled",
 	})
 	if err != nil {
 		return nil, err
@@ -299,16 +456,24 @@ func settingsPatch(args json.RawMessage) (map[string]any, error) {
 	}
 	out := map[string]any{}
 	for k, v := range patch {
-		target, ok := seconds[k]
-		if !ok {
-			out[k] = v
+		if target, ok := seconds[k]; ok {
+			minutes, ok := v.(float64)
+			if !ok || minutes <= 0 {
+				return nil, fmt.Errorf("%s должно быть положительным числом минут", k)
+			}
+			out[target] = int(minutes * 60)
 			continue
 		}
-		minutes, ok := v.(float64)
-		if !ok || minutes <= 0 {
-			return nil, fmt.Errorf("%s должно быть положительным числом минут", k)
+		if k == "day_start" || k == "day_end" {
+			s, _ := v.(string)
+			m, err := ParseClock(s)
+			if err != nil {
+				return nil, err
+			}
+			out[k+"_minutes"] = m
+			continue
 		}
-		out[target] = int(minutes * 60)
+		out[k] = v
 	}
 	return out, nil
 }
@@ -323,18 +488,227 @@ func pick(m map[string]any, keys []string) map[string]any {
 	return out
 }
 
-var stateView = []string{
-	"phase", "next_phase", "paused", "session_id", "started_at", "planned_seconds", "remaining_seconds", "label",
-	"task", "next_planned_seconds", "completed_today", "credit_today", "day_total", "day_complete",
+type stateView struct {
+	Phase            string  `json:"phase"`
+	NextPhase        string  `json:"next_phase,omitempty"`
+	Paused           bool    `json:"paused"`
+	SessionID        *string `json:"session_id,omitempty"`
+	RemainingMinutes float64 `json:"remaining_minutes"`
+	PlannedMinutes   int     `json:"planned_minutes,omitempty"`
+	Task             string  `json:"task,omitempty"`
+	Label            string  `json:"label,omitempty"`
+	CompletedToday   int     `json:"completed_today"`
+	CreditToday      float64 `json:"credit_today"`
 }
 
 func compactState(raw json.RawMessage) string {
-	var st map[string]any
+	var st struct {
+		Phase            string  `json:"phase"`
+		NextPhase        string  `json:"next_phase"`
+		Paused           bool    `json:"paused"`
+		SessionID        *string `json:"session_id"`
+		PlannedSeconds   int     `json:"planned_seconds"`
+		RemainingSeconds int     `json:"remaining_seconds"`
+		Label            *string `json:"label"`
+		Task             *struct {
+			Title string `json:"title_snapshot"`
+		} `json:"task"`
+		CompletedToday int             `json:"completed_today"`
+		CreditToday    float64         `json:"credit_today"`
+		State          json.RawMessage `json:"state"`
+	}
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return string(raw)
 	}
-	if inner, ok := st["state"].(map[string]any); ok {
-		st = inner
+	if len(st.State) > 0 && st.Phase == "" {
+		return compactState(st.State)
 	}
-	return MustJSON(pick(st, stateView))
+	v := stateView{
+		Phase: st.Phase, NextPhase: st.NextPhase, Paused: st.Paused, SessionID: st.SessionID,
+		RemainingMinutes: float64(st.RemainingSeconds/6) / 10, PlannedMinutes: st.PlannedSeconds / 60,
+		CompletedToday: st.CompletedToday, CreditToday: st.CreditToday,
+	}
+	if st.Task != nil {
+		v.Task = st.Task.Title
+	}
+	if st.Label != nil {
+		v.Label = *st.Label
+	}
+	return MustJSON(v)
+}
+
+type planSlot struct {
+	Idx  int `json:"idx"`
+	Task *struct {
+		ExternalID string `json:"external_id"`
+		Title      string `json:"title_snapshot"`
+	} `json:"task"`
+	Label        *string `json:"label"`
+	FocusMinutes int     `json:"focus_minutes"`
+	BreakMinutes int     `json:"break_minutes"`
+	StartMinutes *int    `json:"start_minutes"`
+	EndMinutes   *int    `json:"end_minutes"`
+	WindowTitle  *string `json:"window_title"`
+	Pinned       bool    `json:"pinned"`
+	Done         bool    `json:"done"`
+	Overflow     bool    `json:"overflow"`
+	SessionState string  `json:"session_state"`
+}
+
+type slotView struct {
+	Slot   int    `json:"slot"`
+	Time   string `json:"time,omitempty"`
+	What   string `json:"what"`
+	TaskID string `json:"task_id,omitempty"`
+	Focus  int    `json:"focus_minutes"`
+	Break  int    `json:"break_minutes"`
+	Window string `json:"window,omitempty"`
+	State  string `json:"state,omitempty"`
+}
+
+func compactPlan(raw json.RawMessage) string {
+	var slots []planSlot
+	if err := json.Unmarshal(raw, &slots); err != nil {
+		return string(raw)
+	}
+	out := make([]slotView, 0, len(slots))
+	for _, sl := range slots {
+		v := slotView{Slot: sl.Idx + 1, Focus: sl.FocusMinutes, Break: sl.BreakMinutes, What: "свободный"}
+		if sl.StartMinutes != nil {
+			v.Time = clockText(*sl.StartMinutes)
+			if sl.EndMinutes != nil {
+				v.Time += "–" + clockText(*sl.EndMinutes)
+			}
+		}
+		switch {
+		case sl.Task != nil:
+			v.What, v.TaskID = sl.Task.Title, sl.Task.ExternalID
+		case sl.Label != nil && *sl.Label != "":
+			v.What = *sl.Label
+		}
+		if sl.WindowTitle != nil {
+			v.Window = *sl.WindowTitle
+		}
+		var marks []string
+		switch {
+		case sl.Done:
+			marks = append(marks, "сделан")
+		case sl.SessionState == "running":
+			marks = append(marks, "идёт")
+		case sl.SessionState == "paused":
+			marks = append(marks, "на паузе")
+		case sl.SessionState == "stopped":
+			marks = append(marks, "остановлен")
+		}
+		if sl.Pinned {
+			marks = append(marks, "закреплён")
+		}
+		if sl.Overflow {
+			marks = append(marks, "не влез в день")
+		}
+		v.State = strings.Join(marks, ", ")
+		out = append(out, v)
+	}
+	return MustJSON(out)
+}
+
+func compactSessions(raw json.RawMessage) string {
+	type session struct {
+		ID                     string     `json:"id"`
+		Kind                   string     `json:"kind"`
+		StartedAt              time.Time  `json:"started_at"`
+		EndedAt                *time.Time `json:"ended_at"`
+		PlannedDurationSeconds int        `json:"planned_duration_seconds"`
+		FocusSeconds           *int       `json:"focus_seconds"`
+		Outcome                *string    `json:"outcome"`
+		Label                  *string    `json:"label"`
+		TaskExternalID         *string    `json:"task_external_id"`
+		TaskTitleSnapshot      *string    `json:"task_title_snapshot"`
+	}
+	var wrap struct {
+		Sessions []session `json:"sessions"`
+		Session  *session  `json:"session"`
+	}
+	var list []session
+	if err := json.Unmarshal(raw, &wrap); err == nil && (wrap.Sessions != nil || wrap.Session != nil) {
+		list = wrap.Sessions
+		if wrap.Session != nil {
+			list = append(list, *wrap.Session)
+		}
+	} else {
+		var one session
+		if err := json.Unmarshal(raw, &one); err != nil || one.ID == "" {
+			return string(raw)
+		}
+		list = []session{one}
+	}
+	type view struct {
+		ID      string `json:"session_id"`
+		Kind    string `json:"kind"`
+		Start   string `json:"start"`
+		End     string `json:"end,omitempty"`
+		Minutes int    `json:"focus_minutes,omitempty"`
+		What    string `json:"what,omitempty"`
+		TaskID  string `json:"task_id,omitempty"`
+		Outcome string `json:"outcome,omitempty"`
+	}
+	out := make([]view, 0, len(list))
+	for _, s := range list {
+		v := view{ID: s.ID, Kind: s.Kind, Start: s.StartedAt.Local().Format("15:04")}
+		if s.EndedAt != nil {
+			v.End = s.EndedAt.Local().Format("15:04")
+		}
+		if s.FocusSeconds != nil {
+			v.Minutes = *s.FocusSeconds / 60
+		}
+		switch {
+		case s.TaskTitleSnapshot != nil:
+			v.What = *s.TaskTitleSnapshot
+		case s.Label != nil:
+			v.What = *s.Label
+		}
+		if s.TaskExternalID != nil {
+			v.TaskID = *s.TaskExternalID
+		}
+		if s.Outcome != nil {
+			v.Outcome = *s.Outcome
+		}
+		out = append(out, v)
+	}
+	return MustJSON(out)
+}
+
+// compactActivity keeps the totals and the main activities of the laptop tracker's day report.
+func compactActivity(raw json.RawMessage) string {
+	var r map[string]any
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return truncateText(string(raw), 3000)
+	}
+	out := map[string]any{"date": r["date"]}
+	if totals, ok := r["totals"].(map[string]any); ok {
+		minutes := map[string]int{}
+		for k, v := range totals {
+			if n, ok := currentInt(v); ok {
+				minutes[strings.TrimSuffix(k, "_seconds")+"_minutes"] = n / 60
+			}
+		}
+		out["totals"] = minutes
+	}
+	for _, k := range []string{"activities", "topics", "apps"} {
+		if list, ok := r[k].([]any); ok {
+			if len(list) > 8 {
+				list = list[:8]
+			}
+			out[k] = list
+		}
+	}
+	return truncateText(MustJSON(out), 4000)
+}
+
+func truncateText(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…(обрезано)"
 }

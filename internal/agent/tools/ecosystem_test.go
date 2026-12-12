@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
 )
@@ -88,202 +89,115 @@ func TestRestBase(t *testing.T) {
 	}
 }
 
-func TestMergeTaskPatch(t *testing.T) {
-	current := map[string]any{
-		"id": taskID, "title": "Зал", "description": "ноги", "topic_id": "t1", "recurrence_kind": "daily",
-		"start_time_minutes": 420.0, "estimated_duration_minutes": 90.0, "requires_pomodoro": false,
-		"priority": 2.0, "is_active": true, "created_at": "2026-01-01T00:00:00Z", "topic": map[string]any{"name": "Спорт"},
+func TestParseDay(t *testing.T) {
+	now := time.Date(2026, 12, 11, 15, 0, 0, 0, time.UTC) // пятница
+	tests := map[string]string{
+		"": "2026-12-11", "сегодня": "2026-12-11", "Завтра": "2026-12-12", "послезавтра": "2026-12-13",
+		"вчера": "2026-12-10", "2026-12-20": "2026-12-20", "20.12.2026": "2026-12-20", "3.1": "2027-01-03",
+		"в понедельник": "2026-12-14", "пятница": "2026-12-18", "в среду": "2026-12-16", "в следующий вторник": "2026-12-15",
 	}
-
-	t.Run("меняется только переданное поле", func(t *testing.T) {
-		got := MergeTaskPatch(current, map[string]any{"start_time_minutes": 450.0})
-		if got["start_time_minutes"] != 450.0 || got["estimated_duration_minutes"] != 90.0 || got["description"] != "ноги" || got["topic_id"] != "t1" {
-			t.Fatalf("слияние потеряло поля: %+v", got)
+	for in, want := range tests {
+		got, err := ParseDay(in, now)
+		if err != nil || got != want {
+			t.Errorf("ParseDay(%q) = %q, %v; ожидалось %q", in, got, err, want)
 		}
-		if _, ok := got["id"]; ok {
-			t.Fatalf("служебные поля не должны уходить в PUT: %+v", got)
-		}
-		if _, ok := got["topic"]; ok {
-			t.Fatalf("вложенная тема не должна уходить в PUT: %+v", got)
-		}
-	})
-
-	t.Run("объём убирает фиксированное время", func(t *testing.T) {
-		got := MergeTaskPatch(current, map[string]any{"effort_minutes": 60.0})
-		if got["effort_minutes"] != 60.0 || got["start_time_minutes"] != nil || got["estimated_duration_minutes"] != nil {
-			t.Fatalf("время и длительность должны очиститься: %+v", got)
-		}
-	})
-
-	t.Run("время убирает объём", func(t *testing.T) {
-		effort := map[string]any{"title": "Английский", "recurrence_kind": "daily", "effort_minutes": 60.0}
-		got := MergeTaskPatch(effort, map[string]any{"start_time_minutes": 600.0, "estimated_duration_minutes": 30.0})
-		if got["effort_minutes"] != nil || got["start_time_minutes"] != 600.0 {
-			t.Fatalf("объём должен очиститься: %+v", got)
-		}
-	})
-
-	t.Run("null очищает поле", func(t *testing.T) {
-		got := MergeTaskPatch(current, map[string]any{"description": nil})
-		if v, ok := got["description"]; !ok || v != nil {
-			t.Fatalf("description должен стать null: %+v", got)
-		}
-	})
-}
-
-func TestTasksUpdateTaskMergesBeforePut(t *testing.T) {
-	f, srv := newFake(t, map[string]string{
-		"GET /api/v1/tasks/" + taskID: `{"id":"` + taskID + `","title":"Зал","recurrence_kind":"daily","start_time_minutes":420,"estimated_duration_minutes":90,"requires_pomodoro":false,"priority":2,"is_active":true}`,
-		"PUT /api/v1/tasks/" + taskID: `{"id":"` + taskID + `","title":"Зал","start_time_minutes":450}`,
-	})
-	s := NewTasksTools(srv.URL, func() string { return "2026-12-12" })
-	run(t, s, "tasks_update_task", `{"task_id":"`+taskID+`","start_time_minutes":450,"bogus":1}`)
-	put := f.last(http.MethodPut)
-	if put.Body["start_time_minutes"] != 450.0 || put.Body["estimated_duration_minutes"] != 90.0 || put.Body["title"] != "Зал" || put.Body["recurrence_kind"] != "daily" {
-		t.Fatalf("PUT должен нести всё правило с изменённым временем: %+v", put.Body)
 	}
-	if _, ok := put.Body["bogus"]; ok {
-		t.Fatalf("неизвестные поля не должны уходить в tasks: %+v", put.Body)
-	}
-	if _, ok := put.Body["task_id"]; ok {
-		t.Fatalf("task_id не поле правила: %+v", put.Body)
+	if _, err := ParseDay("когда-нибудь", now); err == nil {
+		t.Error("непонятная дата должна давать ошибку")
 	}
 }
 
-func TestTasksUpdateTaskValidates(t *testing.T) {
-	s := NewTasksTools("http://127.0.0.1:1", func() string { return "2026-12-12" })
-	if _, _, err := s.Execute(context.Background(), "tasks_update_task", json.RawMessage(`{"task_id":"x","title":"a"}`)); err == nil {
-		t.Fatal("невалидный task_id должен давать ошибку")
+func TestParseClock(t *testing.T) {
+	tests := map[string]int{"07:30": 450, "7:05": 425, "19": 1140, "9.15": 555, "1830": 1110, "0:00": 0}
+	for in, want := range tests {
+		got, err := ParseClock(in)
+		if err != nil || got != want {
+			t.Errorf("ParseClock(%q) = %d, %v; ожидалось %d", in, got, err, want)
+		}
 	}
-	if _, _, err := s.Execute(context.Background(), "tasks_update_task", json.RawMessage(`{"task_id":"`+taskID+`"}`)); err == nil {
+	for _, bad := range []string{"25:00", "утром", "12:75"} {
+		if _, err := ParseClock(bad); err == nil {
+			t.Errorf("ParseClock(%q) должен давать ошибку", bad)
+		}
+	}
+}
+
+func TestProfilePatch(t *testing.T) {
+	got, err := ProfilePatch(json.RawMessage(`{"morning_plan":"08:30","quiet_start":"нет","default_tone":"soft"}`), "Europe/Moscow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["morning_plan_min"] != 510 || got["quiet_start_min"] != nil || got["default_tone"] != "soft" {
+		t.Fatalf("патч: %+v", got)
+	}
+	if v, ok := got["quiet_end_min"]; !ok || v != nil {
+		t.Fatalf("тихие часы убираются целиком: %+v", got)
+	}
+	if _, err := ProfilePatch(json.RawMessage(`{"morning_plan":"нет"}`), "UTC"); err == nil {
+		t.Fatal("утренний план нельзя убрать")
+	}
+	if _, err := ProfilePatch(json.RawMessage(`{"timezone":"Mars/Base"}`), "UTC"); err == nil {
+		t.Fatal("неизвестная таймзона должна давать ошибку")
+	}
+	if _, err := ProfilePatch(json.RawMessage(`{}`), "UTC"); err == nil {
 		t.Fatal("пустой патч должен давать ошибку")
 	}
 }
 
-func TestTasksListOccurrencesDefaultsToTodayAndCompacts(t *testing.T) {
+func TestTasksCreateBuildsBody(t *testing.T) {
 	f, srv := newFake(t, map[string]string{
-		"GET /api/v1/occurrences": `[{"id":"o1","task_id":"` + taskID + `","date":"2026-12-12","status":"pending","progress_minutes":25,"created_at":"x",
-			"task":{"title":"Английский","effort_minutes":60,"requires_pomodoro":true,"reschedulable":false,"recurrence_kind":"daily","priority":2,"topic":{"name":"Языки"},"description":"длинное описание"}}]`,
+		"POST /api/v1/tasks": `{"id":"` + taskID + `","title":"Зал","recurrence_kind":"days_of_week","start_time_minutes":1140,"estimated_duration_minutes":90,"is_active":true}`,
 	})
-	s := NewTasksTools(srv.URL, func() string { return "2026-12-12" })
-	out := run(t, s, "tasks_list_occurrences", `{}`)
-	get := f.last(http.MethodGet)
-	if get.Query != "from=2026-12-12&to=2026-12-12" {
-		t.Fatalf("по умолчанию — сегодня: %q", get.Query)
+	clock := func() time.Time { return time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC) }
+	s := NewTasksTools(srv.URL, clock)
+	run(t, s, "tasks_create_task", `{"title":"Зал","start_time":"19:00","end_time":"20:30","days":[1,3,5]}`)
+	b := f.last("POST").Body
+	if b["start_time_minutes"] != 1140.0 || b["estimated_duration_minutes"] != 90.0 || b["recurrence_kind"] != "days_of_week" {
+		t.Fatalf("тело задачи: %+v", b)
 	}
-	var list []dayOccurrence
-	if err := json.Unmarshal([]byte(out), &list); err != nil || len(list) != 1 {
-		t.Fatalf("ответ: %s (%v)", out, err)
+	if b["requires_pomodoro"] != false || b["start_date"] != "2026-12-11" {
+		t.Fatalf("событие во времени без помидоров, с сегодняшнего дня: %+v", b)
 	}
-	o := list[0]
-	if o.OccurrenceID != "o1" || o.TaskID != taskID || o.Title != "Английский" || o.Topic != "Языки" || o.EffortMinutes == nil || *o.EffortMinutes != 60 || o.ProgressMinutes != 25 {
-		t.Fatalf("сжатое вхождение: %+v", o)
-	}
-	if strings.Contains(out, "длинное описание") {
-		t.Fatalf("лишние поля должны уходить: %s", out)
+
+	run(t, s, "tasks_create_task", `{"title":"Английский","effort_minutes":60,"repeat":"daily"}`)
+	b = f.last("POST").Body
+	if b["effort_minutes"] != 60.0 || b["requires_pomodoro"] != true || b["start_time_minutes"] != nil || b["recurrence_params"] != nil {
+		t.Fatalf("работа объёмом: %+v", b)
 	}
 }
 
-func TestTasksUpdateTopicMerges(t *testing.T) {
+func TestTasksUpdateKeepsOtherFields(t *testing.T) {
+	stored := `{"id":"` + taskID + `","title":"Зал","description":"ноги","recurrence_kind":"daily","start_date":"2026-12-01","start_time_minutes":420,"estimated_duration_minutes":90,"requires_pomodoro":false,"priority":2,"is_active":true,"activity_kind":"useful","reschedulable":false}`
 	f, srv := newFake(t, map[string]string{
-		"GET /api/v1/topics/" + taskID: `{"id":"` + taskID + `","name":"Go","parent_id":"p1","description":"d","is_archived":false}`,
-		"PUT /api/v1/topics/" + taskID: `{"id":"` + taskID + `","name":"Golang"}`,
+		"GET /api/v1/tasks":           "[" + stored + "]",
+		"GET /api/v1/tasks/" + taskID: stored,
+		"PUT /api/v1/tasks/" + taskID: stored,
 	})
-	s := NewTasksTools(srv.URL, func() string { return "2026-12-12" })
-	run(t, s, "tasks_update_topic", `{"topic_id":"`+taskID+`","name":"Golang"}`)
-	put := f.last(http.MethodPut)
-	if put.Body["name"] != "Golang" || put.Body["parent_id"] != "p1" || put.Body["description"] != "d" {
-		t.Fatalf("PUT темы должен сохранить родителя и описание: %+v", put.Body)
+	s := NewTasksTools(srv.URL, time.Now)
+	run(t, s, "tasks_update_task", `{"task":"зал","start_time":"07:30"}`)
+	b := f.last("PUT").Body
+	if b["start_time_minutes"] != 450.0 || b["estimated_duration_minutes"] != 90.0 || b["description"] != "ноги" || b["priority"] != 2.0 {
+		t.Fatalf("PUT должен сохранить остальные поля: %+v", b)
+	}
+	if _, ok := b["id"]; ok {
+		t.Fatalf("служебные поля не уходят в PUT: %+v", b)
 	}
 }
 
-func TestPomodoroUpdateSettingsConvertsAndKeepsRest(t *testing.T) {
-	f, srv := newFake(t, map[string]string{
-		"GET /api/v1/settings": `{"focus_duration_seconds":1500,"short_break_seconds":300,"long_break_seconds":900,"day_blocks":[4,4],"day_start_minutes":360,"day_end_minutes":1200,"window_share_percent":67,"auto_start_break":true,"auto_start_focus":false,"sound_enabled":true,"overlay":{"size":200},"activity":{"agent_api_key":"secret"}}`,
-		"PUT /api/v1/settings": `{"focus_duration_seconds":3000,"short_break_seconds":300,"long_break_seconds":900,"day_blocks":[4,4],"auto_start_focus":true,"activity":{"agent_api_key":"secret"}}`,
-	})
-	s := NewPomodoroTools(srv.URL)
-	out := run(t, s, "pomodoro_update_settings", `{"focus_minutes":50,"auto_start_focus":true}`)
-	put := f.last(http.MethodPut)
-	if put.Body["focus_duration_seconds"] != 3000.0 || put.Body["auto_start_focus"] != true || put.Body["short_break_seconds"] != 300.0 {
-		t.Fatalf("PUT настроек: %+v", put.Body)
-	}
-	if _, ok := put.Body["activity"]; !ok {
-		t.Fatalf("PUT должен сохранить настройки трекера: %+v", put.Body)
-	}
-	if _, ok := put.Body["focus_minutes"]; ok {
-		t.Fatalf("минуты должны превратиться в секунды: %+v", put.Body)
-	}
-	if strings.Contains(out, "secret") || strings.Contains(out, "activity") {
-		t.Fatalf("настройки трекера не должны попадать в диалог: %s", out)
-	}
-
-	if _, _, err := s.Execute(context.Background(), "pomodoro_update_settings", json.RawMessage(`{"focus_minutes":0}`)); err == nil {
-		t.Fatal("нулевая длина фокуса должна давать ошибку")
-	}
-}
-
-func TestPomodoroGetSettingsHidesTracker(t *testing.T) {
+func TestTasksResolveAmbiguous(t *testing.T) {
 	_, srv := newFake(t, map[string]string{
-		"GET /api/v1/settings": `{"focus_duration_seconds":1500,"activity":{"agent_api_key":"secret"},"overlay":{}}`,
+		"GET /api/v1/tasks": `[{"id":"a","title":"Зал утром","is_active":true},{"id":"b","title":"Зал вечером","is_active":true}]`,
 	})
-	out := run(t, NewPomodoroTools(srv.URL), "pomodoro_get_settings", ``)
-	if !strings.Contains(out, "1500") || strings.Contains(out, "secret") {
-		t.Fatalf("настройки: %s", out)
-	}
-}
-
-func TestPomodoroControls(t *testing.T) {
-	state := `{"phase":"focus","paused":false,"remaining_seconds":600,"settings_stamp":"x"}`
-	f, srv := newFake(t, map[string]string{
-		"POST /api/v1/rpc/start-slot":      state,
-		"POST /api/v1/rpc/pause":           state,
-		"POST /api/v1/rpc/start-next":      state,
-		"PATCH /api/v1/sessions/" + taskID: `{"session":{"id":"` + taskID + `"}}`,
-		"PUT /api/v1/rpc/preset-schedule":  `[]`,
-	})
-	s := NewPomodoroTools(srv.URL)
-
-	out := run(t, s, "pomodoro_start_slot", `{"idx":0}`)
-	if got := f.last(http.MethodPost); got.Path != "/api/v1/rpc/start-slot" || got.Body["idx"] != 0.0 {
-		t.Fatalf("start-slot: %+v", got)
-	}
-	if strings.Contains(out, "settings_stamp") || !strings.Contains(out, `"remaining_seconds":600`) {
-		t.Fatalf("состояние должно быть сжатым: %s", out)
-	}
-
-	run(t, s, "pomodoro_pause", ``)
-	if got := f.last(http.MethodPost); got.Path != "/api/v1/rpc/pause" {
-		t.Fatalf("pause: %+v", got)
-	}
-
-	run(t, s, "pomodoro_start_next", `{"task_id":"`+taskID+`","task_title":"Английский"}`)
-	task, _ := f.last(http.MethodPost).Body["task"].(map[string]any)
-	if task["source"] != "tasks" || task["external_id"] != taskID || task["title_snapshot"] != "Английский" {
-		t.Fatalf("привязка к задаче: %+v", task)
-	}
-
-	run(t, s, "pomodoro_relabel_session", `{"session_id":"`+taskID+`","label":"почта"}`)
-	if got := f.last(http.MethodPatch); got.Body["label"] != "почта" {
-		t.Fatalf("relabel: %+v", got)
-	}
-
-	run(t, s, "pomodoro_assign_preset", `{"weekday":6,"preset_name":"выходной"}`)
-	if got := f.last(http.MethodPut); got.Body["weekday"] != 6.0 || got.Body["preset_name"] != "выходной" {
-		t.Fatalf("assign preset: %+v", got)
-	}
-
-	if _, _, err := s.Execute(context.Background(), "pomodoro_start_slot", json.RawMessage(`{}`)); err == nil {
-		t.Fatal("start_slot без idx должен давать ошибку")
-	}
-	if _, _, err := s.Execute(context.Background(), "pomodoro_assign_preset", json.RawMessage(`{"weekday":8}`)); err == nil {
-		t.Fatal("день недели вне 1..7 должен давать ошибку")
+	s := NewTasksTools(srv.URL, time.Now)
+	_, _, err := s.Execute(context.Background(), "tasks_delete_task", json.RawMessage(`{"task":"зал"}`))
+	if err == nil || !strings.Contains(err.Error(), "Зал утром") {
+		t.Fatalf("неоднозначное название должно перечислять кандидатов: %v", err)
 	}
 }
 
 func TestPomodoroUnavailableIsAnError(t *testing.T) {
-	s := NewPomodoroTools("http://127.0.0.1:1")
-	_, handled, err := s.Execute(context.Background(), "pomodoro_pause", nil)
+	s := NewPomodoroTools("http://127.0.0.1:1", nil, time.Now)
+	_, handled, err := s.Execute(context.Background(), "pomodoro_control", json.RawMessage(`{"action":"pause"}`))
 	if !handled || err == nil || !strings.Contains(err.Error(), "недоступен") {
 		t.Fatalf("недоступный помидор должен давать понятную ошибку: handled=%v err=%v", handled, err)
 	}
@@ -319,10 +233,14 @@ func TestCombinedDropsDuplicateNames(t *testing.T) {
 	}
 }
 
-func TestToolNamesAreUniqueAndValid(t *testing.T) {
+// TestToolSchemasAreSimple keeps the toolset small and its schemas plain: one JSON type per property (some
+// providers reject type lists), required fields that exist, and descriptions a model can act on.
+func TestToolSchemasAreSimple(t *testing.T) {
 	seen := map[string]bool{}
-	for _, src := range []*Static{NewCoreTools(nil, 1), NewTasksTools("http://x", func() string { return "" }), NewPomodoroTools("http://x")} {
+	total := 0
+	for _, src := range []*Static{NewCoreTools(nil, 1), NewTasksTools("http://x", time.Now), NewPomodoroTools("http://x", nil, time.Now)} {
 		for _, d := range src.Definitions(context.Background()) {
+			total++
 			name := d.Function.Name
 			if seen[name] {
 				t.Fatalf("имя %s повторяется", name)
@@ -334,9 +252,39 @@ func TestToolNamesAreUniqueAndValid(t *testing.T) {
 			if d.Function.Description == "" {
 				t.Fatalf("у %s нет описания", name)
 			}
-			if typ, _ := d.Function.Parameters["type"].(string); typ != "object" {
+			params := d.Function.Parameters
+			if typ, _ := params["type"].(string); typ != "object" {
 				t.Fatalf("у %s схема параметров не объект", name)
 			}
+			props, _ := params["properties"].(map[string]any)
+			for pname, p := range props {
+				checkProp(t, name+"."+pname, p)
+			}
+			if req, ok := params["required"].([]string); ok {
+				for _, r := range req {
+					if _, ok := props[r]; !ok {
+						t.Fatalf("%s: обязательное поле %s не описано", name, r)
+					}
+				}
+			}
 		}
+	}
+	if total > 32 {
+		t.Fatalf("инструментов %d — для маленькой модели слишком много", total)
+	}
+}
+
+func checkProp(t *testing.T, path string, p any) {
+	t.Helper()
+	m, ok := p.(map[string]any)
+	if !ok {
+		t.Fatalf("%s: свойство не объект", path)
+	}
+	typ, ok := m["type"].(string)
+	if !ok {
+		t.Fatalf("%s: type должен быть одной строкой, а не %v", path, m["type"])
+	}
+	if typ == "array" {
+		checkProp(t, path+"[]", m["items"])
 	}
 }

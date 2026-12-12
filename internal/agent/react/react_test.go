@@ -118,20 +118,189 @@ func TestRunToolCallCycle(t *testing.T) {
 	}
 }
 
-func TestRunIterationLimit(t *testing.T) {
+func TestRunLoopEndsWithAnswer(t *testing.T) {
+	// The model keeps calling the same tool: the repeat is not executed again and the answer is asked for without tools.
 	llm := &mockLLM{responses: []openrouter.Message{
 		toolCallMsg("call_x", "get_profile", `{}`),
+		toolCallMsg("call_y", "get_profile", `{}`),
+		{Role: "assistant", Content: "таймзона Москва"},
 	}}
 	tls := &mockTools{defs: []openrouter.Tool{profileTool()}, result: "{}"}
-	e := &Engine{LLM: llm, Model: "m", MaxIterations: 3, StepTimeout: time.Second}
+	e := &Engine{LLM: llm, Model: "m", MaxIterations: 5, StepTimeout: time.Second}
 
-	_, err := e.Run(context.Background(), tls, []openrouter.Message{{Role: "user", Content: "зациклись"}}, nil)
-	if !errors.Is(err, ErrIterationLimit) {
-		t.Fatalf("ожидался ErrIterationLimit, получено %v", err)
+	got, err := e.Run(context.Background(), tls, []openrouter.Message{{Role: "user", Content: "зациклись"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "таймзона Москва" {
+		t.Errorf("ответ = %q", got)
+	}
+	if len(tls.executed) != 1 {
+		t.Errorf("повтор выполнен заново: %v", tls.executed)
+	}
+	last := llm.requests[len(llm.requests)-1]
+	if last.ToolChoice != "none" {
+		t.Errorf("финальный запрос должен быть без инструментов, tool_choice = %v", last.ToolChoice)
+	}
+}
+
+func TestRunIterationLimitAsksForAnswer(t *testing.T) {
+	llm := &mockLLM{responses: []openrouter.Message{
+		toolCallMsg("c1", "get_profile", `{"a":1}`),
+		toolCallMsg("c2", "get_profile", `{"a":2}`),
+		{Role: "assistant", Content: "итог"},
+	}}
+	tls := &mockTools{defs: []openrouter.Tool{profileTool()}, result: "{}"}
+	e := &Engine{LLM: llm, Model: "m", MaxIterations: 2, StepTimeout: time.Second}
+	got, err := e.Run(context.Background(), tls, []openrouter.Message{{Role: "user", Content: "x"}}, nil)
+	if err != nil || got != "итог" {
+		t.Fatalf("got %q, %v", got, err)
 	}
 	if len(llm.requests) != 3 {
-		t.Errorf("llm вызван %d раз, ожидалось ровно 3", len(llm.requests))
+		t.Errorf("llm вызван %d раз, ожидалось 3", len(llm.requests))
 	}
+}
+
+func TestRunEmptyFinalAfterTool(t *testing.T) {
+	llm := &mockLLM{responses: []openrouter.Message{
+		toolCallMsg("c1", "tasks_create_task", `{"title":"зал"}`),
+		{Role: "assistant", Content: ""},
+		{Role: "assistant", Content: "Добавил «зал»."},
+	}}
+	tls := &mockTools{defs: []openrouter.Tool{namedTool("tasks_create_task")}, result: `{"status":"создана"}`}
+	e := &Engine{LLM: llm, Model: "m", MaxIterations: 5, StepTimeout: time.Second}
+	var steps []openrouter.Message
+	got, err := e.Run(context.Background(), tls, []openrouter.Message{{Role: "user", Content: "добавь зал"}},
+		func(m openrouter.Message) { steps = append(steps, m) })
+	if err != nil || got != "Добавил «зал»." {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	if steps[len(steps)-1].Content != got {
+		t.Errorf("финальный ответ не сохранён: %+v", steps[len(steps)-1])
+	}
+}
+
+func TestRunSummaryWhenModelSilent(t *testing.T) {
+	llm := &scriptLLM{steps: []func(openrouter.ChatRequest) (openrouter.Message, error){
+		func(openrouter.ChatRequest) (openrouter.Message, error) {
+			return toolCallMsg("c1", "tasks_create_task", `{"title":"зал"}`), nil
+		},
+		func(openrouter.ChatRequest) (openrouter.Message, error) {
+			return openrouter.Message{}, fmt.Errorf("502")
+		},
+		func(openrouter.ChatRequest) (openrouter.Message, error) {
+			return openrouter.Message{}, fmt.Errorf("502")
+		},
+		func(openrouter.ChatRequest) (openrouter.Message, error) {
+			return openrouter.Message{}, fmt.Errorf("502")
+		},
+	}}
+	tls := &mockTools{defs: []openrouter.Tool{namedTool("tasks_create_task")}, result: `{"status":"создана"}`}
+	e := &Engine{LLM: llm, Model: "m", MaxIterations: 5, StepTimeout: time.Second}
+	got, err := e.Run(context.Background(), tls, []openrouter.Message{{Role: "user", Content: "добавь зал"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "Готово: создал задачу." {
+		t.Errorf("ответ = %q", got)
+	}
+}
+
+func TestRunNoAnswer(t *testing.T) {
+	llm := &mockLLM{responses: []openrouter.Message{{Role: "assistant", Content: "  <think>хм</think> "}}}
+	e := &Engine{LLM: llm, Model: "m", MaxIterations: 3, StepTimeout: time.Second}
+	_, err := e.Run(context.Background(), &mockTools{}, []openrouter.Message{{Role: "user", Content: "x"}}, nil)
+	if !errors.Is(err, ErrNoAnswer) {
+		t.Fatalf("ожидался ErrNoAnswer, получено %v", err)
+	}
+}
+
+func TestRunTextToolCalls(t *testing.T) {
+	cases := []string{
+		`<tool_call>{"name": "get_profile", "arguments": {"detail": "full"}}</tool_call>`,
+		"```json\n{\"name\":\"get_profile\",\"parameters\":{\"detail\":\"full\"}}\n```",
+		`[{"name":"get_profile","arguments":"{\"detail\":\"full\"}"}]`,
+		`<think>нужно посмотреть профиль</think>{"type":"function","function":{"name":"get_profile","arguments":{"detail":"full"}}}`,
+	}
+	for _, c := range cases {
+		llm := &mockLLM{responses: []openrouter.Message{
+			{Role: "assistant", Content: c},
+			{Role: "assistant", Content: "готово"},
+		}}
+		tls := &mockTools{defs: []openrouter.Tool{profileTool()}, result: "{}"}
+		e := &Engine{LLM: llm, Model: "m", MaxIterations: 3, StepTimeout: time.Second}
+		got, err := e.Run(context.Background(), tls, []openrouter.Message{{Role: "user", Content: "x"}}, nil)
+		if err != nil || got != "готово" {
+			t.Fatalf("%s: got %q, %v", c, got, err)
+		}
+		if len(tls.args) != 1 || tls.args[0] != `{"detail":"full"}` {
+			t.Errorf("%s: вызов из текста не выполнен: %v", c, tls.args)
+		}
+	}
+}
+
+func TestRunPlainJSONStaysText(t *testing.T) {
+	llm := &mockLLM{responses: []openrouter.Message{{Role: "assistant", Content: `Пример: {"name":"Вася"}`}}}
+	tls := &mockTools{defs: []openrouter.Tool{profileTool()}}
+	e := &Engine{LLM: llm, Model: "m", MaxIterations: 3, StepTimeout: time.Second}
+	got, err := e.Run(context.Background(), tls, []openrouter.Message{{Role: "user", Content: "x"}}, nil)
+	if err != nil || got != `Пример: {"name":"Вася"}` {
+		t.Fatalf("got %q, %v", got, err)
+	}
+}
+
+func TestRunThinkStripped(t *testing.T) {
+	llm := &mockLLM{responses: []openrouter.Message{{Role: "assistant", Content: "<think>рассуждаю</think>\nПривет!"}}}
+	e := &Engine{LLM: llm, Model: "m", MaxIterations: 3, StepTimeout: time.Second}
+	got, err := e.Run(context.Background(), &mockTools{}, []openrouter.Message{{Role: "user", Content: "x"}}, nil)
+	if err != nil || got != "Привет!" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+}
+
+func TestRunToolTimeout(t *testing.T) {
+	llm := &mockLLM{responses: []openrouter.Message{
+		toolCallMsg("c1", "get_profile", `{}`),
+		{Role: "assistant", Content: "не дождался"},
+	}}
+	e := &Engine{LLM: llm, Model: "m", MaxIterations: 3, StepTimeout: time.Second, ToolTimeout: 20 * time.Millisecond}
+	got, err := e.Run(context.Background(), slowTools{}, []openrouter.Message{{Role: "user", Content: "x"}}, nil)
+	if err != nil || got != "не дождался" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	last := llm.requests[1].Messages[len(llm.requests[1].Messages)-1]
+	if last.Content != "ошибка инструмента: сервис не ответил вовремя" {
+		t.Errorf("результат тула = %q", last.Content)
+	}
+}
+
+type slowTools struct{}
+
+func (slowTools) Definitions(context.Context) []openrouter.Tool {
+	return []openrouter.Tool{profileTool()}
+}
+
+func (slowTools) Execute(ctx context.Context, _ string, _ json.RawMessage) (string, bool, error) {
+	<-ctx.Done()
+	return "", true, ctx.Err()
+}
+
+type scriptLLM struct {
+	steps []func(openrouter.ChatRequest) (openrouter.Message, error)
+	n     int
+}
+
+func (s *scriptLLM) Chat(_ context.Context, in openrouter.ChatRequest) (openrouter.Message, error) {
+	if s.n >= len(s.steps) {
+		return openrouter.Message{}, fmt.Errorf("script exhausted")
+	}
+	f := s.steps[s.n]
+	s.n++
+	return f(in)
+}
+
+func namedTool(name string) openrouter.Tool {
+	return openrouter.Tool{Type: "function", Function: openrouter.ToolFunction{Name: name}}
 }
 
 func TestRunLLMError(t *testing.T) {
@@ -199,5 +368,18 @@ func TestRunPassesToolDefinitions(t *testing.T) {
 	}
 	if llm.requests[0].ToolChoice != "auto" {
 		t.Errorf("tool_choice = %v", llm.requests[0].ToolChoice)
+	}
+}
+
+func TestPlainError(t *testing.T) {
+	cases := map[string]string{
+		`ошибка инструмента: сервис pomodoro недоступен: Post "http://127.0.0.1:1/x": dial tcp`: "сервис pomodoro недоступен",
+		`задачу «Йога» не нашёл`:      "задачу «Йога» не нашёл",
+		`tasks 500: {"error":"boom"}`: "tasks 500:",
+	}
+	for in, want := range cases {
+		if got := plainError(in); got != want {
+			t.Errorf("plainError(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

@@ -1,0 +1,124 @@
+package scenario
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// Result is how one scenario went.
+type Result struct {
+	Name     string
+	Turns    []Turn
+	Problems []string
+}
+
+// Passed reports whether every check of the scenario held.
+func (r Result) Passed() bool { return len(r.Problems) == 0 }
+
+// Run plays the scenarios on the stack. With ideal set, each scenario gets the scripted model; otherwise the
+// stack's own model answers.
+func Run(ctx context.Context, s *Stack, scenarios []Scenario, ideal bool, progress func(Result)) []Result {
+	var out []Result
+	for _, sc := range scenarios {
+		r := runOne(ctx, s, sc, ideal)
+		if progress != nil {
+			progress(r)
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func runOne(ctx context.Context, s *Stack, sc Scenario, ideal bool) Result {
+	r := Result{Name: sc.Name}
+	if ideal {
+		s.SetLLM(NewIdeal(sc))
+	}
+	if err := s.Begin(ctx, sc.Setup); err != nil {
+		r.Problems = append(r.Problems, "подготовка: "+err.Error())
+		return r
+	}
+	s.SetPomodoroDown(sc.PomodoroDown)
+	defer s.SetPomodoroDown(false)
+	for _, spec := range sc.Turns {
+		turnCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
+		t := s.Say(turnCtx, spec.Say)
+		cancel()
+		r.Turns = append(r.Turns, t)
+		prefix := fmt.Sprintf("«%s»: ", spec.Say)
+		for _, p := range turnProblems(spec, t) {
+			r.Problems = append(r.Problems, prefix+p)
+		}
+		if spec.Check != nil {
+			if err := spec.Check(ctx, s, t); err != nil {
+				r.Problems = append(r.Problems, prefix+err.Error())
+			}
+		}
+	}
+	return r
+}
+
+// turnProblems are the checks every turn must pass: an answer came, it is not the canned fallback, and no tool
+// failed unless the scenario is about a failure.
+func turnProblems(spec TurnSpec, t Turn) []string {
+	var p []string
+	if t.Err != nil {
+		p = append(p, "ошибка обработки: "+t.Err.Error())
+	}
+	reply := strings.TrimSpace(t.Reply)
+	switch {
+	case reply == "":
+		p = append(p, "бот ничего не ответил")
+	case reply == Fallback():
+		p = append(p, "бот ответил заглушкой «"+reply+"»")
+	}
+	if !spec.ToolErrorsOK {
+		for _, c := range t.Calls {
+			if c.Failed() {
+				p = append(p, fmt.Sprintf("инструмент %s вернул ошибку: %s", c.Name, truncate(c.Result, 200)))
+			}
+		}
+	}
+	return p
+}
+
+// Report is a readable table of the results.
+func Report(results []Result) string {
+	var b strings.Builder
+	passed := 0
+	for _, r := range results {
+		mark := "OK  "
+		if r.Passed() {
+			passed++
+		} else {
+			mark = "FAIL"
+		}
+		b.WriteString(fmt.Sprintf("%s %s\n", mark, r.Name))
+		for _, t := range r.Turns {
+			var calls []string
+			for _, c := range t.Calls {
+				calls = append(calls, c.Name)
+			}
+			b.WriteString(fmt.Sprintf("     > %s\n     < %s\n     tools: [%s], %.1fs\n", t.Say, oneLine(t.Reply, 300), strings.Join(calls, ", "), t.Elapsed.Seconds()))
+		}
+		for _, p := range r.Problems {
+			b.WriteString("     ! " + p + "\n")
+		}
+	}
+	b.WriteString(fmt.Sprintf("\nпройдено %d из %d\n", passed, len(results)))
+	return b.String()
+}
+
+func oneLine(s string, max int) string {
+	return truncate(strings.Join(strings.Fields(s), " "), max)
+}
+
+func truncate(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max]) + "…"
+}

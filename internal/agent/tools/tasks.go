@@ -6,281 +6,1030 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
+	"strings"
+	"time"
 
 	"github.com/google/uuid"
 )
 
-// taskFields are the fields of a task rule in the tasks REST API (PUT /api/v1/tasks/{id} replaces all of them).
-var taskFields = []string{
-	"title", "description", "topic_id", "recurrence_kind", "recurrence_params", "start_date", "due",
-	"start_time_minutes", "estimated_duration_minutes", "effort_minutes", "all_day", "requires_pomodoro",
-	"activity_kind", "confirm_start", "measured_by", "reschedulable", "priority", "is_active",
+// taskInputKeys are the fields of a task rule in the tasks REST API (PUT /api/v1/tasks/{id} replaces all of them).
+var taskInputKeys = []string{
+	"title", "description", "topic_id", "source", "external_id", "recurrence_kind", "recurrence_params",
+	"start_date", "due", "start_time_minutes", "estimated_duration_minutes", "effort_minutes", "all_day",
+	"requires_pomodoro", "activity_kind", "confirm_start", "measured_by", "reschedulable", "priority", "progress",
+	"is_active",
 }
 
-var taskInputKeys = append([]string{"source", "external_id", "progress"}, taskFields...)
+var repeatKinds = []string{"once", "daily", "weekdays", "weekends", "days_of_week", "every_n_days", "every_n_weeks", "monthly"}
 
-var topicFields = []string{"name", "parent_id", "description", "is_archived"}
+// Clock gives the tools the user's local date, so "today" and "tomorrow" mean the user's days.
+type Clock func() time.Time
 
-// NewTasksTools gives the agent what the tasks MCP server lacks: reading the whole day with ids, editing and
-// deleting task rules, and editing the topic tree. They call the tasks REST API directly.
-func NewTasksTools(base string, today func() string) *Static {
-	c := newRestClient("tasks", base)
+// NewTasksTools is the task planner as the dialog sees it: a few tools with plain arguments (a task by its title,
+// times as HH:MM, dates as YYYY-MM-DD or "сегодня"/"завтра") on top of the tasks REST API.
+func NewTasksTools(base string, now Clock) *Static {
+	t := &tasksAPI{c: newRestClient("tasks", base), now: now}
 	s := NewStatic()
 
-	s.Add("tasks_list_occurrences",
-		"Вхождения задач за дни со всеми статусами (pending, completed, skipped, missed, rescheduled) и с id: occurrence_id для tasks_complete_occurrence / tasks_skip_occurrence / tasks_log_progress, task_id для tasks_get_task / tasks_update_task. По умолчанию — сегодня.",
+	s.Add("tasks_list_day",
+		"Задачи на день со статусами (pending — не сделано, completed, skipped, missed) и id. По умолчанию — сегодня; для «что у меня завтра» передай date=завтра.",
 		obj(map[string]any{
-			"from":    prop("string", "YYYY-MM-DD, по умолчанию сегодня"),
-			"to":      prop("string", "YYYY-MM-DD, по умолчанию = from"),
-			"status":  map[string]any{"type": "string", "enum": []string{"pending", "completed", "skipped", "missed", "rescheduled"}},
-			"task_id": prop("string", "UUID задачи — только её вхождения"),
+			"date": prop("string", "YYYY-MM-DD, «сегодня» или «завтра»"),
 		}),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			var in struct {
-				From, To, Status string
-				TaskID           string `json:"task_id"`
+				Date string `json:"date"`
 			}
 			if err := decodeArgs(args, &in); err != nil {
 				return "", err
 			}
-			if in.From == "" {
-				in.From = today()
-			}
-			if in.To == "" {
-				in.To = in.From
-			}
-			q := url.Values{}
-			q.Set("from", in.From)
-			q.Set("to", in.To)
-			if in.Status != "" {
-				q.Set("status", in.Status)
-			}
-			if in.TaskID != "" {
-				q.Set("task_id", in.TaskID)
-			}
-			raw, err := c.do(ctx, http.MethodGet, "/api/v1/occurrences?"+q.Encode(), nil)
+			date, err := t.date(in.Date)
 			if err != nil {
 				return "", err
 			}
-			return compactOccurrences(raw)
-		})
-
-	s.Add("tasks_get_task",
-		"Полное правило задачи по task_id: тема, повторение, время или объём, приоритет, флаги.",
-		obj(map[string]any{"task_id": prop("string", "UUID задачи")}, "task_id"),
-		func(ctx context.Context, args json.RawMessage) (string, error) {
-			id, err := uuidArg(args, "task_id")
+			occs, err := t.occurrences(ctx, date, "")
 			if err != nil {
 				return "", err
 			}
-			raw, err := c.do(ctx, http.MethodGet, "/api/v1/tasks/"+id, nil)
-			return string(raw), err
+			out := make([]dayEntry, 0, len(occs))
+			for _, o := range occs {
+				out = append(out, o.entry())
+			}
+			sort.SliceStable(out, func(i, j int) bool { return out[i].sortKey() < out[j].sortKey() })
+			return MustJSON(map[string]any{"date": date, "tasks": out}), nil
 		})
 
-	s.Add("tasks_update_task",
-		"Изменить правило задачи (название, тема, повторение, время события, объём, приоритет, переносимость, вкл/выкл). Передавай только меняемые поля; null очищает поле. Остальное сохраняется как было. Вхождения пересоздаются сами. Время события и объём взаимоисключающие: задав effort_minutes, ты уберёшь фиксированное время, и наоборот.",
+	s.Add("tasks_find",
+		"Найти задачи-правила по части названия (пусто — все активные): id, время или объём, повторение, тема, приоритет.",
 		obj(map[string]any{
-			"task_id":                    prop("string", "UUID задачи"),
-			"title":                      prop("string", ""),
-			"description":                prop([]string{"string", "null"}, ""),
-			"topic_id":                   prop([]string{"string", "null"}, "UUID темы из tasks_list_topics"),
-			"recurrence_kind":            map[string]any{"type": "string", "enum": []string{"once", "daily", "weekdays", "weekends", "days_of_week", "every_n_days", "every_n_weeks", "monthly", "spaced_repetition"}},
-			"recurrence_params":          prop([]string{"object", "null"}, "days: дни недели 1..7 для days_of_week; n: шаг для every_n_*; day_of_month для monthly; intervals: дни для spaced_repetition"),
-			"start_date":                 prop("string", "YYYY-MM-DD, с какого дня действует правило"),
-			"due":                        prop([]string{"string", "null"}, "дедлайн YYYY-MM-DD, только для once"),
-			"start_time_minutes":         prop([]string{"integer", "null"}, "фиксированное время начала события, минуты от полуночи (07:30 = 450)"),
-			"estimated_duration_minutes": prop([]string{"integer", "null"}, "длительность события в минутах"),
-			"effort_minutes":             prop([]string{"integer", "null"}, "объём работы в минутах для задачи без времени (делается помидорами)"),
-			"all_day":                    prop("boolean", ""),
-			"requires_pomodoro":          prop("boolean", "false — событие без помидоров (зал, дорога, встреча)"),
-			"activity_kind":              map[string]any{"type": "string", "enum": []string{"useful", "unplanned", "rest"}, "description": "как считать время задачи в отчёте дня"},
-			"confirm_start":              prop("boolean", "только для событий со временем: бот спрашивает, началось ли событие"),
-			"measured_by":                map[string]any{"type": "string", "enum": []string{"", "workout"}, "description": "workout — фактическое время берётся из тренировок браслета"},
-			"reschedulable":              prop("boolean", "можно ли переносить пропущенные вхождения"),
-			"priority":                   prop("integer", "1..5, 1 — высший; влияет на долю помидоров в плане"),
-			"is_active":                  prop("boolean", "false — выключить задачу, не удаляя"),
-		}, "task_id"),
+			"query":            prop("string", "часть названия"),
+			"include_inactive": prop("boolean", "показать и выключенные"),
+		}),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
-			id, err := uuidArg(args, "task_id")
+			var in struct {
+				Query           string `json:"query"`
+				IncludeInactive bool   `json:"include_inactive"`
+			}
+			if err := decodeArgs(args, &in); err != nil {
+				return "", err
+			}
+			all, err := t.tasks(ctx)
 			if err != nil {
 				return "", err
 			}
-			patch, err := patchArgs(args, taskFields)
+			q := strings.ToLower(strings.TrimSpace(in.Query))
+			out := []ruleView{}
+			for _, task := range all {
+				if !task.IsActive && !in.IncludeInactive {
+					continue
+				}
+				if q != "" && !strings.Contains(strings.ToLower(task.Title), q) {
+					continue
+				}
+				out = append(out, task.view())
+			}
+			if len(out) > 40 {
+				out = out[:40]
+			}
+			return MustJSON(out), nil
+		})
+
+	s.Add("tasks_create_task",
+		"Создать задачу. Событие в конкретное время (зал, встреча, дорога) — start_time и end_time или duration_minutes; помидоры на нём не нужны. Работа, которую делают помидорами (английский, поиск работы), — effort_minutes без времени. По умолчанию разовая на сегодня.",
+		obj(taskProps(false), "title"),
+		func(ctx context.Context, args json.RawMessage) (string, error) {
+			var in taskArgs
+			if err := decodeArgs(args, &in); err != nil {
+				return "", err
+			}
+			if strings.TrimSpace(in.Title) == "" {
+				return "", fmt.Errorf("нужно название задачи (title)")
+			}
+			body, err := t.input(ctx, in, nil)
 			if err != nil {
 				return "", err
 			}
-			if len(patch) == 0 {
-				return "", fmt.Errorf("нечего менять: передай хотя бы одно поле")
-			}
-			current, err := c.getObject(ctx, "/api/v1/tasks/"+id)
+			raw, err := t.c.do(ctx, http.MethodPost, "/api/v1/tasks", body)
 			if err != nil {
 				return "", err
 			}
-			body := MergeTaskPatch(current, patch)
-			raw, err := c.do(ctx, http.MethodPut, "/api/v1/tasks/"+id, body)
-			return string(raw), err
+			return t.saved(raw, "создана")
+		})
+
+	updateProps := taskProps(true)
+	updateProps["task"] = prop("string", "название задачи или её id")
+	s.Add("tasks_update_task",
+		"Изменить задачу: время, длительность, объём, дату, повторение, название, тему, приоритет, выключить (is_active=false). Передавай только то, что меняется. Перенести разовую задачу на другой день — date. Перенести событие на другое время — start_time.",
+		obj(updateProps, "task"),
+		func(ctx context.Context, args json.RawMessage) (string, error) {
+			var in taskArgs
+			if err := decodeArgs(args, &in); err != nil {
+				return "", err
+			}
+			task, err := t.resolve(ctx, in.Task)
+			if err != nil {
+				return "", err
+			}
+			current, err := t.c.getObject(ctx, "/api/v1/tasks/"+task.ID)
+			if err != nil {
+				return "", err
+			}
+			body, err := t.input(ctx, in, current)
+			if err != nil {
+				return "", err
+			}
+			raw, err := t.c.do(ctx, http.MethodPut, "/api/v1/tasks/"+task.ID, body)
+			if err != nil {
+				return "", err
+			}
+			return t.saved(raw, "изменена")
 		})
 
 	s.Add("tasks_delete_task",
-		"Удалить задачу целиком со всеми вхождениями. Необратимо — только по прямой просьбе пользователя; чтобы просто убрать задачу из дней, лучше tasks_update_task с is_active=false.",
-		obj(map[string]any{"task_id": prop("string", "UUID задачи")}, "task_id"),
+		"Удалить задачу навсегда со всеми днями. Только если пользователь прямо просит удалить; «убери на время» — tasks_update_task с is_active=false.",
+		obj(map[string]any{"task": prop("string", "название задачи или её id")}, "task"),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
-			id, err := uuidArg(args, "task_id")
+			var in struct {
+				Task string `json:"task"`
+			}
+			if err := decodeArgs(args, &in); err != nil {
+				return "", err
+			}
+			task, err := t.resolve(ctx, in.Task)
 			if err != nil {
 				return "", err
 			}
-			raw, err := c.do(ctx, http.MethodDelete, "/api/v1/tasks/"+id, nil)
-			return string(raw), err
+			if _, err := t.c.do(ctx, http.MethodDelete, "/api/v1/tasks/"+task.ID, nil); err != nil {
+				return "", err
+			}
+			return MustJSON(map[string]any{"status": "удалена", "task_id": task.ID, "title": task.Title}), nil
 		})
 
-	s.Add("tasks_update_topic",
-		"Изменить тему дерева задач: переименовать, перенести под другого родителя (parent_id, null — в корень), описание, архив. Передавай только меняемые поля.",
+	s.Add("tasks_mark",
+		"Отметить задачу дня: done — сделана, skip — пропустить сегодня, progress — добавить минуты работы (можно отрицательные, чтобы исправить), undo нет.",
 		obj(map[string]any{
-			"topic_id":    prop("string", "UUID темы из tasks_list_topics"),
-			"name":        prop("string", ""),
-			"parent_id":   prop([]string{"string", "null"}, "UUID родительской темы"),
-			"description": prop([]string{"string", "null"}, ""),
-			"is_archived": prop("boolean", ""),
-		}, "topic_id"),
+			"task":          prop("string", "название задачи или её id"),
+			"occurrence_id": prop("string", "id вхождения, если известен"),
+			"date":          prop("string", "день, по умолчанию сегодня"),
+			"action":        enumProp([]string{"done", "skip", "progress"}, ""),
+			"minutes":       prop("integer", "для progress"),
+		}, "action"),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
-			id, err := uuidArg(args, "topic_id")
+			var in struct {
+				Task         string `json:"task"`
+				OccurrenceID string `json:"occurrence_id"`
+				Date         string `json:"date"`
+				Action       string `json:"action"`
+				Minutes      int    `json:"minutes"`
+			}
+			if err := decodeArgs(args, &in); err != nil {
+				return "", err
+			}
+			occ, err := t.findOccurrence(ctx, in.OccurrenceID, in.Task, in.Date)
 			if err != nil {
 				return "", err
 			}
-			patch, err := patchArgs(args, topicFields)
-			if err != nil {
-				return "", err
-			}
-			current, err := c.getObject(ctx, "/api/v1/topics/"+id)
-			if err != nil {
-				return "", err
-			}
-			body := map[string]any{}
-			for _, k := range topicFields {
-				if v, ok := current[k]; ok {
-					body[k] = v
+			var raw json.RawMessage
+			switch in.Action {
+			case "done":
+				raw, err = t.c.do(ctx, http.MethodPost, "/api/v1/occurrences/"+occ.ID+"/complete", map[string]any{})
+			case "skip":
+				raw, err = t.c.do(ctx, http.MethodPost, "/api/v1/occurrences/"+occ.ID+"/skip", map[string]any{})
+			case "progress":
+				if in.Minutes == 0 {
+					return "", fmt.Errorf("для progress нужно minutes")
 				}
+				raw, err = t.c.do(ctx, http.MethodPost, "/api/v1/occurrences/"+occ.ID+"/progress", map[string]any{"minutes": in.Minutes})
+			default:
+				return "", fmt.Errorf("action: done, skip или progress")
 			}
-			for k, v := range patch {
-				body[k] = v
+			if err != nil {
+				return "", err
 			}
-			raw, err := c.do(ctx, http.MethodPut, "/api/v1/topics/"+id, body)
+			var after occurrence
+			if json.Unmarshal(raw, &after) == nil && after.ID != "" {
+				if after.Task == nil {
+					after.Task = occ.Task
+				}
+				return MustJSON(after.entry()), nil
+			}
+			return string(raw), nil
+		})
+
+	s.Add("tasks_reschedule_missed",
+		"Сдвинуть пропущенные дни переносимой задачи (повторения из learning, разовые задачи) на сегодня и дальше. Ежедневные задачи не переносятся.",
+		obj(map[string]any{"task": prop("string", "название задачи или её id")}, "task"),
+		func(ctx context.Context, args json.RawMessage) (string, error) {
+			var in struct {
+				Task string `json:"task"`
+			}
+			if err := decodeArgs(args, &in); err != nil {
+				return "", err
+			}
+			task, err := t.resolve(ctx, in.Task)
+			if err != nil {
+				return "", err
+			}
+			raw, err := t.c.do(ctx, http.MethodPost, "/api/v1/tasks/"+task.ID+"/reschedule-missed", map[string]any{})
 			return string(raw), err
 		})
 
-	s.Add("tasks_delete_topic",
-		"Удалить тему из дерева задач. Только по прямой просьбе; чтобы скрыть тему, лучше tasks_update_topic с is_archived=true.",
-		obj(map[string]any{"topic_id": prop("string", "UUID темы")}, "topic_id"),
+	s.Add("tasks_topics",
+		"Темы задач (дерево): list — показать; create — новая (name, parent); rename — переименовать (topic, name); move — под другую тему (topic, parent; пусто — в корень); archive — скрыть; delete — удалить (только по прямой просьбе).",
+		obj(map[string]any{
+			"action": enumProp([]string{"list", "create", "rename", "move", "archive", "delete"}, ""),
+			"topic":  prop("string", "название темы или её id"),
+			"name":   prop("string", "новое название"),
+			"parent": prop("string", "название или id родительской темы"),
+		}, "action"),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
-			id, err := uuidArg(args, "topic_id")
-			if err != nil {
+			var in struct {
+				Action, Topic, Name, Parent string
+			}
+			if err := decodeArgs(args, &in); err != nil {
 				return "", err
 			}
-			raw, err := c.do(ctx, http.MethodDelete, "/api/v1/topics/"+id, nil)
-			return string(raw), err
+			return t.topicsAction(ctx, in.Action, in.Topic, in.Name, in.Parent)
 		})
 
 	return s
 }
 
-// MergeTaskPatch builds the full PUT body of a task from its current state and a patch. A fixed start time and an
-// effort budget exclude each other, so setting one clears the other unless the patch sets both explicitly.
-func MergeTaskPatch(current, patch map[string]any) map[string]any {
+func enumProp(values []string, description string) map[string]any {
+	p := map[string]any{"type": "string", "enum": values}
+	if description != "" {
+		p["description"] = description
+	}
+	return p
+}
+
+func taskProps(update bool) map[string]any {
+	dateDesc := "день задачи: YYYY-MM-DD, «сегодня» или «завтра»; для повторяющейся — с какого дня"
+	if update {
+		dateDesc = "новый день (перенос разовой задачи): YYYY-MM-DD, «сегодня» или «завтра»"
+	}
+	return map[string]any{
+		"title":             prop("string", "название"),
+		"date":              prop("string", dateDesc),
+		"start_time":        prop("string", "время начала HH:MM; «нет» — убрать время"),
+		"end_time":          prop("string", "время конца HH:MM"),
+		"duration_minutes":  prop("integer", "длительность события в минутах"),
+		"effort_minutes":    prop("integer", "объём работы в минутах для задачи без времени"),
+		"repeat":            enumProp(repeatKinds, "повторение; once — разовая"),
+		"days":              map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "для days_of_week: 1 — понедельник … 7 — воскресенье"},
+		"every_n":           prop("integer", "для every_n_days и every_n_weeks"),
+		"day_of_month":      prop("integer", "для monthly"),
+		"due":               prop("string", "дедлайн разовой задачи YYYY-MM-DD"),
+		"requires_pomodoro": prop("boolean", "делается помидорами"),
+		"priority":          prop("integer", "1..5, 1 — самый важный"),
+		"topic":             prop("string", "название темы"),
+		"description":       prop("string", "описание"),
+		"reschedulable":     prop("boolean", "можно ли переносить пропущенное"),
+		"confirm_start":     prop("boolean", "бот спросит, началось ли событие"),
+		"activity_kind":     enumProp([]string{"useful", "unplanned", "rest"}, "useful — работа, unplanned — нужное (дорога), rest — отдых"),
+		"is_active":         prop("boolean", "false — выключить задачу"),
+	}
+}
+
+type taskArgs struct {
+	Task             string `json:"task"`
+	Title            string `json:"title"`
+	Date             string `json:"date"`
+	StartTime        string `json:"start_time"`
+	EndTime          string `json:"end_time"`
+	DurationMinutes  *int   `json:"duration_minutes"`
+	EffortMinutes    *int   `json:"effort_minutes"`
+	Repeat           string `json:"repeat"`
+	Days             []int  `json:"days"`
+	EveryN           *int   `json:"every_n"`
+	DayOfMonth       *int   `json:"day_of_month"`
+	Due              string `json:"due"`
+	RequiresPomodoro *bool  `json:"requires_pomodoro"`
+	Priority         *int   `json:"priority"`
+	Topic            string `json:"topic"`
+	Description      string `json:"description"`
+	Reschedulable    *bool  `json:"reschedulable"`
+	ConfirmStart     *bool  `json:"confirm_start"`
+	ActivityKind     string `json:"activity_kind"`
+	IsActive         *bool  `json:"is_active"`
+}
+
+type tasksAPI struct {
+	c   *restClient
+	now Clock
+}
+
+func (t *tasksAPI) today() time.Time {
+	if t.now == nil {
+		return time.Now()
+	}
+	return t.now()
+}
+
+// date turns the model's day into YYYY-MM-DD: empty is today, and the usual Russian and English words are understood.
+func (t *tasksAPI) date(s string) (string, error) {
+	return ParseDay(s, t.today())
+}
+
+// ParseDay reads a day as YYYY-MM-DD, DD.MM(.YYYY) or a word (сегодня, завтра, послезавтра, вчера) relative to now.
+func ParseDay(s string, now time.Time) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(s))
+	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	switch v {
+	case "", "сегодня", "today":
+		return day.Format("2006-01-02"), nil
+	case "завтра", "tomorrow":
+		return day.AddDate(0, 0, 1).Format("2006-01-02"), nil
+	case "послезавтра":
+		return day.AddDate(0, 0, 2).Format("2006-01-02"), nil
+	case "вчера", "yesterday":
+		return day.AddDate(0, 0, -1).Format("2006-01-02"), nil
+	}
+	if wd, ok := weekdayWord(v); ok {
+		ahead := (int(wd) - int(day.Weekday()) + 7) % 7
+		if ahead == 0 {
+			ahead = 7
+		}
+		return day.AddDate(0, 0, ahead).Format("2006-01-02"), nil
+	}
+	if d, err := time.Parse("2006-01-02", v); err == nil {
+		return d.Format("2006-01-02"), nil
+	}
+	if d, err := time.Parse("02.01.2006", v); err == nil {
+		return d.Format("2006-01-02"), nil
+	}
+	if d, err := time.Parse("2.1", v); err == nil {
+		d = time.Date(now.Year(), d.Month(), d.Day(), 0, 0, 0, 0, now.Location())
+		if d.Before(day.AddDate(0, -6, 0)) {
+			d = d.AddDate(1, 0, 0)
+		}
+		return d.Format("2006-01-02"), nil
+	}
+	return "", fmt.Errorf("не понял дату %q: нужен YYYY-MM-DD, «сегодня» или «завтра»", s)
+}
+
+var weekdayStems = []struct {
+	stem string
+	day  time.Weekday
+}{
+	{"понедельник", time.Monday}, {"вторник", time.Tuesday}, {"сред", time.Wednesday}, {"четверг", time.Thursday},
+	{"пятниц", time.Friday}, {"суббот", time.Saturday}, {"воскресень", time.Sunday},
+	{"monday", time.Monday}, {"tuesday", time.Tuesday}, {"wednesday", time.Wednesday}, {"thursday", time.Thursday},
+	{"friday", time.Friday}, {"saturday", time.Saturday}, {"sunday", time.Sunday},
+}
+
+// weekdayWord reads "в пятницу", "среда", "в следующий вторник" as a weekday.
+func weekdayWord(v string) (time.Weekday, bool) {
+	v = strings.TrimPrefix(strings.TrimPrefix(v, "во "), "в ")
+	v = strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(v, "следующий "), "следующую "), "следующее ")
+	for _, w := range weekdayStems {
+		if strings.HasPrefix(v, w.stem) && len(v)-len(w.stem) <= 4 {
+			return w.day, true
+		}
+	}
+	return 0, false
+}
+
+// ParseClock reads HH:MM (also H, H.MM, HHMM) into minutes from midnight.
+func ParseClock(s string) (int, error) {
+	v := strings.TrimSpace(strings.ReplaceAll(s, ".", ":"))
+	var h, m int
+	switch {
+	case strings.Contains(v, ":"):
+		if _, err := fmt.Sscanf(v, "%d:%d", &h, &m); err != nil {
+			return 0, fmt.Errorf("не понял время %q: нужен формат HH:MM", s)
+		}
+	case len(v) == 4:
+		if _, err := fmt.Sscanf(v, "%2d%2d", &h, &m); err != nil {
+			return 0, fmt.Errorf("не понял время %q: нужен формат HH:MM", s)
+		}
+	default:
+		if _, err := fmt.Sscanf(v, "%d", &h); err != nil {
+			return 0, fmt.Errorf("не понял время %q: нужен формат HH:MM", s)
+		}
+	}
+	if h < 0 || h > 23 || m < 0 || m > 59 {
+		return 0, fmt.Errorf("время %q вне суток", s)
+	}
+	return h*60 + m, nil
+}
+
+func clockText(min int) string {
+	return fmt.Sprintf("%02d:%02d", min/60, min%60)
+}
+
+func isNone(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "нет", "none", "null", "-", "убрать":
+		return true
+	}
+	return false
+}
+
+// input builds the full task body for POST (current == nil) or PUT (current is the task as stored).
+func (t *tasksAPI) input(ctx context.Context, in taskArgs, current map[string]any) (map[string]any, error) {
 	body := map[string]any{}
+	creating := current == nil
 	for _, k := range taskInputKeys {
 		if v, ok := current[k]; ok {
 			body[k] = v
 		}
 	}
-	_, setsTime := patch["start_time_minutes"]
-	_, setsDuration := patch["estimated_duration_minutes"]
-	if v, ok := patch["effort_minutes"]; ok && v != nil && !setsTime {
-		body["start_time_minutes"] = nil
-		if !setsDuration {
-			body["estimated_duration_minutes"] = nil
+	changed := false
+	set := func(k string, v any) { body[k] = v; changed = true }
+
+	if s := strings.TrimSpace(in.Title); s != "" {
+		set("title", s)
+	}
+	if in.Description != "" {
+		set("description", in.Description)
+	}
+
+	repeat := strings.TrimSpace(in.Repeat)
+	if creating && repeat == "" {
+		switch {
+		case len(in.Days) > 0:
+			repeat = "days_of_week"
+		default:
+			repeat = "once"
 		}
 	}
-	if v, ok := patch["start_time_minutes"]; ok && v != nil {
-		if _, setsEffort := patch["effort_minutes"]; !setsEffort {
-			body["effort_minutes"] = nil
+	if repeat != "" {
+		params, err := recurrenceParams(repeat, in)
+		if err != nil {
+			return nil, err
+		}
+		set("recurrence_kind", repeat)
+		set("recurrence_params", params)
+		if repeat != "once" {
+			set("due", nil)
 		}
 	}
-	for k, v := range patch {
-		body[k] = v
-	}
-	return body
-}
+	kind, _ := body["recurrence_kind"].(string)
 
-type dayOccurrence struct {
-	OccurrenceID     string `json:"occurrence_id"`
-	TaskID           string `json:"task_id"`
-	Date             string `json:"date"`
-	Title            string `json:"title"`
-	Status           string `json:"status"`
-	ProgressMinutes  int    `json:"progress_minutes"`
-	EffortMinutes    *int   `json:"effort_minutes,omitempty"`
-	StartTimeMinutes *int   `json:"start_time_minutes,omitempty"`
-	DurationMinutes  *int   `json:"estimated_duration_minutes,omitempty"`
-	RequiresPomodoro bool   `json:"requires_pomodoro"`
-	Reschedulable    bool   `json:"reschedulable"`
-	Recurrence       string `json:"recurrence_kind,omitempty"`
-	Priority         int    `json:"priority,omitempty"`
-	Topic            string `json:"topic,omitempty"`
-}
-
-func compactOccurrences(raw json.RawMessage) (string, error) {
-	var list []struct {
-		ID              string `json:"id"`
-		TaskID          string `json:"task_id"`
-		Date            string `json:"date"`
-		Status          string `json:"status"`
-		ProgressMinutes int    `json:"progress_minutes"`
-		Task            *struct {
-			Title                    string `json:"title"`
-			EffortMinutes            *int   `json:"effort_minutes"`
-			StartTimeMinutes         *int   `json:"start_time_minutes"`
-			EstimatedDurationMinutes *int   `json:"estimated_duration_minutes"`
-			RequiresPomodoro         bool   `json:"requires_pomodoro"`
-			Reschedulable            bool   `json:"reschedulable"`
-			RecurrenceKind           string `json:"recurrence_kind"`
-			Priority                 int    `json:"priority"`
-			Topic                    *struct {
-				Name string `json:"name"`
-			} `json:"topic"`
-		} `json:"task"`
-	}
-	if err := json.Unmarshal(raw, &list); err != nil {
-		return string(raw), nil
-	}
-	out := make([]dayOccurrence, 0, len(list))
-	for _, o := range list {
-		d := dayOccurrence{OccurrenceID: o.ID, TaskID: o.TaskID, Date: o.Date, Status: o.Status, ProgressMinutes: o.ProgressMinutes}
-		if t := o.Task; t != nil {
-			d.Title = t.Title
-			d.EffortMinutes = t.EffortMinutes
-			d.StartTimeMinutes = t.StartTimeMinutes
-			d.DurationMinutes = t.EstimatedDurationMinutes
-			d.RequiresPomodoro = t.RequiresPomodoro
-			d.Reschedulable = t.Reschedulable
-			d.Recurrence = t.RecurrenceKind
-			d.Priority = t.Priority
-			if t.Topic != nil {
-				d.Topic = t.Topic.Name
+	if in.Date != "" {
+		d, err := t.date(in.Date)
+		if err != nil {
+			return nil, err
+		}
+		set("start_date", d)
+		if kind == "once" {
+			if due, ok := body["due"].(string); ok && due != "" && due < d {
+				set("due", d)
 			}
 		}
-		out = append(out, d)
+	} else if creating {
+		d, _ := t.date("")
+		set("start_date", d)
 	}
-	return MustJSON(out), nil
+	if in.Due != "" {
+		if kind != "once" {
+			return nil, fmt.Errorf("дедлайн бывает только у разовой задачи")
+		}
+		d, err := t.date(in.Due)
+		if err != nil {
+			return nil, err
+		}
+		set("due", d)
+	}
+
+	start, hasStart := currentInt(body["start_time_minutes"])
+	switch {
+	case isNone(in.StartTime):
+		set("start_time_minutes", nil)
+		set("estimated_duration_minutes", nil)
+		set("confirm_start", false)
+		set("measured_by", "")
+		hasStart = false
+	case in.StartTime != "":
+		m, err := ParseClock(in.StartTime)
+		if err != nil {
+			return nil, err
+		}
+		start, hasStart = m, true
+		set("start_time_minutes", m)
+		set("effort_minutes", nil)
+	}
+	if in.EndTime != "" {
+		if !hasStart {
+			return nil, fmt.Errorf("end_time без start_time: укажи время начала")
+		}
+		end, err := ParseClock(in.EndTime)
+		if err != nil {
+			return nil, err
+		}
+		if end <= start {
+			return nil, fmt.Errorf("время конца %s не позже начала %s", in.EndTime, clockText(start))
+		}
+		set("estimated_duration_minutes", end-start)
+	}
+	if in.DurationMinutes != nil {
+		if *in.DurationMinutes <= 0 {
+			return nil, fmt.Errorf("duration_minutes должно быть больше нуля")
+		}
+		if !hasStart {
+			return nil, fmt.Errorf("длительность бывает у события со временем; для работы помидорами — effort_minutes")
+		}
+		set("estimated_duration_minutes", *in.DurationMinutes)
+	}
+	if in.EffortMinutes != nil {
+		if *in.EffortMinutes <= 0 {
+			return nil, fmt.Errorf("effort_minutes должно быть больше нуля")
+		}
+		set("effort_minutes", *in.EffortMinutes)
+		set("start_time_minutes", nil)
+		set("estimated_duration_minutes", nil)
+		set("confirm_start", false)
+		set("measured_by", "")
+		hasStart = false
+	}
+
+	if in.RequiresPomodoro != nil {
+		set("requires_pomodoro", *in.RequiresPomodoro)
+	} else if creating {
+		set("requires_pomodoro", !hasStart)
+	}
+	if in.Priority != nil {
+		if *in.Priority < 1 || *in.Priority > 5 {
+			return nil, fmt.Errorf("priority: от 1 до 5")
+		}
+		set("priority", *in.Priority)
+	}
+	if in.Reschedulable != nil {
+		set("reschedulable", *in.Reschedulable)
+	} else if creating {
+		set("reschedulable", kind == "once")
+	}
+	if in.ConfirmStart != nil {
+		if *in.ConfirmStart && !hasStart {
+			return nil, fmt.Errorf("confirm_start бывает только у события со временем")
+		}
+		set("confirm_start", *in.ConfirmStart)
+	}
+	if in.ActivityKind != "" {
+		set("activity_kind", in.ActivityKind)
+	}
+	if in.IsActive != nil {
+		set("is_active", *in.IsActive)
+	} else if creating {
+		set("is_active", true)
+	}
+	if in.Topic != "" {
+		if isNone(in.Topic) {
+			set("topic_id", nil)
+		} else {
+			topic, err := t.resolveTopic(ctx, in.Topic)
+			if err != nil {
+				return nil, err
+			}
+			set("topic_id", topic.ID)
+		}
+	}
+	if !changed && !creating {
+		return nil, fmt.Errorf("нечего менять: передай хотя бы одно поле")
+	}
+	if creating && body["start_time_minutes"] == nil {
+		delete(body, "start_time_minutes")
+	}
+	return body, nil
 }
 
-func uuidArg(args json.RawMessage, key string) (string, error) {
-	var in map[string]any
-	if err := decodeArgs(args, &in); err != nil {
+func currentInt(v any) (int, bool) {
+	switch n := v.(type) {
+	case float64:
+		return int(n), true
+	case int:
+		return n, true
+	}
+	return 0, false
+}
+
+func recurrenceParams(kind string, in taskArgs) (any, error) {
+	switch kind {
+	case "once", "daily", "weekdays", "weekends":
+		return nil, nil
+	case "days_of_week":
+		if len(in.Days) == 0 {
+			return nil, fmt.Errorf("для days_of_week нужны days: 1 — понедельник … 7 — воскресенье")
+		}
+		for _, d := range in.Days {
+			if d < 1 || d > 7 {
+				return nil, fmt.Errorf("день недели %d вне 1..7", d)
+			}
+		}
+		return map[string]any{"days": in.Days}, nil
+	case "every_n_days", "every_n_weeks":
+		if in.EveryN == nil || *in.EveryN < 1 {
+			return nil, fmt.Errorf("для %s нужно every_n ≥ 1", kind)
+		}
+		return map[string]any{"n": *in.EveryN}, nil
+	case "monthly":
+		p := map[string]any{}
+		if in.DayOfMonth != nil {
+			p["day_of_month"] = *in.DayOfMonth
+		}
+		return p, nil
+	}
+	return nil, fmt.Errorf("неизвестное повторение %q: %s", kind, strings.Join(repeatKinds, ", "))
+}
+
+func (t *tasksAPI) saved(raw json.RawMessage, status string) (string, error) {
+	var task rule
+	if err := json.Unmarshal(raw, &task); err != nil || task.ID == "" {
+		return string(raw), nil
+	}
+	v := task.view()
+	return MustJSON(map[string]any{"status": status, "task": v}), nil
+}
+
+type topic struct {
+	ID         string  `json:"id"`
+	ParentID   *string `json:"parent_id"`
+	Name       string  `json:"name"`
+	IsArchived bool    `json:"is_archived"`
+}
+
+type rule struct {
+	ID               string `json:"id"`
+	Title            string `json:"title"`
+	RecurrenceKind   string `json:"recurrence_kind"`
+	RecurrenceParams *struct {
+		Days       []int `json:"days"`
+		N          *int  `json:"n"`
+		DayOfMonth *int  `json:"day_of_month"`
+	} `json:"recurrence_params"`
+	StartDate                string  `json:"start_date"`
+	Due                      *string `json:"due"`
+	StartTimeMinutes         *int    `json:"start_time_minutes"`
+	EstimatedDurationMinutes *int    `json:"estimated_duration_minutes"`
+	EffortMinutes            *int    `json:"effort_minutes"`
+	RequiresPomodoro         bool    `json:"requires_pomodoro"`
+	Reschedulable            bool    `json:"reschedulable"`
+	ConfirmStart             bool    `json:"confirm_start"`
+	Priority                 int     `json:"priority"`
+	IsActive                 bool    `json:"is_active"`
+	Topic                    *topic  `json:"topic"`
+}
+
+type ruleView struct {
+	TaskID        string `json:"task_id"`
+	Title         string `json:"title"`
+	Time          string `json:"time,omitempty"`
+	EffortMinutes int    `json:"effort_minutes,omitempty"`
+	Repeat        string `json:"repeat"`
+	Date          string `json:"date,omitempty"`
+	Due           string `json:"due,omitempty"`
+	Pomodoro      bool   `json:"pomodoro"`
+	Reschedulable bool   `json:"reschedulable"`
+	Priority      int    `json:"priority,omitempty"`
+	Topic         string `json:"topic,omitempty"`
+	Active        bool   `json:"active"`
+}
+
+func timeRange(start, duration *int) string {
+	if start == nil {
+		return ""
+	}
+	if duration == nil || *duration <= 0 {
+		return clockText(*start)
+	}
+	return clockText(*start) + "–" + clockText((*start+*duration)%1440)
+}
+
+func (r rule) repeatText() string {
+	s := r.RecurrenceKind
+	if p := r.RecurrenceParams; p != nil {
+		switch {
+		case len(p.Days) > 0:
+			s += fmt.Sprintf(" %v", p.Days)
+		case p.N != nil:
+			s += fmt.Sprintf(" n=%d", *p.N)
+		case p.DayOfMonth != nil:
+			s += fmt.Sprintf(" day=%d", *p.DayOfMonth)
+		}
+	}
+	return s
+}
+
+func (r rule) view() ruleView {
+	v := ruleView{
+		TaskID: r.ID, Title: r.Title, Time: timeRange(r.StartTimeMinutes, r.EstimatedDurationMinutes),
+		Repeat: r.repeatText(), Pomodoro: r.RequiresPomodoro, Reschedulable: r.Reschedulable,
+		Priority: r.Priority, Active: r.IsActive,
+	}
+	if r.EffortMinutes != nil {
+		v.EffortMinutes = *r.EffortMinutes
+	}
+	if r.RecurrenceKind == "once" {
+		v.Date = r.StartDate
+	}
+	if r.Due != nil {
+		v.Due = *r.Due
+	}
+	if r.Topic != nil {
+		v.Topic = r.Topic.Name
+	}
+	return v
+}
+
+type occurrence struct {
+	ID              string `json:"id"`
+	TaskID          string `json:"task_id"`
+	Date            string `json:"date"`
+	Status          string `json:"status"`
+	ProgressMinutes int    `json:"progress_minutes"`
+	Task            *rule  `json:"task"`
+}
+
+type dayEntry struct {
+	OccurrenceID  string `json:"occurrence_id"`
+	TaskID        string `json:"task_id"`
+	Title         string `json:"title"`
+	Time          string `json:"time,omitempty"`
+	Status        string `json:"status"`
+	EffortMinutes int    `json:"effort_minutes,omitempty"`
+	DoneMinutes   int    `json:"done_minutes,omitempty"`
+	Pomodoro      bool   `json:"pomodoro"`
+	Reschedulable bool   `json:"reschedulable"`
+	Repeat        string `json:"repeat,omitempty"`
+	Topic         string `json:"topic,omitempty"`
+}
+
+func (d dayEntry) sortKey() string {
+	if d.Time == "" {
+		return "99:99 " + d.Title
+	}
+	return d.Time + " " + d.Title
+}
+
+func (o occurrence) entry() dayEntry {
+	e := dayEntry{OccurrenceID: o.ID, TaskID: o.TaskID, Status: o.Status, DoneMinutes: o.ProgressMinutes}
+	if r := o.Task; r != nil {
+		v := r.view()
+		e.Title, e.Time, e.EffortMinutes, e.Pomodoro, e.Reschedulable, e.Repeat, e.Topic =
+			v.Title, v.Time, v.EffortMinutes, v.Pomodoro, v.Reschedulable, v.Repeat, v.Topic
+	}
+	return e
+}
+
+func (t *tasksAPI) tasks(ctx context.Context) ([]rule, error) {
+	raw, err := t.c.do(ctx, http.MethodGet, "/api/v1/tasks", nil)
+	if err != nil {
+		return nil, err
+	}
+	var list []rule
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, fmt.Errorf("parse tasks: %w", err)
+	}
+	return list, nil
+}
+
+func (t *tasksAPI) occurrences(ctx context.Context, date, taskID string) ([]occurrence, error) {
+	q := url.Values{}
+	q.Set("from", date)
+	q.Set("to", date)
+	if taskID != "" {
+		q.Set("task_id", taskID)
+	}
+	raw, err := t.c.do(ctx, http.MethodGet, "/api/v1/occurrences?"+q.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	var list []occurrence
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, fmt.Errorf("parse occurrences: %w", err)
+	}
+	return list, nil
+}
+
+// resolve finds a task by id or by title: an exact title first, then a unique part of a title, active tasks first.
+func (t *tasksAPI) resolve(ctx context.Context, ref string) (rule, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return rule{}, fmt.Errorf("укажи задачу: название или id (task)")
+	}
+	all, err := t.tasks(ctx)
+	if err != nil {
+		return rule{}, err
+	}
+	if _, err := uuid.Parse(ref); err == nil {
+		for _, r := range all {
+			if r.ID == ref {
+				return r, nil
+			}
+		}
+		return rule{}, fmt.Errorf("задачи с id %s нет", ref)
+	}
+	return pickRule(all, ref)
+}
+
+func pickRule(all []rule, ref string) (rule, error) {
+	q := strings.ToLower(ref)
+	var exact, partial []rule
+	for _, r := range all {
+		title := strings.ToLower(r.Title)
+		switch {
+		case title == q:
+			exact = append(exact, r)
+		case strings.Contains(title, q) || (len([]rune(title)) >= 4 && strings.Contains(q, title)):
+			partial = append(partial, r)
+		}
+	}
+	for _, group := range [][]rule{exact, partial} {
+		active := group[:0:0]
+		for _, r := range group {
+			if r.IsActive {
+				active = append(active, r)
+			}
+		}
+		if len(active) == 1 {
+			return active[0], nil
+		}
+		if len(active) > 1 {
+			return rule{}, ambiguous(ref, active)
+		}
+		if len(group) == 1 {
+			return group[0], nil
+		}
+		if len(group) > 1 {
+			return rule{}, ambiguous(ref, group)
+		}
+	}
+	return rule{}, fmt.Errorf("задачу «%s» не нашёл; посмотри названия через tasks_find", ref)
+}
+
+func ambiguous(ref string, rules []rule) error {
+	var names []string
+	for i, r := range rules {
+		if i == 5 {
+			break
+		}
+		names = append(names, fmt.Sprintf("«%s» (%s)", r.Title, r.ID))
+	}
+	return fmt.Errorf("под «%s» подходит несколько задач: %s; передай id нужной", ref, strings.Join(names, ", "))
+}
+
+func (t *tasksAPI) findOccurrence(ctx context.Context, occurrenceID, ref, day string) (occurrence, error) {
+	date, err := t.date(day)
+	if err != nil {
+		return occurrence{}, err
+	}
+	if occurrenceID != "" {
+		if _, err := uuid.Parse(occurrenceID); err != nil {
+			return occurrence{}, fmt.Errorf("occurrence_id должен быть id вхождения")
+		}
+		return occurrence{ID: occurrenceID}, nil
+	}
+	if strings.TrimSpace(ref) == "" {
+		return occurrence{}, fmt.Errorf("укажи задачу (task) или occurrence_id")
+	}
+	occs, err := t.occurrences(ctx, date, "")
+	if err != nil {
+		return occurrence{}, err
+	}
+	var rules []rule
+	byTask := map[string]occurrence{}
+	for _, o := range occs {
+		if o.ID == ref {
+			return o, nil
+		}
+		if o.Task == nil {
+			continue
+		}
+		r := *o.Task
+		r.ID = o.TaskID
+		if r.ID == ref {
+			return o, nil
+		}
+		rules = append(rules, r)
+		byTask[r.ID] = o
+	}
+	r, err := pickRule(rules, ref)
+	if err != nil {
+		return occurrence{}, fmt.Errorf("на %s: %w", date, err)
+	}
+	return byTask[r.ID], nil
+}
+
+func (t *tasksAPI) topicList(ctx context.Context) ([]topic, error) {
+	raw, err := t.c.do(ctx, http.MethodGet, "/api/v1/topics", nil)
+	if err != nil {
+		return nil, err
+	}
+	var list []topic
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, fmt.Errorf("parse topics: %w", err)
+	}
+	return list, nil
+}
+
+func (t *tasksAPI) resolveTopic(ctx context.Context, ref string) (topic, error) {
+	list, err := t.topicList(ctx)
+	if err != nil {
+		return topic{}, err
+	}
+	q := strings.ToLower(strings.TrimSpace(ref))
+	var partial []topic
+	for _, tp := range list {
+		if tp.ID == ref || strings.ToLower(tp.Name) == q {
+			return tp, nil
+		}
+		if strings.Contains(strings.ToLower(tp.Name), q) {
+			partial = append(partial, tp)
+		}
+	}
+	if len(partial) == 1 {
+		return partial[0], nil
+	}
+	var names []string
+	for _, tp := range list {
+		if !tp.IsArchived {
+			names = append(names, tp.Name)
+		}
+	}
+	return topic{}, fmt.Errorf("темы «%s» нет; есть: %s (новую создаёт tasks_topics action=create)", ref, strings.Join(names, ", "))
+}
+
+func (t *tasksAPI) topicsAction(ctx context.Context, action, ref, name, parent string) (string, error) {
+	list, err := t.topicList(ctx)
+	if err != nil {
 		return "", err
 	}
-	s, _ := in[key].(string)
-	if _, err := uuid.Parse(s); err != nil {
-		return "", fmt.Errorf("%s должен быть UUID", key)
+	names := map[string]string{}
+	for _, tp := range list {
+		names[tp.ID] = tp.Name
 	}
-	return s, nil
+	parentID := func() (any, error) {
+		if strings.TrimSpace(parent) == "" || isNone(parent) {
+			return nil, nil
+		}
+		p, err := t.resolveTopic(ctx, parent)
+		if err != nil {
+			return nil, err
+		}
+		return p.ID, nil
+	}
+	switch action {
+	case "list":
+		type view struct {
+			ID, Name, Parent string
+			Archived         bool `json:",omitempty"`
+		}
+		out := []view{}
+		for _, tp := range list {
+			v := view{ID: tp.ID, Name: tp.Name, Archived: tp.IsArchived}
+			if tp.ParentID != nil {
+				v.Parent = names[*tp.ParentID]
+			}
+			out = append(out, v)
+		}
+		return MustJSON(out), nil
+	case "create":
+		if strings.TrimSpace(name) == "" {
+			return "", fmt.Errorf("нужно name")
+		}
+		pid, err := parentID()
+		if err != nil {
+			return "", err
+		}
+		raw, err := t.c.do(ctx, http.MethodPost, "/api/v1/topics", map[string]any{"name": name, "parent_id": pid})
+		return string(raw), err
+	case "rename", "move", "archive", "delete":
+		tp, err := t.resolveTopic(ctx, ref)
+		if err != nil {
+			return "", err
+		}
+		if action == "delete" {
+			raw, err := t.c.do(ctx, http.MethodDelete, "/api/v1/topics/"+tp.ID, nil)
+			if err != nil {
+				return "", err
+			}
+			_ = raw
+			return MustJSON(map[string]any{"status": "удалена", "topic": tp.Name}), nil
+		}
+		current, err := t.c.getObject(ctx, "/api/v1/topics/"+tp.ID)
+		if err != nil {
+			return "", err
+		}
+		body := pick(current, []string{"name", "parent_id", "description", "is_archived"})
+		switch action {
+		case "rename":
+			if strings.TrimSpace(name) == "" {
+				return "", fmt.Errorf("нужно новое name")
+			}
+			body["name"] = name
+		case "move":
+			pid, err := parentID()
+			if err != nil {
+				return "", err
+			}
+			body["parent_id"] = pid
+		case "archive":
+			body["is_archived"] = true
+		}
+		raw, err := t.c.do(ctx, http.MethodPut, "/api/v1/topics/"+tp.ID, body)
+		return string(raw), err
+	}
+	return "", fmt.Errorf("action: list, create, rename, move, archive или delete")
 }

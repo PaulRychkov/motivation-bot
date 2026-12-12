@@ -59,13 +59,40 @@ func (c *restClient) do(ctx context.Context, method, path string, body any) (jso
 	if err != nil {
 		return nil, fmt.Errorf("read %s response: %w", c.name, err)
 	}
+	if resp.StatusCode >= 500 {
+		return nil, fmt.Errorf("сервис %s недоступен (ответ %d)", c.name, resp.StatusCode)
+	}
 	if resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("%s %s %s: %s", c.name, method, path, strings.TrimSpace(string(raw)))
+		return nil, fmt.Errorf("%s отклонил запрос (%d): %s", c.name, resp.StatusCode, errorText(raw))
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return json.RawMessage(`{"status":"ok"}`), nil
 	}
 	return raw, nil
+}
+
+// errorText pulls the message out of an error body ({"error":...} or {"message":...}), or returns it trimmed.
+func errorText(raw []byte) string {
+	var obj map[string]any
+	if json.Unmarshal(raw, &obj) == nil {
+		for _, k := range []string{"error", "message", "detail"} {
+			switch v := obj[k].(type) {
+			case string:
+				if v != "" {
+					return v
+				}
+			case map[string]any:
+				if m, ok := v["message"].(string); ok && m != "" {
+					return m
+				}
+			}
+		}
+	}
+	text := strings.TrimSpace(string(raw))
+	if r := []rune(text); len(r) > 300 {
+		text = string(r[:300]) + "…"
+	}
+	return text
 }
 
 // getObject reads a JSON object, so a patch can be merged into it before a full-replace PUT.

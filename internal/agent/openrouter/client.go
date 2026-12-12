@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -88,18 +89,25 @@ func (c *Client) Chat(ctx context.Context, in ChatRequest) (Message, error) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Title", "activization-bot")
 
-	resp, err := c.http.Do(req)
+	status, raw, err := c.send(req, body)
 	if err != nil {
-		return Message{}, fmt.Errorf("openrouter request: %w", err)
+		return Message{}, err
 	}
-	defer resp.Body.Close()
-
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return Message{}, fmt.Errorf("read openrouter response: %w", err)
+	if status == http.StatusTooManyRequests || status >= 500 {
+		// One quick retry: gateways shed load with 429 and 5xx that pass in a moment.
+		select {
+		case <-ctx.Done():
+			return Message{}, ctx.Err()
+		case <-time.After(1500 * time.Millisecond):
+		}
+		retry, _ := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/chat/completions", bytes.NewReader(body))
+		retry.Header = req.Header.Clone()
+		if status, raw, err = c.send(retry, body); err != nil {
+			return Message{}, err
+		}
 	}
-	if resp.StatusCode != http.StatusOK {
-		return Message{}, fmt.Errorf("openrouter %s: %s", resp.Status, truncate(string(raw), 500))
+	if status != http.StatusOK {
+		return Message{}, &HTTPError{Status: status, Body: truncate(string(raw), 500)}
 	}
 	var cr chatResponse
 	if err := json.Unmarshal(raw, &cr); err != nil {
@@ -116,6 +124,93 @@ func (c *Client) Chat(ctx context.Context, in ChatRequest) (Message, error) {
 		msg.Role = "assistant"
 	}
 	return msg, nil
+}
+
+func (c *Client) send(req *http.Request, _ []byte) (int, []byte, error) {
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return 0, nil, fmt.Errorf("openrouter request: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return 0, nil, fmt.Errorf("read openrouter response: %w", err)
+	}
+	return resp.StatusCode, raw, nil
+}
+
+// HTTPError is a non-200 answer of the gateway.
+type HTTPError struct {
+	Status int
+	Body   string
+}
+
+func (e *HTTPError) Error() string {
+	return fmt.Sprintf("openrouter %d %s: %s", e.Status, http.StatusText(e.Status), e.Body)
+}
+
+// UnmarshalJSON accepts the shapes providers send: content as a string, null or a list of parts.
+func (m *Message) UnmarshalJSON(b []byte) error {
+	var raw struct {
+		Role       string          `json:"role"`
+		Content    json.RawMessage `json:"content"`
+		ToolCalls  []ToolCall      `json:"tool_calls"`
+		ToolCallID string          `json:"tool_call_id"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	m.Role, m.ToolCalls, m.ToolCallID = raw.Role, raw.ToolCalls, raw.ToolCallID
+	m.Content = contentText(raw.Content)
+	return nil
+}
+
+func contentText(raw json.RawMessage) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &parts) == nil {
+		var out []string
+		for _, p := range parts {
+			if p.Text != "" && (p.Type == "" || p.Type == "text" || p.Type == "output_text") {
+				out = append(out, p.Text)
+			}
+		}
+		return strings.Join(out, "")
+	}
+	return string(raw)
+}
+
+// UnmarshalJSON accepts arguments as a JSON string (the standard) or as an object (some providers).
+func (f *ToolCallFunction) UnmarshalJSON(b []byte) error {
+	var raw struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	f.Name = raw.Name
+	switch {
+	case len(raw.Arguments) == 0 || string(raw.Arguments) == "null":
+		f.Arguments = "{}"
+	default:
+		var s string
+		if json.Unmarshal(raw.Arguments, &s) == nil {
+			f.Arguments = s
+		} else {
+			f.Arguments = string(raw.Arguments)
+		}
+	}
+	return nil
 }
 
 func truncate(s string, n int) string {

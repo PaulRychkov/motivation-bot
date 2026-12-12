@@ -23,7 +23,13 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/texts"
 )
 
-const reactRunTimeout = 5 * time.Minute
+const (
+	reactRunTimeout = 3 * time.Minute
+	// historyLimit is how many past messages the model sees. Only the text of the conversation is kept: old tool
+	// calls and results bloat the context of a small model and lead it to repeat stale actions.
+	historyLimit = 16
+	typingEvery  = 4 * time.Second
+)
 
 type Service struct {
 	Cfg     config.Config
@@ -33,11 +39,13 @@ type Service struct {
 	Engine  *react.Engine
 	LLM     react.LLM
 	Prompts *prompts.Store
-	Shared  []tools.Source
-	// TasksBase and PomodoroBase are the REST bases of the sibling services (tools.RestBase of their MCP URLs):
-	// the agent's own tools there cover what their MCP servers lack.
+	// TasksBase and PomodoroBase are the REST bases of the sibling services (tools.RestBase of their MCP URLs).
+	// The dialog reaches them only through the agent's own tools, which take plain arguments a small model
+	// gets right (a task by its title, times as HH:MM, "завтра").
 	TasksBase    string
 	PomodoroBase string
+	// Now is the wall clock; tests set it. Nil means time.Now.
+	Now func() time.Time
 }
 
 func (s *Service) HandleMessage(ctx context.Context, topic string, _, value []byte) error {
@@ -77,7 +85,10 @@ func (s *Service) handleUpdate(ctx context.Context, value []byte) error {
 		s.Log.Error("сохранение реплики пользователя", zap.Error(err))
 	}
 
-	history, err := s.Core.Dialog(ctx, upd.ChatID, 40)
+	stopTyping := s.typing(ctx, upd.ChatID)
+	defer stopTyping()
+
+	history, err := s.Core.Dialog(ctx, upd.ChatID, 60)
 	if err != nil {
 		s.Log.Warn("история диалога недоступна", zap.Error(err))
 	}
@@ -101,10 +112,9 @@ func (s *Service) handleUpdate(ctx context.Context, value []byte) error {
 	final, err := s.Engine.Run(runCtx, src, msgs, func(m openrouter.Message) {
 		s.persistStep(ctx, upd.ChatID, m)
 	})
+	stopTyping()
 	if err != nil || strings.TrimSpace(final) == "" {
-		if err != nil {
-			s.Log.Warn("ReAct-цикл завершился с ошибкой, фолбэк", zap.Error(err))
-		}
+		s.Log.Warn("ReAct-цикл без ответа, фолбэк", zap.Error(err))
 		final = s.Prompts.Get("fallback_dialog")
 		fb := final
 		if aerr := s.Core.AppendDialog(ctx, upd.ChatID, models.DialogAppend{Role: models.RoleAssistant, Content: &fb}); aerr != nil {
@@ -115,26 +125,57 @@ func (s *Service) handleUpdate(ctx context.Context, value []byte) error {
 	return nil
 }
 
-// dialogSources are the tools of one dialog turn: the bot's own, the REST tools for tasks and pomodoro, then the
-// MCP servers. The own tools come first, so a name both define is served by the own one.
+// dialogSources are the tools of one dialog turn: the bot's own, then the tasks and pomodoro tools.
 func (s *Service) dialogSources(chatID int64, timezone string) []tools.Source {
+	clock := s.clockIn(timezone)
 	sources := []tools.Source{tools.NewCoreTools(s.Core, chatID)}
+	var resolve tools.TaskRef
 	if s.TasksBase != "" {
-		sources = append(sources, tools.NewTasksTools(s.TasksBase, todayIn(timezone)))
+		sources = append(sources, tools.NewTasksTools(s.TasksBase, clock))
+		resolve = tools.TaskResolver(s.TasksBase, clock)
 	}
 	if s.PomodoroBase != "" {
-		sources = append(sources, tools.NewPomodoroTools(s.PomodoroBase))
+		sources = append(sources, tools.NewPomodoroTools(s.PomodoroBase, resolve, clock))
 	}
-	return append(sources, s.Shared...)
+	return sources
 }
 
-func todayIn(timezone string) func() string {
-	return func() string {
-		loc, err := time.LoadLocation(timezone)
-		if err != nil {
-			loc = time.Local
+// clockIn is the user's wall clock: the current time in their time zone.
+func (s *Service) clockIn(timezone string) tools.Clock {
+	loc, err := time.LoadLocation(timezone)
+	if err != nil {
+		loc = time.Local
+	}
+	return func() time.Time { return s.now().In(loc) }
+}
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+// typing shows "печатает…" in the chat until the returned stop is called: a turn with tools can take a while.
+func (s *Service) typing(ctx context.Context, chatID int64) func() {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		t := time.NewTicker(typingEvery)
+		defer t.Stop()
+		for {
+			s.send(contracts.TgOutgoing{CorrelationID: "typing-" + uuid.NewString(), ChatID: chatID, Action: contracts.ActionTyping})
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
 		}
-		return time.Now().In(loc).Format("2006-01-02")
+	}()
+	return func() {
+		cancel()
+		<-done
 	}
 }
 
@@ -165,11 +206,15 @@ func (s *Service) persistStep(ctx context.Context, chatID int64, m openrouter.Me
 }
 
 func (s *Service) sendText(chatID int64, text string) {
-	msg := contracts.TgOutgoing{
+	s.send(contracts.TgOutgoing{
 		CorrelationID: "dlg-" + uuid.NewString(),
 		ChatID:        chatID,
 		Text:          text,
-	}
+	})
+}
+
+func (s *Service) send(msg contracts.TgOutgoing) {
+	chatID := msg.ChatID
 	b, err := json.Marshal(msg)
 	if err != nil {
 		s.Log.Error("marshal tg outgoing", zap.Error(err))
@@ -212,9 +257,8 @@ func (s *Service) buildSystemPrompt(p models.ChatProfile, notes []models.AgentNo
 		b.WriteString("\n")
 		b.WriteString(s.Prompts.Get("onboarding"))
 	}
-	if loc, err := time.LoadLocation(p.Timezone); err == nil {
-		b.WriteString(fmt.Sprintf("\nСейчас: %s\n", time.Now().In(loc).Format("2006-01-02 15:04 (Monday)")))
-	}
+	b.WriteString("\n")
+	b.WriteString(dateContext(s.clockIn(p.Timezone)()))
 	return b.String()
 }
 
@@ -284,54 +328,41 @@ func (s *Service) generateInterventionText(ctx context.Context, req contracts.Ag
 	return text
 }
 
+// historyToMessages is the conversation as the model sees it: the user's and the assistant's words, the last
+// historyLimit of them, starting with a user message. Tool calls and results of past turns are left out: the day's
+// state comes fresh in the system prompt, and stale results only mislead the model.
 func historyToMessages(history []models.DialogMessage) []openrouter.Message {
-	answered := map[string]bool{}
-	for _, m := range history {
-		if m.Role == models.RoleTool && m.ToolCallID != nil {
-			answered[*m.ToolCallID] = true
-		}
-	}
 	var out []openrouter.Message
-	pendingToolIDs := map[string]bool{}
 	for _, m := range history {
-		msg := openrouter.Message{Role: m.Role}
-		if m.Content != nil {
-			msg.Content = *m.Content
+		if m.Content == nil || strings.TrimSpace(*m.Content) == "" {
+			continue
 		}
-		switch m.Role {
-		case models.RoleAssistant:
-			if len(m.ToolCalls) > 0 {
-				calls, ok := parseAnsweredCalls(m.ToolCalls, answered)
-				if !ok && msg.Content == "" {
-					continue
-				}
-				msg.ToolCalls = calls
-				for _, tc := range calls {
-					pendingToolIDs[tc.ID] = true
-				}
-			}
-		case models.RoleTool:
-			if m.ToolCallID == nil || !pendingToolIDs[*m.ToolCallID] {
-				continue
-			}
-			msg.ToolCallID = *m.ToolCallID
+		if m.Role != models.RoleUser && m.Role != models.RoleAssistant {
+			continue
 		}
-		out = append(out, msg)
+		out = append(out, openrouter.Message{Role: m.Role, Content: *m.Content})
+	}
+	if len(out) > historyLimit {
+		out = out[len(out)-historyLimit:]
+	}
+	for len(out) > 0 && out[0].Role != models.RoleUser {
+		out = out[1:]
 	}
 	return out
 }
 
-func parseAnsweredCalls(raw []byte, answered map[string]bool) ([]openrouter.ToolCall, bool) {
-	var calls []openrouter.ToolCall
-	if err := json.Unmarshal(raw, &calls); err != nil {
-		return nil, false
+var weekdaysRU = [...]string{"воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"}
+
+// dateContext names today and the next days, so the model turns "завтра" or "в пятницу" into a date right.
+func dateContext(now time.Time) string {
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf("## Сейчас\n%s, %s (%s). Ближайшие дни:", now.Format("15:04"), weekdaysRU[now.Weekday()], now.Format("2006-01-02")))
+	for i := 1; i <= 7; i++ {
+		d := now.AddDate(0, 0, i)
+		b.WriteString(fmt.Sprintf(" %s %s;", weekdaysRU[d.Weekday()], d.Format("2006-01-02")))
 	}
-	for _, tc := range calls {
-		if !answered[tc.ID] {
-			return nil, false
-		}
-	}
-	return calls, true
+	b.WriteString("\n")
+	return b.String()
 }
 
 func minutesToHHMM(m int) string {

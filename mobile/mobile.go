@@ -163,14 +163,12 @@ func Start(dataDir, openrouterKey, model, tasksMCP, pomodoroMCP string) string {
 	llm := openrouter.New(cfg.OpenRouterAPIKey, cfg.OpenRouterBaseURL)
 	store := prompts.New(cfg.PromptDir, bot.PromptsFS, run.Fallbacks)
 	coreCli := coreclient.New(cfg.CoreURL)
-	tasksSrc := tools.NewMCP("tasks", cfg.TasksMCPURL, log)
-	pomoSrc := tools.NewMCP("pomodoro", cfg.PomodoroMCPURL, log)
 	engine := &react.Engine{
 		LLM:           llm,
 		Model:         cfg.LLMModel,
 		MaxIterations: cfg.ReactMaxIter,
 		StepTimeout:   time.Duration(cfg.LLMTimeoutSec) * time.Second,
-		Temperature:   openrouter.Float(0.7),
+		Temperature:   openrouter.Float(0.3),
 		MaxTokens:     cfg.LLMMaxTokens,
 	}
 	svc := &run.Service{
@@ -181,7 +179,6 @@ func Start(dataDir, openrouterKey, model, tasksMCP, pomodoroMCP string) string {
 		Engine:  engine,
 		LLM:     llm,
 		Prompts: store,
-		Shared:  []tools.Source{tasksSrc, pomoSrc},
 
 		TasksBase:    tools.RestBase(cfg.TasksMCPURL, cfg.TasksURL),
 		PomodoroBase: tools.RestBase(cfg.PomodoroMCPURL, cfg.PomodoroURL),
@@ -193,7 +190,7 @@ func Start(dataDir, openrouterKey, model, tasksMCP, pomodoroMCP string) string {
 	// доставка: bot.tg-outgoing → показать в чате + подтвердить tg-sent (как telegram-service)
 	bus.Subscribe(kafkax.TopicTgOutgoing, func(_ context.Context, _ string, _, value []byte) error {
 		var out contracts.TgOutgoing
-		if err := json.Unmarshal(value, &out); err != nil {
+		if err := json.Unmarshal(value, &out); err != nil || out.Text == "" {
 			return nil
 		}
 		h.broadcast(chatEvent{Type: "message", Role: "assistant", Text: out.Text, CreatedAt: time.Now().UTC()})

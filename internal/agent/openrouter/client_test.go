@@ -3,6 +3,7 @@ package openrouter
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -106,5 +107,60 @@ func TestChatInBodyError(t *testing.T) {
 	c := New("k", srv.URL)
 	if _, err := c.Chat(context.Background(), ChatRequest{Model: "m"}); err == nil {
 		t.Fatal("ожидалась ошибка из тела ответа")
+	}
+}
+
+func TestChatRetriesOnceOnOverload(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"message":"slow down"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ок"}}]}`))
+	}))
+	defer srv.Close()
+	msg, err := New("k", srv.URL).Chat(context.Background(), ChatRequest{Model: "m"})
+	if err != nil || msg.Content != "ок" || calls != 2 {
+		t.Fatalf("msg=%+v err=%v calls=%d", msg, err, calls)
+	}
+}
+
+func TestChatHTTPErrorIsTyped(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"tools not supported"}`))
+	}))
+	defer srv.Close()
+	_, err := New("k", srv.URL).Chat(context.Background(), ChatRequest{Model: "m"})
+	var he *HTTPError
+	if !errors.As(err, &he) || he.Status != http.StatusBadRequest {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestChatContentPartsAndObjectArguments(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant",
+			"content":[{"type":"text","text":"При"},{"type":"text","text":"вет"}],
+			"tool_calls":[{"id":"1","type":"function","function":{"name":"x","arguments":{"a":1}}},
+			              {"id":"2","type":"function","function":{"name":"y"}}]}}]}`))
+	}))
+	defer srv.Close()
+	msg, err := New("k", srv.URL).Chat(context.Background(), ChatRequest{Model: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.Content != "Привет" || msg.ToolCalls[0].Function.Arguments != `{"a":1}` || msg.ToolCalls[1].Function.Arguments != "{}" {
+		t.Fatalf("msg = %+v", msg)
+	}
+}
+
+func TestChatNullContent(t *testing.T) {
+	var m Message
+	if err := json.Unmarshal([]byte(`{"role":"assistant","content":null}`), &m); err != nil || m.Content != "" {
+		t.Fatalf("m=%+v err=%v", m, err)
 	}
 }

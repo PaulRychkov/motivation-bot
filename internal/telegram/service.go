@@ -74,7 +74,16 @@ func (s *Service) HandleOutgoing(ctx context.Context, topic string, _, value []b
 		s.Log.Warn("невалидное исходящее сообщение", zap.Error(err))
 		return nil
 	}
-	if msg.ChatID == 0 || msg.Text == "" {
+	if msg.ChatID == 0 {
+		return nil
+	}
+	if msg.Action != "" {
+		if _, err := s.Bot.SendChatAction(ctx, &tgbot.SendChatActionParams{ChatID: msg.ChatID, Action: tgmodels.ChatAction(msg.Action)}); err != nil {
+			s.Log.Debug("chat action", zap.Error(err))
+		}
+		return nil
+	}
+	if msg.Text == "" {
 		return nil
 	}
 	params := &tgbot.SendMessageParams{ChatID: msg.ChatID, Text: msg.Text}

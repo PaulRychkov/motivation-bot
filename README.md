@@ -92,6 +92,24 @@ go vet ./...
 
 Pure logic (activation matcher, schedule, phone timeline, day report metrics and score) is covered by table-driven tests in `internal/core/logic`; `internal/core/app` and `internal/sqlitemigrate` run end-to-end checks on a temporary SQLite database; the agent pipeline is tested with a mock LLM in `internal/agent/...`.
 
+### Dialog scenarios
+
+`internal/agent/scenario` holds 33 Russian conversations (add, move, delete and mark tasks, what's on today,
+pomodoro start, pause and settings, day report, a service being down) that drive the real agent loop against
+throwaway copies of the tasks backend and the pomodoro uitest-server, then check the tool calls, the resulting
+state and the reply. Nothing real is touched: both services get temporary SQLite databases.
+
+With the real model (reads `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, `LLM_MODEL` from the environment):
+
+```
+go run ./cmd/agent-scenarios -tasks-src ../task-planner -pomodoro-src ../pomodoro
+go run ./cmd/agent-scenarios -only помидор      # a subset
+go run ./cmd/agent-scenarios -model some/other-model
+```
+
+`-ideal` replays the scripted model instead, which checks the harness and the tools without a key; the same run
+is `SCENARIO_TASKS_SRC=../task-planner SCENARIO_POMODORO_SRC=../pomodoro go test ./internal/agent/scenario`.
+
 ## Configuration (env, prefix BOT_, on top of .env)
 
 | Variable | Default | Meaning |

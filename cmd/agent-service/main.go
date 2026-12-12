@@ -50,17 +50,12 @@ func main() {
 	store := prompts.New(cfg.PromptDir, bot.PromptsFS, run.Fallbacks)
 	core := coreclient.New(cfg.CoreURL)
 
-	tasksMCP := tools.NewMCP("tasks", cfg.TasksMCPURL, log)
-	pomodoroMCP := tools.NewMCP("pomodoro", cfg.PomodoroMCPURL, log)
-	defer tasksMCP.Close()
-	defer pomodoroMCP.Close()
-
 	engine := &react.Engine{
 		LLM:           llm,
 		Model:         cfg.LLMModel,
 		MaxIterations: cfg.ReactMaxIter,
 		StepTimeout:   time.Duration(cfg.LLMTimeoutSec) * time.Second,
-		Temperature:   openrouter.Float(0.7),
+		Temperature:   openrouter.Float(0.3),
 		MaxTokens:     cfg.LLMMaxTokens,
 	}
 
@@ -72,7 +67,6 @@ func main() {
 		Engine:  engine,
 		LLM:     llm,
 		Prompts: store,
-		Shared:  []tools.Source{tasksMCP, pomodoroMCP},
 
 		TasksBase:    tools.RestBase(cfg.TasksMCPURL, cfg.TasksURL),
 		PomodoroBase: tools.RestBase(cfg.PomodoroMCPURL, cfg.PomodoroURL),

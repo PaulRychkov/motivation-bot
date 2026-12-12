@@ -36,33 +36,25 @@ func TestHistoryToMessages(t *testing.T) {
 		wantRoles []string
 	}{
 		{
-			name:      "обычный диалог без тулов",
+			name:      "обычный диалог",
 			history:   []models.DialogMessage{userMsg("привет"), assistantMsg("привет!")},
 			wantRoles: []string{"user", "assistant"},
 		},
 		{
-			name: "полная пара tool_call и tool-ответ сохраняется",
+			name: "вызовы инструментов прошлых ходов убираются, слова остаются",
 			history: []models.DialogMessage{
 				userMsg("покажи профиль"),
 				assistantToolCall("call-1"),
 				toolMsg("call-1", "{}"),
 				assistantMsg("вот профиль"),
 			},
-			wantRoles: []string{"user", "assistant", "tool", "assistant"},
+			wantRoles: []string{"user", "assistant"},
 		},
 		{
-			name: "assistant с tool_calls без tool-ответов выбрасывается",
-			history: []models.DialogMessage{
-				userMsg("покажи профиль"),
-				assistantToolCall("call-1"),
-				userMsg("ау?"),
-			},
-			wantRoles: []string{"user", "user"},
-		},
-		{
-			name: "осиротевший tool-ответ без assistant-шага выбрасывается",
+			name: "история начинается с реплики пользователя",
 			history: []models.DialogMessage{
 				toolMsg("call-x", "{}"),
+				assistantMsg("доброе утро, план такой"),
 				userMsg("привет"),
 			},
 			wantRoles: []string{"user"},
@@ -75,23 +67,21 @@ func TestHistoryToMessages(t *testing.T) {
 				t.Fatalf("len = %d, want %d (%+v)", len(out), len(tt.wantRoles), out)
 			}
 			for i, role := range tt.wantRoles {
-				if out[i].Role != role {
-					t.Errorf("out[%d].Role = %q, want %q", i, out[i].Role, role)
-				}
-			}
-			for _, m := range out {
-				for _, tc := range m.ToolCalls {
-					found := false
-					for _, other := range out {
-						if other.Role == models.RoleTool && other.ToolCallID == tc.ID {
-							found = true
-						}
-					}
-					if !found {
-						t.Errorf("tool_call %s без парного tool-сообщения", tc.ID)
-					}
+				if out[i].Role != role || len(out[i].ToolCalls) > 0 {
+					t.Errorf("out[%d] = %+v, want role %q без вызовов", i, out[i], role)
 				}
 			}
 		})
+	}
+}
+
+func TestHistoryToMessagesKeepsRecent(t *testing.T) {
+	var h []models.DialogMessage
+	for i := 0; i < 30; i++ {
+		h = append(h, userMsg("в"), assistantMsg("о"))
+	}
+	out := historyToMessages(h)
+	if len(out) != historyLimit || out[0].Role != "user" {
+		t.Fatalf("len = %d, first = %s", len(out), out[0].Role)
 	}
 }

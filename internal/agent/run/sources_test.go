@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/tools"
 )
@@ -16,10 +17,9 @@ func TestDialogSourcesGiveFullToolset(t *testing.T) {
 		have[d.Function.Name] = true
 	}
 	for _, name := range []string{
-		"get_profile", "get_day_report", "list_recent_interventions",
-		"tasks_list_occurrences", "tasks_update_task", "tasks_delete_task", "tasks_update_topic",
-		"pomodoro_get_state", "pomodoro_pause", "pomodoro_resume", "pomodoro_start_slot",
-		"pomodoro_update_settings", "pomodoro_relabel_session", "pomodoro_assign_preset",
+		"get_profile", "update_profile", "get_day_report", "save_note",
+		"tasks_list_day", "tasks_find", "tasks_create_task", "tasks_update_task", "tasks_delete_task", "tasks_mark",
+		"pomodoro_status", "pomodoro_start", "pomodoro_control", "pomodoro_plan", "pomodoro_update_settings",
 	} {
 		if !have[name] {
 			t.Fatalf("в диалоге нет инструмента %s", name)
@@ -34,8 +34,22 @@ func TestDialogSourcesGiveFullToolset(t *testing.T) {
 	}
 }
 
-func TestTodayInFallsBackOnBadZone(t *testing.T) {
-	if got := todayIn("Nowhere/Bad")(); len(got) != 10 {
-		t.Fatalf("дата: %q", got)
+func TestClockInUsesZoneAndFallsBack(t *testing.T) {
+	at := time.Date(2026, 12, 11, 22, 30, 0, 0, time.UTC)
+	s := &Service{Now: func() time.Time { return at }}
+	if got := s.clockIn("Europe/Moscow")(); got.Format("2006-01-02 15:04") != "2026-12-12 01:30" {
+		t.Fatalf("время в зоне пользователя: %s", got)
+	}
+	if got := s.clockIn("Nowhere/Bad")(); !got.Equal(at) {
+		t.Fatalf("плохая зона: %s", got)
+	}
+}
+
+func TestDateContextNamesDays(t *testing.T) {
+	got := dateContext(time.Date(2026, 12, 11, 9, 5, 0, 0, time.UTC))
+	for _, want := range []string{"09:05, пятница (2026-12-11)", "суббота 2026-12-12", "четверг 2026-12-17"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("нет %q в %q", want, got)
+		}
 	}
 }

@@ -16,43 +16,44 @@ func NewCoreTools(core *coreclient.Client, chatID int64) *Static {
 	s := NewStatic()
 
 	s.Add("get_profile",
-		"Получить профиль пользователя: таймзона, времена утреннего плана, вечернего итога и отчёта о дне (минуты от полуночи; day_report_min = null — время отчёта по умолчанию из конфига), тихие часы, бюджет пингов, тон, персона, пауза.",
+		"Настройки бота для пользователя: таймзона, время утреннего плана, вечернего итога и отчёта о дне, тихие часы, бюджет свободных пингов, тон, персона, пауза проактивных сообщений.",
 		nil,
 		func(ctx context.Context, _ json.RawMessage) (string, error) {
 			p, err := core.Profile(ctx, chatID)
 			if err != nil {
 				return "", err
 			}
-			return MustJSON(p), nil
+			return MustJSON(ProfileView(p)), nil
 		})
 
 	s.Add("update_profile",
-		"Изменить настройки профиля. Передавай только изменяемые поля.",
-		map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"timezone":               map[string]any{"type": "string", "description": "IANA-таймзона, например Asia/Yekaterinburg"},
-				"morning_plan_min":       map[string]any{"type": "integer", "description": "минуты от полуночи, 540 = 09:00"},
-				"evening_review_min":     map[string]any{"type": "integer"},
-				"day_report_min":         map[string]any{"type": []string{"integer", "null"}, "description": "время отчёта о дне с оценкой, минуты от полуночи (1320 = 22:00); null — по умолчанию"},
-				"quiet_start_min":        map[string]any{"type": []string{"integer", "null"}},
-				"quiet_end_min":          map[string]any{"type": []string{"integer", "null"}},
-				"free_ping_daily_budget": map[string]any{"type": "integer"},
-				"default_tone":           map[string]any{"type": "string", "enum": []string{"gentle", "neutral", "energetic", "strict", "humorous"}},
-				"persona":                map[string]any{"type": []string{"string", "null"}},
-				"paused_until":           map[string]any{"type": []string{"string", "null"}, "description": "YYYY-MM-DD или null"},
-			},
-		},
+		"Изменить настройки бота. Передавай только то, что меняется. Время — HH:MM, «нет» убирает тихие часы, отчёт по своему времени или паузу. Пауза: pause_until=YYYY-MM-DD (или «завтра») — до какого дня включительно бот молчит сам.",
+		obj(map[string]any{
+			"timezone":               prop("string", "IANA-таймзона, например Europe/Moscow"),
+			"morning_plan":           prop("string", "время утреннего плана HH:MM"),
+			"evening_review":         prop("string", "время вечернего итога HH:MM"),
+			"day_report":             prop("string", "время отчёта о дне HH:MM"),
+			"quiet_start":            prop("string", "начало тихих часов HH:MM"),
+			"quiet_end":              prop("string", "конец тихих часов HH:MM"),
+			"free_ping_daily_budget": prop("integer", "сколько свободных пингов в день"),
+			"default_tone":           enumProp([]string{"gentle", "neutral", "energetic", "strict", "humorous"}, "тон сообщений"),
+			"persona":                prop("string", "как боту себя вести; «нет» — убрать"),
+			"pause_until":            prop("string", "YYYY-MM-DD или «нет» — снять паузу"),
+		}),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
-			var patch map[string]any
-			if err := json.Unmarshal(args, &patch); err != nil {
-				return "", fmt.Errorf("невалидные аргументы: %w", err)
+			current, err := core.Profile(ctx, chatID)
+			if err != nil {
+				return "", err
+			}
+			patch, err := ProfilePatch(args, current.Timezone)
+			if err != nil {
+				return "", err
 			}
 			p, err := core.UpdateProfile(ctx, chatID, patch)
 			if err != nil {
 				return "", err
 			}
-			return MustJSON(p), nil
+			return MustJSON(map[string]any{"status": "сохранено", "profile": ProfileView(p)}), nil
 		})
 
 	s.Add("list_pending_interventions",
@@ -143,7 +144,7 @@ func NewCoreTools(core *coreclient.Client, chatID int64) *Static {
 				"key":        map[string]any{"type": "string"},
 				"note":       map[string]any{"type": "string"},
 				"confidence": map[string]any{"type": "number", "description": "0..1"},
-				"expires_at": map[string]any{"type": []string{"string", "null"}, "description": "RFC3339, момент автозабывания"},
+				"expires_at": map[string]any{"type": "string", "description": "RFC3339, когда забыть; не передавай, если помнить всегда"},
 			},
 		},
 		func(ctx context.Context, args json.RawMessage) (string, error) {
@@ -164,7 +165,7 @@ func NewCoreTools(core *coreclient.Client, chatID int64) *Static {
 				value["confidence"] = *in.Confidence
 			}
 			var expiresAt *time.Time
-			if in.ExpiresAt != nil {
+			if in.ExpiresAt != nil && *in.ExpiresAt != "" {
 				t, err := time.Parse(time.RFC3339, *in.ExpiresAt)
 				if err != nil {
 					return "", fmt.Errorf("expires_at: %w", err)

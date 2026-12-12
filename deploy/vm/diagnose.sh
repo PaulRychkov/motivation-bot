@@ -20,6 +20,23 @@ $D exec bot-core-service sh -c 'wget -qO- -T 8 --header "Authorization: Bearer $
 sec "tasks (GET tasks) from core"
 $D exec bot-core-service sh -c 'wget -qO- -T 8 "$BOT_TASKS_URL/api/v1/topics" 2>&1 | head -c 200'; echo
 
+sec "pomodoro bridge: container, config, errors"
+for b in $($D ps -a --format '{{.Names}}' | grep -i bridge); do
+  echo "-- $b"
+  $D inspect -f 'image={{.Config.Image}} status={{.State.Status}} started={{.State.StartedAt}} network={{.HostConfig.NetworkMode}} ports={{json .HostConfig.PortBindings}} mounts={{range .Mounts}}{{.Source}}->{{.Destination}} {{end}}' "$b"
+  $D exec "$b" sh -c 'for f in /etc/nginx/nginx.conf /etc/nginx/conf.d/*.conf; do [ -f "$f" ] && { echo "# $f"; grep -vE "^[[:space:]]*(#|$)" "$f"; }; done' 2>&1 | head -n 60
+  echo "-- $b log (nginx errors go here)"
+  $D logs --tail 25 "$b" 2>&1
+  for up in $($D exec "$b" sh -c 'grep -hoE "proxy_pass[[:space:]]+[^;]+" /etc/nginx/nginx.conf /etc/nginx/conf.d/*.conf 2>/dev/null' | awk '{print $2}' | sort -u); do
+    echo "-- upstream $up from the bridge:"
+    $D exec "$b" sh -c "wget -qO- -T 6 '${up%/}/api/v1/rpc/state' 2>&1 || curl -sS -m 6 '${up%/}/api/v1/rpc/state' 2>&1" | head -c 300; echo
+  done
+done
+
+sec "tunnels and forwarders on the VM (ssh, socat)"
+ps -eo pid,lstart,args | grep -E 'autossh|socat|ssh .*-[RLN]|sshd: [^ ]+@' | grep -v grep | head -n 20
+ss -tn state established 2>/dev/null | awk 'NR>1{print $3" <- "$4}' | grep -E ':(22|18082|8082|8086|5434|8083) ' | head -n 20
+
 sec "listening ports on the VM"
 ss -ltn 2>/dev/null | awk 'NR>1{print $4}' | sort -u | tr '\n' ' '; echo
 
@@ -31,6 +48,26 @@ sec "inbox events last 3 days"
 $PSQL "select source, type, max(created_at), count(*) from inbox_events where created_at > now() - interval '3 days' group by 1, 2 order by 3 desc;"
 sec "last day reports"
 $PSQL "select local_date, sent_at, left(replace(body, E'\n', ' / '), 700) from interventions where kind = 'day_report' order by created_at desc limit 2;"
+
+sec "PC activity: pomodoro sync server and its database"
+for c in $($D ps -a --format '{{.Names}}' | grep -iE 'pomodoro'); do
+  $D inspect -f "$c image={{.Config.Image}} status={{.State.Status}} started={{.State.StartedAt}} ports={{json .HostConfig.PortBindings}}" "$c"
+done
+sync=$($D ps --format '{{.Names}}' | grep -iE 'pomodoro-sync' | head -n 1)
+[ -n "$sync" ] && $D inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$sync" | grep -E '^POMO_(DB_HOST|DB_PORT|DB_NAME|HTTP_PORT)=' || true
+[ -n "$sync" ] && { echo "-- $sync log"; $D logs --since 30h "$sync" 2>&1 | grep -vE '"(GET|POST|PUT) .* 200 ' | tail -n 20; echo "-- $sync requests by path, last 30 h"; $D logs --since 30h "$sync" 2>&1 | grep -oE '"(GET|POST|PUT) [^ ?"]+' | sort | uniq -c | sort -rn | head; }
+pg=$($D ps --format '{{.Names}} {{.Image}}' | awk '$1 ~ /pomo/ && $2 ~ /postgres/ {print $1; exit}')
+if [ -n "$pg" ]; then
+  u=$($D inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$pg" | sed -n 's/^POSTGRES_USER=//p'); db=$($D inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$pg" | sed -n 's/^POSTGRES_DB=//p')
+  P="$D exec $pg psql -U ${u:-pomodoro} -d ${db:-pomodoro} -At -F | -c"
+  echo "-- $pg: activity segments by source and detector, last 3 days (UTC)"
+  $P "select coalesce(nullif(source,''),'laptop'), detector, max(ended_at), max(updated_at), count(*) from activity_segments where ended_at > now() - interval '3 days' group by 1, 2 order by 3 desc;"
+  $P "select 'all segments', max(ended_at), max(updated_at), count(*) from activity_segments;"
+  echo "-- sessions and browser history"
+  $P "select 'sessions', max(started_at), max(updated_at), count(*) from sessions;"
+  $P "select 'browser '||device_id, max(visited_at), max(created_at), count(*) from browser_visits group by device_id order by 2 desc limit 5;"
+  $P "select key, left(value, 60) from sync_state order by key;"
+fi
 
 sec "core warnings and errors, last 8 h"
 $D logs --since 8h bot-core-service 2>&1 | grep -E '"level":"(warn|error)"|отчёт о дне|ingest' | tail -n 40

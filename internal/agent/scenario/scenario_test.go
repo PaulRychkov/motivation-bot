@@ -3,6 +3,7 @@ package scenario
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -43,4 +44,31 @@ func TestScenariosIdeal(t *testing.T) {
 		t.Errorf("сценариев %d, нужно не меньше 20", len(results))
 	}
 	t.Log("\n" + report)
+}
+
+// TestLaunchRelativeBinaries starts prebuilt binaries given as ./name from the current directory, as
+// deploy/vm/scenarios.sh does. It needs SCENARIO_TASKS_BIN and SCENARIO_POMODORO_BIN.
+func TestLaunchRelativeBinaries(t *testing.T) {
+	tasksBin, pomoBin := os.Getenv("SCENARIO_TASKS_BIN"), os.Getenv("SCENARIO_POMODORO_BIN")
+	if tasksBin == "" || pomoBin == "" {
+		t.Skip("нет SCENARIO_TASKS_BIN и SCENARIO_POMODORO_BIN")
+	}
+	dir := t.TempDir()
+	for name, src := range map[string]string{"tasks": tasksBin, "pomo": pomoBin} {
+		b, err := os.ReadFile(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(dir)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	svc, err := Launch(ctx, LaunchOptions{TasksBin: "./tasks", PomodoroBin: "./pomo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.Close()
 }

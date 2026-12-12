@@ -47,6 +47,16 @@ func Launch(ctx context.Context, o LaunchOptions) (*Services, error) {
 		logw = io.Discard
 	}
 
+	// The services run with their temp dir as working directory, where a relative path would not resolve.
+	for _, p := range []*string{&o.TasksBin, &o.PomodoroBin, &o.TasksSrc, &o.PomodoroSrc} {
+		if *p != "" {
+			abs, err := filepath.Abs(*p)
+			if err != nil {
+				return fail(err)
+			}
+			*p = abs
+		}
+	}
 	tasksBin := o.TasksBin
 	if tasksBin == "" {
 		src := o.TasksSrc

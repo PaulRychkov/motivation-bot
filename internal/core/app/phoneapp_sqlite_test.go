@@ -1,0 +1,141 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/PaulRychkov/motivation-bot/internal/contracts"
+	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
+	"github.com/PaulRychkov/motivation-bot/internal/kafkax"
+)
+
+func heartbeatEvent(id string, checks string) []byte {
+	return []byte(fmt.Sprintf(`{"specversion":"1.0","id":%q,"source":"phone","type":"phone.app.heartbeat","subject":"PKX110",
+		"time":"2026-12-12T10:00:00Z","datacontenttype":"application/json","data":{
+		"device_id":"PKX110","chat_id":%d,"app_version":"1.0.12","trigger":"alarm","enabled":true,"service_running":true,
+		"checks":[%s],"delivered":{"phone.usage.snapshot":"2026-12-12T10:00:00Z"},"pending":0}}`, id, testChatID, checks))
+}
+
+func sentTexts(s *recordingSender) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for i, topic := range s.topics {
+		if topic != kafkax.TopicTgOutgoing {
+			continue
+		}
+		var msg contracts.TgOutgoing
+		if json.Unmarshal(s.values[i], &msg) == nil {
+			out = append(out, msg.Text)
+		}
+	}
+	return out
+}
+
+func TestPhoneAppHeartbeatWarnsOnceOnSQLite(t *testing.T) {
+	a := sqliteApp(t, "")
+	a.Cfg.PhoneAppSilentMin = 60
+	sender := &recordingSender{}
+	a.Prod = sender
+	ctx := context.Background()
+
+	res, err := a.IngestPhoneUsage(ctx, heartbeatEvent("h1",
+		`{"id":"usage","title":"Доступ к истории использования","state":"ok","required":true},
+		 {"id":"health_sleep","title":"Health Connect: сон","state":"missing","detail":"сна в отчёте не будет","required":true}`))
+	if err != nil || res.Status != models.IngestStored {
+		t.Fatalf("приём сигнала: %+v %v", res, err)
+	}
+	st := a.PhoneAppStatus(ctx, testChatID)
+	if st == nil || st.Heartbeat.AppVersion != "1.0.12" || st.Heartbeat.DeviceID != "PKX110" {
+		t.Fatalf("сигнал не сохранён: %+v", st)
+	}
+	if len(sender.topics) != 0 {
+		t.Errorf("сигнал не должен уходить в kafka: %v", sender.topics)
+	}
+
+	profiles := func() []models.ChatProfile {
+		p, err := a.ProfileByChatID(ctx, testChatID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.QuietStartMin, p.QuietEndMin, p.PausedUntil = nil, nil, nil
+		return []models.ChatProfile{p}
+	}
+	a.checkPhoneApps(ctx, profiles())
+	a.checkPhoneApps(ctx, profiles())
+	texts := sentTexts(sender)
+	if len(texts) != 1 || !strings.Contains(texts[0], "потеряло доступ: Health Connect: сон — сна в отчёте не будет") {
+		t.Fatalf("предупреждение о разрешении должно уйти один раз: %q", texts)
+	}
+
+	// The app goes silent: the stored heartbeat is three hours old.
+	old := *st
+	old.ReceivedAt = time.Now().UTC().Add(-3 * time.Hour)
+	value, _ := json.Marshal(old)
+	if err := a.UpsertNote(ctx, phoneAppKey(testChatID), value, nil); err != nil {
+		t.Fatal(err)
+	}
+	a.checkPhoneApps(ctx, profiles())
+	a.checkPhoneApps(ctx, profiles())
+	texts = sentTexts(sender)
+	if len(texts) != 2 || !strings.Contains(texts[1], "не выходило на связь") {
+		t.Fatalf("предупреждение о молчании должно уйти один раз: %q", texts)
+	}
+
+	if _, err := a.IngestPhoneUsage(ctx, heartbeatEvent("h2",
+		`{"id":"health_sleep","title":"Health Connect: сон","state":"ok","required":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	a.checkPhoneApps(ctx, profiles())
+	texts = sentTexts(sender)
+	if len(texts) != 3 || !strings.Contains(texts[2], "снова на связи") {
+		t.Fatalf("после молчания должно уйти «снова на связи»: %q", texts)
+	}
+	alerts := a.phoneAppAlerts(ctx, testChatID)
+	if alerts.SilentSent != nil || len(alerts.Missing) != 0 {
+		t.Errorf("предупреждения не сброшены: %+v", alerts)
+	}
+}
+
+func TestPhoneAppWarningWaitsForQuietHoursOnSQLite(t *testing.T) {
+	a := sqliteApp(t, "")
+	a.Cfg.PhoneAppSilentMin = 60
+	sender := &recordingSender{}
+	a.Prod = sender
+	ctx := context.Background()
+	if _, err := a.IngestPhoneUsage(ctx, heartbeatEvent("h1",
+		`{"id":"usage","title":"Доступ к истории использования","state":"missing","required":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	p, err := a.ProfileByChatID(ctx, testChatID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, end := 0, 1439
+	p.QuietStartMin, p.QuietEndMin, p.PausedUntil = &start, &end, nil
+	loc, _ := time.LoadLocation(p.Timezone)
+	if !logic.InQuietHours(p.QuietStartMin, p.QuietEndMin, logic.LocalMinutes(time.Now().UTC(), loc)) {
+		t.Skip("последняя минута суток: тихие часы в тесте не действуют")
+	}
+	a.checkPhoneApps(ctx, []models.ChatProfile{p})
+	if texts := sentTexts(sender); len(texts) != 0 {
+		t.Fatalf("в тихие часы предупреждение ждёт: %q", texts)
+	}
+	if alerts := a.phoneAppAlerts(ctx, testChatID); len(alerts.Missing) != 0 {
+		t.Errorf("неотправленное предупреждение не должно отмечаться: %+v", alerts)
+	}
+
+	view, err := a.DayReport(ctx, testChatID, logic.LocalDate(time.Now().UTC(), loc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(view.Message, "Приложение на телефоне: нет разрешений: Доступ к истории использования") ||
+		!strings.Contains(view.Message, "в приложении нет разрешения: Доступ к истории использования") {
+		t.Errorf("отчёт о дне не называет причину:\n%s", view.Message)
+	}
+}

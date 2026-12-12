@@ -146,6 +146,7 @@ plays the dialog scenarios with the model and key of the running agent.
 | BOT_DISTRACTION_MINUTES | 15 | minutes in a distracting app before a nudge |
 | BOT_DISTRACTION_COOLDOWN_MINUTES | 60 | pause between distraction nudges |
 | BOT_PHONE_OPEN_INTERVAL_MINUTES | 15 | cap for a phone interval without a closing event (app or screen left "open") |
+| BOT_PHONE_APP_SILENT_MINUTES | 60 | the phone app counts as silent after this long without a `phone.app.heartbeat`; the user is warned once, and again when it is back; 0 turns the warning off |
 | BOT_DEVICE_EVENTS_RETENTION_DAYS | 90 | how long raw phone events are kept |
 | BOT_DAY_REPORT_ENABLED | true | nightly day report on/off |
 | BOT_DAY_REPORT_MINUTES | 1320 | day report time in minutes from local midnight (22:00); a profile can override it with `day_report_min` |
@@ -180,7 +181,7 @@ The phone build has the proactive reminders (core scheduler and pollers), the da
 
 ## Phone ingest
 
-`POST /ingest/v1/phone-usage` accepts CloudEvents with `source=phone` from the [phone-focus](https://github.com/PaulRychkov/phone-focus) app. Authorization: `Authorization: Bearer <BOT_PHONE_INGEST_TOKEN>`. The body is limited to 4 MB. Two event types share the endpoint.
+`POST /ingest/v1/phone-usage` accepts CloudEvents with `source=phone` from the [phone-focus](https://github.com/PaulRychkov/phone-focus) app. Authorization: `Authorization: Bearer <BOT_PHONE_INGEST_TOKEN>`. The body is limited to 4 MB. Three event types share the endpoint.
 
 **`phone.usage.snapshot`** — a periodic usage snapshot. It is published to `phone.events` and reaches the inbox the same way as tasks and pomodoro events; the answer is `202 {"status":"accepted"}`. `internal/core/app/phone.go` then checks the snapshot: when the screen is on, the foreground app is in a distracting category (social, video, games) and the user stays there longer than `BOT_DISTRACTION_MINUTES` in a row (or in total over the window), it creates a `question` intervention with trigger `schedule` and context `reason=distraction`. The agent writes the text with `prompts/intervention.md`. The usual `createIntervention` limits apply: quiet hours, profile pause and the nudge cooldown. The decision is the pure function `logic.EvaluateDistraction` with table-driven tests.
 
@@ -205,6 +206,14 @@ The phone build has the proactive reminders (core scheduler and pollers), the da
 - Errors: `400 bad_event` (no chat_id, bad JSON, batch too large), `401`, `413 too_large`, `503 unavailable` when the database write fails (the phone should retry).
 - `to` tells how far the log is complete. Core remembers it per chat (agent note `phone_coverage:<chat_id>`), so an app that is still in the foreground at the end of a batch extends to `to` instead of being cut or stretched forever.
 - Raw events are deleted after `BOT_DEVICE_EVENTS_RETENTION_DAYS`.
+
+**`phone.app.heartbeat`** — the phone app's own health, sent after every collection run: app version, trigger, whether collection is on, every permission check (`id`, `title`, `state` = ok, missing, warn or unknown, `detail`, `required`), the last collection and the last delivery per data type, queue size and last error. Core keeps the latest one in the agent note `phone_app:<chat_id>` (no Kafka) and answers `200 {"status":"stored"}`. `GET /internal/v1/phone/app/{chat_id}` returns it with the time it arrived (404 before the first one). On every proactive tick core warns the user in Telegram, through the pure function `logic.PhoneAppNotices`:
+
+- once, when no heartbeat came for `BOT_PHONE_APP_SILENT_MINUTES` (default 60), and once more when the app is back;
+- once per newly lost required permission (Health Connect sleep or exercise, usage access, notification listener and so on), again only if it is granted and then lost again;
+- nothing before the first heartbeat or after the user turned collection off in the app.
+
+The messages are written by core itself, without the agent. Quiet hours and the profile pause hold them back; what was already said is kept in `phone_app_alerts:<chat_id>` only after a message went out. The day report adds a line "Приложение на телефоне: …" when the app was silent at the end of the window, collection was off or permissions are missing, and the missing phone or band source names the lost permission as the cause.
 
 ## Phone timeline
 

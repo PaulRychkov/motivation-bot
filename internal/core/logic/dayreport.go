@@ -164,6 +164,10 @@ type DayReportInput struct {
 	// named with its time instead of looking like an empty day.
 	PhoneLastSeen *time.Time
 	BandLastSeen  *time.Time
+	// PhoneApp is the last heartbeat of the phone app, so missing data is explained by a lost
+	// permission or a silent app; PhoneAppSilent is how long without a heartbeat counts as silent.
+	PhoneApp       *PhoneAppState
+	PhoneAppSilent time.Duration
 }
 
 type PhoneDaySummary struct {
@@ -291,6 +295,8 @@ type DayReport struct {
 	Workouts            []WorkoutLine  `json:"workouts"`
 	Events              []EventLine    `json:"events"`
 	Sources             []SourceStatus `json:"sources"`
+	// PhoneApp names problems of the phone app itself (lost permissions, silent, turned off).
+	PhoneApp string `json:"phone_app,omitempty"`
 }
 
 func (r DayReport) Missing() []SourceStatus {
@@ -456,6 +462,7 @@ func BuildDayReport(in DayReportInput) DayReport {
 	r.Games = categoryLines(in, phoneApps, "games", "games")
 	r.Social = categoryLines(in, phoneApps, "social", "social")
 	r.Sources = reportSources(in, loc, useSummary)
+	r.PhoneApp = PhoneAppIssue(in.PhoneApp, in.To, in.PhoneAppSilent, loc)
 	return r
 }
 
@@ -1218,7 +1225,7 @@ func reportSources(in DayReportInput, loc *time.Location, phoneSummary bool) []S
 	phone := SourceStatus{Name: "телефон", OK: (in.Phone != nil && in.Phone.Events > 0) || phoneSummary}
 	switch {
 	case !phone.OK:
-		phone.Note = "события телефона за этот день не приходили" + lastSeenText(in.PhoneLastSeen, loc)
+		phone.Note = withCause("события телефона за этот день не приходили"+lastSeenText(in.PhoneLastSeen, loc), phoneAppCause(in.PhoneApp, false))
 	case phoneSummary:
 		phone.Note = "сводка приложения на " + in.PhoneSummary.At.In(loc).Format("15:04") + ", без раскладки по часам"
 	case in.Phone.LastEventAt != nil:
@@ -1229,9 +1236,16 @@ func reportSources(in DayReportInput, loc *time.Location, phoneSummary bool) []S
 	case !in.HealthOK:
 		band.Note = "сон и тренировки не прочитаны"
 	case !band.OK:
-		band.Note = "сон и тренировки из Health Connect за сутки не приходили" + lastSeenText(in.BandLastSeen, loc)
+		band.Note = withCause("сон и тренировки из Health Connect за сутки не приходили"+lastSeenText(in.BandLastSeen, loc), phoneAppCause(in.PhoneApp, true))
 	}
 	return []SourceStatus{tasks, pomodoro, laptop, browser, phone, band}
+}
+
+func withCause(note, cause string) string {
+	if cause == "" {
+		return note
+	}
+	return note + ", " + cause
 }
 
 func withReason(note, reason string) string {

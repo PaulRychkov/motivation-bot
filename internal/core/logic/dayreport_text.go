@@ -187,6 +187,9 @@ func renderFacts(r DayReport) string {
 		}
 		b.WriteString("\nНет данных: " + strings.Join(parts, "; ") + ".")
 	}
+	if r.PhoneApp != "" {
+		b.WriteString("\nПриложение на телефоне: " + r.PhoneApp + ".")
+	}
 	return strings.TrimSpace(b.String())
 }
 

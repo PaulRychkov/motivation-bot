@@ -35,6 +35,7 @@ func (a *App) proactiveTick(ctx context.Context) {
 	if len(profiles) == 0 {
 		return
 	}
+	a.checkPhoneApps(ctx, profiles)
 	tasks, err := a.Tasks.Tasks(ctx)
 	if err != nil {
 		a.Log.Warn("проактивный опрос: tasks недоступен", zap.Error(err))

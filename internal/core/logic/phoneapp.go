@@ -1,0 +1,251 @@
+package logic
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Check states the phone app reports for each permission or setting it depends on.
+const (
+	PhoneCheckOK      = "ok"
+	PhoneCheckMissing = "missing"
+	PhoneCheckWarn    = "warn"
+	PhoneCheckUnknown = "unknown"
+)
+
+// PhoneAppCheck is one permission or setting of the phone app with its live state.
+type PhoneAppCheck struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	State    string `json:"state"`
+	Detail   string `json:"detail"`
+	Required bool   `json:"required"`
+}
+
+// Health reports whether the check is about Health Connect, so the band data depends on it.
+func (c PhoneAppCheck) Health() bool { return strings.HasPrefix(c.ID, "health") }
+
+// PhoneAppHeartbeat is what the phone app sends after every collection run.
+type PhoneAppHeartbeat struct {
+	DeviceID       string            `json:"device_id"`
+	ChatID         int64             `json:"chat_id"`
+	SentAt         time.Time         `json:"sent_at"`
+	AppVersion     string            `json:"app_version"`
+	VersionCode    int64             `json:"version_code"`
+	Trigger        string            `json:"trigger"`
+	Enabled        bool              `json:"enabled"`
+	ServiceRunning bool              `json:"service_running"`
+	AndroidSDK     int               `json:"android_sdk"`
+	Model          string            `json:"model"`
+	Checks         []PhoneAppCheck   `json:"checks"`
+	Collected      map[string]string `json:"collected"`
+	Delivered      map[string]string `json:"delivered"`
+	Pending        int               `json:"pending"`
+	LastError      string            `json:"last_error"`
+	LastErrorAt    string            `json:"last_error_at"`
+}
+
+// PhoneAppState is the last heartbeat with the time the bot received it.
+type PhoneAppState struct {
+	Heartbeat  PhoneAppHeartbeat `json:"heartbeat"`
+	ReceivedAt time.Time         `json:"received_at"`
+}
+
+// PhoneAppAlerts remembers what the user was already told, so a problem is reported once.
+type PhoneAppAlerts struct {
+	SilentSince *time.Time `json:"silent_since,omitempty"`
+	SilentSent  *time.Time `json:"silent_sent,omitempty"`
+	Missing     []string   `json:"missing,omitempty"`
+}
+
+// stateChecks are about the service and the bot link themselves: silence covers them.
+var stateChecks = map[string]bool{"service": true, "server": true}
+
+// ParsePhoneAppHeartbeat reads the heartbeat payload and checks that it names a chat.
+func ParsePhoneAppHeartbeat(data json.RawMessage) (PhoneAppHeartbeat, error) {
+	var hb PhoneAppHeartbeat
+	if len(data) == 0 {
+		return hb, fmt.Errorf("пустой сигнал приложения")
+	}
+	if err := json.Unmarshal(data, &hb); err != nil {
+		return hb, fmt.Errorf("невалидный сигнал приложения: %w", err)
+	}
+	if hb.ChatID == 0 {
+		return hb, fmt.Errorf("в сигнале приложения нет chat_id")
+	}
+	return hb, nil
+}
+
+// MissingRequired lists the required permissions the app reports as not granted, in a stable order.
+func (h PhoneAppHeartbeat) MissingRequired() []PhoneAppCheck {
+	var out []PhoneAppCheck
+	for _, c := range h.Checks {
+		if c.Required && c.State == PhoneCheckMissing && !stateChecks[c.ID] {
+			out = append(out, c)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// PhoneAppNotice is a message about the phone app for the user, and the alert state to keep once
+// it is sent.
+type PhoneAppNotice struct {
+	Text string
+	Next PhoneAppAlerts
+}
+
+// PhoneAppNotices decides what to tell the user about the phone app now: that it went silent, that
+// it lost a required permission, or that it is back after a silence it was warned about. Nothing is
+// said before the first heartbeat or while collection is turned off in the app.
+func PhoneAppNotices(st *PhoneAppState, alerts PhoneAppAlerts, now time.Time, silentAfter time.Duration, loc *time.Location) []PhoneAppNotice {
+	if st == nil || st.ReceivedAt.IsZero() {
+		return nil
+	}
+	if loc == nil {
+		loc = time.UTC
+	}
+	var out []PhoneAppNotice
+	cur := alerts
+	if !st.Heartbeat.Enabled {
+		if cur.SilentSent != nil || len(cur.Missing) > 0 {
+			return []PhoneAppNotice{{Next: PhoneAppAlerts{}}}
+		}
+		return nil
+	}
+	silent := silentAfter > 0 && now.Sub(st.ReceivedAt) > silentAfter
+	switch {
+	case silent && cur.SilentSent == nil:
+		since := st.ReceivedAt
+		next := cur
+		next.SilentSince = &since
+		sent := now
+		next.SilentSent = &sent
+		out = append(out, PhoneAppNotice{Text: silentText(st, now, loc), Next: next})
+		cur = next
+	case !silent && cur.SilentSent != nil:
+		next := cur
+		next.SilentSince, next.SilentSent = nil, nil
+		text := "Приложение на телефоне снова на связи"
+		if cur.SilentSince != nil {
+			text += ", молчало с " + clockText(*cur.SilentSince, now, loc)
+		}
+		out = append(out, PhoneAppNotice{Text: text + ".", Next: next})
+		cur = next
+	}
+	if silent {
+		return out
+	}
+	missing := st.Heartbeat.MissingRequired()
+	ids := make([]string, 0, len(missing))
+	var fresh []PhoneAppCheck
+	told := map[string]bool{}
+	for _, id := range cur.Missing {
+		told[id] = true
+	}
+	for _, c := range missing {
+		ids = append(ids, c.ID)
+		if !told[c.ID] {
+			fresh = append(fresh, c)
+		}
+	}
+	if len(fresh) > 0 {
+		next := cur
+		next.Missing = ids
+		out = append(out, PhoneAppNotice{Text: missingText(fresh), Next: next})
+	} else if !sameIDs(cur.Missing, ids) {
+		next := cur
+		next.Missing = ids
+		out = append(out, PhoneAppNotice{Next: next})
+	}
+	return out
+}
+
+func silentText(st *PhoneAppState, now time.Time, loc *time.Location) string {
+	mins := int(now.Sub(st.ReceivedAt).Minutes())
+	return fmt.Sprintf("Приложение на телефоне не выходило на связь с %s (%s). Пока оно молчит, бот не видит экран, сон и тренировки. "+
+		"Открой приложение Focus на телефоне: если сбор остановлен, там видно, какого разрешения не хватает, а в журнале работы — что случилось.",
+		clockText(st.ReceivedAt, now, loc), DurationText(mins))
+}
+
+func missingText(fresh []PhoneAppCheck) string {
+	parts := make([]string, 0, len(fresh))
+	for _, c := range fresh {
+		part := c.Title
+		if c.Detail != "" {
+			part += " — " + c.Detail
+		}
+		parts = append(parts, part)
+	}
+	return "Приложение на телефоне потеряло доступ: " + strings.Join(parts, "; ") +
+		". Открой Focus на телефоне, в разделе «Разрешения и доступы» кнопка рядом ведёт в нужные настройки."
+}
+
+func clockText(at, now time.Time, loc *time.Location) string {
+	at, now = at.In(loc), now.In(loc)
+	if at.Year() == now.Year() && at.YearDay() == now.YearDay() {
+		return at.Format("15:04")
+	}
+	return at.Format("02.01 15:04")
+}
+
+func sameIDs(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// PhoneAppIssue is a line for the day report about the phone app: missing permissions, collection
+// turned off, or no heartbeat for a while before the end of the report. Empty when all is well or
+// the app never sent a heartbeat.
+func PhoneAppIssue(st *PhoneAppState, to time.Time, silentAfter time.Duration, loc *time.Location) string {
+	if st == nil || st.ReceivedAt.IsZero() {
+		return ""
+	}
+	if loc == nil {
+		loc = time.UTC
+	}
+	var parts []string
+	if !st.Heartbeat.Enabled {
+		parts = append(parts, "сбор выключен в приложении с "+clockText(st.ReceivedAt, to, loc))
+	} else if silentAfter > 0 && to.Sub(st.ReceivedAt) > silentAfter {
+		parts = append(parts, "не на связи с "+clockText(st.ReceivedAt, to, loc))
+	}
+	if missing := st.Heartbeat.MissingRequired(); len(missing) > 0 {
+		titles := make([]string, 0, len(missing))
+		for _, c := range missing {
+			titles = append(titles, c.Title)
+		}
+		parts = append(parts, "нет разрешений: "+strings.Join(titles, ", "))
+	}
+	return strings.Join(parts, "; ")
+}
+
+// phoneAppCause names why the phone or band data is missing when the app reports it.
+func phoneAppCause(st *PhoneAppState, health bool) string {
+	if st == nil || st.ReceivedAt.IsZero() {
+		return ""
+	}
+	if !st.Heartbeat.Enabled {
+		return "сбор выключен в приложении"
+	}
+	var titles []string
+	for _, c := range st.Heartbeat.MissingRequired() {
+		if c.Health() == health {
+			titles = append(titles, c.Title)
+		}
+	}
+	if len(titles) == 0 {
+		return ""
+	}
+	return "в приложении нет разрешения: " + strings.Join(titles, ", ")
+}

@@ -36,6 +36,7 @@ type Service interface {
 	IngestPhoneUsage(ctx context.Context, raw []byte) (models.IngestResult, error)
 	PhoneActivity(ctx context.Context, chatID int64) (models.PhoneActivity, error)
 	PhoneTimeline(ctx context.Context, chatID int64, date string) (logic.PhoneTimeline, error)
+	PhoneAppStatus(ctx context.Context, chatID int64) *logic.PhoneAppState
 	DaySnapshot(ctx context.Context, chatID int64) (models.DaySnapshot, error)
 	DayReport(ctx context.Context, chatID int64, date string) (logic.DayReportView, error)
 	MarkEventStarted(ctx context.Context, chatID int64, in models.EventStartRequest) (models.EventRun, error)
@@ -87,6 +88,7 @@ func New(svc Service, log *zap.Logger, ingestToken string) *gin.Engine {
 	in.PUT("/notes/:key", h.putNote)
 	in.GET("/stats/effectiveness", h.stats)
 	in.GET("/phone/activity/:chat_id", h.phoneActivity)
+	in.GET("/phone/app/:chat_id", h.phoneAppStatus)
 	in.GET("/day/:chat_id", h.daySnapshot)
 	in.GET("/activity/:chat_id/phone", h.phoneTimeline)
 	in.GET("/day-report/:chat_id", h.dayReport)
@@ -390,6 +392,19 @@ func (h *Handler) phoneActivity(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, activity)
+}
+
+func (h *Handler) phoneAppStatus(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	st := h.svc.PhoneAppStatus(c.Request.Context(), chatID)
+	if st == nil {
+		errResp(c, http.StatusNotFound, "not_found", "приложение телефона ещё не присылало сигнал")
+		return
+	}
+	c.JSON(http.StatusOK, st)
 }
 
 func dateQuery(c *gin.Context) (string, bool) {

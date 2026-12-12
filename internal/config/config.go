@@ -76,6 +76,7 @@ type Config struct {
 	DayReportMin              int
 	DayReportTargetMin        int
 	PhoneOpenIntervalMin      int
+	PhoneAppSilentMin         int
 	DeviceEventsRetentionDays int
 
 	ChatPort   int
@@ -147,6 +148,7 @@ func Load() Config {
 	v.SetDefault("DAY_REPORT_MINUTES", 1320)
 	v.SetDefault("DAY_REPORT_TARGET_MINUTES", 360)
 	v.SetDefault("PHONE_OPEN_INTERVAL_MINUTES", 15)
+	v.SetDefault("PHONE_APP_SILENT_MINUTES", 60)
 	v.SetDefault("DEVICE_EVENTS_RETENTION_DAYS", 90)
 	v.SetDefault("CHAT_PORT", 8084)
 	v.SetDefault("CHAT_TOKEN", "")
@@ -218,6 +220,7 @@ func Load() Config {
 		DayReportMin:              v.GetInt("DAY_REPORT_MINUTES"),
 		DayReportTargetMin:        v.GetInt("DAY_REPORT_TARGET_MINUTES"),
 		PhoneOpenIntervalMin:      v.GetInt("PHONE_OPEN_INTERVAL_MINUTES"),
+		PhoneAppSilentMin:         v.GetInt("PHONE_APP_SILENT_MINUTES"),
 		DeviceEventsRetentionDays: v.GetInt("DEVICE_EVENTS_RETENTION_DAYS"),
 
 		ChatPort:   v.GetInt("CHAT_PORT"),

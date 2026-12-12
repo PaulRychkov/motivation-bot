@@ -1,0 +1,125 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"go.uber.org/zap"
+
+	"github.com/PaulRychkov/motivation-bot/internal/cloudevents"
+	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
+)
+
+func phoneAppKey(chatID int64) string       { return fmt.Sprintf("phone_app:%d", chatID) }
+func phoneAppAlertsKey(chatID int64) string { return fmt.Sprintf("phone_app_alerts:%d", chatID) }
+
+// storePhoneAppHeartbeat keeps the last heartbeat of the phone app; the proactive tick compares it
+// with the clock and warns the user when the app goes silent or loses a permission.
+func (a *App) storePhoneAppHeartbeat(ctx context.Context, env cloudevents.Envelope) (models.IngestResult, error) {
+	hb, err := logic.ParsePhoneAppHeartbeat(env.Data)
+	if err != nil {
+		return models.IngestResult{}, err
+	}
+	if hb.DeviceID == "" {
+		hb.DeviceID = env.Subject
+	}
+	st := logic.PhoneAppState{Heartbeat: hb, ReceivedAt: time.Now().UTC()}
+	value, err := json.Marshal(st)
+	if err != nil {
+		return models.IngestResult{}, err
+	}
+	if err := a.UpsertNote(ctx, phoneAppKey(hb.ChatID), value, nil); err != nil {
+		return models.IngestResult{}, fmt.Errorf("%w: сохранение сигнала приложения: %v", models.ErrUnavailable, err)
+	}
+	missing := hb.MissingRequired()
+	ids := make([]string, 0, len(missing))
+	for _, c := range missing {
+		ids = append(ids, c.ID)
+	}
+	a.Log.Info("сигнал приложения телефона",
+		zap.Int64("chat_id", hb.ChatID), zap.String("device_id", hb.DeviceID), zap.String("version", hb.AppVersion),
+		zap.String("trigger", hb.Trigger), zap.Bool("enabled", hb.Enabled), zap.Strings("missing", ids),
+		zap.Int("pending", hb.Pending), zap.String("last_error", hb.LastError))
+	return models.IngestResult{Status: models.IngestStored, Received: 1, Stored: 1}, nil
+}
+
+// PhoneAppStatus is the last heartbeat of the chat's phone app, or nil when none came yet.
+func (a *App) PhoneAppStatus(ctx context.Context, chatID int64) *logic.PhoneAppState {
+	return a.phoneAppState(ctx, chatID)
+}
+
+func (a *App) phoneAppState(ctx context.Context, chatID int64) *logic.PhoneAppState {
+	var note models.AgentNote
+	if err := a.DB.WithContext(ctx).Where("key = ?", phoneAppKey(chatID)).First(&note).Error; err != nil {
+		return nil
+	}
+	var st logic.PhoneAppState
+	if json.Unmarshal(note.Value, &st) != nil || st.ReceivedAt.IsZero() {
+		return nil
+	}
+	return &st
+}
+
+func (a *App) phoneAppAlerts(ctx context.Context, chatID int64) logic.PhoneAppAlerts {
+	var note models.AgentNote
+	var alerts logic.PhoneAppAlerts
+	if err := a.DB.WithContext(ctx).Where("key = ?", phoneAppAlertsKey(chatID)).First(&note).Error; err != nil {
+		return alerts
+	}
+	_ = json.Unmarshal(note.Value, &alerts)
+	return alerts
+}
+
+func (a *App) phoneAppSilent() time.Duration {
+	return time.Duration(a.Cfg.PhoneAppSilentMin) * time.Minute
+}
+
+// checkPhoneApps warns each chat once when its phone app went silent or lost a required
+// permission, and once when it is back. Paused chats and quiet hours wait: the alert state is kept
+// only after a message went out.
+func (a *App) checkPhoneApps(ctx context.Context, profiles []models.ChatProfile) {
+	now := time.Now().UTC()
+	for _, p := range profiles {
+		st := a.phoneAppState(ctx, p.ChatID)
+		if st == nil {
+			continue
+		}
+		loc, err := time.LoadLocation(p.Timezone)
+		if err != nil {
+			continue
+		}
+		localDate := logic.LocalDate(now, loc)
+		quiet := logic.IsPaused(p.PausedUntil, localDate) ||
+			logic.InQuietHours(p.QuietStartMin, p.QuietEndMin, logic.LocalMinutes(now, loc))
+		notices := logic.PhoneAppNotices(st, a.phoneAppAlerts(ctx, p.ChatID), now, a.phoneAppSilent(), loc)
+		var keep *logic.PhoneAppAlerts
+		for _, n := range notices {
+			if n.Text != "" {
+				if quiet {
+					break
+				}
+				if err := a.deliverBotMessage(ctx, p, "phone_app:"+uuid.NewString(), n.Text, nil, nil, nil); err != nil {
+					a.Log.Warn("предупреждение о приложении телефона не отправлено", zap.Int64("chat_id", p.ChatID), zap.Error(err))
+					break
+				}
+				a.Log.Info("предупреждение о приложении телефона", zap.Int64("chat_id", p.ChatID), zap.String("text", n.Text))
+			}
+			next := n.Next
+			keep = &next
+		}
+		if keep == nil {
+			continue
+		}
+		value, err := json.Marshal(keep)
+		if err != nil {
+			continue
+		}
+		if err := a.UpsertNote(ctx, phoneAppAlertsKey(p.ChatID), value, nil); err != nil {
+			a.Log.Warn("состояние предупреждений о приложении телефона", zap.Error(err))
+		}
+	}
+}

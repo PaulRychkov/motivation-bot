@@ -200,15 +200,23 @@ func (a *App) sendBotMessage(ctx context.Context, p models.ChatProfile, correlat
 	if a.Prod == nil {
 		return
 	}
+	if err := a.deliverBotMessage(ctx, p, correlationID, text, replyTo, buttons, interventionID); err != nil {
+		a.Log.Error("отправка сообщения бота", zap.Error(err))
+	}
+}
+
+// deliverBotMessage is sendBotMessage that tells the caller whether the message went out.
+func (a *App) deliverBotMessage(ctx context.Context, p models.ChatProfile, correlationID, text string, replyTo *int64, buttons []contracts.TgButton, interventionID *uuid.UUID) error {
+	if a.Prod == nil {
+		return fmt.Errorf("нет продюсера сообщений")
+	}
 	msg := contracts.TgOutgoing{CorrelationID: correlationID, ChatID: p.ChatID, Text: text, ReplyToMessageID: replyTo, Buttons: buttons}
 	b, err := json.Marshal(msg)
 	if err != nil {
-		a.Log.Error("marshal tg outgoing", zap.Error(err))
-		return
+		return fmt.Errorf("marshal tg outgoing: %w", err)
 	}
 	if err := a.Prod.Send(kafkax.TopicTgOutgoing, fmt.Sprint(p.ChatID), b); err != nil {
-		a.Log.Error("отправка сообщения бота", zap.Error(err))
-		return
+		return err
 	}
 	body := text
 	if _, err := a.AppendDialogMessage(ctx, p.ChatID, models.DialogAppend{
@@ -216,6 +224,7 @@ func (a *App) sendBotMessage(ctx context.Context, p models.ChatProfile, correlat
 	}); err != nil {
 		a.Log.Warn("сообщение бота в диалог", zap.Error(err))
 	}
+	return nil
 }
 
 // HandleTgUpdate takes inline button presses. Text messages belong to the dialog agent.

@@ -40,6 +40,7 @@ const (
 
 	TypePhoneUsageSnapshot  = "phone.usage.snapshot"
 	TypePhoneActivityEvents = "phone.activity.events"
+	TypePhoneAppHeartbeat   = "phone.app.heartbeat"
 
 	DefaultMorningPlanMin      = 540
 	DefaultEveningReviewMin    = 1290

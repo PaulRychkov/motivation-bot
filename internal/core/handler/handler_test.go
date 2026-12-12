@@ -136,6 +136,16 @@ func (f *fakeService) IngestPhoneUsage(_ context.Context, raw []byte) (models.In
 	return models.IngestResult{Status: models.IngestAccepted}, nil
 }
 
+func (f *fakeService) PhoneAppStatus(_ context.Context, chatID int64) *logic.PhoneAppState {
+	if chatID != 42 {
+		return nil
+	}
+	return &logic.PhoneAppState{
+		Heartbeat:  logic.PhoneAppHeartbeat{ChatID: 42, AppVersion: "1.0.12", Enabled: true},
+		ReceivedAt: time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC),
+	}
+}
+
 func (f *fakeService) PhoneTimeline(_ context.Context, chatID int64, date string) (logic.PhoneTimeline, error) {
 	if chatID != 42 {
 		return logic.PhoneTimeline{}, models.ErrNotFound
@@ -409,6 +419,17 @@ func TestCreateAgentIntervention(t *testing.T) {
 				t.Error("нет intervention в ответе")
 			}
 		})
+	}
+}
+
+func TestPhoneAppStatus(t *testing.T) {
+	_, r := setup(t)
+	w := doRequest(r, http.MethodGet, "/internal/v1/phone/app/42", "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"app_version":"1.0.12"`) {
+		t.Fatalf("phone app = %d %s", w.Code, w.Body.String())
+	}
+	if w := doRequest(r, http.MethodGet, "/internal/v1/phone/app/7", ""); w.Code != http.StatusNotFound {
+		t.Errorf("без сигнала = %d, ожидалось 404", w.Code)
 	}
 }
 

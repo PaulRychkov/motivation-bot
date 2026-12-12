@@ -141,6 +141,8 @@ func (a *App) buildDayReport(ctx context.Context, p models.ChatProfile, loc *tim
 	}
 	in.PhoneLastSeen = a.lastDeviceEvent(ctx, p.ChatID, nil)
 	in.BandLastSeen = a.lastDeviceEvent(ctx, p.ChatID, []string{logic.PhoneSleep, logic.PhoneWorkout})
+	in.PhoneApp = a.phoneAppState(ctx, p.ChatID)
+	in.PhoneAppSilent = a.phoneAppSilent()
 	report := logic.BuildDayReport(in)
 	if missing := report.Missing(); len(missing) > 0 {
 		a.Log.Warn("отчёт о дне: нет части данных", zap.Int64("chat_id", p.ChatID), zap.String("date", date), zap.Any("missing", missing))

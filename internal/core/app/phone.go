@@ -55,8 +55,11 @@ func (a *App) IngestPhoneUsage(ctx context.Context, raw []byte) (models.IngestRe
 	if env.Source != models.SourcePhone {
 		return models.IngestResult{}, fmt.Errorf("ожидался source=%s, получен %q", models.SourcePhone, env.Source)
 	}
-	if env.Type == models.TypePhoneActivityEvents {
+	switch env.Type {
+	case models.TypePhoneActivityEvents:
 		return a.storeActivityEvents(ctx, env)
+	case models.TypePhoneAppHeartbeat:
+		return a.storePhoneAppHeartbeat(ctx, env)
 	}
 	if err := a.Prod.Send(kafkax.TopicPhoneEvents, env.Subject, raw); err != nil {
 		return models.IngestResult{}, fmt.Errorf("публикация события телефона: %w", err)

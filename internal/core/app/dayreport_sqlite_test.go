@@ -295,3 +295,33 @@ func TestDayReportShowsBandSleepAndWorkouts(t *testing.T) {
 		}
 	}
 }
+
+func TestDayReportSaysWhenNothingArrived(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "<html>502 Bad Gateway nginx</html>", http.StatusBadGateway)
+	}))
+	defer srv.Close()
+	a := sqliteApp(t, srv.URL)
+	ctx := context.Background()
+	if _, err := a.IngestPhoneUsage(ctx, activityBatch("b1")); err != nil {
+		t.Fatal(err)
+	}
+	view, err := a.DayReport(ctx, testChatID, "2026-12-09")
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := view.Message
+	for _, want := range []string{
+		"Данные за день не пришли ни из одного источника",
+		"отчёт активности ноутбука недоступен (отвечает 502)",
+		"события телефона за этот день не приходили (последние данные пришли ",
+		"сон и тренировки из Health Connect за сутки не приходили (от телефона не приходило ничего)",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("нет %q в тексте:\n%s", want, msg)
+		}
+	}
+	if !strings.HasPrefix(view.Text.Facts, "⚠️") {
+		t.Errorf("предупреждение должно идти первым:\n%s", view.Text.Facts)
+	}
+}

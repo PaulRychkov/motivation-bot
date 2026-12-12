@@ -3,7 +3,10 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"regexp"
+	"strings"
 	"time"
 
 	"go.uber.org/zap"
@@ -101,6 +104,7 @@ func (a *App) buildDayReport(ctx context.Context, p models.ChatProfile, loc *tim
 		day := a.eventDay(ctx, p, loc, now, date, byID, planOccs)
 		in.Events = &day
 	} else {
+		in.TasksErr = serviceReason(err)
 		a.Log.Warn("отчёт о дне: задачи недоступны", zap.Error(err))
 	}
 	if date == logic.LocalDate(now, loc) {
@@ -110,6 +114,7 @@ func (a *App) buildDayReport(ctx context.Context, p models.ChatProfile, loc *tim
 		in.Sessions = focusSessions(sessions, now)
 		in.SessionsOK = true
 	} else {
+		in.SessionsErr = serviceReason(err)
 		a.Log.Warn("отчёт о дне: сессии помидора недоступны", zap.Error(err))
 	}
 	if raw, err := a.PomoReport.ActivityReport(ctx, date, loc.String()); err == nil {
@@ -119,6 +124,7 @@ func (a *App) buildDayReport(ctx context.Context, p models.ChatProfile, loc *tim
 			a.Log.Warn("отчёт о дне: отчёт активности ноутбука не разобран", zap.Error(perr))
 		}
 	} else {
+		in.LaptopErr = serviceReason(err)
 		a.Log.Warn("отчёт о дне: активность ноутбука недоступна", zap.Error(err))
 	}
 	if timeline, err := a.phoneTimeline(ctx, p.ChatID, from, to, loc); err == nil {
@@ -133,7 +139,49 @@ func (a *App) buildDayReport(ctx context.Context, p models.ChatProfile, loc *tim
 	} else {
 		a.Log.Warn("отчёт о дне: сон и тренировки недоступны", zap.Error(err))
 	}
-	return logic.BuildDayReport(in), nil
+	in.PhoneLastSeen = a.lastDeviceEvent(ctx, p.ChatID, nil)
+	in.BandLastSeen = a.lastDeviceEvent(ctx, p.ChatID, []string{logic.PhoneSleep, logic.PhoneWorkout})
+	report := logic.BuildDayReport(in)
+	if missing := report.Missing(); len(missing) > 0 {
+		a.Log.Warn("отчёт о дне: нет части данных", zap.Int64("chat_id", p.ChatID), zap.String("date", date), zap.Any("missing", missing))
+	}
+	return report, nil
+}
+
+// lastDeviceEvent is when the phone last delivered an event of the kinds (any kind when nil) for
+// the chat, or nil when it never did or the lookup failed.
+func (a *App) lastDeviceEvent(ctx context.Context, chatID int64, kinds []string) *time.Time {
+	q := a.DB.WithContext(ctx).Model(&models.DeviceEvent{}).Where("chat_id = ?", chatID)
+	if len(kinds) > 0 {
+		q = q.Where("kind IN ?", kinds)
+	}
+	var ev models.DeviceEvent
+	if err := q.Order("created_at DESC").Limit(1).Find(&ev).Error; err != nil || ev.CreatedAt.IsZero() {
+		return nil
+	}
+	at := ev.CreatedAt.UTC()
+	return &at
+}
+
+var statusCode = regexp.MustCompile(`\b([45]\d\d)\b`)
+
+// serviceReason turns a client error into a few words for the report: the HTTP status, or that the
+// service did not answer at all.
+func serviceReason(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) || strings.Contains(msg, "deadline exceeded") || strings.Contains(msg, "Timeout"):
+		return "не ответил вовремя"
+	case strings.Contains(msg, "connection refused") || strings.Contains(msg, "no such host") || strings.Contains(msg, "dial tcp"):
+		return "не отвечает"
+	}
+	if m := statusCode.FindStringSubmatch(msg); m != nil {
+		return "отвечает " + m[1]
+	}
+	return "ошибка запроса"
 }
 
 // occurrencePlan turns occurrences with the task embedded into the task index and occurrence list

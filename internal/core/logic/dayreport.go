@@ -156,6 +156,14 @@ type DayReportInput struct {
 	// band workouts, declined starts). When it has events, offline events are placed by their
 	// realized times instead of the plan.
 	Events *EventDay
+	// Why the services did not answer, in a few words ("отвечает 502"), for the "Нет данных" line.
+	TasksErr    string
+	SessionsErr string
+	LaptopErr   string
+	// When phone events and band records last reached the bot (any day), so a stalled sync is
+	// named with its time instead of looking like an empty day.
+	PhoneLastSeen *time.Time
+	BandLastSeen  *time.Time
 }
 
 type PhoneDaySummary struct {
@@ -1184,17 +1192,17 @@ func categoryLines(in DayReportInput, phoneApps []PhoneAppTotal, phoneCategory, 
 func reportSources(in DayReportInput, loc *time.Location, phoneSummary bool) []SourceStatus {
 	tasks := SourceStatus{Name: "задачи", OK: in.TasksOK}
 	if !tasks.OK {
-		tasks.Note = "сервис задач недоступен"
+		tasks.Note = withReason("сервис задач недоступен", in.TasksErr)
 	}
 	pomodoro := SourceStatus{Name: "помидоры", OK: in.SessionsOK}
 	if !pomodoro.OK {
-		pomodoro.Note = "приложение помидора не на связи"
+		pomodoro.Note = withReason("приложение помидора не на связи", in.SessionsErr)
 	}
 	laptop := SourceStatus{Name: "ноутбук", OK: in.Laptop != nil && in.Laptop.Recorded()}
 	browser := SourceStatus{Name: "браузер", OK: in.Laptop != nil && in.Laptop.BrowserState == BrowserOK}
 	switch {
 	case in.Laptop == nil:
-		laptop.Note = "отчёт активности ноутбука недоступен"
+		laptop.Note = withReason("отчёт активности ноутбука недоступен", in.LaptopErr)
 		browser.Note = "нет отчёта ноутбука"
 	case !laptop.OK:
 		laptop.Note = "трекер активности ноутбука ничего не записал"
@@ -1210,7 +1218,7 @@ func reportSources(in DayReportInput, loc *time.Location, phoneSummary bool) []S
 	phone := SourceStatus{Name: "телефон", OK: (in.Phone != nil && in.Phone.Events > 0) || phoneSummary}
 	switch {
 	case !phone.OK:
-		phone.Note = "события телефона за этот день не приходили"
+		phone.Note = "события телефона за этот день не приходили" + lastSeenText(in.PhoneLastSeen, loc)
 	case phoneSummary:
 		phone.Note = "сводка приложения на " + in.PhoneSummary.At.In(loc).Format("15:04") + ", без раскладки по часам"
 	case in.Phone.LastEventAt != nil:
@@ -1221,7 +1229,48 @@ func reportSources(in DayReportInput, loc *time.Location, phoneSummary bool) []S
 	case !in.HealthOK:
 		band.Note = "сон и тренировки не прочитаны"
 	case !band.OK:
-		band.Note = "сон и тренировки из Health Connect за сутки не приходили"
+		band.Note = "сон и тренировки из Health Connect за сутки не приходили" + lastSeenText(in.BandLastSeen, loc)
 	}
 	return []SourceStatus{tasks, pomodoro, laptop, browser, phone, band}
+}
+
+func withReason(note, reason string) string {
+	if reason == "" {
+		return note
+	}
+	return note + " (" + reason + ")"
+}
+
+// lastSeenText says when a phone source last delivered anything, so a broken sync reads as one.
+func lastSeenText(at *time.Time, loc *time.Location) string {
+	if at == nil || at.IsZero() {
+		return " (от телефона не приходило ничего)"
+	}
+	return " (последние данные пришли " + at.In(loc).Format("02.01 15:04") + ")"
+}
+
+// reportedSources are the sources that carry the day's own data; the browser is part of the laptop.
+var reportedSources = map[string]bool{"помидоры": true, "ноутбук": true, "телефон": true, "браслет": true}
+
+// DataGap is a line for the top of the report when most of the day's sources sent nothing, so a
+// report of zeros is never mistaken for a real empty day.
+func (r DayReport) DataGap() string {
+	var names []string
+	total := 0
+	for _, s := range r.Sources {
+		if !reportedSources[s.Name] {
+			continue
+		}
+		total++
+		if !s.OK {
+			names = append(names, s.Name)
+		}
+	}
+	if total == 0 || len(names)*2 < total {
+		return ""
+	}
+	if len(names) == total {
+		return "⚠️ Данные за день не пришли ни из одного источника (" + strings.Join(names, ", ") + "), поэтому цифры ниже пустые и оценка ничего не значит. Причины — в строке «Нет данных» внизу."
+	}
+	return "⚠️ Не пришли данные: " + strings.Join(names, ", ") + ". Отчёт неполный, оценка занижена. Причины — в строке «Нет данных» внизу."
 }

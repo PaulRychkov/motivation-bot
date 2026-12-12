@@ -99,6 +99,9 @@ func distractionText(r DayReport) string {
 
 func renderFacts(r DayReport) string {
 	var b strings.Builder
+	if gap := r.DataGap(); gap != "" {
+		b.WriteString(gap + "\n\n")
+	}
 	fmt.Fprintf(&b, "Время по видам (%s):\n", DurationText(r.WindowMinutes))
 	for _, c := range r.Classes {
 		line := fmt.Sprintf("• %s — %s (%d%%)", c.Title, DurationText(c.Minutes), c.Percent)

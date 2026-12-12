@@ -264,3 +264,23 @@ func TestFocusSessionDoesNotOverrideLaptopTimeline(t *testing.T) {
 		t.Errorf("focus minutes %d", r.FocusMinutes)
 	}
 }
+
+func TestDataGapOnlyWhenMostSourcesMissing(t *testing.T) {
+	src := func(ok ...bool) DayReport {
+		names := []string{"задачи", "помидоры", "ноутбук", "браузер", "телефон", "браслет"}
+		var r DayReport
+		for i, n := range names {
+			r.Sources = append(r.Sources, SourceStatus{Name: n, OK: ok[i]})
+		}
+		return r
+	}
+	if g := src(true, true, true, true, true, false).DataGap(); g != "" {
+		t.Errorf("одного браслета мало для предупреждения: %q", g)
+	}
+	if g := src(true, false, false, false, true, true).DataGap(); !strings.Contains(g, "помидоры, ноутбук") {
+		t.Errorf("половина источников: %q", g)
+	}
+	if g := src(true, false, false, false, false, false).DataGap(); !strings.Contains(g, "ни из одного источника") {
+		t.Errorf("ничего не пришло: %q", g)
+	}
+}

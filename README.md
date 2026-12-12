@@ -110,6 +110,14 @@ go run ./cmd/agent-scenarios -model some/other-model
 `-ideal` replays the scripted model instead, which checks the harness and the tools without a key; the same run
 is `SCENARIO_TASKS_SRC=../task-planner SCENARIO_POMODORO_SRC=../pomodoro go test ./internal/agent/scenario`.
 
+## Release to the VM
+
+`deploy\vm-release.ps1` (on the laptop) builds linux binaries of core, agent and telegram plus the scenario
+runner, uploads them with prompts and migrations to `~/bot-release` on the VM and runs the read-only
+`diagnose.sh` there. `bash ~/bot-release/release.sh` then rolls the three containers to it, keeping the running
+images as `:pre-<version>` and restoring them if a container does not come up. `bash ~/bot-release/scenarios.sh`
+plays the dialog scenarios with the model and key of the running agent.
+
 ## Configuration (env, prefix BOT_, on top of .env)
 
 | Variable | Default | Meaning |

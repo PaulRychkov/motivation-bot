@@ -59,8 +59,9 @@ func Launch(ctx context.Context, o LaunchOptions) (*Services, error) {
 		}
 	}
 	pomoBin := o.PomodoroBin
-	pomoDir := o.PomodoroSrc
+	pomoDir := ""
 	if pomoBin == "" {
+		pomoDir = o.PomodoroSrc
 		pomoBin = filepath.Join(dir, "pomodoro-uitest")
 		if err := goBuild(ctx, o.PomodoroSrc, "./cmd/uitest-server", pomoBin, logw); err != nil {
 			return fail(fmt.Errorf("сборка pomodoro: %w", err))

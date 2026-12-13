@@ -11,6 +11,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -29,6 +30,7 @@ func main() {
 	ideal := flag.Bool("ideal", false, "use the scripted model instead of the real one (checks the harness itself)")
 	model := flag.String("model", "", "model id (default LLM_MODEL from the environment or config)")
 	timeout := flag.Duration("timeout", 30*time.Minute, "overall time limit")
+	stopAfter := flag.Int("stop-after", 5, "stop after this many failed scenarios (0 runs all)")
 	flag.Parse()
 
 	cfg := config.Load()
@@ -42,6 +44,14 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 
+	var llm *openrouter.Client
+	if !*ideal {
+		llm = openrouter.New(cfg.OpenRouterAPIKey, cfg.OpenRouterBaseURL)
+		if err := preflight(ctx, llm, *model, cfg.OpenRouterBaseURL); err != nil {
+			fail("%v", err)
+		}
+	}
+
 	svc, err := scenario.Launch(ctx, scenario.LaunchOptions{
 		TasksBin: *tasksBin, TasksSrc: *tasksSrc, PomodoroBin: *pomoBin, PomodoroSrc: *pomoSrc,
 	})
@@ -54,7 +64,7 @@ func main() {
 	if *ideal {
 		opts.Model = "ideal"
 	} else {
-		opts.LLM = openrouter.New(cfg.OpenRouterAPIKey, cfg.OpenRouterBaseURL)
+		opts.LLM = llm
 	}
 	stack, err := scenario.NewStack(opts)
 	if err != nil {
@@ -73,12 +83,27 @@ func main() {
 	}
 	fmt.Printf("модель %s, сценариев %d\n", opts.Model, len(picked))
 
-	results := scenario.Run(ctx, stack, picked, *ideal, func(r scenario.Result) {
-		mark := "ok  "
-		if !r.Passed() {
-			mark = "FAIL"
+	runCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	failed := 0
+	results := scenario.Run(runCtx, stack, picked, *ideal, func(r scenario.Result) {
+		if r.Passed() {
+			fmt.Printf("ok   %s\n", r.Name)
+			return
 		}
-		fmt.Printf("%s %s\n", mark, r.Name)
+		fmt.Printf("FAIL %s\n", r.Name)
+		for i, p := range r.Problems {
+			if i == 3 {
+				fmt.Printf("     ! … ещё %d\n", len(r.Problems)-3)
+				break
+			}
+			fmt.Printf("     ! %s\n", p)
+		}
+		failed++
+		if *stopAfter > 0 && failed >= *stopAfter {
+			fmt.Printf("остановлено после %d проваленных сценариев (-stop-after)\n", failed)
+			stop()
+		}
 	})
 	fmt.Println()
 	fmt.Println(scenario.Report(results))
@@ -89,6 +114,39 @@ func main() {
 			os.Exit(1)
 		}
 	}
+}
+
+// preflight asks the model one short question, so a wrong address, key, model id or a blocked network shows
+// up in seconds with the real error instead of as a failure of every scenario.
+func preflight(ctx context.Context, llm *openrouter.Client, model, baseURL string) error {
+	pctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	start := time.Now()
+	msg, err := llm.Chat(pctx, openrouter.ChatRequest{
+		Model:     model,
+		Messages:  []openrouter.Message{{Role: "user", Content: "Ответь одним словом: готов."}},
+		MaxTokens: 200,
+	})
+	if err != nil {
+		return fmt.Errorf("модель %s через %s не отвечает (%.0fs): %v", model, hostOf(baseURL), time.Since(start).Seconds(), err)
+	}
+	fmt.Printf("модель отвечает за %.1fs: %q\n", time.Since(start).Seconds(), oneLine(msg.Content, 80))
+	return nil
+}
+
+func hostOf(u string) string {
+	if p, err := url.Parse(u); err == nil && p.Host != "" {
+		return p.Host
+	}
+	return u
+}
+
+func oneLine(s string, max int) string {
+	r := []rune(strings.Join(strings.Fields(s), " "))
+	if len(r) > max {
+		return string(r[:max]) + "…"
+	}
+	return string(r)
 }
 
 func fail(format string, args ...any) {

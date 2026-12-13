@@ -73,3 +73,9 @@ sec "core warnings and errors, last 8 h"
 $D logs --since 8h bot-core-service 2>&1 | grep -E '"level":"(warn|error)"|отчёт о дне|ingest' | tail -n 40
 sec "agent, last 2 h"
 $D logs --since 2h bot-agent-service 2>&1 | tail -n 15
+
+sec "model from inside the agent container (one short question, key stays in the container)"
+$D exec bot-agent-service sh -c 'env | grep -iE "^[a-z_]*proxy=" | cut -d= -f1; base=${BOT_OPENROUTER_BASE_URL:-https://ai-gateway.vercel.sh/v1}; echo "gateway ${base%%/v1*} model ${BOT_LLM_MODEL:-default}"; t=$(date +%s); wget -qO- -T 60 --header "Authorization: Bearer $OPENROUTER_API_KEY" --header "Content-Type: application/json" --post-data "{\"model\":\"${BOT_LLM_MODEL:-thinkingmachines/inkling-2-small}\",\"max_tokens\":50,\"messages\":[{\"role\":\"user\",\"content\":\"Ответь одним словом: готов\"}]}" "$base/chat/completions" 2>&1 | head -c 400; echo; echo "took $(( $(date +%s) - t ))s"'
+
+sec "agent errors, last 24 h"
+$D logs --since 24h bot-agent-service 2>&1 | grep -iE '"level":"(warn|error)"|openrouter|panic' | tail -n 15

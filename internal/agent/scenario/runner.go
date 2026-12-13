@@ -18,10 +18,13 @@ type Result struct {
 func (r Result) Passed() bool { return len(r.Problems) == 0 }
 
 // Run plays the scenarios on the stack. With ideal set, each scenario gets the scripted model; otherwise the
-// stack's own model answers.
+// stack's own model answers. Run stops early when ctx is done.
 func Run(ctx context.Context, s *Stack, scenarios []Scenario, ideal bool, progress func(Result)) []Result {
 	var out []Result
 	for _, sc := range scenarios {
+		if ctx.Err() != nil {
+			break
+		}
 		r := runOne(ctx, s, sc, ideal)
 		if progress != nil {
 			progress(r)

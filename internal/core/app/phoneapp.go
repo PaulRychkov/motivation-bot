@@ -49,10 +49,26 @@ func (a *App) storePhoneAppHeartbeat(ctx context.Context, env cloudevents.Envelo
 
 // PhoneAppStatus is the last heartbeat of the chat's phone app, or nil when none came yet.
 func (a *App) PhoneAppStatus(ctx context.Context, chatID int64) *logic.PhoneAppState {
-	return a.phoneAppState(ctx, chatID)
+	return a.phoneHeartbeat(ctx, chatID)
 }
 
+// phoneAppState is the last heartbeat or, for an app that sends none, the last time its data came:
+// silence has to be noticed either way.
 func (a *App) phoneAppState(ctx context.Context, chatID int64) *logic.PhoneAppState {
+	if st := a.phoneHeartbeat(ctx, chatID); st != nil {
+		return st
+	}
+	contact := a.phoneCoveredUntil(ctx, chatID)
+	if at := a.lastDeviceEvent(ctx, chatID, nil); at != nil && at.After(contact) {
+		contact = *at
+	}
+	if contact.IsZero() {
+		return nil
+	}
+	return &logic.PhoneAppState{Heartbeat: logic.PhoneAppHeartbeat{ChatID: chatID, Enabled: true}, ReceivedAt: contact}
+}
+
+func (a *App) phoneHeartbeat(ctx context.Context, chatID int64) *logic.PhoneAppState {
 	var note models.AgentNote
 	if err := a.DB.WithContext(ctx).Where("key = ?", phoneAppKey(chatID)).First(&note).Error; err != nil {
 		return nil

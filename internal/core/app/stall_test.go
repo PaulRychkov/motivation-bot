@@ -63,6 +63,12 @@ func TestStallNudgeSparesUnplannedWorkAndOfflineEvents(t *testing.T) {
 	}
 
 	a.maybeStallNudge(ctx, p, loc, now, byID, occs, localDate, localMin, a.eventDay(ctx, p, loc, now, localDate, byID, occs))
+	if n := len(laptopRestNudges(t, a)); n != 0 {
+		t.Fatalf("ни ноутбук, ни телефон ничего не присылают — про простой говорить не с чего, получено %d", n)
+	}
+
+	healthBatch(t, a, "w", `{"t":"2026-12-09T02:15:00.000Z","kind":"workout","package":"com.mi.health","label":"Mi Fitness","end":"2026-12-09T03:25:00.000Z","record_id":"old","modified_ms":1,"exercise":"yoga"}`)
+	a.maybeStallNudge(ctx, p, loc, now, byID, occs, localDate, localMin, a.eventDay(ctx, p, loc, now, localDate, byID, occs))
 	if n := len(laptopRestNudges(t, a)); n != 1 {
 		t.Fatalf("пять часов без помидоров и без дел — простой, получено %d", n)
 	}

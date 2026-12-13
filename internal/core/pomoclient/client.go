@@ -1,6 +1,7 @@
 package pomoclient
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -8,6 +9,8 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
 )
 
 type Client struct {
@@ -152,22 +155,46 @@ func (c *Client) ActivityStatus(ctx context.Context) (*ActivityStatus, error) {
 	return &st, nil
 }
 
-func (c *Client) ActivityReport(ctx context.Context, date, timezone string) ([]byte, error) {
+func (c *Client) LaptopReport(ctx context.Context, date, timezone string) ([]byte, error) {
 	q := url.Values{}
 	q.Set("date", date)
+	q.Set("source", "laptop")
 	if timezone != "" {
 		q.Set("tz", timezone)
 	}
 	return c.get(ctx, "/api/v1/activity/report?"+q.Encode())
 }
 
+type OfflineBatch struct {
+	Source   string                 `json:"source"`
+	From     time.Time              `json:"from"`
+	To       time.Time              `json:"to"`
+	Segments []logic.OfflineSegment `json:"segments"`
+}
+
+func (c *Client) ReplaceOffline(ctx context.Context, batch OfflineBatch) error {
+	body, err := json.Marshal(batch)
+	if err != nil {
+		return fmt.Errorf("marshal offline activity: %w", err)
+	}
+	_, err = c.do(ctx, http.MethodPut, "/api/v1/activity/offline", body)
+	return err
+}
+
 func (c *Client) get(ctx context.Context, path string) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, path, nil)
+}
+
+func (c *Client) do(ctx context.Context, method, path string, payload []byte) ([]byte, error) {
 	if c == nil || c.base == "" {
 		return nil, fmt.Errorf("pomodoro url not configured")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, bytes.NewReader(payload))
 	if err != nil {
 		return nil, fmt.Errorf("build pomodoro request: %w", err)
+	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)

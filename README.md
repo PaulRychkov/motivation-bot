@@ -94,7 +94,7 @@ Pure logic (activation matcher, schedule, phone timeline, day report metrics and
 
 ### Dialog scenarios
 
-`internal/agent/scenario` holds 33 Russian conversations (add, move, delete and mark tasks, what's on today,
+`internal/agent/scenario` holds 37 Russian conversations (add, move, delete and mark tasks, what's on today,
 pomodoro start, pause and settings, day report, a service being down) that drive the real agent loop against
 throwaway copies of the tasks backend and the pomodoro uitest-server, then check the tool calls, the resulting
 state and the reply. Nothing real is touched: both services get temporary SQLite databases.
@@ -157,7 +157,7 @@ foreground).
 | BOT_DAY_REPORT_MINUTES | 1320 | day report time in minutes from local midnight (22:00); a profile can override it with `day_report_min` |
 | BOT_DAY_REPORT_TARGET_MINUTES | 360 | productive minutes that give the full "volume" part of the score |
 | BOT_POMODORO_REPORT_URL | = BOT_POMODORO_URL | base URL of the laptop activity report (`/api/v1/activity/report`), e.g. the pomodoro sync server |
-| BOT_POMODORO_REPORT_TOKEN | — | bearer token for that report (the sync server token); empty — no header |
+| BOT_POMODORO_REPORT_TOKEN | — | bearer token for that report (the sync server token); empty — no header and no offline activity sent to the pomodoro |
 | BOT_CHAT_PORT | 8084 | chat-service port (WebSocket + SPA) |
 | BOT_CHAT_CHAT_ID | 0 | chat_id of the profile served by the own chat channel |
 | BOT_CHAT_TOKEN | — | chat-service bearer token (empty — no check) |
@@ -216,7 +216,8 @@ The phone build has the proactive reminders (core scheduler and pollers), the da
 
 - once, when no heartbeat came for `BOT_PHONE_APP_SILENT_MINUTES` (default 60), and once more when the app is back;
 - once per newly lost required permission (Health Connect sleep or exercise, usage access, notification listener and so on), again only if it is granted and then lost again;
-- nothing before the first heartbeat or after the user turned collection off in the app.
+- an app too old to send heartbeats is judged by its data: the last phone event or covered moment stands in for the heartbeat;
+- nothing before the first contact or after the user turned collection off in the app.
 
 The messages are written by core itself, without the agent. Quiet hours and the profile pause hold them back; what was already said is kept in `phone_app_alerts:<chat_id>` only after a message went out. The day report adds a line "Приложение на телефоне: …" when the app was silent at the end of the window, collection was off or permissions are missing, and the missing phone or band source names the lost permission as the cause.
 
@@ -241,7 +242,7 @@ At `day_report_min` of the profile (default `BOT_DAY_REPORT_MINUTES` = 22:00) th
 
 - tasks: the day's occurrences; fixed-time events (`requires_pomodoro=false`) count as neutral time, or as sport when the title names a workout (gym, training, run, yoga, swim…; commute and preparation titles are excluded) or the event is measured by a band workout. Events are placed by what actually happened: a chain of back-to-back events with a confirmed start (`event_runs`, from the "начал собираться?" buttons, a typed yes or the agent) or a matched band workout takes its realized times, so a late start moves the whole chain; an event whose start question got "no" and never "yes" is left out; the rest stay on the plan. When any event moved, the facts get a "События по факту" line with each event's times and where they come from (confirmed start, band, shifted after the fact, plan), and the activities list such events "по факту";
 - pomodoro: focus sessions (productive time placed on the clock) and today's plan credit;
-- laptop: `GET {BOT_POMODORO_REPORT_URL}/api/v1/activity/report?date=YYYY-MM-DD&tz=<profile timezone>` with `Authorization: Bearer <BOT_POMODORO_REPORT_TOKEN>`; activity totals, the optional `timeline` array (`start`, `end`, `kind` = useful, remote, rest, inactive_screen or unknown, `activity`, `app`, `title`, `session_id`) and the optional `browser` section (visits, cleaned YouTube titles, time by domain). Missing fields, errors and timeouts are tolerated;
+- laptop: `GET {BOT_POMODORO_REPORT_URL}/api/v1/activity/report?date=YYYY-MM-DD&tz=<profile timezone>&source=laptop` with `Authorization: Bearer <BOT_POMODORO_REPORT_TOKEN>`; activity totals, the optional `timeline` array (`start`, `end`, `kind` = useful, remote, rest, inactive_screen or unknown, `activity`, `app`, `title`, `session_id`) and the optional `browser` section (visits, cleaned YouTube titles, time by domain). Missing fields, errors and timeouts are tolerated;
 - band: the night sleep (the longest sleep record ending on the report date before 15:00) and the workouts from local midnight to the end of the window, read from the `sleep` and `workout` phone events starting 24 hours before the window;
 - phone: the timeline above; when it is missing for the day, or covers less than half of the app time of the last `phone.usage.snapshot` of that local day (taken before the end of the window), the snapshot's `today` totals fill the gap — app time beyond the timeline, unlocks and app time as screen time. Snapshot totals count from local midnight and carry no times, so the report says that phone time is not placed by hour.
 
@@ -287,6 +288,8 @@ The sum is clamped to 0–10 and rounded to 0.1. Plan completion is worth at mos
 
 Next to it are the `reschedulable` flag and the repeat kind. The snapshot is built by `logic.BuildDayTasks` and `logic.SummarizePomodoroPlan` and assembled by `app.DaySnapshot`.
 
+The snapshot also says what really happened (`facts`: the night sleep, band workouts, real times of events), which data is missing and why (`data_status`: laptop, phone, sleep) and until when work reminders are muted, so the agent names the missing source instead of guessing.
+
 Three places use it. The agent adds it to the system prompt of every dialog as the "Today" section, so "what is left for me" is answered from live data instead of guesses. The morning plan gets it in `context.day`. The evening review gets it without events, so the gym and lunch do not end up in the review.
 
 Rules enforced by code, not only by the prompt:
@@ -295,8 +298,14 @@ Rules enforced by code, not only by the prompt:
 - there is no "overdue occurrence" reminder for timed tasks: they are covered by the start reminders above, and an event that simply happens by the clock is never reported as overdue;
 - the "no pomodoros for a while", "stuck in the phone" and "resting at the laptop" nudges stay silent while an event without pomodoros is running; being offline then (commute, gym, lunch) is normal, so the "no pomodoros for a while" gap counts from the end of the last such event, not from the morning plan;
 - the "no pomodoros for a while" and "stuck in the phone" nudges also stay silent while the laptop tracker reports planned work, remote work or useful work outside the plan (`kind` `useful`, `remote` or `unplanned`: mail, chats, calls, popular science); only rest counts as rest;
+- the "no pomodoros for a while" nudge is not sent when neither the laptop nor the phone reports anything: no data is not idleness;
+- `muted_until` in the profile holds back the work nudges and "pomodoro not started"; questions about the start of an event and meeting reminders still come;
 - every reminder and nudge has a deterministic text built from its facts (task title and time, minutes of rest or distraction, apps, the day's open tasks); it goes out when the LLM fails, so a message never says "a task" without naming it;
 - `BOT_MEETING_MAX_DURATION_MINUTES` on the server is raised to 600, otherwise the 10:00–19:00 work window would fall out of reminders.
+
+**Real times of events.** The plan is nominal: an event can happen at any time. `event_runs` keeps what the user said (the "started" button or his own words through the agent tool `report_event`: start, end, or that the event did not happen), and a time he names replaces the one recorded before. `logic.RealizeEvents` joins these facts with the band workouts and moves the neighbours of a chain (preparation → gym → commute) along; an event that did not happen is left out, and so is the rest of a chain whose start the user denied.
+
+**Offline activity in the pomodoro.** Every five minutes core turns the realized offline events and the band workouts of today and yesterday into segments (`logic.OfflineSegments`, never overlapping, the better known source wins) and sends them to the pomodoro sync server with `PUT /api/v1/activity/offline`, source `bot:<chat_id>`, only when the day changed since the last delivery (`offline_sync:<chat_id>` note). That is how the gym shows up there as useful activity and the road as activity outside the plan. The day report asks for the laptop's own segments only, so nothing is counted twice.
 
 **Rest at the laptop.** Every proactive tick core asks for `GET /api/v1/activity/status`: first the live laptop pomodoro (`BOT_POMODORO_URL`), and when it is unreachable or not tracking, the pomodoro sync server (`BOT_POMODORO_REPORT_URL` with the day report token), which derives the same status from the activity segments the laptop writes every minute. When the tracker reports `kind=rest` for at least `BOT_LAPTOP_REST_NUDGE_MINUTES` (20) since `rest_since`, between the morning plan and the evening review of the profile, outside the phone rest window and outside events without pomodoros, and the pomodoro is not in a break, core sends a `question` with reason `laptop_rest` ("25 min of rest at the laptop (entertainment video: «…»). Planned: «…». Time to work — start a pomodoro."). The next one comes no earlier than `BOT_LAPTOP_REST_COOLDOWN_MINUTES` (30) later, and it also delays the other work nudges.
 

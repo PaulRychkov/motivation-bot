@@ -87,6 +87,20 @@ func ValidateProfilePatch(patch map[string]any) (map[string]any, error) {
 				return nil, fmt.Errorf("paused_until %q: %w", s, err)
 			}
 			updates[key] = s
+		case "muted_until":
+			if val == nil {
+				updates[key] = nil
+				continue
+			}
+			s, ok := val.(string)
+			if !ok {
+				return nil, fmt.Errorf("muted_until: ожидалось время RFC3339")
+			}
+			at, err := time.Parse(time.RFC3339, s)
+			if err != nil {
+				return nil, fmt.Errorf("muted_until %q: %w", s, err)
+			}
+			updates[key] = at.UTC()
 		default:
 			return nil, fmt.Errorf("неизвестное поле профиля: %s", key)
 		}
@@ -100,6 +114,10 @@ func ValidateProfilePatch(patch map[string]any) (map[string]any, error) {
 		return nil, fmt.Errorf("quiet_start_min и quiet_end_min меняются только парой")
 	}
 	return updates, nil
+}
+
+func Muted(until *time.Time, now time.Time) bool {
+	return until != nil && now.Before(*until)
 }
 
 func toMinutes(key string, val any) (int, error) {

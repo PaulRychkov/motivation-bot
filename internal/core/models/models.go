@@ -48,20 +48,21 @@ const (
 )
 
 type ChatProfile struct {
-	ID                  uuid.UUID `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
-	ChatID              int64     `gorm:"uniqueIndex;not null" json:"chat_id"`
-	Timezone            string    `gorm:"not null" json:"timezone"`
-	QuietStartMin       *int      `json:"quiet_start_min"`
-	QuietEndMin         *int      `json:"quiet_end_min"`
-	MorningPlanMin      int       `gorm:"not null;default:540" json:"morning_plan_min"`
-	EveningReviewMin    int       `gorm:"not null;default:1290" json:"evening_review_min"`
-	DayReportMin        *int      `json:"day_report_min"`
-	FreePingDailyBudget int       `gorm:"not null;default:3" json:"free_ping_daily_budget"`
-	DefaultTone         string    `gorm:"type:tone;not null;default:'neutral'" json:"default_tone"`
-	Persona             *string   `json:"persona"`
-	PausedUntil         *Date     `gorm:"type:date" json:"paused_until"`
-	CreatedAt           time.Time `json:"created_at"`
-	UpdatedAt           time.Time `json:"updated_at"`
+	ID                  uuid.UUID  `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
+	ChatID              int64      `gorm:"uniqueIndex;not null" json:"chat_id"`
+	Timezone            string     `gorm:"not null" json:"timezone"`
+	QuietStartMin       *int       `json:"quiet_start_min"`
+	QuietEndMin         *int       `json:"quiet_end_min"`
+	MorningPlanMin      int        `gorm:"not null;default:540" json:"morning_plan_min"`
+	EveningReviewMin    int        `gorm:"not null;default:1290" json:"evening_review_min"`
+	DayReportMin        *int       `json:"day_report_min"`
+	FreePingDailyBudget int        `gorm:"not null;default:3" json:"free_ping_daily_budget"`
+	DefaultTone         string     `gorm:"type:tone;not null;default:'neutral'" json:"default_tone"`
+	Persona             *string    `json:"persona"`
+	PausedUntil         *Date      `gorm:"type:date" json:"paused_until"`
+	MutedUntil          *time.Time `json:"muted_until"`
+	CreatedAt           time.Time  `json:"created_at"`
+	UpdatedAt           time.Time  `json:"updated_at"`
 }
 
 type Intervention struct {
@@ -214,6 +215,7 @@ type EventRun struct {
 	LocalDate string     `gorm:"not null" json:"local_date"`
 	StartedAt time.Time  `gorm:"not null" json:"started_at"`
 	EndedAt   *time.Time `json:"ended_at,omitempty"`
+	Cancelled bool       `gorm:"not null" json:"cancelled,omitempty"`
 	Source    string     `gorm:"not null" json:"source"`
 	CreatedAt time.Time  `json:"created_at"`
 	UpdatedAt time.Time  `json:"updated_at"`

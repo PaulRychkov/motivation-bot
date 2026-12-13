@@ -1,0 +1,106 @@
+package app
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"go.uber.org/zap"
+
+	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
+	"github.com/PaulRychkov/motivation-bot/internal/core/pomoclient"
+)
+
+const offlineSyncEvery = 5 * time.Minute
+
+func offlineSyncKey(chatID int64) string { return fmt.Sprintf("offline_sync:%d", chatID) }
+
+func (a *App) syncOffline(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time) {
+	if a.Cfg.PomodoroReportKey == "" || a.PomoReport == nil || !a.offlineSyncDue(p.ChatID, now) {
+		return
+	}
+	sent := a.offlineSent(ctx, p.ChatID)
+	kept := map[string]string{}
+	changed := false
+	for _, at := range []time.Time{now.In(loc).AddDate(0, 0, -1), now} {
+		date := logic.LocalDate(at, loc)
+		hash, err := a.sendOfflineDay(ctx, p, loc, date, now, sent[date])
+		if err != nil {
+			a.Log.Warn("активность вне ноутбука не отправлена в помидор", zap.String("date", date), zap.Error(err))
+			hash = sent[date]
+		}
+		if hash != "" {
+			kept[date] = hash
+		}
+		changed = changed || hash != sent[date]
+	}
+	if !changed {
+		return
+	}
+	value, err := json.Marshal(kept)
+	if err != nil {
+		return
+	}
+	if err := a.UpsertNote(ctx, offlineSyncKey(p.ChatID), value, nil); err != nil {
+		a.Log.Warn("состояние отправки активности вне ноутбука", zap.Error(err))
+	}
+}
+
+func (a *App) offlineSyncDue(chatID int64, now time.Time) bool {
+	a.offlineMu.Lock()
+	defer a.offlineMu.Unlock()
+	if last, ok := a.offlineSyncedAt[chatID]; ok && now.Sub(last) < offlineSyncEvery {
+		return false
+	}
+	a.offlineSyncedAt[chatID] = now
+	return true
+}
+
+func (a *App) offlineSent(ctx context.Context, chatID int64) map[string]string {
+	sent := map[string]string{}
+	var note models.AgentNote
+	if err := a.DB.WithContext(ctx).Where("key = ?", offlineSyncKey(chatID)).First(&note).Error; err != nil {
+		return sent
+	}
+	_ = json.Unmarshal(note.Value, &sent)
+	return sent
+}
+
+func (a *App) sendOfflineDay(ctx context.Context, p models.ChatProfile, loc *time.Location, date string, now time.Time, sent string) (string, error) {
+	from, to, err := logic.LocalDayBoundsUTC(loc, date)
+	if err != nil {
+		return "", err
+	}
+	occs, err := a.Tasks.Occurrences(ctx, date, date, "")
+	if err != nil {
+		return "", fmt.Errorf("задачи дня: %w", err)
+	}
+	byID, planOccs := occurrencePlan(occs)
+	day := a.eventDay(ctx, p, loc, now, date, byID, planOccs)
+	if day.Incomplete {
+		return "", fmt.Errorf("факты дня прочитаны не полностью")
+	}
+	segments := day.OfflineSegments(to)
+	if segments == nil {
+		segments = []logic.OfflineSegment{}
+	}
+	body, err := json.Marshal(segments)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(body)
+	hash := hex.EncodeToString(sum[:8])
+	if hash == sent || (sent == "" && len(segments) == 0) {
+		return sent, nil
+	}
+	batch := pomoclient.OfflineBatch{Source: fmt.Sprintf("bot:%d", p.ChatID), From: from, To: to, Segments: segments}
+	if err := a.PomoReport.ReplaceOffline(ctx, batch); err != nil {
+		return "", err
+	}
+	a.Log.Info("активность вне ноутбука отправлена в помидор", zap.String("date", date), zap.Int("отрезков", len(segments)))
+	return hash, nil
+}

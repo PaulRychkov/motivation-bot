@@ -55,36 +55,51 @@ func (a *App) eventDay(ctx context.Context, p models.ChatProfile, loc *time.Loca
 		Events:   logic.PlanEventsFrom(byID, plannedOccurrences(occs), nil),
 		Declined: a.declinedEvents(ctx, p.ChatID, localDate),
 	}
-	if len(d.Events) == 0 {
-		return d
-	}
-	workouts, err := a.healthSessions(ctx, p.ChatID, dayStart, dayEnd)
+	health, err := a.healthSessions(ctx, p.ChatID, dayStart.Add(-logic.HealthLookback), dayEnd)
 	if err != nil {
 		a.Log.Warn("тренировки для фактических времён недоступны", zap.Error(err))
+		d.Incomplete = true
+	}
+	d.Workouts = logic.Workouts(health, dayStart, dayEnd)
+	facts, cancelled, err := a.eventFacts(ctx, p.ChatID, localDate)
+	if err != nil {
+		a.Log.Warn("фактические старты событий недоступны", zap.Error(err))
+		d.Incomplete = true
+	}
+	for _, f := range facts {
+		delete(d.Declined, f.TaskID)
+	}
+	for id := range cancelled {
+		d.Declined[id] = true
 	}
 	d.Phases = logic.RealizeEvents(logic.RealizeInput{
-		Day:      dayStart,
-		Events:   d.Events,
-		Facts:    a.eventFacts(ctx, p.ChatID, localDate),
-		Workouts: workouts,
-		Now:      now,
-		Grace:    time.Duration(positiveOr(a.Cfg.EventWorkoutGraceMin, 30)) * time.Minute,
+		Day:       dayStart,
+		Events:    d.Events,
+		Facts:     facts,
+		Cancelled: cancelled,
+		Workouts:  d.Workouts,
+		Now:       now,
+		Grace:     time.Duration(positiveOr(a.Cfg.EventWorkoutGraceMin, 30)) * time.Minute,
 	})
 	return d
 }
 
-func (a *App) eventFacts(ctx context.Context, chatID int64, localDate string) []logic.EventFact {
+func (a *App) eventFacts(ctx context.Context, chatID int64, localDate string) ([]logic.EventFact, map[string]bool, error) {
+	cancelled := map[string]bool{}
 	var runs []models.EventRun
 	if err := a.DB.WithContext(ctx).Where("chat_id = ? AND local_date = ?", chatID, localDate).
 		Order("started_at").Find(&runs).Error; err != nil {
-		a.Log.Warn("фактические старты событий недоступны", zap.Error(err))
-		return nil
+		return nil, cancelled, err
 	}
 	out := make([]logic.EventFact, 0, len(runs))
 	for _, r := range runs {
+		if r.Cancelled {
+			cancelled[r.TaskID] = true
+			continue
+		}
 		out = append(out, logic.EventFact{TaskID: r.TaskID, Start: r.StartedAt, End: r.EndedAt})
 	}
-	return out
+	return out, cancelled, nil
 }
 
 func (a *App) dayQuestions(ctx context.Context, chatID int64, localDate string) []models.BotQuestion {
@@ -319,22 +334,34 @@ func (a *App) answerQuestion(tx *gorm.DB, p models.ChatProfile, q models.BotQues
 	return fmt.Sprintf("Записал: «%s» начат в %s. Напоминания подстрою под фактическое время.", title, started.In(loc).Format("15:04")), nil
 }
 
-// recordEventStart keeps one run per event and day: the first confirmed start wins.
+// recordEventStart keeps one run per event and day: the first confirmed start wins, unless the event
+// was marked as not happened before.
 func (a *App) recordEventStart(tx *gorm.DB, chatID int64, taskID, localDate string, at time.Time, source string) (time.Time, error) {
+	run, found, err := loadEventRun(tx, chatID, taskID, localDate)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if found && !run.Cancelled {
+		return run.StartedAt, nil
+	}
+	run.StartedAt, run.EndedAt, run.Cancelled, run.Source = at.UTC(), nil, false, source
+	if err := tx.Save(&run).Error; err != nil {
+		return time.Time{}, fmt.Errorf("save event run: %w", err)
+	}
+	return run.StartedAt, nil
+}
+
+func loadEventRun(tx *gorm.DB, chatID int64, taskID, localDate string) (models.EventRun, bool, error) {
 	var run models.EventRun
 	err := tx.Where("chat_id = ? AND task_id = ? AND local_date = ?", chatID, taskID, localDate).
 		Order("started_at").First(&run).Error
-	if err == nil {
-		return run.StartedAt, nil
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return models.EventRun{ID: uuid.New(), ChatID: chatID, TaskID: taskID, LocalDate: localDate}, false, nil
 	}
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return time.Time{}, fmt.Errorf("load event run: %w", err)
+	if err != nil {
+		return models.EventRun{}, false, fmt.Errorf("load event run: %w", err)
 	}
-	run = models.EventRun{ChatID: chatID, TaskID: taskID, LocalDate: localDate, StartedAt: at.UTC(), Source: source}
-	if err := tx.Create(&run).Error; err != nil {
-		return time.Time{}, fmt.Errorf("create event run: %w", err)
-	}
-	return run.StartedAt, nil
+	return run, true, nil
 }
 
 func quotedTitle(body string) string {
@@ -380,7 +407,9 @@ func (a *App) answerQuestionByText(tx *gorm.DB, p models.ChatProfile, content *s
 	return nil
 }
 
-// MarkEventStarted records a start the user reported in his own words (the dialog agent calls it).
+// MarkEventStarted records what the user said about a timed event in his own words (the dialog agent
+// calls it). A time he named replaces whatever was recorded before: he corrects the bot, not the
+// other way round.
 func (a *App) MarkEventStarted(ctx context.Context, chatID int64, in models.EventStartRequest) (models.EventRun, error) {
 	p, err := a.ProfileByChatID(ctx, chatID)
 	if err != nil {
@@ -392,74 +421,89 @@ func (a *App) MarkEventStarted(ctx context.Context, chatID int64, in models.Even
 	}
 	now := time.Now().UTC()
 	at := now
-	if in.StartedAt != nil {
-		if in.StartedAt.After(now) {
-			return models.EventRun{}, fmt.Errorf("%w: время старта в будущем", models.ErrInvalid)
+	for _, t := range []*time.Time{in.EndedAt, in.StartedAt} {
+		if t == nil {
+			continue
 		}
-		at = in.StartedAt.UTC()
+		if t.After(now) {
+			return models.EventRun{}, fmt.Errorf("%w: время события в будущем", models.ErrInvalid)
+		}
+		at = t.UTC()
+	}
+	if in.StartedAt != nil && in.EndedAt != nil && !in.EndedAt.After(*in.StartedAt) {
+		return models.EventRun{}, fmt.Errorf("%w: конец события раньше начала", models.ErrInvalid)
 	}
 	localDate := logic.LocalDate(at, loc)
-	taskID := strings.TrimSpace(in.TaskID)
-	if taskID == "" {
-		taskID, err = a.findEventByTitle(ctx, localDate, in.Title)
-		if err != nil {
-			return models.EventRun{}, err
-		}
-	}
-	err = a.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if _, err := a.recordEventStart(tx, chatID, taskID, localDate, at, models.EventRunSourceChat); err != nil {
-			return err
-		}
-		return tx.Model(&models.BotQuestion{}).
-			Where("chat_id = ? AND task_id = ? AND local_date = ? AND answer IS NULL", chatID, taskID, localDate).
-			Updates(map[string]any{"answer": models.AnswerYes, "answered_at": now}).Error
-	})
+	day, event, err := a.reportedEvent(ctx, p, loc, now, localDate, in)
 	if err != nil {
 		return models.EventRun{}, err
 	}
 	var run models.EventRun
-	if err := a.DB.WithContext(ctx).Where("chat_id = ? AND task_id = ? AND local_date = ?", chatID, taskID, localDate).
-		Order("started_at").First(&run).Error; err != nil {
-		return models.EventRun{}, fmt.Errorf("load event run: %w", err)
-	}
-	return run, nil
+	err = a.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		current, found, err := loadEventRun(tx, chatID, event.TaskID, localDate)
+		if err != nil {
+			return err
+		}
+		run = current
+		applyReport(&run, found, in, at, day, event)
+		if err := tx.Save(&run).Error; err != nil {
+			return fmt.Errorf("save event run: %w", err)
+		}
+		answer := models.AnswerYes
+		if in.Cancelled {
+			answer = models.AnswerNo
+		}
+		return tx.Model(&models.BotQuestion{}).
+			Where("chat_id = ? AND task_id = ? AND local_date = ? AND answer IS NULL", chatID, event.TaskID, localDate).
+			Updates(map[string]any{"answer": answer, "answered_at": now}).Error
+	})
+	return run, err
 }
 
-func (a *App) findEventByTitle(ctx context.Context, localDate, title string) (string, error) {
-	want := strings.ToLower(strings.TrimSpace(title))
-	if want == "" {
-		return "", fmt.Errorf("%w: нужен task_id или название события", models.ErrInvalid)
+func applyReport(run *models.EventRun, found bool, in models.EventStartRequest, at time.Time, day logic.EventDay, event logic.PlanEvent) {
+	known := found && !run.Cancelled
+	run.Source = models.EventRunSourceChat
+	run.Cancelled = in.Cancelled
+	if in.Cancelled {
+		run.StartedAt, run.EndedAt = at, nil
+		return
 	}
+	switch {
+	case in.StartedAt != nil:
+		run.StartedAt = in.StartedAt.UTC()
+	case in.EndedAt != nil && (!known || !run.StartedAt.Before(*in.EndedAt)):
+		run.StartedAt = day.StartBefore(event, in.EndedAt.UTC())
+	case !known:
+		run.StartedAt = at
+	}
+	switch {
+	case in.EndedAt != nil:
+		end := in.EndedAt.UTC()
+		run.EndedAt = &end
+	case !known || (run.EndedAt != nil && !run.EndedAt.After(run.StartedAt)):
+		run.EndedAt = nil
+	}
+}
+
+func (a *App) reportedEvent(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, localDate string, in models.EventStartRequest) (logic.EventDay, logic.PlanEvent, error) {
 	occs, err := a.Tasks.Occurrences(ctx, localDate, localDate, "")
 	if err != nil {
-		return "", fmt.Errorf("задачи дня: %w", err)
-	}
-	var exact, partial []string
-	for _, occ := range plannedOccurrences(occs) {
-		task, _ := occ["task"].(map[string]any)
-		id, _ := occ["task_id"].(string)
-		if task == nil || id == "" {
-			continue
+		if id := strings.TrimSpace(in.TaskID); id != "" {
+			return logic.EventDay{}, logic.PlanEvent{TaskID: id}, nil
 		}
-		if _, timed := task["start_time_minutes"].(float64); !timed {
-			continue
+		return logic.EventDay{}, logic.PlanEvent{}, fmt.Errorf("задачи дня: %w", err)
+	}
+	byID, planOccs := occurrencePlan(occs)
+	day := a.eventDay(ctx, p, loc, now, localDate, byID, planOccs)
+	event, ok := day.FindEvent(strings.TrimSpace(in.TaskID), in.Title)
+	if !ok {
+		titles := make([]string, 0, len(day.Events))
+		for _, e := range day.Events {
+			titles = append(titles, "«"+e.Title+"»")
 		}
-		name, _ := task["title"].(string)
-		name = strings.ToLower(strings.TrimSpace(name))
-		switch {
-		case name == want:
-			exact = append(exact, id)
-		case strings.Contains(name, want):
-			partial = append(partial, id)
-		}
+		return day, event, fmt.Errorf("%w: событие %q на %s не найдено однозначно, есть: %s", models.ErrInvalid, strings.TrimSpace(in.TaskID+" "+in.Title), localDate, strings.Join(titles, ", "))
 	}
-	if len(exact) == 1 {
-		return exact[0], nil
-	}
-	if len(exact) == 0 && len(partial) == 1 {
-		return partial[0], nil
-	}
-	return "", fmt.Errorf("%w: событие %q на %s не найдено однозначно", models.ErrInvalid, title, localDate)
+	return day, event, nil
 }
 
 func (a *App) setQuestionMessage(ctx context.Context, correlationID string, messageID int64) error {

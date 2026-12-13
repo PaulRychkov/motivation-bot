@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"time"
 )
@@ -63,7 +64,7 @@ func Launch(ctx context.Context, o LaunchOptions) (*Services, error) {
 		if _, err := os.Stat(filepath.Join(src, "backend", "go.mod")); err == nil {
 			src = filepath.Join(src, "backend")
 		}
-		tasksBin = filepath.Join(dir, "tasks")
+		tasksBin = filepath.Join(dir, program("tasks"))
 		if err := goBuild(ctx, src, "./cmd/tasks", tasksBin, logw); err != nil {
 			return fail(fmt.Errorf("сборка tasks: %w", err))
 		}
@@ -72,7 +73,7 @@ func Launch(ctx context.Context, o LaunchOptions) (*Services, error) {
 	pomoDir := ""
 	if pomoBin == "" {
 		pomoDir = o.PomodoroSrc
-		pomoBin = filepath.Join(dir, "pomodoro-uitest")
+		pomoBin = filepath.Join(dir, program("pomodoro-uitest"))
 		if err := goBuild(ctx, o.PomodoroSrc, "./cmd/uitest-server", pomoBin, logw); err != nil {
 			return fail(fmt.Errorf("сборка pomodoro: %w", err))
 		}
@@ -97,6 +98,7 @@ func Launch(ctx context.Context, o LaunchOptions) (*Services, error) {
 		"TASKS_DB_PATH="+filepath.Join(dir, "tasks.db"),
 		"TASKS_HTTP_PORT="+strconv.Itoa(tasksPort),
 		"TASKS_TIMEZONE="+Timezone,
+		"TASKS_KAFKA_BROKERS="+nowhere,
 	)
 	tasks.Stdout, tasks.Stderr = logw, logw
 	if err := tasks.Start(); err != nil {
@@ -133,6 +135,13 @@ func (s *Services) Close() {
 		}
 	}
 	_ = os.RemoveAll(s.dir)
+}
+
+func program(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
 }
 
 func goBuild(ctx context.Context, dir, pkg, out string, logw io.Writer) error {

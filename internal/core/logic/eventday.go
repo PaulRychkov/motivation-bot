@@ -13,6 +13,23 @@ type EventDay struct {
 	Events   []PlanEvent
 	Phases   []RealizedPhase
 	Declined map[string]bool
+	Workouts []HealthSession
+
+	Incomplete bool
+}
+
+func (d EventDay) declinedChains() map[string]bool {
+	out := map[string]bool{}
+	for _, chain := range EventChains(d.Events) {
+		declined := false
+		for _, e := range chain {
+			declined = declined || d.Declined[e.TaskID]
+			if declined {
+				out[e.TaskID] = true
+			}
+		}
+	}
+	return out
 }
 
 func (d EventDay) event(taskID string) (PlanEvent, bool) {
@@ -22,6 +39,45 @@ func (d EventDay) event(taskID string) (PlanEvent, bool) {
 		}
 	}
 	return PlanEvent{}, false
+}
+
+func (d EventDay) FindEvent(taskID, title string) (PlanEvent, bool) {
+	if e, ok := d.event(taskID); ok && taskID != "" {
+		return e, true
+	}
+	want := strings.ToLower(strings.TrimSpace(title))
+	if want == "" {
+		return PlanEvent{}, false
+	}
+	var exact, partial []PlanEvent
+	for _, e := range d.Events {
+		name := strings.ToLower(strings.TrimSpace(e.Title))
+		switch {
+		case name == want:
+			exact = append(exact, e)
+		case strings.Contains(name, want):
+			partial = append(partial, e)
+		}
+	}
+	switch {
+	case len(exact) == 1:
+		return exact[0], true
+	case len(exact) == 0 && len(partial) == 1:
+		return partial[0], true
+	}
+	return PlanEvent{}, false
+}
+
+func (d EventDay) StartBefore(e PlanEvent, end time.Time) time.Time {
+	for _, p := range d.Phases {
+		if p.TaskID == e.TaskID && p.Start.Before(end) {
+			return p.Start.UTC()
+		}
+	}
+	if e.DurationMin > 0 {
+		return end.Add(-minutes(e.DurationMin))
+	}
+	return end.Add(-time.Minute)
 }
 
 func (d EventDay) offline(taskID string) bool {
@@ -77,9 +133,9 @@ func (d EventDay) Busy(now time.Time) (string, bool) {
 			return p.Title, true
 		}
 	}
-	realized := d.realizedChains()
+	realized, declined := d.realizedChains(), d.declinedChains()
 	for _, e := range d.Events {
-		if e.RequiresPomodoro || realized[e.TaskID] || d.Declined[e.TaskID] || e.DurationMin <= 0 {
+		if e.RequiresPomodoro || realized[e.TaskID] || declined[e.TaskID] || e.DurationMin <= 0 {
 			continue
 		}
 		start, end := d.plannedSpan(e)
@@ -109,9 +165,9 @@ func (d EventDay) LastOfflineEnd(now time.Time) (time.Time, bool) {
 		}
 		take(p.End)
 	}
-	realized := d.realizedChains()
+	realized, declined := d.realizedChains(), d.declinedChains()
 	for _, e := range d.Events {
-		if e.RequiresPomodoro || realized[e.TaskID] || d.Declined[e.TaskID] || e.DurationMin <= 0 {
+		if e.RequiresPomodoro || realized[e.TaskID] || declined[e.TaskID] || e.DurationMin <= 0 {
 			continue
 		}
 		_, end := d.plannedSpan(e)

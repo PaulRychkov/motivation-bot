@@ -1225,7 +1225,7 @@ func reportSources(in DayReportInput, loc *time.Location, phoneSummary bool) []S
 	phone := SourceStatus{Name: "телефон", OK: (in.Phone != nil && in.Phone.Events > 0) || phoneSummary}
 	switch {
 	case !phone.OK:
-		phone.Note = withCause("события телефона за этот день не приходили"+lastSeenText(in.PhoneLastSeen, loc), phoneAppCause(in.PhoneApp, false))
+		phone.Note = withCause("события телефона за этот день не приходили"+lastSeenText(in.PhoneLastSeen, loc), phoneAppCause(in.PhoneApp, aboutScreen))
 	case phoneSummary:
 		phone.Note = "сводка приложения на " + in.PhoneSummary.At.In(loc).Format("15:04") + ", без раскладки по часам"
 	case in.Phone.LastEventAt != nil:
@@ -1236,9 +1236,13 @@ func reportSources(in DayReportInput, loc *time.Location, phoneSummary bool) []S
 	case !in.HealthOK:
 		band.Note = "сон и тренировки не прочитаны"
 	case !band.OK:
-		band.Note = withCause("сон и тренировки из Health Connect за сутки не приходили"+lastSeenText(in.BandLastSeen, loc), phoneAppCause(in.PhoneApp, true))
+		band.Note = withCause("сон и тренировки из Health Connect за сутки не приходили"+lastSeenText(in.BandLastSeen, loc), phoneAppCause(in.PhoneApp, aboutHealth))
 	}
-	return []SourceStatus{tasks, pomodoro, laptop, browser, phone, band}
+	out := []SourceStatus{tasks, pomodoro, laptop, browser, phone, band}
+	if band.OK && NightSleep(in.Health, in.Date, loc) == nil {
+		out = append(out, SourceStatus{Name: "сон", Note: withCause("сон за эту ночь из Health Connect не приходил", phoneAppCause(in.PhoneApp, aboutSleep))})
+	}
+	return out
 }
 
 func withCause(note, cause string) string {

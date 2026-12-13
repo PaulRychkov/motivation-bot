@@ -20,10 +20,10 @@ func (a *App) DaySnapshot(ctx context.Context, chatID int64) (models.DaySnapshot
 	if err != nil {
 		return models.DaySnapshot{}, fmt.Errorf("таймзона профиля %q: %w", p.Timezone, err)
 	}
-	return a.daySnapshot(ctx, loc)
+	return a.daySnapshot(ctx, p, loc)
 }
 
-func (a *App) daySnapshot(ctx context.Context, loc *time.Location) (models.DaySnapshot, error) {
+func (a *App) daySnapshot(ctx context.Context, p models.ChatProfile, loc *time.Location) (models.DaySnapshot, error) {
 	now := time.Now().In(loc)
 	localDate := now.Format("2006-01-02")
 	snap := models.DaySnapshot{Date: localDate, Now: now.Format("15:04"), Tasks: []models.DayTask{}}
@@ -33,6 +33,24 @@ func (a *App) daySnapshot(ctx context.Context, loc *time.Location) (models.DaySn
 	}
 	snap.Tasks = logic.BuildDayTasks(occs)
 	snap.Pomodoro = a.pomodoroSummary(ctx)
+	if logic.Muted(p.MutedUntil, now) {
+		snap.MutedUntil = p.MutedUntil.In(loc).Format("15:04")
+	}
+	byID, planOccs := occurrencePlan(occs)
+	day := a.eventDay(ctx, p, loc, now.UTC(), localDate, byID, planOccs)
+	health, err := a.healthSessions(ctx, p.ChatID, day.Day.Add(-logic.HealthLookback), now.UTC())
+	if err != nil {
+		a.Log.Warn("сон и тренировки недоступны для снимка дня", zap.Error(err))
+	}
+	snap.Facts = logic.DayFacts(day, health, localDate, loc)
+	status := logic.DataStatusInput{
+		Date: localDate, Now: now, Location: loc,
+		Phone: a.phoneAppState(ctx, p.ChatID), PhoneSilent: a.phoneAppSilent(), Health: health,
+	}
+	if st, err := a.laptopStatus(ctx); err == nil && st != nil {
+		status.LaptopKnown, status.LaptopTracking = true, st.Tracking
+	}
+	snap.DataStatus = logic.DataStatus(status)
 	return snap, nil
 }
 

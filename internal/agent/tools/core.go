@@ -204,26 +204,64 @@ func NewCoreTools(core *coreclient.Client, chatID int64) *Static {
 			return MustJSON(activity), nil
 		})
 
-	s.Add("mark_event_started",
-		"Записать фактический старт события по времени (сборы в зал, зал, дорога, встреча), когда пользователь сам говорит, что уже начал или начал в какое-то время. От этого бот считает фактическое время события, глушит напоминания на это время и не принимает его за простой. Укажи task_id или название события из снимка дня; started_at — только если пользователь назвал время, иначе старт = сейчас.",
-		map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"task_id":    map[string]any{"type": "string", "description": "UUID задачи-события из tasks"},
-				"title":      map[string]any{"type": "string", "description": "название события, если task_id неизвестен"},
-				"started_at": map[string]any{"type": "string", "description": "RFC3339 с часовым поясом, когда событие фактически началось"},
-			},
-		},
+	s.Add("report_event",
+		"Записать, что на самом деле было с событием по времени (сборы в зал, зал, дорога, обед, встреча): когда началось, когда закончилось или что его не было. Вызывай, когда пользователь сам это говорит («пошёл в зал в 6:00», «уже собираюсь», «закончил тренировку в 8:10», «в зал сегодня не ходил») или поправляет неверное время. Названное время заменяет записанное раньше. Без времени начало = сейчас. Событие называй как в разделе «Сегодня».",
+		obj(map[string]any{
+			"event":      prop("string", "название события, например «Зал» или «Сборы в зал»"),
+			"started_at": prop("string", "во сколько началось, HH:MM"),
+			"ended_at":   prop("string", "во сколько закончилось, HH:MM"),
+			"cancelled":  prop("boolean", "true — события сегодня не было"),
+		}, "event"),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
-			var in models.EventStartRequest
-			if err := json.Unmarshal(args, &in); err != nil {
-				return "", fmt.Errorf("невалидные аргументы: %w", err)
+			p, err := core.Profile(ctx, chatID)
+			if err != nil {
+				return "", err
+			}
+			loc, err := time.LoadLocation(p.Timezone)
+			if err != nil {
+				loc = time.Local
+			}
+			in, err := EventReport(args, time.Now().In(loc))
+			if err != nil {
+				return "", err
 			}
 			run, err := core.MarkEventStarted(ctx, chatID, in)
 			if err != nil {
 				return "", err
 			}
-			return MustJSON(run), nil
+			return MustJSON(EventReportView(in.Title, run, loc)), nil
+		})
+
+	s.Add("mute_nudges",
+		"Не напоминать о работе какое-то время: пользователь сказал, что отдыхает, занят или просит не торопить. Вопросы о начале событий и напоминания о встречах остаются. Без аргументов — на 2 часа. off=true — снова напоминать.",
+		obj(map[string]any{
+			"minutes": prop("integer", "на сколько минут"),
+			"until":   prop("string", "до какого времени, HH:MM"),
+			"off":     prop("boolean", "true — снова напоминать"),
+		}),
+		func(ctx context.Context, args json.RawMessage) (string, error) {
+			p, err := core.Profile(ctx, chatID)
+			if err != nil {
+				return "", err
+			}
+			loc, err := time.LoadLocation(p.Timezone)
+			if err != nil {
+				loc = time.Local
+			}
+			until, err := MuteUntil(args, time.Now().In(loc))
+			if err != nil {
+				return "", err
+			}
+			var value any
+			status := "напоминания о работе снова включены"
+			if until != nil {
+				value = until.Format(time.RFC3339)
+				status = "напоминания о работе отключены до " + until.Format("15:04")
+			}
+			if _, err := core.UpdateProfile(ctx, chatID, map[string]any{"muted_until": value}); err != nil {
+				return "", err
+			}
+			return MustJSON(map[string]any{"status": status}), nil
 		})
 
 	s.Add("get_day_report",

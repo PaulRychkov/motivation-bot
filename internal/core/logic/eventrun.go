@@ -15,6 +15,8 @@ const (
 	PhaseSourceConfirmed = "confirmed"
 	PhaseSourceWorkout   = "workout"
 	PhaseSourceChain     = "chain"
+
+	workoutStartSlack = 30 * time.Minute
 )
 
 type PlanEvent struct {
@@ -50,12 +52,13 @@ type RealizedPhase struct {
 }
 
 type RealizeInput struct {
-	Day      time.Time
-	Events   []PlanEvent
-	Facts    []EventFact
-	Workouts []HealthSession
-	Now      time.Time
-	Grace    time.Duration
+	Day       time.Time
+	Events    []PlanEvent
+	Facts     []EventFact
+	Cancelled map[string]bool
+	Workouts  []HealthSession
+	Now       time.Time
+	Grace     time.Duration
 }
 
 func EffectiveActivityKind(kind string) string {
@@ -152,7 +155,22 @@ func RealizeEvents(in RealizeInput) []RealizedPhase {
 	return out
 }
 
+type phaseSpan struct {
+	start, end           time.Time
+	startKnown, endKnown bool
+	source               string
+}
+
 func realizeChain(in RealizeInput, chain []PlanEvent, facts map[string]EventFact, used map[string]bool) []RealizedPhase {
+	for i, e := range chain {
+		if in.Cancelled[e.TaskID] {
+			out := realizeChain(in, chain[:i], facts, used)
+			return append(out, realizeChain(in, chain[i+1:], facts, used)...)
+		}
+	}
+	if len(chain) == 0 {
+		return nil
+	}
 	measured := -1
 	for i, e := range chain {
 		if e.Measured() {
@@ -160,85 +178,83 @@ func realizeChain(in RealizeInput, chain []PlanEvent, facts map[string]EventFact
 			break
 		}
 	}
-	anchor := -1
+	spans := make([]phaseSpan, len(chain))
 	for i, e := range chain {
-		if _, ok := facts[e.TaskID]; ok {
-			anchor = i
+		f, ok := facts[e.TaskID]
+		if !ok {
+			continue
+		}
+		spans[i] = phaseSpan{start: f.Start, startKnown: true, source: PhaseSourceConfirmed}
+		if f.End != nil && f.End.After(f.Start) {
+			spans[i].end, spans[i].endKnown = *f.End, true
+		}
+	}
+	if measured >= 0 {
+		if w := matchWorkout(in, chain, measured, facts, used); w != nil {
+			spans[measured] = phaseSpan{start: w.Start, end: w.End, startKnown: true, endKnown: true, source: PhaseSourceWorkout}
+		}
+	}
+	first := -1
+	for i := range spans {
+		if spans[i].startKnown {
+			first = i
 			break
 		}
 	}
-	var workout *HealthSession
-	if measured >= 0 {
-		workout = matchWorkout(in, chain, measured, facts, anchor, used)
-	}
-	if anchor < 0 && workout == nil {
+	if first < 0 {
 		return nil
 	}
-	starts := make([]time.Time, len(chain))
-	ends := make([]time.Time, len(chain))
-	sources := make([]string, len(chain))
-	if workout != nil {
-		starts[measured], ends[measured], sources[measured] = workout.Start, workout.End, PhaseSourceWorkout
-		for i := measured - 1; i >= 0; i-- {
-			ends[i] = starts[i+1]
-			starts[i] = ends[i].Add(-minutes(chain[i].DurationMin))
-			sources[i] = PhaseSourceChain
-		}
-		for i := measured + 1; i < len(chain); i++ {
-			starts[i] = ends[i-1]
-			ends[i] = starts[i].Add(minutes(chain[i].DurationMin))
-			sources[i] = PhaseSourceChain
-		}
-		if anchor >= 0 && anchor < measured {
-			f := facts[chain[anchor].TaskID]
-			starts[anchor], sources[anchor] = f.Start, PhaseSourceConfirmed
-			for i := 0; i < anchor; i++ {
-				sources[i] = ""
-			}
-		}
-	} else {
-		f := facts[chain[anchor].TaskID]
-		starts[anchor], sources[anchor] = f.Start, PhaseSourceConfirmed
-		ends[anchor] = f.Start.Add(minutes(chain[anchor].DurationMin))
-		for i := anchor + 1; i < len(chain); i++ {
-			starts[i] = ends[i-1]
-			ends[i] = starts[i].Add(minutes(chain[i].DurationMin))
-			sources[i] = PhaseSourceChain
+	if spans[first].source == PhaseSourceWorkout {
+		for i := first - 1; i >= 0; i-- {
+			spans[i].end = spans[i+1].start
+			spans[i].start = spans[i].end.Add(-minutes(chain[i].DurationMin))
+			spans[i].source = PhaseSourceChain
 		}
 	}
-	for i, e := range chain {
-		if sources[i] == "" {
+	for i := first; i < len(chain); i++ {
+		if !spans[i].startKnown {
+			spans[i].start, spans[i].source = spans[i-1].end, PhaseSourceChain
+		}
+		if spans[i].endKnown {
 			continue
 		}
-		if f, ok := facts[e.TaskID]; ok && f.End != nil && f.End.After(starts[i]) {
-			ends[i] = *f.End
-			for j := i + 1; j < len(chain) && sources[j] == PhaseSourceChain; j++ {
-				starts[j] = ends[j-1]
-				ends[j] = starts[j].Add(minutes(chain[j].DurationMin))
+		spans[i].end = spans[i].start.Add(minutes(chain[i].DurationMin))
+		if next := nextKnown(spans, i); next > i {
+			limit := spans[next].start
+			for k := i + 1; k < next; k++ {
+				limit = limit.Add(-minutes(chain[k].DurationMin))
 			}
+			if !limit.After(spans[i].start) {
+				limit = earlier(spans[i].end, spans[next].start)
+			}
+			spans[i].end = limit
 		}
 	}
+	waiting := measured >= first && !spans[measured].endKnown && nextKnown(spans, measured) < 0
 	var out []RealizedPhase
-	waitingForWorkout := measured >= 0 && workout == nil && !factEnded(facts, chain[measured].TaskID)
 	for i, e := range chain {
-		if sources[i] == "" {
+		sp := spans[i]
+		if sp.source == "" {
 			continue
 		}
-		if waitingForWorkout && i > measured {
+		if waiting && i > measured {
 			break
+		}
+		if !sp.start.Before(in.Now) {
+			break
+		}
+		if !sp.end.After(sp.start) {
+			continue
 		}
 		p := RealizedPhase{
 			TaskID:       e.TaskID,
 			Title:        e.Title,
 			ActivityKind: EffectiveActivityKind(e.ActivityKind),
-			Start:        starts[i],
-			End:          ends[i],
-			Source:       sources[i],
+			Start:        sp.start,
+			End:          sp.end,
+			Source:       sp.source,
 		}
-		if !p.Start.Before(in.Now) {
-			break
-		}
-		if waitingForWorkout && i == measured {
+		if waiting && i == measured {
 			if limit := p.End.Add(in.Grace); in.Now.Before(limit) {
 				p.End, p.Open = in.Now, true
 			}
@@ -250,18 +266,44 @@ func realizeChain(in RealizeInput, chain []PlanEvent, facts map[string]EventFact
 	return out
 }
 
-func matchWorkout(in RealizeInput, chain []PlanEvent, measured int, facts map[string]EventFact, anchor int, used map[string]bool) *HealthSession {
-	dayEnd := in.Day.Add(24 * time.Hour)
-	earliest := in.Day
-	if anchor >= 0 && anchor <= measured {
-		earliest = facts[chain[anchor].TaskID].Start
-	}
-	planned := in.Day.Add(minutes(chain[measured].StartMin))
-	if anchor >= 0 && anchor <= measured {
-		planned = earliest
-		for i := anchor; i < measured; i++ {
-			planned = planned.Add(minutes(chain[i].DurationMin))
+func nextKnown(spans []phaseSpan, i int) int {
+	for k := i + 1; k < len(spans); k++ {
+		if spans[k].startKnown && spans[k].start.After(spans[i].start) {
+			return k
 		}
+	}
+	return -1
+}
+
+func earlier(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+func matchWorkout(in RealizeInput, chain []PlanEvent, measured int, facts map[string]EventFact, used map[string]bool) *HealthSession {
+	dayEnd := in.Day.Add(24 * time.Hour)
+	earliest, latest := in.Day, dayEnd
+	planned := in.Day.Add(minutes(chain[measured].StartMin))
+	for i := measured; i >= 0; i-- {
+		f, ok := facts[chain[i].TaskID]
+		if !ok {
+			continue
+		}
+		planned = f.Start
+		for k := i; k < measured; k++ {
+			planned = planned.Add(minutes(chain[k].DurationMin))
+		}
+		earliest = f.Start
+		if i == measured {
+			earliest = f.Start.Add(-workoutStartSlack)
+		}
+		latest = planned.Add(minutes(chain[measured].DurationMin) + in.Grace)
+		if i == measured && f.End != nil {
+			latest = *f.End
+		}
+		break
 	}
 	var best *HealthSession
 	var bestGap time.Duration
@@ -270,7 +312,7 @@ func matchWorkout(in RealizeInput, chain []PlanEvent, measured int, facts map[st
 		if w.Kind != PhoneWorkout || used[w.RecordID] || !w.End.After(w.Start) {
 			continue
 		}
-		if w.Start.Before(earliest) || !w.Start.Before(dayEnd) || w.Start.Before(in.Day) {
+		if w.Start.Before(in.Day) || !w.Start.Before(dayEnd) || w.Start.Before(earliest) || w.Start.After(latest) {
 			continue
 		}
 		gap := w.Start.Sub(planned)
@@ -285,11 +327,6 @@ func matchWorkout(in RealizeInput, chain []PlanEvent, measured int, facts map[st
 		used[best.RecordID] = true
 	}
 	return best
-}
-
-func factEnded(facts map[string]EventFact, taskID string) bool {
-	f, ok := facts[taskID]
-	return ok && f.End != nil
 }
 
 func minutes(n int) time.Duration { return time.Duration(n) * time.Minute }

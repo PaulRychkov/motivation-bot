@@ -123,11 +123,18 @@ type DaySnapshot struct {
 	Now      string           `json:"now"`
 	Tasks    []DayTask        `json:"tasks"`
 	Pomodoro *PomodoroSummary `json:"pomodoro,omitempty"`
+
+	Facts      []string `json:"facts,omitempty"`
+	DataStatus []string `json:"data_status,omitempty"`
+	MutedUntil string   `json:"muted_until,omitempty"`
 }
 
-// EventStartRequest is a start of a timed event the user reported in the dialog: by task id or by title.
+// EventStartRequest is what the user said about a timed event of the day, by task id or by title: when
+// it started, when it ended, or that it did not happen.
 type EventStartRequest struct {
 	TaskID    string     `json:"task_id,omitempty"`
 	Title     string     `json:"title,omitempty"`
 	StartedAt *time.Time `json:"started_at,omitempty"`
+	EndedAt   *time.Time `json:"ended_at,omitempty"`
+	Cancelled bool       `json:"cancelled,omitempty"`
 }

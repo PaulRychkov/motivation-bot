@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"net/url"
 	"sort"
 	"strings"
@@ -392,8 +393,13 @@ func weekdayWord(v string) (time.Weekday, bool) {
 }
 
 // ParseClock reads HH:MM (also H, H.MM, HHMM) into minutes from midnight.
+var spacedClock = regexp.MustCompile(`^(\d{1,2})\s*[\s:-]\s*(\d{2})$`)
+
 func ParseClock(s string) (int, error) {
 	v := strings.TrimSpace(strings.ReplaceAll(s, ".", ":"))
+	if parts := spacedClock.FindStringSubmatch(v); parts != nil {
+		v = parts[1] + ":" + parts[2]
+	}
 	var h, m int
 	switch {
 	case strings.Contains(v, ":"):

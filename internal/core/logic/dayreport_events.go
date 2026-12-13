@@ -40,7 +40,7 @@ func reportEvents(in DayReportInput, loc *time.Location) ([]plannedEvent, []Even
 		return events, lines
 	}
 	d := *in.Events
-	realized := d.realizedChains()
+	realized, declined := d.realizedChains(), d.declinedChains()
 	phases := map[string][]RealizedPhase{}
 	for _, p := range d.Phases {
 		phases[p.TaskID] = append(phases[p.TaskID], p)
@@ -54,6 +54,10 @@ func reportEvents(in DayReportInput, loc *time.Location) ([]plannedEvent, []Even
 		}
 		sport := IsSportTitle(e.Title) || e.Measured()
 		switch {
+		case declined[e.TaskID] && len(phases[e.TaskID]) == 0:
+			if start, _ := d.plannedSpan(e); start.Before(in.To) {
+				lines = append(lines, EventLine{Title: e.Title, Source: EventByDeclined})
+			}
 		case realized[e.TaskID]:
 			got := false
 			for _, p := range phases[e.TaskID] {
@@ -70,10 +74,6 @@ func reportEvents(in DayReportInput, loc *time.Location) ([]plannedEvent, []Even
 			}
 			if !got && !d.Day.Add(minutes(e.StartMin)).After(in.To) {
 				lines = append(lines, EventLine{Title: e.Title, Source: EventByPending})
-			}
-		case d.Declined[e.TaskID]:
-			if start, _ := d.plannedSpan(e); start.Before(in.To) {
-				lines = append(lines, EventLine{Title: e.Title, Source: EventByDeclined})
 			}
 		default:
 			start, end := d.plannedSpan(e)

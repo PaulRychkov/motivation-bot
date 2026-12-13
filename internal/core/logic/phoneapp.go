@@ -100,7 +100,7 @@ type PhoneAppNotice struct {
 
 // PhoneAppNotices decides what to tell the user about the phone app now: that it went silent, that
 // it lost a required permission, or that it is back after a silence it was warned about. Nothing is
-// said before the first heartbeat or while collection is turned off in the app.
+// said before the first contact or while collection is turned off in the app.
 func PhoneAppNotices(st *PhoneAppState, alerts PhoneAppAlerts, now time.Time, silentAfter time.Duration, loc *time.Location) []PhoneAppNotice {
 	if st == nil || st.ReceivedAt.IsZero() {
 		return nil
@@ -206,7 +206,7 @@ func sameIDs(a, b []string) bool {
 
 // PhoneAppIssue is a line for the day report about the phone app: missing permissions, collection
 // turned off, or no heartbeat for a while before the end of the report. Empty when all is well or
-// the app never sent a heartbeat.
+// nothing ever came from it.
 func PhoneAppIssue(st *PhoneAppState, to time.Time, silentAfter time.Duration, loc *time.Location) string {
 	if st == nil || st.ReceivedAt.IsZero() {
 		return ""
@@ -230,8 +230,17 @@ func PhoneAppIssue(st *PhoneAppState, to time.Time, silentAfter time.Duration, l
 	return strings.Join(parts, "; ")
 }
 
-// phoneAppCause names why the phone or band data is missing when the app reports it.
-func phoneAppCause(st *PhoneAppState, health bool) string {
+func aboutScreen(c PhoneAppCheck) bool { return !c.Health() }
+
+func aboutHealth(c PhoneAppCheck) bool { return c.Health() }
+
+func aboutSleep(c PhoneAppCheck) bool {
+	return c.Health() && !strings.Contains(c.ID, "workout") && !strings.Contains(c.ID, "exercise")
+}
+
+// phoneAppCause names why the phone or band data is missing when the app reports it: a permission
+// that is not granted, or the band app writing nothing into Health Connect.
+func phoneAppCause(st *PhoneAppState, about func(PhoneAppCheck) bool) string {
 	if st == nil || st.ReceivedAt.IsZero() {
 		return ""
 	}
@@ -240,12 +249,26 @@ func phoneAppCause(st *PhoneAppState, health bool) string {
 	}
 	var titles []string
 	for _, c := range st.Heartbeat.MissingRequired() {
-		if c.Health() == health {
+		if about(c) {
 			titles = append(titles, c.Title)
 		}
 	}
-	if len(titles) == 0 {
-		return ""
+	if len(titles) > 0 {
+		return "в приложении нет разрешения: " + strings.Join(titles, ", ")
 	}
-	return "в приложении нет разрешения: " + strings.Join(titles, ", ")
+	var notes []string
+	for _, c := range st.Heartbeat.Checks {
+		if c.Health() && about(c) && c.State == PhoneCheckWarn {
+			notes = append(notes, strings.TrimRight(firstString(c.Detail, c.Title), "."))
+		}
+	}
+	return strings.Join(notes, "; ")
+}
+
+// PhoneSilent reports whether nothing came from the phone for longer than silentAfter.
+func PhoneSilent(st *PhoneAppState, now time.Time, silentAfter time.Duration) bool {
+	if st == nil || st.ReceivedAt.IsZero() {
+		return true
+	}
+	return silentAfter > 0 && now.Sub(st.ReceivedAt) > silentAfter
 }

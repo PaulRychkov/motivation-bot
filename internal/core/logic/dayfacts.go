@@ -1,0 +1,82 @@
+package logic
+
+import (
+	"fmt"
+	"strings"
+	"time"
+)
+
+type DataStatusInput struct {
+	Date           string
+	Now            time.Time
+	Location       *time.Location
+	Phone          *PhoneAppState
+	PhoneSilent    time.Duration
+	Health         []HealthSession
+	LaptopKnown    bool
+	LaptopTracking bool
+}
+
+func DayFacts(d EventDay, health []HealthSession, date string, loc *time.Location) []string {
+	var out []string
+	if s := NightSleep(health, date, loc); s != nil {
+		out = append(out, strings.TrimSuffix(sleepText(sleepLine(*s, loc)), "."))
+	}
+	workouts := make([]WorkoutLine, 0, len(d.Workouts))
+	for _, w := range d.Workouts {
+		workouts = append(workouts, workoutLine(w, loc))
+	}
+	if line := workoutsText(workouts); line != "" {
+		out = append(out, strings.TrimSuffix(line, "."))
+	}
+	for _, p := range d.Phases {
+		if !d.offline(p.TaskID) {
+			continue
+		}
+		to := p.End.In(loc).Format("15:04")
+		if p.Open {
+			to = "идёт сейчас"
+		}
+		out = append(out, fmt.Sprintf("%s — %s–%s (%s)", p.Title, p.Start.In(loc).Format("15:04"), to, eventSourceTexts[p.Source]))
+	}
+	declined := d.declinedChains()
+	realized := map[string]bool{}
+	for _, p := range d.Phases {
+		realized[p.TaskID] = true
+	}
+	for _, e := range d.Events {
+		if !e.RequiresPomodoro && declined[e.TaskID] && !realized[e.TaskID] {
+			out = append(out, e.Title+" — не начато или не состоялось")
+		}
+	}
+	return out
+}
+
+func DataStatus(in DataStatusInput) []string {
+	var out []string
+	laptop := "ноутбук: активность записывается"
+	switch {
+	case !in.LaptopKnown:
+		laptop = "ноутбук: нет связи с учётом активности, что на нём происходит — неизвестно"
+	case !in.LaptopTracking:
+		laptop = "ноутбук: сейчас выключен или не записывает активность"
+	}
+	out = append(out, laptop)
+
+	phone := "телефон: данных не было ни разу"
+	if in.Phone != nil && !in.Phone.ReceivedAt.IsZero() {
+		phone = "телефон: данные свежие, последние в " + clockText(in.Phone.ReceivedAt, in.Now, in.Location)
+		if PhoneSilent(in.Phone, in.Now, in.PhoneSilent) {
+			phone = "телефон: молчит с " + clockText(in.Phone.ReceivedAt, in.Now, in.Location) + ", экран и всё после этого неизвестны"
+		}
+	}
+	out = append(out, withCause(phone, phoneAppCause(in.Phone, aboutScreen)))
+
+	switch {
+	case NightSleep(in.Health, in.Date, in.Location) == nil:
+		out = append(out, withCause("сон: за эту ночь данных с браслета нет", phoneAppCause(in.Phone, aboutSleep)))
+	default:
+		out = append(out, "сон: данные с браслета есть")
+	}
+	return out
+}

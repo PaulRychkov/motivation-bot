@@ -64,3 +64,16 @@ func TestRenderDayShowsPlanSlots(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderDayTellsFactsAndMissingData(t *testing.T) {
+	text := renderDay(models.DaySnapshot{
+		Date: "2026-12-13", Now: "14:00", MutedUntil: "16:00",
+		Facts:      []string{"Зал — 06:00–07:10 (старт подтверждён)"},
+		DataStatus: []string{"телефон: молчит с 12.12 00:02, экран и всё после этого неизвестны"},
+	}, true)
+	for _, part := range []string{"Что было на самом деле", "- Зал — 06:00–07:10", "Откуда есть данные", "- телефон: молчит с 12.12 00:02", "отключены до 16:00"} {
+		if !strings.Contains(text, part) {
+			t.Errorf("нет %q в:\n%s", part, text)
+		}
+	}
+}

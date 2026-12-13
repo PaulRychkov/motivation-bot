@@ -34,6 +34,9 @@ type App struct {
 	dispatchMu sync.Mutex
 	pushMu     sync.Mutex
 	lastPush   map[uuid.UUID]time.Time
+
+	offlineMu       sync.Mutex
+	offlineSyncedAt map[int64]time.Time
 }
 
 func New(db *gorm.DB, prod kafkax.Sender, cfg config.Config, log *zap.Logger) *App {
@@ -46,6 +49,8 @@ func New(db *gorm.DB, prod kafkax.Sender, cfg config.Config, log *zap.Logger) *A
 		Pomo:       pomoclient.New(cfg.PomodoroURL),
 		PomoReport: pomoclient.NewWithToken(cfg.PomodoroReportURL, cfg.PomodoroReportKey),
 		lastPush:   map[uuid.UUID]time.Time{},
+
+		offlineSyncedAt: map[int64]time.Time{},
 	}
 }
 

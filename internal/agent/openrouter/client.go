@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -19,13 +20,19 @@ type Client struct {
 	// ReasoningEffort, when set ("none", "low", ...), is sent as reasoning.effort with every request that sets
 	// no reasoning options of its own.
 	ReasoningEffort string
+	// RetryDelays are the waits before repeating a request the gateway shed with 429 or 5xx.
+	RetryDelays []time.Duration
 }
+
+const longestRetryAfter = 45 * time.Second
 
 func New(apiKey, baseURL string) *Client {
 	return &Client{
 		apiKey:  apiKey,
 		baseURL: baseURL,
 		http:    &http.Client{Timeout: 120 * time.Second},
+
+		RetryDelays: []time.Duration{1500 * time.Millisecond, 5 * time.Second, 12 * time.Second, 25 * time.Second},
 	}
 }
 
@@ -103,30 +110,9 @@ func (c *Client) Chat(ctx context.Context, in ChatRequest) (Message, error) {
 	if err != nil {
 		return Message{}, fmt.Errorf("marshal chat request: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/chat/completions", bytes.NewReader(body))
-	if err != nil {
-		return Message{}, fmt.Errorf("build chat request: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+c.apiKey)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Title", "activization-bot")
-
-	status, raw, err := c.send(req, body)
+	status, raw, err := c.sendRetrying(ctx, body)
 	if err != nil {
 		return Message{}, err
-	}
-	if status == http.StatusTooManyRequests || status >= 500 {
-		// One quick retry: gateways shed load with 429 and 5xx that pass in a moment.
-		select {
-		case <-ctx.Done():
-			return Message{}, ctx.Err()
-		case <-time.After(1500 * time.Millisecond):
-		}
-		retry, _ := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/chat/completions", bytes.NewReader(body))
-		retry.Header = req.Header.Clone()
-		if status, raw, err = c.send(retry, body); err != nil {
-			return Message{}, err
-		}
 	}
 	if status != http.StatusOK {
 		return Message{}, &HTTPError{Status: status, Body: truncate(string(raw), 500)}
@@ -154,17 +140,59 @@ func (c *Client) Chat(ctx context.Context, in ChatRequest) (Message, error) {
 	return msg, nil
 }
 
-func (c *Client) send(req *http.Request, _ []byte) (int, []byte, error) {
+func (c *Client) sendRetrying(ctx context.Context, body []byte) (int, []byte, error) {
+	for attempt := 0; ; attempt++ {
+		status, raw, retryAfter, err := c.send(ctx, body)
+		if err != nil {
+			return 0, nil, err
+		}
+		if (status != http.StatusTooManyRequests && status < 500) || attempt >= len(c.RetryDelays) {
+			return status, raw, nil
+		}
+		wait := max(c.RetryDelays[attempt], retryAfter)
+		if deadline, ok := ctx.Deadline(); wait > longestRetryAfter || (ok && time.Until(deadline) <= wait) {
+			return status, raw, nil
+		}
+		select {
+		case <-ctx.Done():
+			return 0, nil, ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+}
+
+func (c *Client) send(ctx context.Context, body []byte) (int, []byte, time.Duration, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/chat/completions", bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, 0, fmt.Errorf("build chat request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Title", "activization-bot")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return 0, nil, fmt.Errorf("openrouter request: %w", err)
+		return 0, nil, 0, fmt.Errorf("openrouter request: %w", err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return 0, nil, fmt.Errorf("read openrouter response: %w", err)
+		return 0, nil, 0, fmt.Errorf("read openrouter response: %w", err)
 	}
-	return resp.StatusCode, raw, nil
+	return resp.StatusCode, raw, retryAfter(resp.Header.Get("Retry-After"), time.Now()), nil
+}
+
+func retryAfter(header string, now time.Time) time.Duration {
+	header = strings.TrimSpace(header)
+	if header == "" {
+		return 0
+	}
+	if seconds, err := strconv.Atoi(header); err == nil && seconds > 0 {
+		return time.Duration(seconds) * time.Second
+	}
+	if at, err := http.ParseTime(header); err == nil && at.After(now) {
+		return at.Sub(now)
+	}
+	return 0
 }
 
 // HTTPError is a non-200 answer of the gateway.

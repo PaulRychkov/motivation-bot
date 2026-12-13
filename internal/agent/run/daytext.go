@@ -85,7 +85,22 @@ func renderDay(day models.DaySnapshot, ok bool) string {
 	} else {
 		b.WriteString("\nПлан помидоров сейчас недоступен (приложение помидора на ноутбуке не на связи).\n")
 	}
+	writeList(&b, "\nЧто было на самом деле (сон, тренировки, фактическое время событий):\n", day.Facts)
+	writeList(&b, "\nОткуда есть данные:\n", day.DataStatus)
+	if day.MutedUntil != "" {
+		b.WriteString("\nНапоминания о работе отключены до " + day.MutedUntil + " по просьбе пользователя.\n")
+	}
 	return b.String()
+}
+
+func writeList(b *strings.Builder, header string, lines []string) {
+	if len(lines) == 0 {
+		return
+	}
+	b.WriteString(header)
+	for _, line := range lines {
+		b.WriteString("- " + line + "\n")
+	}
 }
 
 func effortText(t models.DayTask) string {

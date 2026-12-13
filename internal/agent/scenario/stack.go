@@ -37,6 +37,7 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/contracts"
 	"github.com/PaulRychkov/motivation-bot/internal/core/app"
 	"github.com/PaulRychkov/motivation-bot/internal/core/handler"
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 	"github.com/PaulRychkov/motivation-bot/internal/core/pomoclient"
 	"github.com/PaulRychkov/motivation-bot/internal/kafkax"
 	"github.com/PaulRychkov/motivation-bot/internal/sqlitemigrate"
@@ -45,6 +46,9 @@ import (
 
 // Timezone is the user's time zone in every scenario; the tasks backend should run in it too.
 const Timezone = "Europe/Moscow"
+
+// nowhere refuses connections at once: the scenarios must never reach the live bus or the live pomodoro.
+const nowhere = "127.0.0.1:1"
 
 // Options configure a Stack.
 type Options struct {
@@ -86,6 +90,7 @@ func NewStack(opts Options) (*Stack, error) {
 	cfg := config.Load()
 	cfg.TasksURL = strings.TrimRight(opts.TasksURL, "/")
 	cfg.PomodoroURL = strings.TrimRight(opts.PomodoroURL, "/")
+	cfg.PomodoroReportURL, cfg.PomodoroReportKey = "http://"+nowhere, ""
 	cfg.TasksMCPURL, cfg.PomodoroMCPURL = "", ""
 	cfg.DefaultTimezone = Timezone
 	cfg.LLMModel = opts.Model
@@ -178,7 +183,7 @@ func (s *Stack) Begin(ctx context.Context, setup func(context.Context, *Env) err
 func (s *Stack) SetPomodoroDown(down bool) {
 	url := s.Pomodoro
 	if down {
-		url = "http://127.0.0.1:1"
+		url = "http://" + nowhere
 	}
 	s.svc.PomodoroBase = url
 	s.app.Pomo = pomoclient.New(url)
@@ -196,6 +201,16 @@ func (s *Stack) Profile(ctx context.Context) (Obj, error) {
 		return nil, fmt.Errorf("в ответе core нет профиля")
 	}
 	return p, nil
+}
+
+// EventRun is what the bot recorded about a timed event of the current chat.
+func (s *Stack) EventRun(ctx context.Context, title string) (models.EventRun, error) {
+	var run models.EventRun
+	err := s.coreDB.WithContext(ctx).Where("chat_id = ? AND task_id = ?", s.chatID, s.IDs[title]).First(&run).Error
+	if err != nil {
+		return run, fmt.Errorf("про «%s» ничего не записано: %w", title, err)
+	}
+	return run, nil
 }
 
 // SetLLM swaps the model, e.g. the scripted one per scenario.

@@ -137,7 +137,7 @@ func TestDayReportToleratesMissingSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	mu.Lock()
-	if len(seen) != 1 || seen[0] != "Bearer secret date=2026-12-08&tz=Asia%2FQyzylorda" {
+	if len(seen) != 1 || seen[0] != "Bearer secret date=2026-12-08&source=laptop&tz=Asia%2FQyzylorda" {
 		t.Errorf("запрос отчёта ноутбука: %v", seen)
 	}
 	mu.Unlock()

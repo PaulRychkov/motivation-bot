@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestChatSendsToolsAndParsesToolCalls(t *testing.T) {
@@ -94,6 +95,7 @@ func TestChatAPIError(t *testing.T) {
 	defer srv.Close()
 
 	c := New("k", srv.URL)
+	c.RetryDelays = []time.Duration{time.Millisecond, time.Millisecond}
 	if _, err := c.Chat(context.Background(), ChatRequest{Model: "m"}); err == nil {
 		t.Fatal("ожидалась ошибка при 429")
 	}
@@ -126,6 +128,42 @@ func TestChatRetriesOnceOnOverload(t *testing.T) {
 	msg, err := New("k", srv.URL).Chat(context.Background(), ChatRequest{Model: "m"})
 	if err != nil || msg.Content != "ок" || calls != 2 {
 		t.Fatalf("msg=%+v err=%v calls=%d", msg, err, calls)
+	}
+}
+
+func TestChatKeepsRetryingWithinTheDeadline(t *testing.T) {
+	calls, after := 0, ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls < 4 {
+			w.Header().Set("Retry-After", after)
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ок"}}]}`))
+	}))
+	defer srv.Close()
+	c := New("k", srv.URL)
+	c.RetryDelays = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	if msg, err := c.Chat(context.Background(), ChatRequest{Model: "m"}); err != nil || msg.Content != "ок" || calls != 4 {
+		t.Fatalf("msg=%+v err=%v calls=%d", msg, err, calls)
+	}
+
+	calls, after = 0, "20"
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	started := time.Now()
+	if _, err := c.Chat(ctx, ChatRequest{Model: "m"}); err == nil || calls != 1 || time.Since(started) > 2*time.Second {
+		t.Fatalf("a wait longer than the time left is pointless: err=%v calls=%d", err, calls)
+	}
+}
+
+func TestRetryAfterHeader(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	for header, want := range map[string]time.Duration{"": 0, "7": 7 * time.Second, "-1": 0, "soon": 0, "Sun, 13 Dec 2026 12:00:09 GMT": 9 * time.Second} {
+		if got := retryAfter(header, now); got != want {
+			t.Errorf("retryAfter(%q) = %s, want %s", header, got, want)
+		}
 	}
 }
 

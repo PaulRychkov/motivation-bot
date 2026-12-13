@@ -54,6 +54,7 @@ func (a *App) proactiveTick(ctx context.Context) {
 		if err != nil {
 			continue
 		}
+		a.syncOffline(ctx, p, loc, now)
 		localDate := logic.LocalDate(now, loc)
 		localMin := logic.LocalMinutes(now, loc)
 		if logic.IsPaused(p.PausedUntil, localDate) || logic.InQuietHours(p.QuietStartMin, p.QuietEndMin, localMin) {
@@ -151,7 +152,7 @@ func (a *App) remindMeetingsSoon(ctx context.Context, p models.ChatProfile, loc 
 		case localMin >= start && localMin <= start+1:
 			a.createMeetingReminder(ctx, p, loc, now, taskID, title, localDate, start, 0, stageStart, true)
 		case localMin >= start+silence && localMin <= start+silence*4:
-			if !a.focusRunningSince(ctx, loc, start-lead) {
+			if !logic.Muted(p.MutedUntil, now) && !a.focusRunningSince(ctx, loc, start-lead) {
 				a.createMeetingReminder(ctx, p, loc, now, taskID, title, localDate, start, localMin-start, stageNoPomodoro, true)
 			}
 		}
@@ -241,7 +242,7 @@ func (a *App) createMeetingReminder(ctx context.Context, p models.ChatProfile, l
 }
 
 func (a *App) maybeWorkNudge(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, byID map[string]map[string]any, occs []map[string]any, localDate string, localMin int, day logic.EventDay) {
-	if logic.InDailyWindow(localMin, a.Cfg.PhoneRestStartMin, a.Cfg.PhoneRestEndMin) {
+	if logic.Muted(p.MutedUntil, now) || logic.InDailyWindow(localMin, a.Cfg.PhoneRestStartMin, a.Cfg.PhoneRestEndMin) {
 		return
 	}
 	if _, busy := day.Busy(now); busy {
@@ -309,7 +310,7 @@ func (a *App) maybeWorkNudge(ctx context.Context, p models.ChatProfile, loc *tim
 }
 
 func (a *App) maybeStallNudge(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, byID map[string]map[string]any, occs []map[string]any, localDate string, localMin int, day logic.EventDay) {
-	if logic.InDailyWindow(localMin, a.Cfg.PhoneRestStartMin, a.Cfg.PhoneRestEndMin) {
+	if logic.Muted(p.MutedUntil, now) || logic.InDailyWindow(localMin, a.Cfg.PhoneRestStartMin, a.Cfg.PhoneRestEndMin) {
 		return
 	}
 	gap := a.Cfg.StallGapMin
@@ -337,6 +338,10 @@ func (a *App) maybeStallNudge(ctx context.Context, p models.ChatProfile, loc *ti
 		return
 	}
 	if a.laptopBusy(ctx) {
+		return
+	}
+	if a.blind(ctx, p.ChatID, now) {
+		a.Log.Info("нудж по простою пропущен: ни ноутбук, ни телефон не присылают данные")
 		return
 	}
 	if !a.nudgeCooldownPassed(ctx, p.ChatID, localDate, now, a.Cfg.StallCooldownMin, 150) {
@@ -445,7 +450,7 @@ func (a *App) nudgeAt(ctx context.Context, key, localDate string) time.Time {
 }
 
 func (a *App) maybeLaptopRestNudge(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, byID map[string]map[string]any, occs []map[string]any, localDate string, localMin int, day logic.EventDay) {
-	if localMin < p.MorningPlanMin || localMin >= p.EveningReviewMin {
+	if logic.Muted(p.MutedUntil, now) || localMin < p.MorningPlanMin || localMin >= p.EveningReviewMin {
 		return
 	}
 	if logic.InDailyWindow(localMin, a.Cfg.PhoneRestStartMin, a.Cfg.PhoneRestEndMin) {
@@ -524,6 +529,13 @@ func (a *App) laptopStatus(ctx context.Context) (*pomoclient.ActivityStatus, err
 		return found, nil
 	}
 	return nil, lastErr
+}
+
+func (a *App) blind(ctx context.Context, chatID int64, now time.Time) bool {
+	if st, err := a.laptopStatus(ctx); err == nil && st != nil && st.Tracking {
+		return false
+	}
+	return logic.PhoneSilent(a.phoneAppState(ctx, chatID), now, a.phoneAppSilent())
 }
 
 func (a *App) laptopBusy(ctx context.Context) bool {

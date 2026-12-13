@@ -117,7 +117,7 @@ func (a *App) buildDayReport(ctx context.Context, p models.ChatProfile, loc *tim
 		in.SessionsErr = serviceReason(err)
 		a.Log.Warn("отчёт о дне: сессии помидора недоступны", zap.Error(err))
 	}
-	if raw, err := a.PomoReport.ActivityReport(ctx, date, loc.String()); err == nil {
+	if raw, err := a.PomoReport.LaptopReport(ctx, date, loc.String()); err == nil {
 		if rep, perr := logic.ParseLaptopReport(raw, loc); perr == nil {
 			in.Laptop = &rep
 		} else {

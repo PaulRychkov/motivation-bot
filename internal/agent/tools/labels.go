@@ -20,7 +20,8 @@ var actionLabels = map[string]string{
 	"save_note":                "запомнил",
 	"send_ping":                "отправил сообщение",
 	"set_intervention_outcome": "отметил реакцию",
-	"mark_event_started":       "отметил начало события",
+	"report_event":             "записал время события",
+	"mute_nudges":              "отключил напоминания о работе",
 }
 
 // ActionLabel says what a tool that changes something did, or "" for a read-only tool.

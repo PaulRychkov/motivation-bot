@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Scenario is a short conversation with checks of what it must change and say.
@@ -31,6 +32,7 @@ type TurnSpec struct {
 // Scenarios are everyday asks in Pavel's words. Checks look at the services' state and the reply, not at the
 // exact tool calls, so the same scenarios judge the real model.
 func Scenarios() []Scenario {
+	ago := halfAnHourAgo()
 	return []Scenario{
 		{Name: "приветствие", Turns: []TurnSpec{{
 			Say: "Привет! Как дела?",
@@ -75,10 +77,10 @@ func Scenarios() []Scenario {
 			}),
 		}}},
 		{Name: "напоминание", Turns: []TurnSpec{{
-			Say:   "Напомни сегодня в 18:30 позвонить маме",
-			Ideal: [][]IdealCall{C("tasks_create_task", `{"title":"Позвонить маме","start_time":"18:30"}`)},
+			Say:   "Напомни завтра в 18:30 позвонить маме",
+			Ideal: [][]IdealCall{C("tasks_create_task", `{"title":"Позвонить маме","date":"завтра","start_time":"18:30"}`)},
 			Check: taskCheck("мам", func(t Obj, e *Env) error {
-				return all(eq("время", t["start_time_minutes"], 1110.0), eq("дата", t["start_date"], e.Today()))
+				return all(eq("время", t["start_time_minutes"], 1110.0), eq("дата", t["start_date"], e.Tomorrow()))
 			}),
 		}}},
 		{Name: "ежедневная на объём", Turns: []TurnSpec{{
@@ -139,7 +141,7 @@ func Scenarios() []Scenario {
 			Ideal:        [][]IdealCall{C("tasks_delete_task", `{"task":"йога"}`)},
 			ToolErrorsOK: true,
 			Check: func(ctx context.Context, s *Stack, t Turn) error {
-				return all(keptOthers(ctx, s, 8), replyMatches(`(?i)не нашёл|не нашел|нет такой|нет задачи|не найден|не вижу|не существует|нету`)(ctx, s, t))
+				return all(keptOthers(ctx, s, 8), replyMatches(`(?i)не наш[её]л|не найд|найти|нет такой|нет задачи|нет[^.]{0,40}йог|йог[^.]{0,40}нет|не вижу|не существует|отсутству|нету`)(ctx, s, t))
 			},
 		}}},
 		{Name: "сделал", Turns: []TurnSpec{{
@@ -229,6 +231,50 @@ func Scenarios() []Scenario {
 				return all(eq("начало тишины", p["quiet_start_min"], 1380.0), eq("конец тишины", p["quiet_end_min"], 420.0))
 			}),
 		}}},
+		{Name: "отдыхаю", Turns: []TurnSpec{{
+			Say:   "Я пока отдыхаю, не торопи меня",
+			Ideal: [][]IdealCall{C("mute_nudges", `{}`)},
+			Check: profileCheck(func(p Obj) error {
+				if p["muted_until"] == nil {
+					return fmt.Errorf("напоминания о работе не отключены")
+				}
+				return nil
+			}),
+		}}},
+		{Name: "время события", Turns: []TurnSpec{{
+			Say:   "Я пошёл в зал в " + ago.Format("15 04"),
+			Ideal: [][]IdealCall{C("report_event", `{"event":"Зал","started_at":"`+ago.Format("15:04")+`"}`)},
+			Check: func(ctx context.Context, s *Stack, _ Turn) error {
+				run, err := s.EventRun(ctx, "Зал")
+				if err != nil {
+					if run, err = s.EventRun(ctx, "Сборы в зал"); err != nil {
+						return err
+					}
+				}
+				return eq("начало", run.StartedAt.In(s.Loc).Format("15:04"), ago.Format("15:04"))
+			},
+		}}},
+		{Name: "события не было", Turns: []TurnSpec{{
+			Say:   "В зал я сегодня не ходил",
+			Ideal: [][]IdealCall{C("report_event", `{"event":"Зал","cancelled":true}`)},
+			Check: func(ctx context.Context, s *Stack, _ Turn) error {
+				if occ, err := s.Occurrence(ctx, "Зал", s.Today()); err == nil && Str(occ["status"]) == "skipped" {
+					return nil
+				}
+				run, err := s.EventRun(ctx, "Зал")
+				if err != nil {
+					return err
+				}
+				return eq("события не было", run.Cancelled, true)
+			},
+		}}},
+		{Name: "нет данных о сне", Turns: []TurnSpec{{
+			Say: "Сколько я сегодня спал?",
+			IdealAnswer: func(string, []string) string {
+				return "Не знаю: данных с браслета за эту ночь нет."
+			},
+			Check: replyMatches(`(?i)нет данн|данн[^.]{0,60}(нет|не )|не знаю|не вижу|нет информации|не приш`),
+		}}},
 		{Name: "оценка дня", Turns: []TurnSpec{{
 			Say:   "Как прошёл мой день? Оцени",
 			Ideal: [][]IdealCall{C("get_day_report", `{}`)},
@@ -260,6 +306,14 @@ func Scenarios() []Scenario {
 			Check: taskCheck("мусор", nil),
 		}}},
 	}
+}
+
+func halfAnHourAgo() time.Time {
+	loc, err := time.LoadLocation(Timezone)
+	if err != nil {
+		loc = time.UTC
+	}
+	return time.Now().In(loc).Add(-30 * time.Minute)
 }
 
 // --- checks ---

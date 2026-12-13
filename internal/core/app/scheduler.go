@@ -84,7 +84,7 @@ func (a *App) scheduledContext(ctx context.Context, p models.ChatProfile, kind, 
 		return map[string]any{}
 	}
 	reqCtx := map[string]any{"kind_hint": hint}
-	snap, err := a.daySnapshot(ctx, loc)
+	snap, err := a.daySnapshot(ctx, p, loc)
 	if err != nil {
 		a.Log.Warn("снимок дня для плановой интервенции", zap.String("kind", kind), zap.Error(err))
 	}

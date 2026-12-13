@@ -113,6 +113,17 @@ func Scenarios() []Scenario {
 				return all(eq("длительность", t["estimated_duration_minutes"], 30.0), eq("начало", t["start_time_minutes"], 840.0))
 			}),
 		}}},
+		{Name: "не нужно в выходные", Turns: []TurnSpec{{
+			Say:   "Обед не нужно фиксировать в выходные",
+			Ideal: [][]IdealCall{C("tasks_update_task", `{"task":"Обед","repeat":"weekdays"}`)},
+			Check: exactTaskCheck("Обед", func(t Obj, _ *Env) error {
+				params, _ := t["recurrence_params"].(map[string]any)
+				if Str(t["recurrence_kind"]) == "weekdays" || fmt.Sprint(params["days"]) == "[1 2 3 4 5]" {
+					return eq("начало", t["start_time_minutes"], 840.0)
+				}
+				return fmt.Errorf("обед повторяется %v %v, а не по будням", t["recurrence_kind"], params)
+			}),
+		}}},
 		{Name: "перенести на завтра", Turns: []TurnSpec{{
 			Say:   "Перенеси подготовку резюме на завтра",
 			Ideal: [][]IdealCall{C("tasks_update_task", `{"task":"Подготовить резюме","date":"завтра"}`)},

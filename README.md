@@ -94,7 +94,7 @@ Pure logic (activation matcher, schedule, phone timeline, day report metrics and
 
 ### Dialog scenarios
 
-`internal/agent/scenario` holds 37 Russian conversations (add, move, delete and mark tasks, what's on today,
+`internal/agent/scenario` holds 38 Russian conversations (add, move, delete and mark tasks, what's on today,
 pomodoro start, pause and settings, day report, a service being down) that drive the real agent loop against
 throwaway copies of the tasks backend and the pomodoro uitest-server, then check the tool calls, the resulting
 state and the reply. Nothing real is touched: both services get temporary SQLite databases.

@@ -93,15 +93,13 @@ func (s *Service) HandleOutgoing(ctx context.Context, topic string, _, value []b
 	if msg.ReplyToMessageID != nil {
 		params.ReplyParameters = &tgmodels.ReplyParameters{MessageID: int(*msg.ReplyToMessageID)}
 	}
-	sent, err := s.Bot.SendMessage(ctx, params)
+	sent, err := deliver(ctx, s.Bot.SendMessage, params, deliverDelays, deliverFor, s.Log)
 	if err != nil {
-		if msg.ReplyToMessageID != nil {
-			params.ReplyParameters = nil
-			sent, err = s.Bot.SendMessage(ctx, params)
-		}
-		if err != nil {
+		if ctx.Err() != nil {
 			return fmt.Errorf("send telegram message: %w", err)
 		}
+		s.Log.Error("сообщение не доставлено", zap.String("correlation_id", msg.CorrelationID), zap.Error(err))
+		return nil
 	}
 	confirmation := contracts.TgSent{
 		CorrelationID: msg.CorrelationID,
@@ -113,7 +111,7 @@ func (s *Service) HandleOutgoing(ctx context.Context, topic string, _, value []b
 		return fmt.Errorf("marshal tg sent: %w", err)
 	}
 	if err := s.Prod.Send(kafkax.TopicTgSent, fmt.Sprint(msg.ChatID), b); err != nil {
-		return fmt.Errorf("publish tg sent: %w", err)
+		s.Log.Error("подтверждение отправки не опубликовано", zap.String("correlation_id", msg.CorrelationID), zap.Error(err))
 	}
 	return nil
 }

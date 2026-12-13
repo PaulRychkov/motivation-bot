@@ -110,9 +110,12 @@ func TestOfflineActivityReachesThePomodoro(t *testing.T) {
 		t.Fatalf("a correction refused once is sent on the next run: %+v", got)
 	}
 
+	for _, occ := range day.occs[gymDate] {
+		occ["status"] = "missed"
+	}
 	f.sync(1440 + 60)
 	if got := day.taken(); len(got) != 0 {
-		t.Fatalf("yesterday has not changed: %+v", got)
+		t.Fatalf("the tasks service closing the day does not take the gym back: %+v", got)
 	}
 	f.a.DB.Where("1 = 1").Delete(&models.DeviceEvent{})
 	f.sync(1440 + 70)

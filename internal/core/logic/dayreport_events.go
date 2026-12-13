@@ -54,6 +54,7 @@ func reportEvents(in DayReportInput, loc *time.Location) ([]plannedEvent, []Even
 		}
 		sport := IsSportTitle(e.Title) || e.Measured()
 		switch {
+		case e.Missed && !realized[e.TaskID]:
 		case declined[e.TaskID] && len(phases[e.TaskID]) == 0:
 			if start, _ := d.plannedSpan(e); start.Before(in.To) {
 				lines = append(lines, EventLine{Title: e.Title, Source: EventByDeclined})

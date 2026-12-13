@@ -135,7 +135,7 @@ func (d EventDay) Busy(now time.Time) (string, bool) {
 	}
 	realized, declined := d.realizedChains(), d.declinedChains()
 	for _, e := range d.Events {
-		if e.RequiresPomodoro || realized[e.TaskID] || declined[e.TaskID] || e.DurationMin <= 0 {
+		if e.RequiresPomodoro || e.Missed || realized[e.TaskID] || declined[e.TaskID] || e.DurationMin <= 0 {
 			continue
 		}
 		start, end := d.plannedSpan(e)
@@ -167,7 +167,7 @@ func (d EventDay) LastOfflineEnd(now time.Time) (time.Time, bool) {
 	}
 	realized, declined := d.realizedChains(), d.declinedChains()
 	for _, e := range d.Events {
-		if e.RequiresPomodoro || realized[e.TaskID] || declined[e.TaskID] || e.DurationMin <= 0 {
+		if e.RequiresPomodoro || e.Missed || realized[e.TaskID] || declined[e.TaskID] || e.DurationMin <= 0 {
 			continue
 		}
 		_, end := d.plannedSpan(e)

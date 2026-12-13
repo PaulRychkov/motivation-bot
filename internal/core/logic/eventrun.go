@@ -17,6 +17,7 @@ const (
 	PhaseSourceChain     = "chain"
 
 	workoutStartSlack = 30 * time.Minute
+	occurrenceMissed  = "missed"
 )
 
 type PlanEvent struct {
@@ -27,6 +28,7 @@ type PlanEvent struct {
 	ActivityKind string
 	ConfirmStart bool
 	MeasuredBy   string
+	Missed       bool
 	// RequiresPomodoro marks work blocks; events without pomodoros (gym, road, lunch) are offline time.
 	RequiresPomodoro bool
 }
@@ -89,6 +91,7 @@ func PlanEventsFrom(byID map[string]map[string]any, occs []map[string]any, open 
 		kind, _ := task["activity_kind"].(string)
 		confirm, _ := task["confirm_start"].(bool)
 		measured, _ := task["measured_by"].(string)
+		status, _ := occ["status"].(string)
 		requires := true
 		if v, ok := task["requires_pomodoro"].(bool); ok {
 			requires = v
@@ -101,6 +104,7 @@ func PlanEventsFrom(byID map[string]map[string]any, occs []map[string]any, open 
 			ActivityKind: EffectiveActivityKind(kind),
 			ConfirmStart: confirm,
 			MeasuredBy:   measured,
+			Missed:       status == occurrenceMissed,
 
 			RequiresPomodoro: requires,
 		})

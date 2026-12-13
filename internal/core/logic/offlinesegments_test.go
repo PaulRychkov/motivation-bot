@@ -180,3 +180,20 @@ func TestDayFactsAndDataStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestMissedEventsCountOnlyWithEvidence(t *testing.T) {
+	events := gymDay()[:3]
+	for i := range events {
+		events[i].Missed = true
+	}
+	d := EventDay{Day: evAt(0, 0), Events: events}
+	if title, busy := d.Busy(evAt(7, 30)); busy {
+		t.Fatalf("nobody was at the gym by the plan alone: %q", title)
+	}
+	w := workout(evAt(16, 0), evAt(17, 0))
+	d.Phases = RealizeEvents(RealizeInput{Day: d.Day, Events: events, Workouts: []HealthSession{w}, Now: evAt(23, 0)})
+	d.Workouts = []HealthSession{w}
+	if got := offlineLines(d.OfflineSegments(evAt(24, 0))); !strings.Contains(got, "16:00-17:00 Зал useful sport") {
+		t.Fatalf("the band shows the gym took place: %s", got)
+	}
+}

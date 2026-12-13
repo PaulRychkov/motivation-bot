@@ -52,6 +52,7 @@ func main() {
 	}
 	defer consumer.Close()
 
+	consumer.RequireSuccess(kafkax.TopicTgOutgoing)
 	go consumer.Run(ctx)
 
 	srv := &http.Server{Addr: ":8084", Handler: svc.HealthHandler()}

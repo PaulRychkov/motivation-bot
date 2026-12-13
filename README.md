@@ -276,6 +276,7 @@ The sum is clamped to 0–10 and rounded to 0.1. Plan completion is worth at mos
 - The free_ping budget is a count() of interventions over the profile's local day; praise and question are outside the budget; free_ping/question are started by the agent with the send_ping tool (POST /internal/v1/interventions).
 - Quiet hours support an interval across midnight; paused_until stops every touch.
 - Windows: pending → ignored with empty evidence (worker every ~5 min); refused/rescheduled are set only by the agent.
+- A message Telegram does not take because of the network, the proxy, a 5xx or a 429 is sent again for up to 15 minutes, and an interrupted one is picked up after a restart; a refusal (blocked bot, bad request) is logged and dropped.
 - Retention: dialog 30 days (the last 200 messages always stay), inbox 90 days, phone device events `BOT_DEVICE_EVENTS_RETENTION_DAYS`.
 
 ## Day snapshot and task understanding

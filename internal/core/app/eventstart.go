@@ -29,8 +29,10 @@ const (
 
 var errQuestionAnswered = errors.New("вопрос уже закрыт")
 
-// skippedOccurrence marks plan occurrences the user dropped for the day: they are not part of the real day.
-var skippedOccurrence = map[string]bool{"skipped": true, "missed": true, "rescheduled": true}
+// skippedOccurrence marks plan occurrences the user dropped for the day: they are not part of the real
+// day. A missed one stays: the tasks service marks every event nobody ticked off so at night, whether
+// it took place or not.
+var skippedOccurrence = map[string]bool{"skipped": true, "rescheduled": true}
 
 func plannedOccurrences(occs []map[string]any) []map[string]any {
 	out := make([]map[string]any, 0, len(occs))

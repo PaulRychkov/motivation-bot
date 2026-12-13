@@ -161,6 +161,7 @@ func Start(dataDir, openrouterKey, model, tasksMCP, pomodoroMCP string) string {
 	}()
 
 	llm := openrouter.New(cfg.OpenRouterAPIKey, cfg.OpenRouterBaseURL)
+	llm.ReasoningEffort = cfg.LLMReasoningEffort
 	store := prompts.New(cfg.PromptDir, bot.PromptsFS, run.Fallbacks)
 	coreCli := coreclient.New(cfg.CoreURL)
 	engine := &react.Engine{

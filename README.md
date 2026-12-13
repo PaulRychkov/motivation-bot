@@ -139,6 +139,7 @@ foreground).
 | BOT_DEFAULT_TIMEZONE | Europe/Moscow | timezone of new profiles |
 | BOT_LLM_TIMEOUT_SECONDS | 90 | timeout of one LLM call |
 | BOT_LLM_MAX_TOKENS | 4096 | answer cap per LLM call; without it a gateway may reserve the model maximum against the key limit and answer 402 |
+| BOT_LLM_REASONING_EFFORT | (unset) | when set (`none`, `low`, `medium`, …), sent as the gateway's `reasoning.effort`. Whatever it is, an answer the gateway returns only as `reasoning` with an empty `content` is still used (a tool call in it is recovered, otherwise the closing Russian part becomes the reply) |
 | BOT_REACT_MAX_ITERATIONS | 8 | ReAct loop iteration limit |
 | BOT_SCHEDULER_SECONDS | 60 | scheduler tick |
 | BOT_DEADLINE_POLL_SECONDS | 900 | tasks deadline polling |

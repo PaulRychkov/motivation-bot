@@ -47,6 +47,7 @@ func main() {
 	defer prod.Close()
 
 	llm := openrouter.New(cfg.OpenRouterAPIKey, cfg.OpenRouterBaseURL)
+	llm.ReasoningEffort = cfg.LLMReasoningEffort
 	store := prompts.New(cfg.PromptDir, bot.PromptsFS, run.Fallbacks)
 	core := coreclient.New(cfg.CoreURL)
 

@@ -383,3 +383,35 @@ func TestPlainError(t *testing.T) {
 		}
 	}
 }
+
+func TestRunAnswerInReasoning(t *testing.T) {
+	llm := &mockLLM{responses: []openrouter.Message{{Role: "assistant", Reasoning: "User says hi.\n\nПривет! Чем помочь?"}}}
+	e := &Engine{LLM: llm, Model: "m", MaxIterations: 5, StepTimeout: time.Second}
+	got, err := e.Run(context.Background(), &mockTools{defs: []openrouter.Tool{profileTool()}},
+		[]openrouter.Message{{Role: "user", Content: "привет"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "Привет! Чем помочь?" {
+		t.Errorf("ответ = %q", got)
+	}
+}
+
+func TestRunToolCallInReasoning(t *testing.T) {
+	llm := &mockLLM{responses: []openrouter.Message{
+		{Role: "assistant", Reasoning: `I need the profile. {"name":"get_profile","arguments":{}}`},
+		{Role: "assistant", Reasoning: "Ответ: часовой пояс Europe/Moscow."},
+	}}
+	tls := &mockTools{defs: []openrouter.Tool{profileTool()}, result: `{"timezone":"Europe/Moscow"}`}
+	e := &Engine{LLM: llm, Model: "m", MaxIterations: 5, StepTimeout: time.Second}
+	got, err := e.Run(context.Background(), tls, []openrouter.Message{{Role: "user", Content: "таймзона?"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tls.executed) != 1 || tls.executed[0] != "get_profile" {
+		t.Errorf("инструменты = %v", tls.executed)
+	}
+	if got != "часовой пояс Europe/Moscow." {
+		t.Errorf("ответ = %q", got)
+	}
+}

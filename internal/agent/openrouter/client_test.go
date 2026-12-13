@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -162,5 +163,82 @@ func TestChatNullContent(t *testing.T) {
 	var m Message
 	if err := json.Unmarshal([]byte(`{"role":"assistant","content":null}`), &m); err != nil || m.Content != "" {
 		t.Fatalf("m=%+v err=%v", m, err)
+	}
+}
+
+func TestChatAnswerInReasoning(t *testing.T) {
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"",
+			"reasoning":"The user wants one word.\n\nГотов."},"finish_reason":"stop"}]}`))
+	}))
+	defer srv.Close()
+
+	c := New("k", srv.URL)
+	c.ReasoningEffort = "low"
+	msg, err := c.Chat(context.Background(), ChatRequest{Model: "m", Messages: []Message{{Role: "user", Content: "?"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.Content != "Готов." {
+		t.Errorf("content = %q", msg.Content)
+	}
+	if msg.FinishReason != "stop" || msg.Reasoning == "" {
+		t.Errorf("finish = %q reasoning = %q", msg.FinishReason, msg.Reasoning)
+	}
+	if r, _ := gotBody["reasoning"].(map[string]any); r["effort"] != "low" {
+		t.Errorf("reasoning в запросе = %v", gotBody["reasoning"])
+	}
+	// The reasoning is never sent back in the history.
+	b, _ := json.Marshal(msg)
+	if strings.Contains(string(b), "reasoning") || strings.Contains(string(b), "finish") {
+		t.Errorf("лишние поля в истории: %s", b)
+	}
+}
+
+func TestChatReasoningLeftToCallerWithTools(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":null,"reasoning_content":"думаю"}}]}`))
+	}))
+	defer srv.Close()
+	msg, err := New("k", srv.URL).Chat(context.Background(), ChatRequest{Model: "m",
+		Tools: []Tool{{Type: "function", Function: ToolFunction{Name: "x"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.Content != "" || msg.Reasoning != "думаю" {
+		t.Errorf("content = %q reasoning = %q", msg.Content, msg.Reasoning)
+	}
+}
+
+func TestChatNoReasoningOptionByDefault(t *testing.T) {
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ок"}}]}`))
+	}))
+	defer srv.Close()
+	if _, err := New("k", srv.URL).Chat(context.Background(), ChatRequest{Model: "m"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := gotBody["reasoning"]; ok {
+		t.Errorf("reasoning не должен отправляться без настройки: %v", gotBody["reasoning"])
+	}
+}
+
+func TestAnswerFromReasoning(t *testing.T) {
+	cases := map[string]string{
+		"Готов.": "Готов.",
+		"The user greets. I should reply in Russian.\n\nПривет! Чем помочь?": "Привет! Чем помочь?",
+		"Let me think.\nОтвет: Задача добавлена.":                            "Задача добавлена.",
+		"<think>hidden</think>Final answer: «Сделано»":                       "Сделано",
+		"Planning in English only.":                                          "Planning in English only.",
+		"Пользователь спрашивает про сон.\n\nДанных о сне нет.\n\nСкажу, что телефон не присылал.": "Пользователь спрашивает про сон.\n\nДанных о сне нет.\n\nСкажу, что телефон не присылал.",
+	}
+	for in, want := range cases {
+		if got := AnswerFromReasoning(in); got != want {
+			t.Errorf("AnswerFromReasoning(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

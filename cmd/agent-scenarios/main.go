@@ -47,6 +47,7 @@ func main() {
 	var llm *openrouter.Client
 	if !*ideal {
 		llm = openrouter.New(cfg.OpenRouterAPIKey, cfg.OpenRouterBaseURL)
+		llm.ReasoningEffort = cfg.LLMReasoningEffort
 		if err := preflight(ctx, llm, *model, cfg.OpenRouterBaseURL); err != nil {
 			fail("%v", err)
 		}
@@ -125,12 +126,16 @@ func preflight(ctx context.Context, llm *openrouter.Client, model, baseURL strin
 	msg, err := llm.Chat(pctx, openrouter.ChatRequest{
 		Model:     model,
 		Messages:  []openrouter.Message{{Role: "user", Content: "Ответь одним словом: готов."}},
-		MaxTokens: 200,
+		MaxTokens: 1000,
 	})
 	if err != nil {
 		return fmt.Errorf("модель %s через %s не отвечает (%.0fs): %v", model, hostOf(baseURL), time.Since(start).Seconds(), err)
 	}
-	fmt.Printf("модель отвечает за %.1fs: %q\n", time.Since(start).Seconds(), oneLine(msg.Content, 80))
+	fmt.Printf("модель отвечает за %.1fs: %q (finish %s, reasoning %d симв.)\n", time.Since(start).Seconds(),
+		oneLine(msg.Content, 80), msg.FinishReason, len([]rune(msg.Reasoning)))
+	if strings.TrimSpace(msg.Content) == "" {
+		return fmt.Errorf("модель %s ответила пустым текстом (finish %s, reasoning %d симв.)", model, msg.FinishReason, len([]rune(msg.Reasoning)))
+	}
 	return nil
 }
 

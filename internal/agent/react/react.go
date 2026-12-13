@@ -340,6 +340,20 @@ func normalize(m openrouter.Message, known map[string]bool, step int) openrouter
 			m.ToolCalls[i].ID = fmt.Sprintf("call_%d_%d", step, i)
 		}
 	}
+	if len(m.ToolCalls) == 0 && m.Content == "" && strings.TrimSpace(m.Reasoning) != "" {
+		// Some gateways (AI Gateway with reasoning models) return the whole output, answer and all, as
+		// "reasoning" with an empty content. Recover a tool call from it, or else the answer.
+		r := thinkRe.ReplaceAllString(m.Reasoning, "")
+		if calls, _ := textToolCalls(r, known); len(calls) > 0 {
+			for i := range calls {
+				calls[i].ID = fmt.Sprintf("rsn_%d_%d", step, i)
+			}
+			m.ToolCalls = calls
+			return m
+		}
+		m.Content = openrouter.AnswerFromReasoning(r)
+		return m
+	}
 	if len(m.ToolCalls) > 0 || m.Content == "" {
 		return m
 	}

@@ -25,22 +25,24 @@ type Config struct {
 	LLMModel          string
 	LLMTimeoutSec     int
 	LLMMaxTokens      int
-	ReactMaxIter      int
-	CoreURL           string
-	TasksURL          string
-	PomodoroURL       string
-	PomodoroReportURL string
-	PomodoroReportKey string
-	TasksMCPURL       string
-	PomodoroMCPURL    string
-	PromptDir         string
-	MigrationsDir     string
-	DefaultTimezone   string
-	DispatchPeriodSec int
-	WindowWorkerSec   int
-	DeadlinePollSec   int
-	SchedulerSec      int
-	OutboxRelaySec    int
+	// LLMReasoningEffort is sent as the gateway's reasoning.effort when set (BOT_LLM_REASONING_EFFORT).
+	LLMReasoningEffort string
+	ReactMaxIter       int
+	CoreURL            string
+	TasksURL           string
+	PomodoroURL        string
+	PomodoroReportURL  string
+	PomodoroReportKey  string
+	TasksMCPURL        string
+	PomodoroMCPURL     string
+	PromptDir          string
+	MigrationsDir      string
+	DefaultTimezone    string
+	DispatchPeriodSec  int
+	WindowWorkerSec    int
+	DeadlinePollSec    int
+	SchedulerSec       int
+	OutboxRelaySec     int
 
 	DBDriver               string
 	DBPath                 string
@@ -105,6 +107,7 @@ func Load() Config {
 	v.SetDefault("LLM_MODEL", "thinkingmachines/inkling-2-small")
 	v.SetDefault("LLM_TIMEOUT_SECONDS", 90)
 	v.SetDefault("LLM_MAX_TOKENS", 4096)
+	v.SetDefault("LLM_REASONING_EFFORT", "")
 	v.SetDefault("REACT_MAX_ITERATIONS", 8)
 	v.SetDefault("CORE_URL", "http://localhost:8083")
 	v.SetDefault("TASKS_URL", "http://localhost:8081")
@@ -155,36 +158,37 @@ func Load() Config {
 	v.SetDefault("CHAT_CHAT_ID", 0)
 
 	return Config{
-		HTTPPort:          v.GetInt("HTTP_PORT"),
-		DBHost:            v.GetString("DB_HOST"),
-		DBPort:            v.GetInt("DB_PORT"),
-		DBUser:            v.GetString("DB_USER"),
-		DBPassword:        v.GetString("DB_PASSWORD"),
-		DBName:            v.GetString("DB_NAME"),
-		DBSSLMode:         v.GetString("DB_SSLMODE"),
-		KafkaBrokers:      splitCSV(v.GetString("KAFKA_BROKERS")),
-		TelegramToken:     strings.TrimSpace(os.Getenv("TELEGRAM_BOT_TOKEN")),
-		OpenRouterAPIKey:  strings.TrimSpace(os.Getenv("OPENROUTER_API_KEY")),
-		OpenRouterBaseURL: strings.TrimRight(v.GetString("OPENROUTER_BASE_URL"), "/"),
-		LLMModel:          v.GetString("LLM_MODEL"),
-		LLMTimeoutSec:     v.GetInt("LLM_TIMEOUT_SECONDS"),
-		LLMMaxTokens:      v.GetInt("LLM_MAX_TOKENS"),
-		ReactMaxIter:      v.GetInt("REACT_MAX_ITERATIONS"),
-		CoreURL:           strings.TrimRight(v.GetString("CORE_URL"), "/"),
-		TasksURL:          strings.TrimRight(v.GetString("TASKS_URL"), "/"),
-		PomodoroURL:       strings.TrimRight(v.GetString("POMODORO_URL"), "/"),
-		PomodoroReportURL: strings.TrimRight(firstNonEmpty(v.GetString("POMODORO_REPORT_URL"), v.GetString("POMODORO_URL")), "/"),
-		PomodoroReportKey: strings.TrimSpace(v.GetString("POMODORO_REPORT_TOKEN")),
-		TasksMCPURL:       v.GetString("TASKS_MCP_URL"),
-		PomodoroMCPURL:    v.GetString("POMODORO_MCP_URL"),
-		PromptDir:         v.GetString("PROMPT_DIR"),
-		MigrationsDir:     v.GetString("MIGRATIONS_DIR"),
-		DefaultTimezone:   v.GetString("DEFAULT_TIMEZONE"),
-		DispatchPeriodSec: v.GetInt("DISPATCH_PERIOD_SECONDS"),
-		WindowWorkerSec:   v.GetInt("WINDOW_WORKER_SECONDS"),
-		DeadlinePollSec:   v.GetInt("DEADLINE_POLL_SECONDS"),
-		SchedulerSec:      v.GetInt("SCHEDULER_SECONDS"),
-		OutboxRelaySec:    v.GetInt("OUTBOX_RELAY_SECONDS"),
+		HTTPPort:           v.GetInt("HTTP_PORT"),
+		DBHost:             v.GetString("DB_HOST"),
+		DBPort:             v.GetInt("DB_PORT"),
+		DBUser:             v.GetString("DB_USER"),
+		DBPassword:         v.GetString("DB_PASSWORD"),
+		DBName:             v.GetString("DB_NAME"),
+		DBSSLMode:          v.GetString("DB_SSLMODE"),
+		KafkaBrokers:       splitCSV(v.GetString("KAFKA_BROKERS")),
+		TelegramToken:      strings.TrimSpace(os.Getenv("TELEGRAM_BOT_TOKEN")),
+		OpenRouterAPIKey:   strings.TrimSpace(os.Getenv("OPENROUTER_API_KEY")),
+		OpenRouterBaseURL:  strings.TrimRight(v.GetString("OPENROUTER_BASE_URL"), "/"),
+		LLMModel:           v.GetString("LLM_MODEL"),
+		LLMTimeoutSec:      v.GetInt("LLM_TIMEOUT_SECONDS"),
+		LLMMaxTokens:       v.GetInt("LLM_MAX_TOKENS"),
+		LLMReasoningEffort: strings.TrimSpace(v.GetString("LLM_REASONING_EFFORT")),
+		ReactMaxIter:       v.GetInt("REACT_MAX_ITERATIONS"),
+		CoreURL:            strings.TrimRight(v.GetString("CORE_URL"), "/"),
+		TasksURL:           strings.TrimRight(v.GetString("TASKS_URL"), "/"),
+		PomodoroURL:        strings.TrimRight(v.GetString("POMODORO_URL"), "/"),
+		PomodoroReportURL:  strings.TrimRight(firstNonEmpty(v.GetString("POMODORO_REPORT_URL"), v.GetString("POMODORO_URL")), "/"),
+		PomodoroReportKey:  strings.TrimSpace(v.GetString("POMODORO_REPORT_TOKEN")),
+		TasksMCPURL:        v.GetString("TASKS_MCP_URL"),
+		PomodoroMCPURL:     v.GetString("POMODORO_MCP_URL"),
+		PromptDir:          v.GetString("PROMPT_DIR"),
+		MigrationsDir:      v.GetString("MIGRATIONS_DIR"),
+		DefaultTimezone:    v.GetString("DEFAULT_TIMEZONE"),
+		DispatchPeriodSec:  v.GetInt("DISPATCH_PERIOD_SECONDS"),
+		WindowWorkerSec:    v.GetInt("WINDOW_WORKER_SECONDS"),
+		DeadlinePollSec:    v.GetInt("DEADLINE_POLL_SECONDS"),
+		SchedulerSec:       v.GetInt("SCHEDULER_SECONDS"),
+		OutboxRelaySec:     v.GetInt("OUTBOX_RELAY_SECONDS"),
 
 		DBDriver:               v.GetString("DB_DRIVER"),
 		DBPath:                 v.GetString("DB_PATH"),

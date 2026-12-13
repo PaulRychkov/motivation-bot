@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -15,6 +16,9 @@ type Client struct {
 	apiKey  string
 	baseURL string
 	http    *http.Client
+	// ReasoningEffort, when set ("none", "low", ...), is sent as reasoning.effort with every request that sets
+	// no reasoning options of its own.
+	ReasoningEffort string
 }
 
 func New(apiKey, baseURL string) *Client {
@@ -30,6 +34,18 @@ type Message struct {
 	Content    string     `json:"content"`
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"`
+
+	// Reasoning is the model's thinking when the gateway returns it apart from the answer ("reasoning" or
+	// "reasoning_content"). It is never sent back.
+	Reasoning string `json:"-"`
+	// FinishReason is why the model stopped ("stop", "length", "tool_calls"). It is never sent back.
+	FinishReason string `json:"-"`
+}
+
+// ReasoningOptions is the gateway's reasoning control (AI Gateway, OpenRouter).
+type ReasoningOptions struct {
+	Effort  string `json:"effort,omitempty"`
+	Exclude bool   `json:"exclude,omitempty"`
 }
 
 type ToolCall struct {
@@ -62,13 +78,16 @@ type ChatRequest struct {
 	Stream      bool      `json:"stream,omitempty"`
 	Tools       []Tool    `json:"tools,omitempty"`
 	ToolChoice  any       `json:"tool_choice,omitempty"`
+	// Reasoning is sent only when set: not every model accepts it.
+	Reasoning *ReasoningOptions `json:"reasoning,omitempty"`
 }
 
 func Float(v float64) *float64 { return &v }
 
 type chatResponse struct {
 	Choices []struct {
-		Message Message `json:"message"`
+		Message      Message `json:"message"`
+		FinishReason string  `json:"finish_reason"`
 	} `json:"choices"`
 	Error *struct {
 		Message string `json:"message"`
@@ -77,6 +96,9 @@ type chatResponse struct {
 
 func (c *Client) Chat(ctx context.Context, in ChatRequest) (Message, error) {
 	in.Stream = false
+	if in.Reasoning == nil && c.ReasoningEffort != "" {
+		in.Reasoning = &ReasoningOptions{Effort: c.ReasoningEffort}
+	}
 	body, err := json.Marshal(in)
 	if err != nil {
 		return Message{}, fmt.Errorf("marshal chat request: %w", err)
@@ -120,8 +142,14 @@ func (c *Client) Chat(ctx context.Context, in ChatRequest) (Message, error) {
 		return Message{}, fmt.Errorf("openrouter: пустой ответ")
 	}
 	msg := cr.Choices[0].Message
+	msg.FinishReason = cr.Choices[0].FinishReason
 	if msg.Role == "" {
 		msg.Role = "assistant"
+	}
+	if len(in.Tools) == 0 && len(msg.ToolCalls) == 0 && strings.TrimSpace(msg.Content) == "" && strings.TrimSpace(msg.Reasoning) != "" {
+		// The answer came as "reasoning" with an empty content (AI Gateway with reasoning models). A request
+		// with tools leaves this to the caller, which may find a tool call in it.
+		msg.Content = AnswerFromReasoning(msg.Reasoning)
 	}
 	return msg, nil
 }
@@ -152,16 +180,22 @@ func (e *HTTPError) Error() string {
 // UnmarshalJSON accepts the shapes providers send: content as a string, null or a list of parts.
 func (m *Message) UnmarshalJSON(b []byte) error {
 	var raw struct {
-		Role       string          `json:"role"`
-		Content    json.RawMessage `json:"content"`
-		ToolCalls  []ToolCall      `json:"tool_calls"`
-		ToolCallID string          `json:"tool_call_id"`
+		Role             string          `json:"role"`
+		Content          json.RawMessage `json:"content"`
+		ToolCalls        []ToolCall      `json:"tool_calls"`
+		ToolCallID       string          `json:"tool_call_id"`
+		Reasoning        json.RawMessage `json:"reasoning"`
+		ReasoningContent json.RawMessage `json:"reasoning_content"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
 	}
 	m.Role, m.ToolCalls, m.ToolCallID = raw.Role, raw.ToolCalls, raw.ToolCallID
 	m.Content = contentText(raw.Content)
+	m.Reasoning = contentText(raw.Reasoning)
+	if m.Reasoning == "" {
+		m.Reasoning = contentText(raw.ReasoningContent)
+	}
 	return nil
 }
 
@@ -219,4 +253,36 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return string(r[:n]) + "…"
+}
+
+var (
+	cyrillicRe     = regexp.MustCompile(`\p{Cyrillic}`)
+	answerMarkerRe = regexp.MustCompile(`(?i)(?:^|\n)\s*(?:\*\*)?(?:итоговый ответ|окончательный ответ|ответ пользователю|ответ|final answer|answer)(?:\*\*)?\s*[:：]\s*`)
+)
+
+// AnswerFromReasoning picks the answer out of a model's reasoning text, for a reply that came with an empty content.
+// It takes what follows the last "Ответ:"/"Answer:" marker if there is one, otherwise the closing part written in
+// Russian (the reply language), otherwise the whole text.
+func AnswerFromReasoning(r string) string {
+	if i := strings.Index(r, "</think>"); i >= 0 {
+		r = r[i+len("</think>"):]
+	}
+	r = strings.TrimSpace(r)
+	if locs := answerMarkerRe.FindAllStringIndex(r, -1); len(locs) > 0 {
+		if tail := strings.TrimSpace(r[locs[len(locs)-1][1]:]); tail != "" {
+			return strings.Trim(tail, `"«»`)
+		}
+	}
+	paras := strings.Split(r, "\n\n")
+	if len(paras) > 1 && cyrillicRe.MatchString(r) {
+		// Keep the trailing run of paragraphs that are in Russian: the thinking before it is usually English.
+		start := len(paras)
+		for start > 0 && cyrillicRe.MatchString(paras[start-1]) {
+			start--
+		}
+		if start < len(paras) && start > 0 {
+			return strings.TrimSpace(strings.Join(paras[start:], "\n\n"))
+		}
+	}
+	return r
 }

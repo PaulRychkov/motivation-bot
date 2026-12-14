@@ -1,0 +1,331 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/PaulRychkov/motivation-bot/internal/contracts"
+	"github.com/PaulRychkov/motivation-bot/internal/core/forms"
+	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
+	"github.com/PaulRychkov/motivation-bot/internal/core/tasksclient"
+	"github.com/PaulRychkov/motivation-bot/internal/kafkax"
+)
+
+type fakeTasks struct {
+	mu       sync.Mutex
+	records  map[string]tasksclient.Record
+	off      map[string]bool
+	measured int
+	broken   bool
+}
+
+const (
+	fakeProgram = `{"title":"Сплит","days":[{"title":"Спина","groups":[{"name":"Спина","sets":7}]},{"title":"Бицепс","groups":[
+		{"name":"Бицепс","sets":6,"exercises":[{"name":"Подъём штанги","weight":30}]},{"name":"Квадрицепс","sets":6},{"name":"Задняя дельта","sets":3}]}]}`
+	fakeExercises = `[{"group":"Бицепс","times":1,"exercises":[{"name":"Подъём штанги","times":2,"last":{"date":"2026-12-10","weight":32.5,"reps":8}},{"name":"Молотки","times":1}]},
+		{"group":"Квадрицепс","times":1,"exercises":[{"name":"Приседания","times":1}]},{"group":"Грудь","times":1,"exercises":[{"name":"Жим лёжа","times":1}]}]`
+	fakeFoods = `[{"id":"1","name":"Гречка варёная","match":1,"per_100":{"kcal":92,"protein":3.4,"iron":0.8}},{"id":"2","name":"Гречка сухая","match":0.6,"per_100":{"kcal":343}}]`
+)
+
+func newFakeTasks(t *testing.T, a *App) *fakeTasks {
+	t.Helper()
+	f := &fakeTasks{records: map[string]tasksclient.Record{}, off: map[string]bool{}}
+	srv := httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(srv.Close)
+	a.Tasks = tasksclient.New(srv.URL)
+	return f
+}
+
+func (f *fakeTasks) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	path := strings.TrimPrefix(r.URL.Path, "/api/v1")
+	reply := func(v any) { _ = json.NewEncoder(w).Encode(v) }
+	kind, id, _ := strings.Cut(strings.TrimPrefix(path, "/records/"), "/")
+	switch {
+	case path == "/features":
+		list := []map[string]any{}
+		for _, key := range []string{featureSport, featureSurvey, featureWeights} {
+			list = append(list, map[string]any{"key": key, "active": !f.off[key]})
+		}
+		reply(list)
+	case path == "/sport/summary":
+		reply(map[string]any{"program": map[string]any{"id": "p1", "data": json.RawMessage(fakeProgram)}, "planned": []map[string]any{{"date": "2099-01-01", "program_day": 1}}})
+	case path == "/sport/exercises":
+		_, _ = w.Write([]byte(fakeExercises))
+	case path == "/nutrition/foods" && strings.Contains(strings.ToLower(r.URL.Query().Get("q")), "гречка"):
+		_, _ = w.Write([]byte(fakeFoods))
+	case path == "/nutrition/foods":
+		_, _ = w.Write([]byte(`[]`))
+	case path == "/nutrition/dishes":
+		_, _ = w.Write([]byte(`[{"title":"Овсянка","total":{"kcal":350},"items":[{"name":"Овсянка","grams":250,"nutrients":{"kcal":350}}]}]`))
+	case path == "/sport/measured":
+		f.measured++
+		var in tasksclient.MeasuredWorkout
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		kept, known := f.records[in.ID]
+		if !known {
+			data, _ := json.Marshal(map[string]any{"type": in.Type, "status": "measured", "started_at": in.StartedAt, "ended_at": in.EndedAt, "calories": 210})
+			kept = tasksclient.Record{ID: in.ID, Kind: "workout", Date: in.StartedAt.In(time.FixedZone("", 5*3600)).Format("2006-01-02"), Data: data}
+			f.records[in.ID] = kept
+		}
+		reply(kept)
+	case id == "" && r.Method == http.MethodGet:
+		list := []tasksclient.Record{}
+		for _, rec := range f.records {
+			if rec.Kind == kind && rec.Date >= r.URL.Query().Get("from") && rec.Date <= r.URL.Query().Get("to") {
+				list = append(list, rec)
+			}
+		}
+		reply(list)
+	case r.Method == http.MethodPut && f.broken:
+		w.WriteHeader(http.StatusInternalServerError)
+	case r.Method == http.MethodPut:
+		var in struct {
+			Date string          `json:"date"`
+			Data json.RawMessage `json:"data"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		f.records[id] = tasksclient.Record{ID: id, Kind: kind, Date: in.Date, Data: in.Data}
+		reply(f.records[id])
+	case r.Method == http.MethodDelete:
+		delete(f.records, id)
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		w.WriteHeader(http.StatusNotFound)
+	}
+}
+
+func (f *fakeTasks) only(t *testing.T, kind string, out any) tasksclient.Record {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var found []tasksclient.Record
+	for _, r := range f.records {
+		if r.Kind == kind {
+			found = append(found, r)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("%d records of %s, want one", len(found), kind)
+	}
+	if err := json.Unmarshal(found[0].Data, out); err != nil {
+		t.Fatal(err)
+	}
+	return found[0]
+}
+
+func formsApp(t *testing.T) (*App, *recordingSender, *fakeTasks) {
+	a := sqliteApp(t, "")
+	sender := &recordingSender{}
+	a.Prod = sender
+	return a, sender, newFakeTasks(t, a)
+}
+
+func act(t *testing.T, a *App, id uuid.UUID, acts ...string) models.FormCard {
+	t.Helper()
+	var card models.FormCard
+	for _, one := range acts {
+		raw, _ := json.Marshal(contracts.TgUpdate{ChatID: testChatID, CallbackID: "1", CallbackData: forms.Callback(id.String(), one)})
+		if err := a.HandleTgUpdate(context.Background(), raw); err != nil {
+			t.Fatalf("%q: %v", one, err)
+		}
+	}
+	card, err := a.FormByID(context.Background(), testChatID, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return card
+}
+
+func TestSurveyAfterAMeasuredWorkout(t *testing.T) {
+	a, sender, tasks := formsApp(t)
+	ctx := context.Background()
+	p, err := a.ProfileByChatID(ctx, testChatID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loc := a.location(p)
+	now := time.Date(2026, 12, 14, 11, 0, 0, 0, loc)
+	detail, _ := json.Marshal(map[string]any{"record_id": "0b0cf7a4-4bb1-4f0c-9d37-5f4c8f1f0001", "end": now.Add(-40 * time.Minute), "exercise": "strength_training"})
+	if err := a.DB.Create(&models.DeviceEvent{ChatID: testChatID, DeviceID: "PKX110", Kind: logic.PhoneWorkout, OccurredAt: now.Add(-76 * time.Minute).UTC(), Detail: detail}).Error; err != nil {
+		t.Fatal(err)
+	}
+	a.syncWorkouts(ctx, p, loc, now, true)
+	if got := len(sender.outgoing(t)); got != 0 {
+		t.Fatalf("%d messages in quiet hours", got)
+	}
+	a.syncWorkouts(ctx, p, loc, now, false)
+	a.syncWorkouts(ctx, p, loc, now.Add(time.Minute), false)
+	out := sender.outgoing(t)
+	if len(out) != 1 || tasks.measured != 1 {
+		t.Fatalf("%d messages, %d measures: the survey must come once", len(out), tasks.measured)
+	}
+	if !out[0].HTML || !strings.Contains(out[0].Text, "14.12, 09:44–10:20") || !strings.Contains(out[0].Text, "По программе: Бицепс") || len(out[0].Keyboard) < 4 {
+		t.Fatalf("survey %+v", out[0])
+	}
+	raw, _, ok := forms.ParseCallback(out[0].Keyboard[0][0].Data)
+	if !ok {
+		t.Fatal("no form behind the button")
+	}
+	id := uuid.MustParse(raw)
+
+	card := act(t, a, id, "g1", "g0", "next", "e0", "next", "e0", "next")
+	if card.Status != models.FormDone || !strings.Contains(card.Text, "1. Квадрицепс") {
+		t.Fatalf("card %+v", card)
+	}
+	var w tasksclient.Workout
+	tasks.only(t, tasksclient.RecordWorkout, &w)
+	if w.Status != tasksclient.WorkoutConfirmed || w.Title != "Бицепс" || w.ProgramDay == nil || *w.ProgramDay != 1 || len(w.Groups) != 3 || w.StartedAt == nil {
+		t.Fatalf("workout %+v", w)
+	}
+	if g := w.Groups[1]; g.Name != "Бицепс" || g.Order != 2 || g.Exercises[0].Weight != 32.5 || g.Exercises[0].Sets != 6 || !w.Groups[2].Skipped {
+		t.Errorf("groups %+v", w.Groups)
+	}
+	var kept map[string]any
+	tasks.only(t, tasksclient.RecordWorkout, &kept)
+	if kept["calories"] != 210.0 {
+		t.Errorf("the survey lost what the band measured: %v", kept)
+	}
+	a.syncWorkouts(ctx, p, loc, now.Add(2*time.Minute), false)
+	if got := len(sender.outgoing(t)); got != 1 {
+		t.Errorf("%d messages after the answers", got)
+	}
+	msgs, err := a.SearchDialog(ctx, testChatID, models.DialogQuery{})
+	if err != nil || len(msgs) != 1 || msgs[0].Form == nil || msgs[0].Form.ID != id || !strings.Contains(msgs[0].Text(), "Записано в историю") {
+		t.Errorf("the bot does not see its own form: %+v %v", msgs, err)
+	}
+}
+
+func TestNoSurveyWhenItIsSwitchedOff(t *testing.T) {
+	a, sender, tasks := formsApp(t)
+	tasks.off[featureSurvey] = true
+	ctx := context.Background()
+	p, _ := a.ProfileByChatID(ctx, testChatID)
+	now := time.Now().UTC()
+	detail, _ := json.Marshal(map[string]any{"record_id": "w1", "end": now.Add(-time.Hour), "exercise": "strength_training"})
+	if err := a.DB.Create(&models.DeviceEvent{ChatID: testChatID, DeviceID: "PKX110", Kind: logic.PhoneWorkout, OccurredAt: now.Add(-2 * time.Hour), Detail: detail}).Error; err != nil {
+		t.Fatal(err)
+	}
+	a.syncWorkouts(ctx, p, a.location(p), now, false)
+	if len(sender.outgoing(t)) != 0 || tasks.measured != 1 {
+		t.Errorf("%d messages, %d measures", len(sender.outgoing(t)), tasks.measured)
+	}
+}
+
+func TestWorkoutToldInWordsIsShownFilled(t *testing.T) {
+	a, sender, tasks := formsApp(t)
+	ctx := context.Background()
+	start := time.Now().UTC().Add(-3 * time.Hour)
+	end := start.Add(time.Hour)
+	in := models.FormOpening{Kind: forms.KindWorkout, Workout: &models.WorkoutReport{StartedAt: &start, EndedAt: &end, Groups: []tasksclient.DoneGroup{
+		{Name: "бицепс", Sets: 6, Exercises: []tasksclient.DoneExercise{{Name: "молотки", Sets: 2, Weight: 14, Reps: 12}, {Name: "Подъём штанги"}}},
+	}}}
+	card, err := a.OpenForm(ctx, testChatID, contracts.ChannelTelegram, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"1. Бицепс — 6 подходов", "Молотки: 2 подхода, 14 кг × 12", "Подъём штанги: 4 подхода", "Не делал: Квадрицепс, Задняя дельта"} {
+		if !strings.Contains(card.Text, want) {
+			t.Errorf("no %q in\n%s", want, card.Text)
+		}
+	}
+	again, err := a.OpenForm(ctx, testChatID, contracts.ChannelTelegram, models.FormOpening{Kind: forms.KindWorkout, Workout: &models.WorkoutReport{StartedAt: &start, AsPlanned: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var w tasksclient.Workout
+	tasks.only(t, tasksclient.RecordWorkout, &w)
+	if again.ID != card.ID || len(w.Groups) != 3 || w.Groups[2].Skipped {
+		t.Errorf("the second telling made %s (was %s), %+v", again.ID, card.ID, w.Groups)
+	}
+	if got := len(sender.outgoing(t)); got != 2 {
+		t.Errorf("%d messages to Telegram, want the form twice", got)
+	}
+	tomorrow := time.Now().Add(48 * time.Hour)
+	if _, err := a.OpenForm(ctx, testChatID, "", models.FormOpening{Kind: forms.KindWorkout, Workout: &models.WorkoutReport{StartedAt: &tomorrow}}); err == nil {
+		t.Error("a workout of the future was taken")
+	}
+}
+
+func TestMealIsCountedFromTheTable(t *testing.T) {
+	a, _, tasks := formsApp(t)
+	ctx := context.Background()
+	open := func(items ...models.MealItem) (models.FormCard, error) {
+		return a.OpenForm(ctx, testChatID, contracts.ChannelTelegram, models.FormOpening{Kind: forms.KindMeal, Meal: &models.MealReport{Items: items}})
+	}
+	if _, err := open(models.MealItem{Name: "Гречка", Grams: 200}, models.MealItem{Name: "Бабушкин пирог", Grams: 100}); err == nil || !strings.Contains(err.Error(), "Бабушкин пирог") {
+		t.Fatalf("an unknown dish without numbers: %v", err)
+	}
+	card, err := open(models.MealItem{Name: "Гречка", Grams: 200}, models.MealItem{Name: "Бабушкин пирог", Grams: 100, Per100: map[string]float64{"kcal": 300, "protein": 6}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m tasksclient.Meal
+	rec := tasks.only(t, tasksclient.RecordMeal, &m)
+	if m.Items[0].FoodID != "1" || m.Items[0].Nutrients["kcal"] != 184 || m.Items[0].Nutrients["iron"] != 1.6 || m.Items[1].FoodID != "" || m.Items[1].Basis != basisEstimate {
+		t.Errorf("items %+v", m.Items)
+	}
+	act(t, a, card.ID, "x0.5")
+	tasks.only(t, tasksclient.RecordMeal, &m)
+	if m.Items[0].Grams != 100 {
+		t.Errorf("half a portion was not saved: %+v", m.Items[0])
+	}
+	tasks.mu.Lock()
+	tasks.broken = true
+	tasks.mu.Unlock()
+	pressed, err := a.PressForm(ctx, testChatID, card.ID, "x2", contracts.ChannelApp)
+	if err != nil || !strings.Contains(pressed.Text, notSaved) {
+		t.Errorf("a failed save is not told: %v %s", err, pressed.Text)
+	}
+	tasks.mu.Lock()
+	tasks.broken = false
+	tasks.mu.Unlock()
+	if gone := act(t, a, card.ID, "del"); gone.Status != models.FormCancelled || len(tasks.records) != 0 {
+		t.Errorf("the meal %s is still there", rec.ID)
+	}
+}
+
+func TestChoiceGoesBackToTheAgentAndAClosedOneIsSilent(t *testing.T) {
+	a, sender, _ := formsApp(t)
+	ctx := context.Background()
+	ask := func(question string) models.FormCard {
+		card, err := a.OpenForm(ctx, testChatID, contracts.ChannelTelegram, models.FormOpening{Kind: forms.KindChoice, Choice: &models.ChoiceRequest{Question: question, Options: []string{"Зал", "Бег"}, Multiple: true}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return card
+	}
+	old := ask("Что завтра?")
+	card := ask("Что в среду?")
+	act(t, a, old.ID, "o0", "ok")
+	act(t, a, card.ID, "o0", "o1", "ok")
+	var updates []contracts.TgUpdate
+	for i, topic := range sender.topics {
+		if topic == kafkax.TopicTgUpdates {
+			var u contracts.TgUpdate
+			_ = json.Unmarshal(sender.values[i], &u)
+			updates = append(updates, u)
+		}
+	}
+	if len(updates) != 1 || updates[0].Text != "Зал, Бег" || updates[0].DialogID == "" {
+		t.Fatalf("updates %+v", updates)
+	}
+	next := ask("А в четверг?")
+	said := "да"
+	if _, err := a.AppendDialogMessage(ctx, testChatID, models.DialogAppend{Role: models.RoleUser, Content: &said}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := a.FormByID(ctx, testChatID, next.ID); got.Status != models.FormCancelled {
+		t.Errorf("an answer in words left the buttons: %+v", got)
+	}
+}

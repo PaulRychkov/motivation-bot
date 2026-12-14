@@ -122,6 +122,7 @@ type DialogMessage struct {
 	OriginalContent   *string        `json:"original_content,omitempty"`
 	EditedAt          *time.Time     `json:"edited_at,omitempty"`
 	DeletedAt         *time.Time     `json:"deleted_at,omitempty"`
+	Form              *FormCard      `gorm:"-" json:"form,omitempty"`
 
 	CreatedAt time.Time `json:"created_at"`
 }

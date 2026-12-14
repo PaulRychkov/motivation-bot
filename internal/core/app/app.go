@@ -45,6 +45,9 @@ type App struct {
 
 	offlineMu       sync.Mutex
 	offlineSyncedAt map[int64]time.Time
+
+	measuredMu sync.Mutex
+	measured   map[uuid.UUID]measuredWorkout
 }
 
 func New(db *gorm.DB, prod kafkax.Sender, cfg config.Config, log *zap.Logger) *App {
@@ -63,6 +66,7 @@ func New(db *gorm.DB, prod kafkax.Sender, cfg config.Config, log *zap.Logger) *A
 		dayStarts:  map[string]dayStart{},
 
 		offlineSyncedAt: map[int64]time.Time{},
+		measured:        map[uuid.UUID]measuredWorkout{},
 	}
 }
 
@@ -242,8 +246,10 @@ func (a *App) AppendDialogMessage(ctx context.Context, chatID int64, in models.D
 			if err := a.deferOnReply(tx, p, in.Content); err != nil {
 				return err
 			}
-			if err := a.answerQuestionByText(tx, p, in.Content, in.ReplyToTelegramMessageID); err != nil {
-				return err
+			if in.Origin != models.OriginForm {
+				if err := a.answerQuestionByText(tx, p, in.Content, in.ReplyToTelegramMessageID); err != nil {
+					return err
+				}
 			}
 			return a.activateOnReply(tx, p.ID, in.Content)
 		}
@@ -253,6 +259,9 @@ func (a *App) AppendDialogMessage(ctx context.Context, chatID int64, in models.D
 		return msg, err
 	}
 	a.publish(models.ChatEvent{Type: models.ChatEventMessage, ChatID: chatID, Message: &msg})
+	if in.Role == models.RoleUser && in.Origin != models.OriginForm {
+		a.dropChoices(ctx, p)
+	}
 	return msg, nil
 }
 

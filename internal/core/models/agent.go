@@ -229,7 +229,7 @@ type ChatEvent struct {
 	Message *DialogMessage `json:"message,omitempty"`
 	Run     *AgentRun      `json:"run,omitempty"`
 	Step    *AgentStep     `json:"step,omitempty"`
-	Form    any            `json:"form,omitempty"`
+	Form    *FormCard      `json:"form,omitempty"`
 }
 
 const (

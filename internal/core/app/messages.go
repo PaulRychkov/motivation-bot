@@ -235,6 +235,7 @@ func (a *App) SearchDialog(ctx context.Context, chatID int64, q models.DialogQue
 	for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
 		msgs[i], msgs[j] = msgs[j], msgs[i]
 	}
+	a.attachForms(ctx, chatID, msgs)
 	return msgs, nil
 }
 

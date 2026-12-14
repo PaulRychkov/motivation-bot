@@ -57,7 +57,9 @@ func (a *App) proactiveTick(ctx context.Context) {
 		a.syncOffline(ctx, p, loc, now)
 		localDate := logic.LocalDate(now, loc)
 		localMin := logic.LocalMinutes(now, loc)
-		if logic.IsPaused(p.PausedUntil, localDate) || logic.InQuietHours(p.QuietStartMin, p.QuietEndMin, localMin) {
+		silent := logic.IsPaused(p.PausedUntil, localDate) || logic.InQuietHours(p.QuietStartMin, p.QuietEndMin, localMin)
+		a.syncWorkouts(ctx, p, loc, now, silent)
+		if silent {
 			continue
 		}
 		occs, err := a.Tasks.Occurrences(ctx, localDate, localDate, "pending")

@@ -247,6 +247,9 @@ func (a *App) HandleTgUpdate(ctx context.Context, value []byte) error {
 	if !upd.IsCallback() || upd.ChatID == 0 {
 		return nil
 	}
+	if mine, err := a.pressFromTelegram(ctx, upd); mine {
+		return err
+	}
 	rawID, answer, ok := logic.ParseQuestionCallback(upd.CallbackData)
 	if !ok {
 		return nil

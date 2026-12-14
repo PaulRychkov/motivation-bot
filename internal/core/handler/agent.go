@@ -31,6 +31,9 @@ type AgentStore interface {
 	SaveAttachment(ctx context.Context, in models.Attachment) (models.Attachment, error)
 	Attachment(ctx context.Context, id uuid.UUID) (models.Attachment, error)
 	Journal(ctx context.Context, chatID int64, q models.JournalQuery) (models.Journal, error)
+	OpenForm(ctx context.Context, chatID int64, channel string, in models.FormOpening) (models.FormCard, error)
+	PressForm(ctx context.Context, chatID int64, id uuid.UUID, act, channel string) (models.FormCard, error)
+	FormByID(ctx context.Context, chatID int64, id uuid.UUID) (models.FormCard, error)
 }
 
 func (h *Handler) agentRoutes(in *gin.RouterGroup) {
@@ -47,6 +50,9 @@ func (h *Handler) agentRoutes(in *gin.RouterGroup) {
 	in.POST("/attachments/:chat_id", h.saveAttachment)
 	in.GET("/attachments/:id", h.attachment)
 	in.GET("/journal/:chat_id", h.journal)
+	in.POST("/forms/:chat_id", h.openForm)
+	in.GET("/forms/:chat_id/:id", h.form)
+	in.POST("/forms/:chat_id/:id/press", h.pressForm)
 }
 
 func (h *Handler) answer(c *gin.Context, status int, body any, err error) {
@@ -209,6 +215,51 @@ func (h *Handler) deleteMessage(c *gin.Context) {
 	}
 	msg, err := h.svc.DeleteMessage(c.Request.Context(), chatID, c.Param("ref"))
 	h.answer(c, http.StatusOK, msg, err)
+}
+
+func (h *Handler) openForm(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	in, ok := body[models.FormOpening](c)
+	if !ok {
+		return
+	}
+	card, err := h.svc.OpenForm(c.Request.Context(), chatID, c.Query("channel"), in)
+	h.answer(c, http.StatusCreated, card, err)
+}
+
+func (h *Handler) form(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	id, ok := idParam(c)
+	if !ok {
+		return
+	}
+	card, err := h.svc.FormByID(c.Request.Context(), chatID, id)
+	h.answer(c, http.StatusOK, card, err)
+}
+
+func (h *Handler) pressForm(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	id, ok := idParam(c)
+	if !ok {
+		return
+	}
+	in, ok := body[struct {
+		Act string `json:"act"`
+	}](c)
+	if !ok {
+		return
+	}
+	card, err := h.svc.PressForm(c.Request.Context(), chatID, id, in.Act, c.Query("channel"))
+	h.answer(c, http.StatusOK, card, err)
 }
 
 func (h *Handler) saveAttachment(c *gin.Context) {

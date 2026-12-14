@@ -19,9 +19,9 @@ core-service (8083, PG 5435) <—> agent-service (ReAct, LLM gateway, MCP)
 
 - **cmd/telegram-service** — Telegram ⇄ Kafka bridge (long polling via github.com/go-telegram/bot).
 - **cmd/core-service** — the only owner of the bot database (PostgreSQL 5435): profiles, interventions, event inbox, dialog, agent memory, outbox, phone device events; scheduler, activation matcher, workers, day report.
-- **cmd/agent-service** — the ReAct agent: dialog with the user and intervention texts; tools are internal (core REST) plus MCP clients for tasks/pomodoro.
-- **cmd/chat-service** (8084) — the bot's own chat channel **in parallel with Telegram**: a WebSocket server publishes user messages to `bot.tg-updates` (the same input as Telegram) and broadcasts replies from `bot.tg-outgoing` (group `bot-chat-group`). History comes from core `/internal/v1/dialog`. It serves its own SPA (`chat-desktop/frontend`). A reply arrives both in the chat and in Telegram — the channels are equal.
-- **chat-desktop/** — a Windows chat app (Wails, separate go.mod): embeds the same chat SPA, `GetBackendURL` → chat-service (default `localhost:18084` through an SSH tunnel to the server).
+- **cmd/agent-service** — the ReAct agent: dialog with the user, intervention texts and the review of its own messages; tools are internal (core REST, sport, nutrition, body, goals, knowledge) plus MCP clients for tasks/pomodoro.
+- **cmd/chat-service** (8084) — the bot's own chat next to Telegram: one dialog for both, plus read-only threads that show the background work live, with every model call, tool, skill, token and cost. Serves the web UI from `chat-desktop/frontend`.
+- **chat-desktop/** — the same chat as a Windows app (Wails, separate go.mod); **android/** — the same chat as an Android app.
 
 One go.mod (except chat-desktop), shared packages live in `internal/` (config, logger, kafkax, cloudevents, contracts, bootstrap).
 
@@ -32,10 +32,13 @@ motivation-bot/
 ├── cmd/
 │   ├── core-service/      main + Dockerfile + README
 │   ├── agent-service/     main + Dockerfile + README
-│   └── telegram-service/  main + Dockerfile + README
+│   ├── telegram-service/  main + Dockerfile + README
+│   ├── chat-service/      main + Dockerfile
+│   └── agent-scenarios/   dialog scenarios with the real model
 ├── internal/
-│   ├── agent/             openrouter, prompts, react, tools (core+MCP), coreclient, run
-│   ├── core/              models, logic (pure business logic), app, handler, tasksclient, pomoclient
+│   ├── agent/             openrouter, prompts, skills, react, verify, trace, tools (core+MCP), coreclient, run, scenario
+│   ├── core/              models, logic (pure business logic), forms, app, handler, tasksclient, pomoclient
+│   ├── chat/              HTTP API, live events and pages of the chat
 │   ├── bootstrap/         retrying connections to Kafka/PG
 │   ├── cloudevents/       CloudEvents 1.0 envelope
 │   ├── config/            viper + .env, prefix BOT_
@@ -44,10 +47,13 @@ motivation-bot/
 │   ├── logger/            zap
 │   └── texts/             shared fallback texts for core and agent
 ├── migrations/            SQL migrations of the bot database (golang-migrate)
-├── migrations_sqlite/     SQLite migrations for the single-process phone build
-├── prompts/               agent prompts (*.md, hot reload without rebuild)
-├── embed.go               go:embed of prompts — fallback when the directory is missing next to the binary
-├── docker-compose.yml     postgres 5435 + three services
+├── migrations_sqlite/     the same schema on SQLite for tests and dialog scenarios
+├── knowledge/             study based notes on training, protein, deficit, food and supplements, with sources
+├── chat-desktop/          chat UI (React), Windows app (Wails), Playwright tests (uitest)
+├── android/               chat for Android
+├── prompts/               agent prompts (*.md, hot reload without rebuild) and skills (prompts/skills)
+├── embed.go               go:embed of prompts, skills and knowledge
+├── docker-compose.yml     postgres 5435 + the services (chat-service in the profile `chat`)
 └── .env                   secrets (not in git), template — .env.example
 ```
 
@@ -94,7 +100,7 @@ Pure logic (activation matcher, schedule, phone timeline, day report metrics and
 
 ### Dialog scenarios
 
-`internal/agent/scenario` holds 38 Russian conversations (add, move, delete and mark tasks, what's on today,
+`internal/agent/scenario` holds 46 Russian conversations (add, move, delete and mark tasks, what's on today,
 pomodoro start, pause and settings, day report, a service being down) that drive the real agent loop against
 throwaway copies of the tasks backend and the pomodoro uitest-server, then check the tool calls, the resulting
 state and the reply. Nothing real is touched: both services get temporary SQLite databases.
@@ -103,7 +109,7 @@ With the real model (reads `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, `LLM_MOD
 
 ```
 go run ./cmd/agent-scenarios -tasks-src ../task-planner -pomodoro-src ../pomodoro
-go run ./cmd/agent-scenarios -only помидор      # a subset
+go run ./cmd/agent-scenarios -only "<part of a name>"   # a subset
 go run ./cmd/agent-scenarios -model some/other-model
 ```
 
@@ -112,9 +118,9 @@ is `SCENARIO_TASKS_SRC=../task-planner SCENARIO_POMODORO_SRC=../pomodoro go test
 
 ## Release to the VM
 
-`deploy\vm-release.ps1` (on the laptop) builds linux binaries of core, agent and telegram plus the scenario
+`deploy\vm-release.ps1` (on the laptop) builds linux binaries of core, agent, telegram and chat plus the scenario
 runner, uploads them with prompts and migrations to `~/bot-release` on the VM and runs the read-only
-`diagnose.sh` there. `bash ~/bot-release/release.sh` then rolls the three containers to it, keeping the running
+`diagnose.sh` there. `bash ~/bot-release/release.sh` then rolls the four containers to it, keeping the running
 images as `:pre-<version>` and restoring them if a container does not come up. `bash ~/bot-release/scenarios.sh`
 plays the dialog scenarios in a throwaway container from the agent's image, in the agent's network and with its
 environment, so the model is reached exactly as the live bot reaches it. It first asks the model one question and
@@ -138,8 +144,10 @@ foreground).
 | BOT_TASKS_MCP_URL / BOT_POMODORO_MCP_URL | …/mcp | MCP endpoints |
 | BOT_DEFAULT_TIMEZONE | Europe/Moscow | timezone of new profiles |
 | BOT_LLM_TIMEOUT_SECONDS | 90 | timeout of one LLM call |
-| BOT_LLM_MAX_TOKENS | 4096 | answer cap per LLM call; without it a gateway may reserve the model maximum against the key limit and answer 402 |
-| BOT_LLM_REASONING_EFFORT | (unset) | when set (`none`, `low`, `medium`, …), sent as the gateway's `reasoning.effort`. Whatever it is, an answer the gateway returns only as `reasoning` with an empty `content` is still used (a tool call in it is recovered, otherwise the closing Russian part becomes the reply) |
+| BOT_LLM_VISION_MODEL | meta/muse-ember | model that reads photos |
+| BOT_LLM_FALLBACK_MODEL | meta/muse-ember | answers while `BOT_LLM_MODEL` is over the rate limit of the gateway |
+| BOT_LLM_MAX_TOKENS | 8192 | answer cap per LLM call; without it a gateway may reserve the model maximum against the key limit and answer 402 |
+| BOT_LLM_REASONING_EFFORT | low | sent as the gateway's `reasoning.effort`. An answer returned only as `reasoning` with an empty `content` is still used, but thoughts cut off by the token limit never are: the request is repeated with less thinking |
 | BOT_REACT_MAX_ITERATIONS | 8 | ReAct loop iteration limit |
 | BOT_SCHEDULER_SECONDS | 60 | scheduler tick |
 | BOT_DEADLINE_POLL_SECONDS | 900 | tasks deadline polling |
@@ -158,31 +166,57 @@ foreground).
 | BOT_DAY_REPORT_TARGET_MINUTES | 360 | productive minutes that give the full "volume" part of the score |
 | BOT_POMODORO_REPORT_URL | = BOT_POMODORO_URL | base URL of the laptop activity report (`/api/v1/activity/report`), e.g. the pomodoro sync server |
 | BOT_POMODORO_REPORT_TOKEN | — | bearer token for that report (the sync server token); empty — no header and no offline activity sent to the pomodoro |
-| BOT_CHAT_PORT | 8084 | chat-service port (WebSocket + SPA) |
-| BOT_CHAT_CHAT_ID | 0 | chat_id of the profile served by the own chat channel |
-| BOT_CHAT_TOKEN | — | chat-service bearer token (empty — no check) |
+| BOT_SELF_REVIEW_MINUTES | 60 | how often the bot checks its own new messages against the facts; it corrects or deletes the wrong ones |
+| BOT_CHAT_PORT | 8084 | chat-service port |
+| BOT_CHAT_CHAT_ID | 0 | chat_id of the profile shown in the chat (required by chat-service) |
+| BOT_CHAT_TOKEN | — | access key of the chat (required by chat-service) |
 
-## Own chat channel
+## Chat app
 
-`cmd/chat-service` gives the bot a second channel next to Telegram — for when Telegram is unavailable or not wanted. Build and deploy:
+`cmd/chat-service` shows the bot from the inside. The dialog is shared with Telegram: a message written here goes the same way through Kafka and its answer stays in the chat without a Telegram notification, while everything the bot writes on its own comes to both.
+
+- **Threads.** "Chat" is the dialog. "Day plan", "Observation", "Sport and nutrition" and "Data" show the background pipelines, one thread per pipeline, read-only.
+- **Runs.** Every run of the agent is a card with its duration, calls, tokens and cost. It unfolds into steps: the opened skill, the model call, the tool with its arguments, the check before sending. Each step unfolds into its input, thinking, output and error. Steps appear live.
+- **Forms** are the same as in Telegram: checkboxes and buttons, tables for meals.
+- **Photos.** The camera button opens the camera inside the app, the shutter puts the shot into the message; a cross removes it. Pictures can also be pasted, dropped or picked.
+- **History of mistakes.** A message the bot corrected shows the original, a deleted one stays struck through.
+- **Spending** for today and for the month, by model.
+
+HTTP API under `/api` and `/chat/api`, with `Authorization: Bearer <BOT_CHAT_TOKEN>`:
+
+| Route | Meaning |
+|---|---|
+| `GET /threads`, `GET /usage` | threads with their totals for 30 days; spending |
+| `GET /threads/{id}?before&limit` | runs with steps and, for the dialog, messages |
+| `GET /events` | server-sent events: `message`, `run`, `step`, `form` |
+| `POST /messages` | `{text, attachments}` |
+| `POST /attachments`, `GET /attachments/{id}` | a photo up to 16 MB |
+| `POST /forms`, `GET /forms/{id}`, `POST /forms/{id}/press` | open a meal or workout form, read it, press a button |
+
+Windows and web:
 
 ```powershell
-deploy\build-chat.ps1   # frontend → chat-service webdist → linux binary for the server → Windows exe
+deploy\build-chat.ps1            # frontend, pages of chat-service, Windows app
+deploy\build-chat.ps1 -WebOnly   # without the Windows app
 ```
 
-On the server chat-service runs in `docker-compose` (port 8084) from a prebuilt binary (`Dockerfile.prebuilt`), so the server never downloads Go modules. The Windows client `chat-desktop/build/bin/motivator-chat.exe` reaches chat-service through the SSH tunnel `localhost:18084`.
+The Windows app reads `CHAT_API_URL` and `CHAT_TOKEN` from `.env` next to `motivator-chat.exe` or from the environment. The Android app takes `url` and `token` from `android/sync.properties` (not in git) at build time; `deploy\build-android.ps1` builds the APK. UI tests: `cd chat-desktop/uitest && npx playwright test` against `server.mjs`, a stand-in for chat-service.
 
-## Bot on the phone (whole backend in one process)
+## Forms, sport, nutrition and goals
 
-`mobile/` is a gomobile package: **the whole bot in one process on the phone**, without Kafka and Postgres. The three services (core + agent + delivery/chat) are glued by the in-process bus `internal/inproc` instead of Kafka (it implements `kafkax.Sender`: `Send` publishes to topic subscribers in separate goroutines). The database is SQLite (`ncruces/go-sqlite3`, migrations in `migrations_sqlite`; UUIDs are generated in `BeforeCreate` hooks because SQLite has no `gen_random_uuid()`). Core HTTP listens on `127.0.0.1:18085` (for the agent's `coreclient`), chat UI + WebSocket on `127.0.0.1:18086`. The LLM gateway is called directly from the phone. The agent's MCP tools (`tasks_*`/`pomodoro_*`) point to local tasks/pomodoro apps on the phone when they run; otherwise the agent works without them.
+The data lives in [task-planner](https://github.com/PaulRychkov/task-planner) (sections Sport, Nutrition and Goals); the bot reads and fills it.
 
-`android/` is a Kotlin wrapper (WebView + settings menu: LLM gateway key, model, MCP addresses). Build: `deploy\build-bot-android.ps1`.
+- **After a workout measured by the band** the bot sends one form: which muscle groups were done and in what order, then exercises, sets and working weights, all with buttons in a single message. The same form can be opened from the chat, and a workout told in words is recorded at once and shown filled.
+- **Meals** are told in words, sent as a photo or picked from frequent dishes. Every item is looked up in a table of USDA compositions (RU and EN names), the answer is a table with calories, protein, fat, carbohydrates and fiber per item and for the day; vitamins, minerals, salt, flavonoids and the rest are counted too.
+- **Goals** are kept with their history, like a memory file: the agent writes down what was decided and changed, the user sees it in the app.
+- **Advice** is based on `knowledge/` (summaries of position stands and meta-analyses with links) and, when that is not enough, on a PubMed search; nothing else on the web is used.
+- **Questions with buttons** (`ask_choice`, several answers possible) are asked only when the data holds no answer.
 
-The phone build has the proactive reminders (core scheduler and pollers), the day report and the chat with an agent that sees local tasks and pomodoros. Its data is separate from the server bot.
+Before an answer goes out it is checked once: whether the task is done, every time and number is backed by data and the question is really needed. `internal/agent/verify` makes the list of doubts deterministically.
 
 ## Kafka topics
 
-`tasks.events`, `pomodoro.events`, `phone.events` (input, CloudEvents) · `bot.events` (output: intervention.sent, activation.detected) · internal: `bot.tg-updates`, `bot.tg-outgoing`, `bot.tg-sent`, `bot.agent-requests`, `bot.agent-responses`. The core consumer group is `bot-core-group`.
+`tasks.events`, `pomodoro.events`, `phone.events` (input, CloudEvents) · `bot.events` (output: intervention.sent, activation.detected) · internal: `bot.tg-updates`, `bot.tg-outgoing`, `bot.tg-sent`, `bot.agent-requests`, `bot.agent-responses`, `bot.chat-events` (live events of the chat). The core consumer group is `bot-core-group`.
 
 ## Phone ingest
 
@@ -219,7 +253,7 @@ The phone build has the proactive reminders (core scheduler and pollers), the da
 - an app too old to send heartbeats is judged by its data: the last phone event or covered moment stands in for the heartbeat;
 - nothing before the first contact or after the user turned collection off in the app.
 
-The messages are written by core itself, without the agent. Quiet hours and the profile pause hold them back; what was already said is kept in `phone_app_alerts:<chat_id>` only after a message went out. The day report adds a line "Приложение на телефоне: …" when the app was silent at the end of the window, collection was off or permissions are missing, and the missing phone or band source names the lost permission as the cause.
+The messages are written by core itself, without the agent. Quiet hours and the profile pause hold them back; what was already said is kept in `phone_app_alerts:<chat_id>` only after a message went out. The day report adds a line about the phone app when the app was silent at the end of the window, collection was off or permissions are missing, and the missing phone or band source names the lost permission as the cause.
 
 ## Phone timeline
 
@@ -240,7 +274,7 @@ At `day_report_min` of the profile (default `BOT_DAY_REPORT_MINUTES` = 22:00) th
 
 **Window and sources.** The day window runs from the profile `morning_plan_min` to the report minute (capped at the current time). Each source is optional; a failing source becomes one line in the missing-sources block and the report is built from the rest.
 
-- tasks: the day's occurrences; fixed-time events (`requires_pomodoro=false`) count as neutral time, or as sport when the title names a workout (gym, training, run, yoga, swim…; commute and preparation titles are excluded) or the event is measured by a band workout. Events are placed by what actually happened: a chain of back-to-back events with a confirmed start (`event_runs`, from the "начал собираться?" buttons, a typed yes or the agent) or a matched band workout takes its realized times, so a late start moves the whole chain; an event whose start question got "no" and never "yes" is left out; the rest stay on the plan. When any event moved, the facts get a "События по факту" line with each event's times and where they come from (confirmed start, band, shifted after the fact, plan), and the activities list such events "по факту";
+- tasks: the day's occurrences; fixed-time events (`requires_pomodoro=false`) count as neutral time, or as sport when the title names a workout (gym, training, run, yoga, swim…; commute and preparation titles are excluded) or the event is measured by a band workout. Events are placed by what actually happened: a chain of back-to-back events with a confirmed start (`event_runs`, from the "have you started getting ready?" buttons, a typed yes or the agent) or a matched band workout takes its realized times, so a late start moves the whole chain; an event whose start question got "no" and never "yes" is left out; the rest stay on the plan. When any event moved, the facts get an "actual events" line with each event's times and where they come from (confirmed start, band, shifted after the fact, plan), and the activities list such events at their actual time;
 - pomodoro: focus sessions (productive time placed on the clock) and today's plan credit;
 - laptop: `GET {BOT_POMODORO_REPORT_URL}/api/v1/activity/report?date=YYYY-MM-DD&tz=<profile timezone>&source=laptop` with `Authorization: Bearer <BOT_POMODORO_REPORT_TOKEN>`; activity totals, the optional `timeline` array (`start`, `end`, `kind` = useful, remote, rest, inactive_screen or unknown, `activity`, `app`, `title`, `session_id`) and the optional `browser` section (visits, cleaned YouTube titles, time by domain). Missing fields, errors and timeouts are tolerated;
 - band: the night sleep (the longest sleep record ending on the report date before 15:00) and the workouts from local midnight to the end of the window, read from the `sleep` and `workout` phone events starting 24 hours before the window;
@@ -308,6 +342,6 @@ Rules enforced by code, not only by the prompt:
 
 **Offline activity in the pomodoro.** Every five minutes core turns the realized offline events and the band workouts of the last seven days into segments (a phone that was silent for days brings its workouts late) (`logic.OfflineSegments`, never overlapping, the better known source wins) and sends them to the pomodoro sync server with `PUT /api/v1/activity/offline`, source `bot:<chat_id>`, only when the day changed since the last delivery (`offline_sync:<chat_id>` note). That is how the gym shows up there as useful activity and the road as activity outside the plan. The day report asks for the laptop's own segments only, so nothing is counted twice.
 
-**Rest at the laptop.** Every proactive tick core asks for `GET /api/v1/activity/status`: first the live laptop pomodoro (`BOT_POMODORO_URL`), and when it is unreachable or not tracking, the pomodoro sync server (`BOT_POMODORO_REPORT_URL` with the day report token), which derives the same status from the activity segments the laptop writes every minute. When the tracker reports `kind=rest` for at least `BOT_LAPTOP_REST_NUDGE_MINUTES` (20) since `rest_since`, between the morning plan and the evening review of the profile, outside the phone rest window and outside events without pomodoros, and the pomodoro is not in a break, core sends a `question` with reason `laptop_rest` ("25 min of rest at the laptop (entertainment video: «…»). Planned: «…». Time to work — start a pomodoro."). The next one comes no earlier than `BOT_LAPTOP_REST_COOLDOWN_MINUTES` (30) later, and it also delays the other work nudges.
+**Rest at the laptop.** Every proactive tick core asks for `GET /api/v1/activity/status`: first the live laptop pomodoro (`BOT_POMODORO_URL`), and when it is unreachable or not tracking, the pomodoro sync server (`BOT_POMODORO_REPORT_URL` with the day report token), which derives the same status from the activity segments the laptop writes every minute. When the tracker reports `kind=rest` for at least `BOT_LAPTOP_REST_NUDGE_MINUTES` (90) since `rest_since`, between the morning plan and the evening review of the profile, outside the phone rest window and outside events without pomodoros, and the pomodoro is not in a break, core sends a `question` with reason `laptop_rest` ("25 min of rest at the laptop (entertainment video: «…»). Planned: «…». Time to work — start a pomodoro."). The next one comes no earlier than `BOT_LAPTOP_REST_COOLDOWN_MINUTES` (240) later, and it also delays the other work nudges.
 
 The prompts forbid suggesting to move tasks with `reschedulable=false`: a daily task comes back tomorrow by itself, only repeats and one-off tasks can be moved. The tasks backend keeps the same rule: `reschedule-missed` does nothing for a non-reschedulable task.

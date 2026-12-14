@@ -50,7 +50,7 @@ export function ThreadList({ threads, current, fresh, onOpen }: Props) {
 
 export function ThreadTabs({ threads, current, fresh, onOpen }: Props) {
   return (
-    <nav className="flex gap-1.5 overflow-x-auto px-3 pb-2" aria-label="Чаты">
+    <nav className="no-bar flex gap-1.5 overflow-x-auto px-3 pb-2" aria-label="Чаты">
       {threads.map((thread) => {
         const Icon = iconOf(thread.id)
         const chosen = thread.id === current

@@ -163,6 +163,16 @@ test('older runs are added above without a jump', async ({ page }) => {
   await expect(page.getByText('Обмен 60', { exact: true })).toBeInViewport()
 })
 
+test('the end of the dialog stays in sight when the keyboard takes half of the screen', async ({ page }) => {
+  await enter(page)
+  const left = () =>
+    page.getByTestId('timeline').evaluate((box) => Math.round(box.scrollHeight - box.scrollTop - box.clientHeight))
+  await expect.poll(left).toBeLessThan(2)
+  const size = page.viewportSize()!
+  await page.setViewportSize({ width: size.width, height: Math.round(size.height / 2) })
+  await expect.poll(left).toBeLessThan(2)
+})
+
 test('the line comes back by itself after a break', async ({ page }) => {
   await enter(page)
   await expect(page.getByLabel('на связи')).toBeVisible()

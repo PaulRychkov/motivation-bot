@@ -47,9 +47,10 @@ export default function Timeline({
     } else if (stuck.current) toBottom()
   }, [items, waiting])
   useEffect(() => {
-    if (!inner.current) return
+    if (!inner.current || !box.current) return
     const watch = new ResizeObserver(() => stuck.current && toBottom())
     watch.observe(inner.current)
+    watch.observe(box.current)
     return () => watch.disconnect()
   }, [])
 

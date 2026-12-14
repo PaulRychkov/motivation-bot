@@ -1,17 +1,17 @@
 # telegram-service
 
-Мост между Telegram Bot API и Kafka. Библиотека — `github.com/go-telegram/bot` (long polling). Своей БД и HTTP-порта нет.
+Bridge between the Telegram Bot API and Kafka, built on `github.com/go-telegram/bot` (long polling). It has no database and no HTTP port.
 
-## Потоки
+## Flows
 
-- **Входящие**: текстовые сообщения → `bot.tg-updates` `{update_id, chat_id, message_id, text, username, date}` (ключ партиции — chat_id).
-- **Исходящие**: консюмер `bot.tg-outgoing` `{correlation_id, chat_id, text, reply_to_message_id?}` → sendMessage (reply_parameters при наличии reply_to; если reply не удался — повтор без reply).
-- **Подтверждения**: результат отправки → `bot.tg-sent` `{correlation_id, chat_id, message_id}` — по нему core-service фиксирует telegram_message_id и эмитит intervention.sent.
+- **Incoming**: text messages, photos and button presses → `bot.tg-updates` `{update_id, chat_id, message_id, text, username, date, …}`; the partition key is chat_id.
+- **Outgoing**: consumer of `bot.tg-outgoing` `{correlation_id, chat_id, text, reply_to_message_id?, …}` → sendMessage or an edit of a message that is already there. When a reply cannot be attached, the message goes out without it.
+- **Confirmations**: the result → `bot.tg-sent` `{correlation_id, chat_id, message_id}`; core-service stores telegram_message_id and emits intervention.sent.
 
-## Запуск
+## Run
 
 ```
 go run ./cmd/telegram-service
 ```
 
-Нужны: Kafka и `TELEGRAM_BOT_TOKEN` в `.env` (без токена сервис завершается с ошибкой). Consumer group — `bot-telegram-group`.
+Requires Kafka and `TELEGRAM_BOT_TOKEN` in `.env` (the service stops with an error without it). Consumer group — `bot-telegram-group`.

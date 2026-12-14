@@ -6,7 +6,7 @@ A ReAct agent on an LLM via OpenRouter (OpenAI-compatible Chat Completions with 
 
 1. **Dialog** — consumer of `bot.tg-updates`: ensures the profile in core (the first message of an unknown chat_id creates a profile → onboarding greeting), stores the reply in dialog_messages, builds the system prompt from history + persona + agent_notes and runs the ReAct loop (iteration limit BOT_REACT_MAX_ITERATIONS, step timeout BOT_LLM_TIMEOUT_SECONDS); every step (assistant/tool) is stored through core, the final text → `bot.tg-outgoing`. On an LLM failure — a fallback text.
 2. **Intervention texts** — consumer of `bot.agent-requests` {correlation_id, kind, context}: a short generation with the intervention.md prompt and the tone → `bot.agent-responses` {correlation_id, text, tone}; on an LLM failure — a fallback per kind.
-3. **Day report** — for `kind=day_report` the request carries the facts computed by core. The day_report.md prompt asks for a one-line justification of the score and "Хорошо / Плохо / Завтра" lines from those numbers only; the agent puts the core title and facts block around them, so the LLM never writes numbers of its own. On an LLM failure or an empty answer the deterministic report from core goes out.
+3. **Day report** — for `kind=day_report` the request carries the facts computed by core. The day_report.md prompt asks for a one-line justification of the score and "good / bad / tomorrow" lines from those numbers only; the agent puts the core title and facts block around them, so the LLM never writes numbers of its own. On an LLM failure or an empty answer the deterministic report from core goes out.
 
 ## Agent tools
 

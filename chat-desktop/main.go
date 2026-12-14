@@ -12,19 +12,25 @@ import (
 //go:embed all:frontend/dist
 var assets embed.FS
 
-func main() {
-	app := NewApp()
+const instanceUnique = "activization-motivator-chat"
 
+func main() {
+	shareForeground()
+	app := NewApp(loadConfig(programDir()))
 	err := wails.Run(&options.App{
-		Title:            "Мотиватор",
-		Width:            480,
-		Height:           760,
-		MinWidth:         360,
-		MinHeight:        480,
-		BackgroundColour: &options.RGBA{R: 28, G: 30, B: 38, A: 255},
+		Title:            "Чат",
+		Width:            1100,
+		Height:           820,
+		MinWidth:         380,
+		MinHeight:        520,
+		BackgroundColour: &options.RGBA{R: 248, G: 250, B: 252, A: 255},
 		AssetServer:      &assetserver.Options{Assets: assets},
 		OnStartup:        app.Startup,
-		Bind:             []any{app},
+		SingleInstanceLock: &options.SingleInstanceLock{
+			UniqueId:               instanceUnique,
+			OnSecondInstanceLaunch: app.secondLaunch,
+		},
+		Bind: []any{app},
 	})
 	if err != nil {
 		log.Fatal(err)

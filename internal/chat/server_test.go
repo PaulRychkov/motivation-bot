@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -152,6 +153,25 @@ func TestAFormIsPressedInTheApp(t *testing.T) {
 	}
 	if s.core[0] != `POST /internal/v1/forms/42/f1/press?channel=app {"act":"g0"}` {
 		t.Errorf("asked %s", s.core[0])
+	}
+}
+
+func TestAFormIsOpenedByAButton(t *testing.T) {
+	s := newStand(t)
+	for _, kind := range []string{"meal", "workout"} {
+		if status, _ := s.do(t, http.MethodPost, "/api/forms", testToken, `{"kind":"`+kind+`"}`); status != http.StatusOK {
+			t.Fatalf("%s: %d", kind, status)
+		}
+	}
+	want := []string{
+		`POST /internal/v1/forms/42?channel=app {"kind":"meal","meal":{}}`,
+		`POST /internal/v1/forms/42?channel=app {"kind":"workout","workout":{"ask":true}}`,
+	}
+	if !slices.Equal(s.core, want) {
+		t.Errorf("asked %v", s.core)
+	}
+	if status, _ := s.do(t, http.MethodPost, "/api/forms", testToken, `{"kind":"choice"}`); status != http.StatusBadRequest {
+		t.Errorf("a question of the bot opened by hand: %d", status)
 	}
 }
 

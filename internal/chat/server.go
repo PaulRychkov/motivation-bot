@@ -19,6 +19,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/PaulRychkov/motivation-bot/internal/contracts"
+	"github.com/PaulRychkov/motivation-bot/internal/core/forms"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
@@ -58,6 +59,7 @@ func (s *Server) Router() *gin.Engine {
 		api.POST("/messages", s.send)
 		api.POST("/attachments", s.upload)
 		api.GET("/attachments/:id", s.pass(http.MethodGet, "/attachments/{id}"))
+		api.POST("/forms", s.openForm)
 		api.GET("/forms/:id", s.pass(http.MethodGet, "/forms/{chat}/{id}"))
 		api.POST("/forms/:id/press", s.pass(http.MethodPost, "/forms/{chat}/{id}/press?channel="+contracts.ChannelApp))
 	}
@@ -216,6 +218,39 @@ func (s *Server) send(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusAccepted, gin.H{"sent_at": now})
+}
+
+var askedForms = map[string]models.FormOpening{
+	forms.KindMeal:    {Kind: forms.KindMeal, Meal: &models.MealReport{}},
+	forms.KindWorkout: {Kind: forms.KindWorkout, Workout: &models.WorkoutReport{Ask: true}},
+}
+
+func (s *Server) openForm(c *gin.Context) {
+	var in struct {
+		Kind string `json:"kind"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	opening, known := askedForms[in.Kind]
+	if !known {
+		fail(c, http.StatusBadRequest, "такой формы нет")
+		return
+	}
+	body, err := json.Marshal(opening)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ctx, done := context.WithTimeout(c.Request.Context(), answerTimeout)
+	defer done()
+	resp, err := s.ask(ctx, http.MethodPost, s.address(c, "/forms/{chat}?channel="+contracts.ChannelApp), gin.MIMEJSON, bytes.NewReader(body))
+	if err != nil {
+		s.unavailable(c, err)
+		return
+	}
+	relay(c, resp)
 }
 
 func (s *Server) upload(c *gin.Context) {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -155,6 +156,48 @@ func TestChatKeepsRetryingWithinTheDeadline(t *testing.T) {
 	started := time.Now()
 	if _, err := c.Chat(ctx, ChatRequest{Model: "m"}); err == nil || calls != 1 || time.Since(started) > 2*time.Second {
 		t.Fatalf("a wait longer than the time left is pointless: err=%v calls=%d", err, calls)
+	}
+}
+
+func TestTheFallbackAnswersWhileTheModelIsOverItsLimit(t *testing.T) {
+	var asked []string
+	limited := map[string]bool{"main": true}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Model string `json:"model"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		asked = append(asked, in.Model)
+		if limited[in.Model] {
+			w.Header().Set("Retry-After", "60")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ок"}}]}`))
+	}))
+	defer srv.Close()
+	c := New("k", srv.URL)
+	c.Fallback = "spare"
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for range 2 {
+		msg, err := c.Chat(ctx, ChatRequest{Model: "main"})
+		if err != nil || msg.Content != "ок" || msg.Model != "spare" {
+			t.Fatalf("msg=%+v err=%v", msg, err)
+		}
+	}
+	if !slices.Equal(asked, []string{"main", "spare", "spare"}) {
+		t.Errorf("asked %v: a model over its limit is left alone until the time the gateway named", asked)
+	}
+	c.limit("main", 0)
+	limited["main"] = false
+	if msg, err := c.Chat(ctx, ChatRequest{Model: "main"}); err != nil || msg.Model != "main" {
+		t.Errorf("the model must return when its limit is over: %+v %v", msg, err)
+	}
+	limited["main"], limited["spare"] = true, true
+	started := time.Now()
+	if _, err := c.Chat(ctx, ChatRequest{Model: "main"}); err == nil || time.Since(started) > 2*time.Second {
+		t.Errorf("both are limited for longer than the time left: %v", err)
 	}
 }
 

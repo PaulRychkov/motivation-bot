@@ -162,7 +162,7 @@ func Start(dataDir, openrouterKey, model, tasksMCP, pomodoroMCP string) string {
 	}()
 
 	llm := openrouter.New(cfg.OpenRouterAPIKey, cfg.OpenRouterBaseURL)
-	llm.ReasoningEffort = cfg.LLMReasoningEffort
+	llm.ReasoningEffort, llm.Fallback = cfg.LLMReasoningEffort, cfg.LLMFallbackModel
 	store := prompts.New(cfg.PromptDir, bot.PromptsFS, run.Fallbacks)
 	library, err := skills.Load(bot.SkillsFS)
 	if err != nil {

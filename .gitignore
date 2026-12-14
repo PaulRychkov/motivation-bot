@@ -3,6 +3,7 @@
 !.env.example
 *.exe
 /bin/
+/chat-desktop/uitest/test-results/
 *.test
 coverage.out
 *.log

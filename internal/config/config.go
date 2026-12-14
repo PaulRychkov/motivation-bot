@@ -24,6 +24,7 @@ type Config struct {
 	OpenRouterBaseURL string
 	LLMModel          string
 	LLMVisionModel    string
+	LLMFallbackModel  string
 	LLMTimeoutSec     int
 	LLMMaxTokens      int
 	// LLMReasoningEffort is sent as the gateway's reasoning.effort when set (BOT_LLM_REASONING_EFFORT).
@@ -108,6 +109,7 @@ func Load() Config {
 	v.SetDefault("OPENROUTER_BASE_URL", "https://ai-gateway.vercel.sh/v1")
 	v.SetDefault("LLM_MODEL", "thinkingmachines/inkling-2-small")
 	v.SetDefault("LLM_VISION_MODEL", "meta/muse-ember")
+	v.SetDefault("LLM_FALLBACK_MODEL", "meta/muse-ember")
 	v.SetDefault("LLM_TIMEOUT_SECONDS", 90)
 	v.SetDefault("LLM_MAX_TOKENS", 8192)
 	v.SetDefault("LLM_REASONING_EFFORT", "low")
@@ -175,6 +177,7 @@ func Load() Config {
 		OpenRouterBaseURL:  strings.TrimRight(v.GetString("OPENROUTER_BASE_URL"), "/"),
 		LLMModel:           v.GetString("LLM_MODEL"),
 		LLMVisionModel:     v.GetString("LLM_VISION_MODEL"),
+		LLMFallbackModel:   v.GetString("LLM_FALLBACK_MODEL"),
 		LLMTimeoutSec:      v.GetInt("LLM_TIMEOUT_SECONDS"),
 		LLMMaxTokens:       v.GetInt("LLM_MAX_TOKENS"),
 		LLMReasoningEffort: strings.TrimSpace(v.GetString("LLM_REASONING_EFFORT")),

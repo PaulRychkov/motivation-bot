@@ -98,6 +98,16 @@ func TestWorkoutTakesAnotherGroupAndAWholePlan(t *testing.T) {
 	}
 }
 
+func TestASkippedGroupLeavesTheWholePlan(t *testing.T) {
+	w := bicepsDay()
+	w.AllPlanned()
+	w.Omit("задняя дельта")
+	w.Omit("Икры")
+	if strings.Join(w.Picked, ",") != "Бицепс,Квадрицепс" {
+		t.Errorf("picked %v", w.Picked)
+	}
+}
+
 func TestWorkoutIsFilledFromWords(t *testing.T) {
 	w := bicepsDay()
 	w.Fill("бицепс", 6, []Exercise{{Name: "молотки", Weight: 14}, {Name: "Паук", Sets: 2, Weight: 25, Reps: 12}})

@@ -7,3 +7,51 @@ body,
 #root {
   height: 100%;
 }
+
+body {
+  @apply bg-canvas text-ink font-sans antialiased;
+  overscroll-behavior: none;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  @apply bg-slate-300 rounded-xl;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-medium transition-colors disabled:opacity-50 disabled:pointer-events-none;
+  }
+
+  .btn-primary {
+    @apply btn bg-primary text-white hover:bg-primary-dark;
+  }
+
+  .btn-ghost {
+    @apply btn text-muted hover:bg-slate-100 hover:text-ink;
+  }
+
+  .btn-outline {
+    @apply btn border border-slate-200 bg-surface text-ink hover:border-primary hover:text-primary-dark;
+  }
+
+  .card {
+    @apply bg-surface rounded-2xl border border-slate-200/80 shadow-sm;
+  }
+
+  .input {
+    @apply w-full rounded-xl border border-slate-200 bg-surface px-3 py-2 text-sm outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20;
+  }
+
+  .log {
+    @apply max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-slate-100 p-2.5 font-mono text-xs leading-relaxed text-ink;
+  }
+}

@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -22,9 +23,14 @@ type Client struct {
 	ReasoningEffort string
 	// RetryDelays are the waits before repeating a request the gateway shed with 429 or 5xx.
 	RetryDelays []time.Duration
+	// Fallback answers while the model of a request is over the rate limit of the gateway.
+	Fallback string
+
+	mu      sync.Mutex
+	limited map[string]time.Time
 }
 
-const longestRetryAfter = 45 * time.Second
+const longestWait = 90 * time.Second
 
 func New(apiKey, baseURL string) *Client {
 	return &Client{
@@ -203,11 +209,7 @@ func (c *Client) Chat(ctx context.Context, in ChatRequest) (Message, error) {
 }
 
 func (c *Client) once(ctx context.Context, in ChatRequest) (Message, error) {
-	body, err := json.Marshal(in)
-	if err != nil {
-		return Message{}, fmt.Errorf("marshal chat request: %w", err)
-	}
-	status, raw, err := c.sendRetrying(ctx, body)
+	model, status, raw, err := c.sendRetrying(ctx, in)
 	if err != nil {
 		return Message{}, err
 	}
@@ -228,7 +230,7 @@ func (c *Client) once(ctx context.Context, in ChatRequest) (Message, error) {
 	msg.FinishReason = cr.Choices[0].FinishReason
 	msg.Usage, msg.Model = cr.Usage.usage(), cr.Model
 	if msg.Model == "" {
-		msg.Model = in.Model
+		msg.Model = model
 	}
 	if msg.Role == "" {
 		msg.Role = "assistant"
@@ -241,25 +243,59 @@ func (c *Client) once(ctx context.Context, in ChatRequest) (Message, error) {
 	return msg, nil
 }
 
-func (c *Client) sendRetrying(ctx context.Context, body []byte) (int, []byte, error) {
+func (c *Client) sendRetrying(ctx context.Context, in ChatRequest) (string, int, []byte, error) {
+	asked := in.Model
 	for attempt := 0; ; attempt++ {
+		in.Model, _ = c.free(asked)
+		body, err := json.Marshal(in)
+		if err != nil {
+			return in.Model, 0, nil, fmt.Errorf("marshal chat request: %w", err)
+		}
 		status, raw, retryAfter, err := c.send(ctx, body)
 		if err != nil {
-			return 0, nil, err
+			return in.Model, 0, nil, err
 		}
 		if (status != http.StatusTooManyRequests && status < 500) || attempt >= len(c.RetryDelays) {
-			return status, raw, nil
+			return in.Model, status, raw, nil
 		}
 		wait := max(c.RetryDelays[attempt], retryAfter)
-		if deadline, ok := ctx.Deadline(); wait > longestRetryAfter || (ok && time.Until(deadline) <= wait) {
-			return status, raw, nil
+		if status == http.StatusTooManyRequests {
+			c.limit(in.Model, wait)
+			_, wait = c.free(asked)
+		}
+		if deadline, ok := ctx.Deadline(); wait > longestWait || (ok && time.Until(deadline) <= wait) {
+			return in.Model, status, raw, nil
 		}
 		select {
 		case <-ctx.Done():
-			return 0, nil, ctx.Err()
+			return in.Model, 0, nil, ctx.Err()
 		case <-time.After(wait):
 		}
 	}
+}
+
+func (c *Client) limit(model string, wait time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.limited == nil {
+		c.limited = map[string]time.Time{}
+	}
+	c.limited[model] = time.Now().Add(wait)
+}
+
+func (c *Client) free(asked string) (string, time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	wait := time.Until(c.limited[asked])
+	if wait <= 0 {
+		return asked, 0
+	}
+	if c.Fallback != "" {
+		if other := time.Until(c.limited[c.Fallback]); other < wait {
+			return c.Fallback, max(other, 0)
+		}
+	}
+	return asked, wait
 }
 
 func (c *Client) send(ctx context.Context, body []byte) (int, []byte, time.Duration, error) {

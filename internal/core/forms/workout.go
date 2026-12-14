@@ -83,6 +83,12 @@ func (w *Workout) AllPlanned() {
 	}
 }
 
+func (w *Workout) Omit(name string) {
+	if g := w.group(name); g != nil && slices.Contains(w.Picked, g.Name) {
+		w.toggle(g.Name)
+	}
+}
+
 func (w *Workout) Fill(name string, sets int, done []Exercise) {
 	g := w.group(name)
 	if g == nil {

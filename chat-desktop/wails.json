@@ -8,5 +8,12 @@
   "frontend:dev:serverUrl": "auto",
   "author": {
     "name": "Pavel"
+  },
+  "info": {
+    "companyName": "activization",
+    "productName": "Чат",
+    "productVersion": "1.0.0",
+    "copyright": "MIT",
+    "comments": "Chat of the activization ecosystem"
   }
 }

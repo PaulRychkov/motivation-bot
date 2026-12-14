@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"go.uber.org/zap"
+
 	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/scenario"
 	"github.com/PaulRychkov/motivation-bot/internal/config"
@@ -47,7 +49,7 @@ func main() {
 	var llm *openrouter.Client
 	if !*ideal {
 		llm = openrouter.New(cfg.OpenRouterAPIKey, cfg.OpenRouterBaseURL)
-		llm.ReasoningEffort = cfg.LLMReasoningEffort
+		llm.ReasoningEffort, llm.Fallback = cfg.LLMReasoningEffort, cfg.LLMFallbackModel
 		if err := preflight(ctx, llm, *model, cfg.OpenRouterBaseURL); err != nil {
 			fail("%v", err)
 		}
@@ -65,7 +67,8 @@ func main() {
 	if *ideal {
 		opts.Model = "ideal"
 	} else {
-		opts.LLM = llm
+		opts.LLM, opts.StepTimeout = llm, time.Duration(cfg.LLMTimeoutSec)*time.Second
+		opts.Log = warnings()
 	}
 	stack, err := scenario.NewStack(opts)
 	if err != nil {
@@ -115,6 +118,17 @@ func main() {
 			os.Exit(1)
 		}
 	}
+}
+
+func warnings() *zap.Logger {
+	cfg := zap.NewDevelopmentConfig()
+	cfg.Level = zap.NewAtomicLevelAt(zap.WarnLevel)
+	cfg.DisableStacktrace = true
+	log, err := cfg.Build()
+	if err != nil {
+		return zap.NewNop()
+	}
+	return log
 }
 
 // preflight asks the model one short question, so a wrong address, key, model id or a blocked network shows

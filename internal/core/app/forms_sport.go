@@ -167,6 +167,7 @@ func withPlanned(g tasksclient.PlannedGroup, shelf []forms.Exercise) []forms.Exe
 func fillWorkout(f *forms.Workout, groups []tasksclient.DoneGroup) {
 	for _, g := range groups {
 		if g.Skipped {
+			f.Omit(g.Name)
 			continue
 		}
 		done := make([]forms.Exercise, 0, len(g.Exercises))

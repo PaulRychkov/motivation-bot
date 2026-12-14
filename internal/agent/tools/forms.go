@@ -163,16 +163,35 @@ func (s FormScope) addChoice(to *Static) {
 }
 
 type workoutArgs struct {
-	Date      string                  `json:"date"`
-	Started   string                  `json:"started"`
-	Ended     string                  `json:"ended"`
-	AsPlanned bool                    `json:"as_planned"`
-	NotDone   bool                    `json:"not_done"`
-	Groups    []tasksclient.DoneGroup `json:"groups"`
+	Date      string      `json:"date"`
+	Started   string      `json:"started"`
+	Ended     string      `json:"ended"`
+	AsPlanned bool        `json:"as_planned"`
+	NotDone   bool        `json:"not_done"`
+	Groups    []groupArgs `json:"groups"`
+}
+
+type groupArgs struct {
+	Name      string                     `json:"name"`
+	Sets      *int                       `json:"sets"`
+	Skipped   bool                       `json:"skipped"`
+	Exercises []tasksclient.DoneExercise `json:"exercises"`
+}
+
+func (g groupArgs) done() tasksclient.DoneGroup {
+	out := tasksclient.DoneGroup{Name: g.Name, Skipped: g.Skipped, Exercises: g.Exercises}
+	if g.Sets != nil {
+		out.Sets = *g.Sets
+		out.Skipped = out.Skipped || (*g.Sets == 0 && len(g.Exercises) == 0)
+	}
+	return out
 }
 
 func (s FormScope) report(ctx context.Context, in workoutArgs, ask bool) (string, error) {
-	out := models.WorkoutReport{AsPlanned: in.AsPlanned, NotDone: in.NotDone, Ask: ask, Groups: in.Groups}
+	out := models.WorkoutReport{AsPlanned: in.AsPlanned, NotDone: in.NotDone, Ask: ask}
+	for _, g := range in.Groups {
+		out.Groups = append(out.Groups, g.done())
+	}
 	var err error
 	if out.StartedAt, err = s.moment(in.Date, in.Started); err != nil {
 		return "", fmt.Errorf("started: %w", err)
@@ -203,7 +222,8 @@ func (s FormScope) addWorkout(to *Static) {
 	}, "name")
 	group := obj(map[string]any{
 		"name":      prop("string", "группа мышц, как в программе"),
-		"sets":      prop("integer", "подходов всего"),
+		"sets":      prop("integer", "подходов всего, если назвал"),
+		"skipped":   prop("boolean", "он сказал, что эту группу пропустил"),
 		"exercises": listOf(exercise, "упражнения, если назвал"),
 	}, "name")
 	day := prop("string", "день: YYYY-MM-DD, «сегодня», «вчера»; пусто — сегодня")

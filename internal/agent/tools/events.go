@@ -12,6 +12,9 @@ import (
 const (
 	defaultMute = 2 * time.Hour
 	longestMute = 24 * time.Hour
+
+	almostNow = 15 * time.Minute
+	soon      = 3 * time.Hour
 )
 
 func EventReport(args json.RawMessage, now time.Time) (models.EventStartRequest, error) {
@@ -63,11 +66,14 @@ func pastMoment(text string, now time.Time) (*time.Time, error) {
 		return nil, err
 	}
 	at := time.Date(now.Year(), now.Month(), now.Day(), minute/60, minute%60, 0, 0, now.Location())
-	if at.After(now.Add(time.Minute)) {
-		at = at.AddDate(0, 0, -1)
-	}
-	if at.After(now) {
+	switch ahead := at.Sub(now); {
+	case ahead <= 0:
+	case ahead <= almostNow:
 		at = now
+	case ahead > soon:
+		at = at.AddDate(0, 0, -1)
+	default:
+		return nil, fmt.Errorf("%s ещё не наступило, сейчас %s", at.Format("15:04"), now.Format("15:04"))
 	}
 	return &at, nil
 }

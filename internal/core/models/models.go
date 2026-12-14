@@ -1,6 +1,7 @@
 package models
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -16,6 +17,7 @@ const (
 	KindQuestion         = "question"
 	KindPraise           = "praise"
 	KindDayReport        = "day_report"
+	KindSelfReview       = "self_review"
 
 	TriggerSchedule = "schedule"
 	TriggerAgent    = "agent"
@@ -111,7 +113,34 @@ type DialogMessage struct {
 	ToolCalls      datatypes.JSON `json:"tool_calls"`
 	ToolCallID     *string        `json:"tool_call_id"`
 	InterventionID *uuid.UUID     `gorm:"type:uuid" json:"intervention_id"`
-	CreatedAt      time.Time      `json:"created_at"`
+
+	Origin            string         `gorm:"not null;default:'dialog'" json:"origin"`
+	RunID             *uuid.UUID     `gorm:"type:uuid" json:"run_id"`
+	FormID            *uuid.UUID     `gorm:"type:uuid" json:"form_id"`
+	Attachments       datatypes.JSON `json:"attachments,omitempty"`
+	TelegramMessageID *int64         `json:"telegram_message_id"`
+	OriginalContent   *string        `json:"original_content,omitempty"`
+	EditedAt          *time.Time     `json:"edited_at,omitempty"`
+	DeletedAt         *time.Time     `json:"deleted_at,omitempty"`
+
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (m DialogMessage) Text() string {
+	if m.Content == nil {
+		return ""
+	}
+	return *m.Content
+}
+
+func (m DialogMessage) Ref() string {
+	return m.ID.String()[:8]
+}
+
+func (m DialogMessage) AttachmentIDs() []uuid.UUID {
+	var ids []uuid.UUID
+	_ = json.Unmarshal(m.Attachments, &ids)
+	return ids
 }
 
 type AgentNote struct {
@@ -190,7 +219,13 @@ func ensureUUID(id *uuid.UUID) {
 func (m *ChatProfile) BeforeCreate(*gorm.DB) error   { ensureUUID(&m.ID); return nil }
 func (m *Intervention) BeforeCreate(*gorm.DB) error  { ensureUUID(&m.ID); return nil }
 func (m *InboxEvent) BeforeCreate(*gorm.DB) error    { ensureUUID(&m.ID); return nil }
-func (m *DialogMessage) BeforeCreate(*gorm.DB) error { ensureUUID(&m.ID); return nil }
+func (m *DialogMessage) BeforeCreate(*gorm.DB) error {
+	ensureUUID(&m.ID)
+	if m.Origin == "" {
+		m.Origin = OriginDialog
+	}
+	return nil
+}
 func (m *AgentNote) BeforeCreate(*gorm.DB) error     { ensureUUID(&m.ID); return nil }
 func (m *EventRun) BeforeCreate(*gorm.DB) error      { ensureUUID(&m.ID); return nil }
 func (m *BotQuestion) BeforeCreate(*gorm.DB) error   { ensureUUID(&m.ID); return nil }

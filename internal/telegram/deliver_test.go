@@ -49,7 +49,7 @@ func TestDeliver(t *testing.T) {
 		if tc.reply {
 			params.ReplyParameters = &tgmodels.ReplyParameters{MessageID: 5}
 		}
-		sent, err := deliver(context.Background(), send, params, []time.Duration{time.Millisecond}, time.Minute, zap.NewNop())
+		sent, err := deliver(context.Background(), send, params, retrier{[]time.Duration{time.Millisecond}, time.Minute, zap.NewNop()})
 		if calls != tc.calls || (err != nil) != tc.failed || (err == nil && sent.ID != 7) {
 			t.Errorf("%s: calls %d, err %v", tc.name, calls, err)
 		}
@@ -60,13 +60,13 @@ func TestDeliverStopsAtTheLimitAndOnShutdown(t *testing.T) {
 	fail := func(context.Context, *tgbot.SendMessageParams) (*tgmodels.Message, error) {
 		return nil, &url.Error{Op: "Post", URL: "x", Err: errors.New("down")}
 	}
-	if _, err := deliver(context.Background(), fail, &tgbot.SendMessageParams{}, []time.Duration{5 * time.Millisecond}, 30*time.Millisecond, zap.NewNop()); err == nil {
+	if _, err := deliver(context.Background(), fail, &tgbot.SendMessageParams{}, retrier{[]time.Duration{5 * time.Millisecond}, 30 * time.Millisecond, zap.NewNop()}); err == nil {
 		t.Fatal("an endless outage ends with an error")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	started := time.Now()
-	if _, err := deliver(ctx, fail, &tgbot.SendMessageParams{}, []time.Duration{time.Minute}, time.Hour, zap.NewNop()); !errors.Is(err, context.DeadlineExceeded) || time.Since(started) > 5*time.Second {
+	if _, err := deliver(ctx, fail, &tgbot.SendMessageParams{}, retrier{[]time.Duration{time.Minute}, time.Hour, zap.NewNop()}); !errors.Is(err, context.DeadlineExceeded) || time.Since(started) > 5*time.Second {
 		t.Fatalf("shutdown interrupts the wait: %v", err)
 	}
 }

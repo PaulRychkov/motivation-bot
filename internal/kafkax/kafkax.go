@@ -19,6 +19,7 @@ const (
 	TopicTgSent         = "bot.tg-sent"
 	TopicAgentRequests  = "bot.agent-requests"
 	TopicAgentResponses = "bot.agent-responses"
+	TopicChatEvents     = "bot.chat-events"
 )
 
 type Producer struct {

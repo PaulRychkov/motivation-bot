@@ -10,6 +10,7 @@ import (
 // realized phases (confirmed starts, band workouts) and the events the user said he has not started.
 type EventDay struct {
 	Day      time.Time
+	Span     DaySpan
 	Events   []PlanEvent
 	Phases   []RealizedPhase
 	Declined map[string]bool

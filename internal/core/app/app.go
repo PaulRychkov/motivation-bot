@@ -35,6 +35,14 @@ type App struct {
 	pushMu     sync.Mutex
 	lastPush   map[uuid.UUID]time.Time
 
+	traceMu   sync.Mutex
+	lastTrace map[string]string
+
+	reviewAsked map[int64]time.Time
+
+	daysMu    sync.Mutex
+	dayStarts map[string]dayStart
+
 	offlineMu       sync.Mutex
 	offlineSyncedAt map[int64]time.Time
 }
@@ -49,6 +57,10 @@ func New(db *gorm.DB, prod kafkax.Sender, cfg config.Config, log *zap.Logger) *A
 		Pomo:       pomoclient.New(cfg.PomodoroURL),
 		PomoReport: pomoclient.NewWithToken(cfg.PomodoroReportURL, cfg.PomodoroReportKey),
 		lastPush:   map[uuid.UUID]time.Time{},
+		lastTrace:  map[string]string{},
+
+		reviewAsked: map[int64]time.Time{},
+		dayStarts:  map[string]dayStart{},
 
 		offlineSyncedAt: map[int64]time.Time{},
 	}
@@ -209,6 +221,12 @@ func (a *App) AppendDialogMessage(ctx context.Context, chatID int64, in models.D
 		Content:        in.Content,
 		ToolCallID:     in.ToolCallID,
 		InterventionID: in.InterventionID,
+
+		Origin:            in.Origin,
+		RunID:             in.RunID,
+		FormID:            in.FormID,
+		TelegramMessageID: in.TelegramMessageID,
+		Attachments:       attachmentsJSON(in.Attachments),
 	}
 	if len(in.ToolCalls) > 0 {
 		msg.ToolCalls = datatypes.JSON(in.ToolCalls)
@@ -234,6 +252,7 @@ func (a *App) AppendDialogMessage(ctx context.Context, chatID int64, in models.D
 	if err != nil {
 		return msg, err
 	}
+	a.publish(models.ChatEvent{Type: models.ChatEventMessage, ChatID: chatID, Message: &msg})
 	return msg, nil
 }
 

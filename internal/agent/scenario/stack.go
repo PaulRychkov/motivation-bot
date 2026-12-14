@@ -33,6 +33,8 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/agent/prompts"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/react"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/run"
+	"github.com/PaulRychkov/motivation-bot/internal/agent/skills"
+	"github.com/PaulRychkov/motivation-bot/internal/agent/transcript"
 	"github.com/PaulRychkov/motivation-bot/internal/config"
 	"github.com/PaulRychkov/motivation-bot/internal/contracts"
 	"github.com/PaulRychkov/motivation-bot/internal/core/app"
@@ -106,6 +108,10 @@ func NewStack(opts Options) (*Stack, error) {
 	core := httptest.NewServer(handler.New(a, log, ""))
 	cfg.CoreURL = core.URL
 
+	library, err := skills.Load(bot.SkillsFS)
+	if err != nil {
+		return nil, err
+	}
 	rec := &recorder{inner: opts.LLM}
 	step := opts.StepTimeout
 	if step <= 0 {
@@ -127,6 +133,7 @@ func NewStack(opts Options) (*Stack, error) {
 		},
 		LLM:          rec,
 		Prompts:      prompts.New(cfg.PromptDir, bot.PromptsFS, run.Fallbacks),
+		Skills:       library,
 		TasksBase:    cfg.TasksURL,
 		PomodoroBase: cfg.PomodoroURL,
 	}
@@ -321,7 +328,7 @@ func (r *recorder) calls(said string) []Call {
 	msgs := append(append([]openrouter.Message{}, r.last...), r.final)
 	start := -1
 	for i, m := range msgs {
-		if m.Role == "user" && m.Content == said {
+		if m.Role == "user" && transcript.Strip(m.Content) == said {
 			start = i
 		}
 	}

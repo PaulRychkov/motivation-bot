@@ -1,0 +1,5 @@
+DROP TABLE IF EXISTS day_starts;
+DROP TABLE IF EXISTS attachments;
+DROP TABLE IF EXISTS forms;
+DROP TABLE IF EXISTS agent_steps;
+DROP TABLE IF EXISTS agent_runs;

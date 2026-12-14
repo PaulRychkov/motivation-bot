@@ -5,10 +5,13 @@ import (
 	"io/fs"
 )
 
-//go:embed prompts/*.md
+//go:embed prompts/*.md prompts/skills/*.md
 var embedded embed.FS
 
-var PromptsFS = mustSub(embedded, "prompts")
+var (
+	PromptsFS = mustSub(embedded, "prompts")
+	SkillsFS  = mustSub(embedded, "prompts/skills")
+)
 
 func mustSub(fsys fs.FS, dir string) fs.FS {
 	sub, err := fs.Sub(fsys, dir)

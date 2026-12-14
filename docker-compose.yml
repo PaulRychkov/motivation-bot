@@ -74,6 +74,7 @@ services:
       - .env
     environment:
       BOT_KAFKA_BROKERS: kafka:29092
+      BOT_CORE_URL: http://core-service:8083
     depends_on:
       - core-service
     networks:

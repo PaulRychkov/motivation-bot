@@ -11,6 +11,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/PaulRychkov/motivation-bot/internal/agent/coreclient"
 	"github.com/PaulRychkov/motivation-bot/internal/bootstrap"
 	"github.com/PaulRychkov/motivation-bot/internal/config"
 	"github.com/PaulRychkov/motivation-bot/internal/kafkax"
@@ -40,7 +41,7 @@ func main() {
 	}
 	defer prod.Close()
 
-	svc, err := telegram.New(cfg.TelegramToken, prod, log)
+	svc, err := telegram.New(cfg.TelegramToken, prod, coreclient.New(cfg.CoreURL), log)
 	if err != nil {
 		log.Fatal("telegram bot", zap.Error(err))
 	}

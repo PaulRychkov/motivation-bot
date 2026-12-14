@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -41,7 +42,9 @@ func (s *recordingSender) Send(topic, _ string, value []byte) error {
 func sqliteApp(t *testing.T, reportURL string) *App {
 	t.Helper()
 	path := "file:" + strings.ReplaceAll(filepath.Join(t.TempDir(), "bot.db"), "\\", "/") + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"
-	db, err := gorm.Open(gormlite.Open(path), &gorm.Config{TranslateError: true, Logger: gormlogger.Default.LogMode(gormlogger.Silent)})
+	db, err := gorm.Open(gormlite.Open(path), &gorm.Config{
+		TranslateError: true, Logger: gormlogger.Default.LogMode(gormlogger.Silent), NowFunc: func() time.Time { return time.Now().UTC() },
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,12 +140,12 @@ func TestDayReportToleratesMissingSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	mu.Lock()
-	if len(seen) != 1 || seen[0] != "Bearer secret date=2026-12-08&source=laptop&tz=Asia%2FQyzylorda" {
+	if !slices.Contains(seen, "Bearer secret date=2026-12-08&source=laptop&tz=Asia%2FQyzylorda") {
 		t.Errorf("запрос отчёта ноутбука: %v", seen)
 	}
 	mu.Unlock()
 	r := view.Report
-	if r.From != "09:00" || r.To != "22:00" || r.DistractionMinutes != 30 || r.Pickups == nil || *r.Pickups != 1 {
+	if r.From != "09:00" || r.To != "00:00" || r.DistractionMinutes != 30 || r.Pickups == nil || *r.Pickups != 1 {
 		t.Errorf("окно %s–%s, отвлечения %d, поднятия %v", r.From, r.To, r.DistractionMinutes, r.Pickups)
 	}
 	var missing []string
@@ -224,15 +227,15 @@ func TestDayReportFallsBackToPhoneSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := view.Report
-	if r.PhoneSummaryAt != "21:58" || r.Pickups == nil || *r.Pickups != 47 || r.DistractionMinutes != 186 {
+	if r.PhoneSummaryAt != "23:30" || r.Pickups == nil || *r.Pickups != 47 || r.DistractionMinutes != 227 {
 		t.Errorf("берётся последняя сводка своего чата до конца окна: %s, %v, отвлечения %d", r.PhoneSummaryAt, r.Pickups, r.DistractionMinutes)
 	}
-	if !strings.Contains(view.Message, "по сводке на 21:58, по часам не разложено") || !strings.Contains(view.Message, "оценка предварительная: данных") {
+	if !strings.Contains(view.Message, "по сводке на 23:30, по часам не разложено") || !strings.Contains(view.Message, "оценка предварительная: данных") {
 		t.Errorf("текст отчёта:\n%s", view.Message)
 	}
 }
 
-func TestDayReportTakesFirstSnapshotAfterWindowWhenNoneInside(t *testing.T) {
+func TestDayReportCoversTheEveningAfterTheReportHour(t *testing.T) {
 	a := sqliteApp(t, "")
 	ctx := context.Background()
 	loc, _ := time.LoadLocation("Asia/Qyzylorda")
@@ -243,10 +246,10 @@ func TestDayReportTakesFirstSnapshotAfterWindowWhenNoneInside(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if view.Report.PhoneSummaryAt != "22:10" || view.Report.DistractionMinutes != 186 {
+	if view.Report.PhoneSummaryAt != "22:20" || view.Report.DistractionMinutes != 192 {
 		t.Errorf("summary at %s, distraction %d", view.Report.PhoneSummaryAt, view.Report.DistractionMinutes)
 	}
-	if !strings.Contains(view.Message, "по сводке на 22:10") {
+	if !strings.Contains(view.Message, "по сводке на 22:20") {
 		t.Errorf("report text:\n%s", view.Message)
 	}
 }

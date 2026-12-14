@@ -171,6 +171,9 @@ func (a *App) HandleAgentResponse(ctx context.Context, value []byte) error {
 	if iv.TelegramMessageID != nil {
 		return nil
 	}
+	if reason := strings.TrimSpace(resp.Withheld); reason != "" {
+		return a.withhold(ctx, iv, reason)
+	}
 	updates := map[string]any{"updated_at": time.Now().UTC()}
 	if text := strings.TrimSpace(resp.Text); text != "" {
 		updates["body"] = text
@@ -183,37 +186,35 @@ func (a *App) HandleAgentResponse(ctx context.Context, value []byte) error {
 	if err := a.DB.WithContext(ctx).Model(&models.Intervention{}).Where("id = ?", id).Updates(updates).Error; err != nil {
 		return fmt.Errorf("update intervention body: %w", err)
 	}
-	return a.sendIntervention(ctx, iv)
+	var runID *uuid.UUID
+	if id, err := uuid.Parse(resp.RunID); err == nil {
+		runID = &id
+	}
+	return a.sendIntervention(ctx, iv, runID)
 }
 
-func (a *App) sendIntervention(ctx context.Context, iv models.Intervention) error {
+func (a *App) withhold(ctx context.Context, iv models.Intervention, reason string) error {
+	now := time.Now().UTC()
+	evidence, err := appendEvidence(iv.Evidence, map[string]any{"type": "withheld", "reason": reason, "at": now.Format(time.RFC3339)})
+	if err != nil {
+		return err
+	}
+	a.Log.Info("бот решил не писать", zap.String("kind", iv.Kind), zap.String("причина", reason))
+	return a.DB.WithContext(ctx).Model(&models.Intervention{}).Where("id = ?", iv.ID).Updates(map[string]any{
+		"outcome": models.OutcomeIgnored, "outcome_at": now, "updated_at": now, "evidence": evidence,
+	}).Error
+}
+
+func (a *App) sendIntervention(ctx context.Context, iv models.Intervention, runID *uuid.UUID) error {
 	var p models.ChatProfile
 	if err := a.DB.WithContext(ctx).Where("id = ?", iv.ChatProfileID).First(&p).Error; err != nil {
 		return fmt.Errorf("load profile: %w", err)
 	}
-	msg := contracts.TgOutgoing{
-		CorrelationID: iv.ID.String(),
-		ChatID:        p.ChatID,
-		Text:          iv.Body,
-	}
-	if replyTo := a.replyTarget(ctx, iv); replyTo != nil {
-		msg.ReplyToMessageID = replyTo
-	}
-	b, err := json.Marshal(msg)
-	if err != nil {
-		return fmt.Errorf("marshal tg outgoing: %w", err)
-	}
-	if err := a.Prod.Send(kafkax.TopicTgOutgoing, fmt.Sprint(p.ChatID), b); err != nil {
-		return fmt.Errorf("send tg outgoing: %w", err)
-	}
-	body := iv.Body
 	ivID := iv.ID
-	if _, err := a.AppendDialogMessage(ctx, p.ChatID, models.DialogAppend{
-		Role:           models.RoleAssistant,
-		Content:        &body,
-		InterventionID: &ivID,
+	if _, err := a.post(ctx, p, post{
+		Correlation: iv.ID.String(), Text: iv.Body, ReplyTo: a.replyTarget(ctx, iv), InterventionID: &ivID, RunID: runID,
 	}); err != nil {
-		a.Log.Warn("intervention dialog append", zap.Error(err))
+		return fmt.Errorf("send intervention: %w", err)
 	}
 	return nil
 }
@@ -249,6 +250,7 @@ func (a *App) HandleTgSent(ctx context.Context, value []byte) error {
 	if err := json.Unmarshal(value, &sent); err != nil {
 		return fmt.Errorf("parse tg sent: %w", err)
 	}
+	a.delivered(ctx, sent)
 	if strings.HasPrefix(sent.CorrelationID, correlationQuestion) {
 		return a.setQuestionMessage(ctx, sent.CorrelationID, sent.MessageID)
 	}

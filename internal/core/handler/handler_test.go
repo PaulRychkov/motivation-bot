@@ -22,6 +22,7 @@ import (
 const testIngestToken = "phone-secret"
 
 type fakeService struct {
+	AgentStore
 	profiles  map[int64]models.ChatProfile
 	outcomes  map[uuid.UUID]string
 	dialog    []models.DialogMessage

@@ -40,6 +40,8 @@ type Service interface {
 	DaySnapshot(ctx context.Context, chatID int64) (models.DaySnapshot, error)
 	DayReport(ctx context.Context, chatID int64, date string) (logic.DayReportView, error)
 	MarkEventStarted(ctx context.Context, chatID int64, in models.EventStartRequest) (models.EventRun, error)
+
+	AgentStore
 }
 
 var allowedOutcomes = map[string]bool{
@@ -93,6 +95,7 @@ func New(svc Service, log *zap.Logger, ingestToken string) *gin.Engine {
 	in.GET("/activity/:chat_id/phone", h.phoneTimeline)
 	in.GET("/day-report/:chat_id", h.dayReport)
 	in.POST("/events/:chat_id/start", h.markEventStarted)
+	h.agentRoutes(in)
 
 	ingest := r.Group("/ingest/v1")
 	ingest.POST("/phone-usage", h.ingestPhoneUsage)

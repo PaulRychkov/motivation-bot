@@ -26,6 +26,7 @@ func (a *App) syncOffline(ctx context.Context, p models.ChatProfile, loc *time.L
 	if a.Cfg.PomodoroReportKey == "" || a.PomoReport == nil || !a.offlineSyncDue(p.ChatID, now) {
 		return
 	}
+	a.shareDayStarts(ctx, p, loc, now)
 	sent := a.offlineSent(ctx, p.ChatID)
 	kept := map[string]string{}
 	changed := false
@@ -74,10 +75,11 @@ func (a *App) offlineSent(ctx context.Context, chatID int64) map[string]string {
 }
 
 func (a *App) sendOfflineDay(ctx context.Context, p models.ChatProfile, loc *time.Location, date string, now time.Time, sent string) (string, error) {
-	from, to, err := logic.LocalDayBoundsUTC(loc, date)
+	span, err := a.daySpan(ctx, p.ChatID, loc, date, now)
 	if err != nil {
 		return "", err
 	}
+	from, to := span.From.UTC(), span.To.UTC()
 	occs, err := a.Tasks.Occurrences(ctx, date, date, "")
 	if err != nil {
 		return "", fmt.Errorf("задачи дня: %w", err)
@@ -95,7 +97,7 @@ func (a *App) sendOfflineDay(ctx context.Context, p models.ChatProfile, loc *tim
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(body)
+	sum := sha256.Sum256([]byte(from.Format(time.RFC3339) + to.Format(time.RFC3339) + string(body)))
 	hash := hex.EncodeToString(sum[:8])
 	if hash == sent || (sent == "" && len(segments) == 0) {
 		return sent, nil

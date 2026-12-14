@@ -23,6 +23,7 @@ type Config struct {
 	OpenRouterAPIKey  string
 	OpenRouterBaseURL string
 	LLMModel          string
+	LLMVisionModel    string
 	LLMTimeoutSec     int
 	LLMMaxTokens      int
 	// LLMReasoningEffort is sent as the gateway's reasoning.effort when set (BOT_LLM_REASONING_EFFORT).
@@ -68,6 +69,7 @@ type Config struct {
 	StallGapMin             int
 	StallCooldownMin        int
 	LaptopRestNudgeMin      int
+	SelfReviewMin           int
 	LaptopRestCooldownMin   int
 	MeetingMaxDurMin        int
 	EventStartRepeatMin     int
@@ -105,6 +107,7 @@ func Load() Config {
 	v.SetDefault("KAFKA_BROKERS", "localhost:9094")
 	v.SetDefault("OPENROUTER_BASE_URL", "https://ai-gateway.vercel.sh/v1")
 	v.SetDefault("LLM_MODEL", "thinkingmachines/inkling-2-small")
+	v.SetDefault("LLM_VISION_MODEL", "meta/muse-ember")
 	v.SetDefault("LLM_TIMEOUT_SECONDS", 90)
 	v.SetDefault("LLM_MAX_TOKENS", 4096)
 	v.SetDefault("LLM_REASONING_EFFORT", "")
@@ -125,9 +128,9 @@ func Load() Config {
 	v.SetDefault("DISTRACTION_MINUTES", 15)
 	v.SetDefault("DISTRACTION_COOLDOWN_MINUTES", 60)
 	v.SetDefault("PHONE_DAILY_DISTRACT_MINUTES", 90)
-	v.SetDefault("PHONE_RECENT_WINDOW_MINUTES", 60)
-	v.SetDefault("PHONE_RECENT_DISTRACT_MINUTES", 20)
-	v.SetDefault("PHONE_RECENT_COOLDOWN_MINUTES", 45)
+	v.SetDefault("PHONE_RECENT_WINDOW_MINUTES", 120)
+	v.SetDefault("PHONE_RECENT_DISTRACT_MINUTES", 90)
+	v.SetDefault("PHONE_RECENT_COOLDOWN_MINUTES", 240)
 	v.SetDefault("PHONE_NOW_DISTRACT_MINUTES", 2)
 	v.SetDefault("PHONE_EFFECT_CHECK_MINUTES", 30)
 	v.SetDefault("PHONE_EFFECT_WORKED_MINUTES", 8)
@@ -136,13 +139,14 @@ func Load() Config {
 	v.SetDefault("PROACTIVE_POLL_SECONDS", 120)
 	v.SetDefault("MEETING_SILENCE_MINUTES", 7)
 	v.SetDefault("MEETING_LEAD_MINUTES", 15)
-	v.SetDefault("WORK_NUDGE_COOLDOWN_MINUTES", 90)
+	v.SetDefault("WORK_NUDGE_COOLDOWN_MINUTES", 240)
 	v.SetDefault("WORK_NUDGE_POMODORO_GAP_MINUTES", 90)
-	v.SetDefault("WORK_NUDGE_PHONE_MINUTES", 5)
-	v.SetDefault("STALL_GAP_MINUTES", 60)
-	v.SetDefault("STALL_COOLDOWN_MINUTES", 150)
-	v.SetDefault("LAPTOP_REST_NUDGE_MINUTES", 20)
-	v.SetDefault("LAPTOP_REST_COOLDOWN_MINUTES", 30)
+	v.SetDefault("WORK_NUDGE_PHONE_MINUTES", 45)
+	v.SetDefault("STALL_GAP_MINUTES", 120)
+	v.SetDefault("STALL_COOLDOWN_MINUTES", 240)
+	v.SetDefault("LAPTOP_REST_NUDGE_MINUTES", 90)
+	v.SetDefault("SELF_REVIEW_MINUTES", 60)
+	v.SetDefault("LAPTOP_REST_COOLDOWN_MINUTES", 240)
 	v.SetDefault("MEETING_MAX_DURATION_MINUTES", 240)
 	v.SetDefault("EVENT_START_REPEAT_MINUTES", 10)
 	v.SetDefault("EVENT_START_MAX_ASKS", 6)
@@ -170,6 +174,7 @@ func Load() Config {
 		OpenRouterAPIKey:   strings.TrimSpace(os.Getenv("OPENROUTER_API_KEY")),
 		OpenRouterBaseURL:  strings.TrimRight(v.GetString("OPENROUTER_BASE_URL"), "/"),
 		LLMModel:           v.GetString("LLM_MODEL"),
+		LLMVisionModel:     v.GetString("LLM_VISION_MODEL"),
 		LLMTimeoutSec:      v.GetInt("LLM_TIMEOUT_SECONDS"),
 		LLMMaxTokens:       v.GetInt("LLM_MAX_TOKENS"),
 		LLMReasoningEffort: strings.TrimSpace(v.GetString("LLM_REASONING_EFFORT")),
@@ -214,6 +219,7 @@ func Load() Config {
 		StallGapMin:             v.GetInt("STALL_GAP_MINUTES"),
 		StallCooldownMin:        v.GetInt("STALL_COOLDOWN_MINUTES"),
 		LaptopRestNudgeMin:      v.GetInt("LAPTOP_REST_NUDGE_MINUTES"),
+		SelfReviewMin:           v.GetInt("SELF_REVIEW_MINUTES"),
 		LaptopRestCooldownMin:   v.GetInt("LAPTOP_REST_COOLDOWN_MINUTES"),
 		MeetingMaxDurMin:        v.GetInt("MEETING_MAX_DURATION_MINUTES"),
 		EventStartRepeatMin:     v.GetInt("EVENT_START_REPEAT_MINUTES"),

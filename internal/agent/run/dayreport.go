@@ -4,13 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
-	"time"
 
 	"go.uber.org/zap"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
+	"github.com/PaulRychkov/motivation-bot/internal/agent/trace"
+	"github.com/PaulRychkov/motivation-bot/internal/agent/verify"
 	"github.com/PaulRychkov/motivation-bot/internal/contracts"
 	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
 var justificationPrefixes = []string{"обоснование:", "обоснование —", "оценка:"}
@@ -60,7 +62,7 @@ func (p dayReportPieces) fallback() string {
 	return logic.ComposeDayReport(p.Title, p.Justification, p.Facts, p.Insights)
 }
 
-func (s *Service) generateDayReport(ctx context.Context, req contracts.AgentRequest) string {
+func (s *Service) generateDayReport(ctx context.Context, req contracts.AgentRequest, run *trace.Run) string {
 	pieces := parseDayReportPieces(req.Context)
 	fallback := pieces.fallback()
 	if fallback == "" {
@@ -70,12 +72,8 @@ func (s *Service) generateDayReport(ctx context.Context, req contracts.AgentRequ
 	if err != nil {
 		return fallback
 	}
-	llmCtx, cancel := context.WithTimeout(ctx, time.Duration(s.Cfg.LLMTimeoutSec)*time.Second)
-	defer cancel()
-	msg, err := s.LLM.Chat(llmCtx, openrouter.ChatRequest{
-		Model:       s.Cfg.LLMModel,
-		Temperature: openrouter.Float(0.4),
-		MaxTokens:   s.Cfg.LLMMaxTokens,
+	msg, err := s.ask(ctx, run, openrouter.ChatRequest{
+		Temperature: openrouter.Float(0.2),
 		Messages: []openrouter.Message{
 			{Role: "system", Content: s.Prompts.Get("day_report")},
 			{Role: "user", Content: string(payload)},
@@ -90,10 +88,24 @@ func (s *Service) generateDayReport(ctx context.Context, req contracts.AgentRequ
 		s.Log.Warn("LLM вернул пустой разбор отчёта о дне, детерминированный текст")
 		return fallback
 	}
+	if unknown := verify.Gather(string(payload), pieces.Insights).Unknown(aboutTheDay(justification, analysis)); len(unknown) > 0 {
+		run.Step(models.AgentStep{Kind: models.StepCheck, Name: "сверка с данными", Input: msg.Content, Output: "В отчёте нет: " + strings.Join(unknown, ", "), StartedAt: s.now().UTC()})
+		return fallback
+	}
 	if analysis == "" {
 		analysis = pieces.Insights
 	}
 	return logic.ComposeDayReport(pieces.Title, justification, pieces.Facts, analysis)
+}
+
+func aboutTheDay(justification, analysis string) string {
+	lines := []string{justification}
+	for _, line := range strings.Split(analysis, "\n") {
+		if !strings.HasPrefix(line, "Завтра") {
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func splitDayReportAnswer(answer string) (string, string) {

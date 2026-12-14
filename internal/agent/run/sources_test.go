@@ -17,7 +17,7 @@ func TestDialogSourcesGiveFullToolset(t *testing.T) {
 		have[d.Function.Name] = true
 	}
 	for _, name := range []string{
-		"get_profile", "update_profile", "get_day_report", "save_note",
+		"get_profile", "update_profile", "get_day_report", "save_note", "get_journal", "read_chat", "edit_message", "delete_message",
 		"tasks_list_day", "tasks_find", "tasks_create_task", "tasks_update_task", "tasks_delete_task", "tasks_mark",
 		"pomodoro_status", "pomodoro_start", "pomodoro_control", "pomodoro_plan", "pomodoro_update_settings",
 	} {

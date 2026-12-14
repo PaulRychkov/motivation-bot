@@ -1,0 +1,267 @@
+package handler
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
+)
+
+const maxAttachmentBytes = 16 << 20
+
+type AgentStore interface {
+	StartRun(ctx context.Context, run models.AgentRun) (models.AgentRun, error)
+	AddStep(ctx context.Context, runID uuid.UUID, step models.AgentStep) (models.AgentStep, error)
+	FinishRun(ctx context.Context, runID uuid.UUID, in models.RunFinish) (models.AgentRun, error)
+	Runs(ctx context.Context, q models.RunQuery) ([]models.AgentRun, error)
+	ThreadList(ctx context.Context, chatID int64) ([]models.ThreadSummary, error)
+	Usage(ctx context.Context, chatID int64) (models.UsageSummary, error)
+	SendMessage(ctx context.Context, chatID int64, channel string, in models.OutgoingMessage) (models.DialogMessage, error)
+	EditMessage(ctx context.Context, chatID int64, ref, text string) (models.DialogMessage, error)
+	DeleteMessage(ctx context.Context, chatID int64, ref string) (models.DialogMessage, error)
+	SearchDialog(ctx context.Context, chatID int64, q models.DialogQuery) ([]models.DialogMessage, error)
+	SaveAttachment(ctx context.Context, in models.Attachment) (models.Attachment, error)
+	Attachment(ctx context.Context, id uuid.UUID) (models.Attachment, error)
+	Journal(ctx context.Context, chatID int64, q models.JournalQuery) (models.Journal, error)
+}
+
+func (h *Handler) agentRoutes(in *gin.RouterGroup) {
+	in.POST("/runs", h.startRun)
+	in.POST("/runs/:id/steps", h.addStep)
+	in.POST("/runs/:id/finish", h.finishRun)
+	in.GET("/runs/:chat_id", h.listRuns)
+	in.GET("/threads/:chat_id", h.threads)
+	in.GET("/usage/:chat_id", h.usage)
+	in.GET("/messages/:chat_id", h.searchMessages)
+	in.POST("/messages/:chat_id", h.sendMessage)
+	in.PATCH("/messages/:chat_id/:ref", h.editMessage)
+	in.DELETE("/messages/:chat_id/:ref", h.deleteMessage)
+	in.POST("/attachments/:chat_id", h.saveAttachment)
+	in.GET("/attachments/:id", h.attachment)
+	in.GET("/journal/:chat_id", h.journal)
+}
+
+func (h *Handler) answer(c *gin.Context, status int, body any, err error) {
+	switch {
+	case err == nil:
+		c.JSON(status, body)
+	case errors.Is(err, models.ErrInvalid):
+		errResp(c, http.StatusBadRequest, "invalid", err.Error())
+	default:
+		h.fail(c, err)
+	}
+}
+
+func idParam(c *gin.Context) (uuid.UUID, bool) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		errResp(c, http.StatusBadRequest, "bad_id", "id должен быть UUID")
+		return uuid.Nil, false
+	}
+	return id, true
+}
+
+func body[T any](c *gin.Context) (T, bool) {
+	var in T
+	if err := c.ShouldBindJSON(&in); err != nil {
+		errResp(c, http.StatusBadRequest, "bad_json", err.Error())
+		return in, false
+	}
+	return in, true
+}
+
+func momentQuery(c *gin.Context, name string) (time.Time, bool) {
+	raw := c.Query(name)
+	if raw == "" {
+		return time.Time{}, true
+	}
+	at, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		errResp(c, http.StatusBadRequest, "bad_time", name+" должно быть в формате RFC3339")
+		return time.Time{}, false
+	}
+	return at, true
+}
+
+func (h *Handler) startRun(c *gin.Context) {
+	in, ok := body[models.AgentRun](c)
+	if !ok {
+		return
+	}
+	run, err := h.svc.StartRun(c.Request.Context(), in)
+	h.answer(c, http.StatusCreated, run, err)
+}
+
+func (h *Handler) addStep(c *gin.Context) {
+	id, ok := idParam(c)
+	if !ok {
+		return
+	}
+	in, ok := body[models.AgentStep](c)
+	if !ok {
+		return
+	}
+	step, err := h.svc.AddStep(c.Request.Context(), id, in)
+	h.answer(c, http.StatusCreated, step, err)
+}
+
+func (h *Handler) finishRun(c *gin.Context) {
+	id, ok := idParam(c)
+	if !ok {
+		return
+	}
+	in, ok := body[models.RunFinish](c)
+	if !ok {
+		return
+	}
+	run, err := h.svc.FinishRun(c.Request.Context(), id, in)
+	h.answer(c, http.StatusOK, run, err)
+}
+
+func (h *Handler) listRuns(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	before, ok := momentQuery(c, "before")
+	if !ok {
+		return
+	}
+	limit, _ := strconv.Atoi(c.Query("limit"))
+	runs, err := h.svc.Runs(c.Request.Context(), models.RunQuery{ChatID: chatID, Thread: c.Query("thread"), Before: before, Limit: limit})
+	h.answer(c, http.StatusOK, gin.H{"runs": runs}, err)
+}
+
+func (h *Handler) threads(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	threads, err := h.svc.ThreadList(c.Request.Context(), chatID)
+	h.answer(c, http.StatusOK, gin.H{"threads": threads}, err)
+}
+
+func (h *Handler) usage(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	usage, err := h.svc.Usage(c.Request.Context(), chatID)
+	h.answer(c, http.StatusOK, usage, err)
+}
+
+func (h *Handler) searchMessages(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	q := models.DialogQuery{Text: c.Query("text")}
+	for name, at := range map[string]*time.Time{"from": &q.From, "to": &q.To, "before": &q.Before} {
+		if *at, ok = momentQuery(c, name); !ok {
+			return
+		}
+	}
+	q.Limit, _ = strconv.Atoi(c.Query("limit"))
+	msgs, err := h.svc.SearchDialog(c.Request.Context(), chatID, q)
+	h.answer(c, http.StatusOK, gin.H{"messages": msgs}, err)
+}
+
+func (h *Handler) sendMessage(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	in, ok := body[models.OutgoingMessage](c)
+	if !ok {
+		return
+	}
+	msg, err := h.svc.SendMessage(c.Request.Context(), chatID, c.Query("channel"), in)
+	h.answer(c, http.StatusCreated, msg, err)
+}
+
+func (h *Handler) editMessage(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	in, ok := body[struct {
+		Text string `json:"text"`
+	}](c)
+	if !ok {
+		return
+	}
+	msg, err := h.svc.EditMessage(c.Request.Context(), chatID, c.Param("ref"), in.Text)
+	h.answer(c, http.StatusOK, msg, err)
+}
+
+func (h *Handler) deleteMessage(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	msg, err := h.svc.DeleteMessage(c.Request.Context(), chatID, c.Param("ref"))
+	h.answer(c, http.StatusOK, msg, err)
+}
+
+func (h *Handler) saveAttachment(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	raw, err := io.ReadAll(io.LimitReader(c.Request.Body, maxAttachmentBytes+1))
+	if err != nil {
+		errResp(c, http.StatusBadRequest, "bad_body", err.Error())
+		return
+	}
+	if len(raw) > maxAttachmentBytes {
+		errResp(c, http.StatusRequestEntityTooLarge, "too_large", "файл больше 16 МБ")
+		return
+	}
+	saved, err := h.svc.SaveAttachment(c.Request.Context(), models.Attachment{ChatID: chatID, Mime: c.ContentType(), Body: raw})
+	h.answer(c, http.StatusCreated, saved, err)
+}
+
+func (h *Handler) attachment(c *gin.Context) {
+	id, ok := idParam(c)
+	if !ok {
+		return
+	}
+	file, err := h.svc.Attachment(c.Request.Context(), id)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.Header("Cache-Control", "private, max-age=31536000, immutable")
+	c.Data(http.StatusOK, file.Mime, file.Body)
+}
+
+func (h *Handler) journal(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	date, ok := dateQuery(c)
+	if !ok {
+		return
+	}
+	q := models.JournalQuery{Date: date}
+	for name, at := range map[string]*time.Time{"from": &q.From, "to": &q.To} {
+		if *at, ok = momentQuery(c, name); !ok {
+			return
+		}
+	}
+	if kinds := strings.TrimSpace(c.Query("kinds")); kinds != "" {
+		q.Kinds = strings.Split(kinds, ",")
+	}
+	q.LeastMinutes, _ = strconv.Atoi(c.Query("least_minutes"))
+	journal, err := h.svc.Journal(c.Request.Context(), chatID, q)
+	h.answer(c, http.StatusOK, journal, err)
+}

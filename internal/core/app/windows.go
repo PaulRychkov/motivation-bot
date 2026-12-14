@@ -21,6 +21,7 @@ func (a *App) RunWindowWorker(ctx context.Context) {
 			return
 		case <-ticker.C:
 			a.closeExpiredWindows(ctx)
+			a.closeAbandonedRuns(ctx)
 			a.resendStale(ctx)
 		}
 	}
@@ -77,7 +78,7 @@ func (a *App) resendStale(ctx context.Context) {
 		}
 		a.lastPush[iv.ID] = now
 		a.pushMu.Unlock()
-		if err := a.sendIntervention(ctx, iv); err != nil {
+		if err := a.sendIntervention(ctx, iv, nil); err != nil {
 			a.Log.Warn("повторная отправка интервенции", zap.Error(err))
 		}
 	}

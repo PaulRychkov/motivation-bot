@@ -47,6 +47,56 @@ type Message struct {
 	Reasoning string `json:"-"`
 	// FinishReason is why the model stopped ("stop", "length", "tool_calls"). It is never sent back.
 	FinishReason string `json:"-"`
+
+	Images []string `json:"-"`
+	Usage  Usage    `json:"-"`
+	Model  string   `json:"-"`
+}
+
+type Usage struct {
+	PromptTokens     int     `json:"prompt_tokens"`
+	CompletionTokens int     `json:"completion_tokens"`
+	CachedTokens     int     `json:"cached_tokens"`
+	ReasoningTokens  int     `json:"reasoning_tokens"`
+	CostUSD          float64 `json:"cost_usd"`
+}
+
+func (u Usage) Plus(o Usage) Usage {
+	return Usage{
+		PromptTokens:     u.PromptTokens + o.PromptTokens,
+		CompletionTokens: u.CompletionTokens + o.CompletionTokens,
+		CachedTokens:     u.CachedTokens + o.CachedTokens,
+		ReasoningTokens:  u.ReasoningTokens + o.ReasoningTokens,
+		CostUSD:          u.CostUSD + o.CostUSD,
+	}
+}
+
+type contentPart struct {
+	Type     string        `json:"type"`
+	Text     string        `json:"text,omitempty"`
+	ImageURL *contentImage `json:"image_url,omitempty"`
+}
+
+type contentImage struct {
+	URL string `json:"url"`
+}
+
+func (m Message) MarshalJSON() ([]byte, error) {
+	type plain Message
+	if len(m.Images) == 0 {
+		return json.Marshal(plain(m))
+	}
+	parts := make([]contentPart, 0, len(m.Images)+1)
+	if m.Content != "" {
+		parts = append(parts, contentPart{Type: "text", Text: m.Content})
+	}
+	for _, url := range m.Images {
+		parts = append(parts, contentPart{Type: "image_url", ImageURL: &contentImage{URL: url}})
+	}
+	return json.Marshal(struct {
+		Role    string        `json:"role"`
+		Content []contentPart `json:"content"`
+	}{m.Role, parts})
 }
 
 // ReasoningOptions is the gateway's reasoning control (AI Gateway, OpenRouter).
@@ -96,9 +146,30 @@ type chatResponse struct {
 		Message      Message `json:"message"`
 		FinishReason string  `json:"finish_reason"`
 	} `json:"choices"`
+	Model string   `json:"model"`
+	Usage rawUsage `json:"usage"`
 	Error *struct {
 		Message string `json:"message"`
 	} `json:"error"`
+}
+
+type rawUsage struct {
+	PromptTokens     int     `json:"prompt_tokens"`
+	CompletionTokens int     `json:"completion_tokens"`
+	Cost             float64 `json:"cost"`
+	PromptDetails    struct {
+		Cached int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+	CompletionDetails struct {
+		Reasoning int `json:"reasoning_tokens"`
+	} `json:"completion_tokens_details"`
+}
+
+func (u rawUsage) usage() Usage {
+	return Usage{
+		PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens, CostUSD: u.Cost,
+		CachedTokens: u.PromptDetails.Cached, ReasoningTokens: u.CompletionDetails.Reasoning,
+	}
 }
 
 func (c *Client) Chat(ctx context.Context, in ChatRequest) (Message, error) {
@@ -129,6 +200,10 @@ func (c *Client) Chat(ctx context.Context, in ChatRequest) (Message, error) {
 	}
 	msg := cr.Choices[0].Message
 	msg.FinishReason = cr.Choices[0].FinishReason
+	msg.Usage, msg.Model = cr.Usage.usage(), cr.Model
+	if msg.Model == "" {
+		msg.Model = in.Model
+	}
 	if msg.Role == "" {
 		msg.Role = "assistant"
 	}

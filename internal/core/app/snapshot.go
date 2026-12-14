@@ -25,7 +25,7 @@ func (a *App) DaySnapshot(ctx context.Context, chatID int64) (models.DaySnapshot
 
 func (a *App) daySnapshot(ctx context.Context, p models.ChatProfile, loc *time.Location) (models.DaySnapshot, error) {
 	now := time.Now().In(loc)
-	localDate := now.Format("2006-01-02")
+	localDate := a.dayAt(ctx, p.ChatID, loc, now, now.UTC()).Date
 	snap := models.DaySnapshot{Date: localDate, Now: now.Format("15:04"), Tasks: []models.DayTask{}}
 	occs, err := a.Tasks.Occurrences(ctx, localDate, localDate, "")
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
+	"github.com/PaulRychkov/motivation-bot/internal/agent/transcript"
 )
 
 // Ideal is a scripted model: for each user message of a scenario it makes the tool calls a good model would make,
@@ -33,7 +34,7 @@ func (m *Ideal) Chat(_ context.Context, in openrouter.ChatRequest) (openrouter.M
 		if msg.Role != "user" {
 			continue
 		}
-		if t, ok := m.turns[msg.Content]; ok {
+		if t, ok := m.turns[transcript.Strip(msg.Content)]; ok {
 			start, spec = i, t
 			break
 		}

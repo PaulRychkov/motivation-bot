@@ -55,6 +55,7 @@ type RealizedPhase struct {
 
 type RealizeInput struct {
 	Day       time.Time
+	Span      DaySpan
 	Events    []PlanEvent
 	Facts     []EventFact
 	Cancelled map[string]bool
@@ -287,8 +288,11 @@ func earlier(a, b time.Time) time.Time {
 }
 
 func matchWorkout(in RealizeInput, chain []PlanEvent, measured int, facts map[string]EventFact, used map[string]bool) *HealthSession {
-	dayEnd := in.Day.Add(24 * time.Hour)
-	earliest, latest := in.Day, dayEnd
+	span := in.Span
+	if span.From.IsZero() {
+		span = DaySpan{From: in.Day, To: in.Day.Add(24 * time.Hour)}
+	}
+	earliest, latest := span.From, span.To
 	planned := in.Day.Add(minutes(chain[measured].StartMin))
 	for i := measured; i >= 0; i-- {
 		f, ok := facts[chain[i].TaskID]
@@ -316,7 +320,7 @@ func matchWorkout(in RealizeInput, chain []PlanEvent, measured int, facts map[st
 		if w.Kind != PhoneWorkout || used[w.RecordID] || !w.End.After(w.Start) {
 			continue
 		}
-		if w.Start.Before(in.Day) || !w.Start.Before(dayEnd) || w.Start.Before(earliest) || w.Start.After(latest) {
+		if !span.Has(w.Start) || w.Start.Before(earliest) || w.Start.After(latest) {
 			continue
 		}
 		gap := w.Start.Sub(planned)

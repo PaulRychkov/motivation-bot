@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
 type Client struct {
@@ -178,6 +179,15 @@ func (c *Client) ReplaceOffline(ctx context.Context, batch OfflineBatch) error {
 		return fmt.Errorf("marshal offline activity: %w", err)
 	}
 	_, err = c.do(ctx, http.MethodPut, "/api/v1/activity/offline", body)
+	return err
+}
+
+func (c *Client) SaveDayStarts(ctx context.Context, starts []models.DayStart) error {
+	body, err := json.Marshal(map[string]any{"days": starts})
+	if err != nil {
+		return fmt.Errorf("marshal day starts: %w", err)
+	}
+	_, err = c.do(ctx, http.MethodPut, "/api/v1/days", body)
 	return err
 }
 

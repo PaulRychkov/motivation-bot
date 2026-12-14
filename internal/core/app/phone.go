@@ -129,11 +129,7 @@ func (a *App) evaluateDistraction(ctx context.Context, value []byte) {
 		return
 	}
 
-	if a.evaluatePhoneEffect(ctx, profile, loc, &state, cur, windowEnd, labels, cats) {
-		a.savePhoneState(ctx, payload.ChatID, appendPhoneSample(state, cur, a.Cfg.PhoneRecentWindowMin))
-		return
-	}
-
+	a.evaluatePhoneEffect(ctx, &state, cur, windowEnd)
 	a.recommendRecent(ctx, profile, loc, &state, payload, cur, windowEnd, labels, cats)
 
 	a.savePhoneState(ctx, payload.ChatID, appendPhoneSample(state, cur, a.Cfg.PhoneRecentWindowMin))
@@ -174,13 +170,10 @@ func (a *App) recommendRecent(ctx context.Context, profile models.ChatProfile, l
 	return true
 }
 
-func (a *App) evaluatePhoneEffect(ctx context.Context, profile models.ChatProfile, loc *time.Location, state *phoneState, cur logic.Sample, windowEnd time.Time, labels, cats map[string]string) bool {
+func (a *App) evaluatePhoneEffect(ctx context.Context, state *phoneState, cur logic.Sample, windowEnd time.Time) {
 	ln := state.LastNudge
-	if ln.At.IsZero() || ln.Evaluated {
-		return false
-	}
-	if windowEnd.Sub(ln.At) < time.Duration(a.Cfg.PhoneEffectCheckMin)*time.Minute {
-		return false
+	if ln.At.IsZero() || ln.Evaluated || windowEnd.Sub(ln.At) < time.Duration(a.Cfg.PhoneEffectCheckMin)*time.Minute {
+		return
 	}
 
 	postDistract := logic.DeltaMinutes(ln.DistrSec, cur.DistrSec)
@@ -197,31 +190,10 @@ func (a *App) evaluatePhoneEffect(ctx context.Context, profile models.ChatProfil
 
 	if worked {
 		a.Log.Info("сообщение подействовало", zap.Int("отвлечение_после_мин", postDistract))
-		return false
+		return
 	}
-
-	nowDistract, _ := logic.ActivityNow(state.History, cur)
-	if nowDistract < a.Cfg.PhoneNowDistractMin {
-		a.Log.Info("сообщение не сработало, но телефон сейчас не активен — не догоняем",
-			zap.Int("отвлечение_после_мин", postDistract))
-		return false
-	}
-
-	a.Log.Info("сообщение не подействовало, отвлечение продолжается",
-		zap.Int("отвлечение_после_мин", postDistract), zap.Int("сейчас_мин", nowDistract))
-	recent := logic.ComputeRecent(state.History, cur, time.Duration(a.Cfg.PhoneRecentWindowMin)*time.Minute, labels, cats)
-	reqCtx := map[string]any{
-		"reason":         "activity_persist",
-		"recent_minutes": recent.DistractingMin,
-		"since_minutes":  int(windowEnd.Sub(ln.At).Minutes()),
-		"top_apps":       recent.TopApps,
-	}
-	iv := a.emitPhoneNudge(ctx, profile, loc, reqCtx)
-	if iv == nil {
-		return true
-	}
-	state.LastNudge = phoneNudge{At: windowEnd, DistrSec: cur.DistrSec, IV: iv.ID.String(), Kind: "persist", Evaluated: true}
-	return true
+	a.Log.Info("сообщение не подействовало, повторно не пишем",
+		zap.Int("отвлечение_после_мин", postDistract))
 }
 
 func (a *App) emitPhoneNudge(ctx context.Context, profile models.ChatProfile, loc *time.Location, reqCtx map[string]any) *models.Intervention {

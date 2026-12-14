@@ -60,15 +60,32 @@ func (a *App) correctClaims(ctx context.Context, p models.ChatProfile, loc *time
 		if res.RowsAffected == 0 {
 			continue
 		}
-		var iv models.Intervention
-		var replyTo *int64
-		ivID := c.InterventionID
-		if err := a.DB.WithContext(ctx).Where("id = ?", c.InterventionID).First(&iv).Error; err == nil {
-			replyTo = iv.TelegramMessageID
-		}
-		a.sendBotMessage(ctx, p, correlationCorrection+c.ID.String(), text, replyTo, nil, &ivID)
+		a.correctMessage(ctx, p, c, text)
 		a.Log.Info("поправка к нуджу", zap.String("reason", c.Reason), zap.String("intervention", c.InterventionID.String()))
 	}
+}
+
+func (a *App) correctMessage(ctx context.Context, p models.ChatProfile, c models.NudgeClaim, text string) {
+	var wrong models.DialogMessage
+	err := a.DB.WithContext(ctx).
+		Where("chat_profile_id = ? AND intervention_id = ? AND role = ? AND deleted_at IS NULL", p.ID, c.InterventionID, models.RoleAssistant).
+		Order("created_at").First(&wrong).Error
+	if err == nil {
+		old := wrong.Text()
+		if _, err = a.EditMessage(ctx, p.ChatID, wrong.ID.String(), text); err == nil {
+			a.record(ctx, p.ChatID, models.ThreadWatch, "correction", "Исправил своё сообщение", models.RunDone, text,
+				logStep("Было", old), logStep("Стало", text))
+			return
+		}
+	}
+	a.Log.Warn("сообщение не исправлено на месте, отправляю поправку", zap.Error(err))
+	var iv models.Intervention
+	var replyTo *int64
+	if a.DB.WithContext(ctx).Where("id = ?", c.InterventionID).First(&iv).Error == nil {
+		replyTo = iv.TelegramMessageID
+	}
+	ivID := c.InterventionID
+	a.sendBotMessage(ctx, p, correlationCorrection+c.ID.String(), text, replyTo, nil, &ivID)
 }
 
 func (a *App) claimCorrection(ctx context.Context, c models.NudgeClaim, loc *time.Location, now time.Time, day logic.EventDay) (string, bool) {

@@ -37,7 +37,7 @@ func (a *App) DayReport(ctx context.Context, chatID int64, date string) (logic.D
 	}
 	now := time.Now().UTC()
 	if date == "" {
-		date = logic.LocalDate(now, loc)
+		date = a.dayAt(ctx, chatID, loc, now, now).Date
 	}
 	report, err := a.buildDayReport(ctx, p, loc, date, now)
 	if err != nil {
@@ -80,12 +80,16 @@ func (a *App) buildDayReport(ctx context.Context, p models.ChatProfile, loc *tim
 	if err != nil {
 		return logic.DayReport{}, err
 	}
-	to, err := logic.MinuteOfLocalDay(loc, date, reportMin)
+	span, err := a.daySpan(ctx, p.ChatID, loc, date, now)
 	if err != nil {
 		return logic.DayReport{}, err
 	}
+	to := span.To.UTC()
 	if now.Before(to) {
 		to = now
+	}
+	if !to.After(from) {
+		from = span.From.UTC()
 	}
 	ctx, cancel := context.WithTimeout(ctx, dayReportBuildTimeout)
 	defer cancel()
@@ -107,10 +111,10 @@ func (a *App) buildDayReport(ctx context.Context, p models.ChatProfile, loc *tim
 		in.TasksErr = serviceReason(err)
 		a.Log.Warn("отчёт о дне: задачи недоступны", zap.Error(err))
 	}
-	if date == logic.LocalDate(now, loc) {
+	if span.Has(now) {
 		in.Pomodoro = a.pomodoroSummary(ctx)
 	}
-	if sessions, err := a.Pomo.Sessions(ctx, from, to); err == nil {
+	if sessions, err := a.sessions(ctx, from, to); err == nil {
 		in.Sessions = focusSessions(sessions, now)
 		in.SessionsOK = true
 	} else {

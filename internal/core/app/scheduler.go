@@ -37,6 +37,7 @@ func (a *App) schedulerTick(ctx context.Context) {
 			a.Log.Warn("невалидная таймзона профиля", zap.String("tz", p.Timezone), zap.Error(err))
 			continue
 		}
+		a.requestSelfReview(ctx, p, now)
 		localMin := logic.LocalMinutes(now, loc)
 		localDate := logic.LocalDate(now, loc)
 		if logic.IsPaused(p.PausedUntil, localDate) {

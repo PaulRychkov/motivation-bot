@@ -22,6 +22,7 @@ func TestEventReport(t *testing.T) {
 		{args: `{"event":"Зал","started_at":"06:30","ended_at":"8.10"}`, title: "Зал", start: at(13, 6, 30), end: at(13, 8, 10)},
 		{args: `{"event":"Ужин","started_at":"23:40","ended_at":"00:20"}`, title: "Ужин", start: at(12, 23, 40), end: at(13, 0, 20)},
 		{args: `{"event":"Обед"}`, title: "Обед"},
+		{args: `{"event":"Дорога","started_at":"13:30","ended_at":"14:06"}`, title: "Дорога", start: at(13, 13, 30), end: now},
 		{args: `{"title":"Обед","cancelled":true,"started_at":"13:00"}`, title: "Обед", cancelled: true},
 		{args: `{"event":"Зал","started_at":"2026-12-13T07:00:00+05:00"}`, title: "Зал", start: at(13, 7, 0)},
 	}
@@ -38,7 +39,7 @@ func TestEventReport(t *testing.T) {
 			t.Errorf("%s: %+v start %v end %v", tc.args, got, got.StartedAt, got.EndedAt)
 		}
 	}
-	for _, bad := range []string{`{}`, `{"event":"Зал","started_at":"утром"}`, `{"event":"Зал","ended_at":"25:00"}`} {
+	for _, bad := range []string{`{}`, `{"event":"Зал","started_at":"утром"}`, `{"event":"Зал","ended_at":"25:00"}`, `{"event":"Зал","started_at":"15:30"}`} {
 		if _, err := EventReport(json.RawMessage(bad), now); err == nil {
 			t.Errorf("%s must be refused", bad)
 		}

@@ -44,11 +44,24 @@ func TestCallbackUpdateWithoutDataOrMessage(t *testing.T) {
 }
 
 func TestInlineKeyboard(t *testing.T) {
-	if inlineKeyboard(nil) != nil {
+	if inlineKeyboard(contracts.TgOutgoing{}) != nil {
 		t.Fatal("no buttons, no keyboard")
 	}
-	k := inlineKeyboard([]contracts.TgButton{{Text: "Да", Data: "q:1:yes"}, {Text: "Нет", Data: "q:1:no"}, {Text: "long", Data: strings.Repeat("x", 65)}, {Text: "", Data: "q:1:x"}})
+	row := []contracts.TgButton{{Text: "Да", Data: "q:1:yes"}, {Text: "Нет", Data: "q:1:no"}, {Text: "long", Data: strings.Repeat("x", 65)}, {Text: "", Data: "q:1:x"}}
+	k := inlineKeyboard(contracts.TgOutgoing{Buttons: row})
 	if k == nil || len(k.InlineKeyboard) != 1 || len(k.InlineKeyboard[0]) != 2 || k.InlineKeyboard[0][1].CallbackData != "q:1:no" {
 		t.Fatalf("%+v", k)
+	}
+	k = inlineKeyboard(contracts.TgOutgoing{Keyboard: [][]contracts.TgButton{row[:1], {}, row[1:2]}})
+	if k == nil || len(k.InlineKeyboard) != 2 || k.InlineKeyboard[1][0].Text != "Нет" {
+		t.Fatalf("rows of a form keyboard are kept and empty ones are dropped: %+v", k)
+	}
+}
+
+func TestAFormKeepsItsKeyboardAfterAPress(t *testing.T) {
+	for data, keeps := range map[string]bool{"f:0f3a:toggle:2": true, "q:0f3a:yes": false} {
+		if got := keepsKeyboard(data); got != keeps {
+			t.Errorf("%s: keeps = %v", data, got)
+		}
 	}
 }

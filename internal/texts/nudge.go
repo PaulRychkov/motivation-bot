@@ -38,12 +38,6 @@ func Nudge(context map[string]any) string {
 			return ""
 		}
 		return fmt.Sprintf("За последние %s — %s в телефоне%s. Отложи его и вернись к делу.", minutesText(window), minutesText(minutes), apps)
-	case "activity_persist":
-		minutes := intValue(context["recent_minutes"])
-		if minutes <= 0 {
-			return ""
-		}
-		return fmt.Sprintf("После прошлого сообщения телефон не отпускает: %s%s. Отложи его и запусти помидор.", minutesText(minutes), apps)
 	}
 	return ""
 }

@@ -16,7 +16,6 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/contracts"
 	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
-	"github.com/PaulRychkov/motivation-bot/internal/kafkax"
 )
 
 const (
@@ -48,12 +47,18 @@ func plannedOccurrences(occs []map[string]any) []map[string]any {
 // eventDay builds the plan of timed events for the local day and realizes it from confirmed starts
 // (event_runs) and band workouts.
 func (a *App) eventDay(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, localDate string, byID map[string]map[string]any, occs []map[string]any) logic.EventDay {
-	dayStart, dayEnd, err := logic.LocalDayBoundsUTC(loc, localDate)
+	midnight, _, err := logic.LocalDayBoundsUTC(loc, localDate)
 	if err != nil {
 		return logic.EventDay{}
 	}
+	span, err := a.daySpan(ctx, p.ChatID, loc, localDate, now)
+	if err != nil {
+		return logic.EventDay{}
+	}
+	dayStart, dayEnd := span.From, span.To
 	d := logic.EventDay{
-		Day:      dayStart,
+		Day:      midnight,
+		Span:     span,
 		Events:   logic.PlanEventsFrom(byID, plannedOccurrences(occs), nil),
 		Declined: a.declinedEvents(ctx, p.ChatID, localDate),
 	}
@@ -75,7 +80,8 @@ func (a *App) eventDay(ctx context.Context, p models.ChatProfile, loc *time.Loca
 		d.Declined[id] = true
 	}
 	d.Phases = logic.RealizeEvents(logic.RealizeInput{
-		Day:       dayStart,
+		Day:       midnight,
+		Span:      span,
 		Events:    d.Events,
 		Facts:     facts,
 		Cancelled: cancelled,
@@ -227,21 +233,8 @@ func (a *App) deliverBotMessage(ctx context.Context, p models.ChatProfile, corre
 	if a.Prod == nil {
 		return fmt.Errorf("нет продюсера сообщений")
 	}
-	msg := contracts.TgOutgoing{CorrelationID: correlationID, ChatID: p.ChatID, Text: text, ReplyToMessageID: replyTo, Buttons: buttons}
-	b, err := json.Marshal(msg)
-	if err != nil {
-		return fmt.Errorf("marshal tg outgoing: %w", err)
-	}
-	if err := a.Prod.Send(kafkax.TopicTgOutgoing, fmt.Sprint(p.ChatID), b); err != nil {
-		return err
-	}
-	body := text
-	if _, err := a.AppendDialogMessage(ctx, p.ChatID, models.DialogAppend{
-		Role: models.RoleAssistant, Content: &body, InterventionID: interventionID,
-	}); err != nil {
-		a.Log.Warn("сообщение бота в диалог", zap.Error(err))
-	}
-	return nil
+	_, err := a.post(ctx, p, post{Correlation: correlationID, Text: text, ReplyTo: replyTo, Buttons: buttons, InterventionID: interventionID})
+	return err
 }
 
 // HandleTgUpdate takes inline button presses. Text messages belong to the dialog agent.
@@ -287,7 +280,7 @@ func (a *App) HandleTgUpdate(ctx context.Context, value []byte) error {
 		if answer == models.AnswerYes {
 			label = "Да, начал"
 		}
-		if err := tx.Create(&models.DialogMessage{ChatProfileID: p.ID, Role: models.RoleUser, Content: &label}).Error; err != nil {
+		if err := tx.Create(&models.DialogMessage{ChatProfileID: p.ID, Role: models.RoleUser, Content: &label, Origin: models.OriginButton}).Error; err != nil {
 			return fmt.Errorf("answer to dialog: %w", err)
 		}
 		var err error
@@ -435,7 +428,7 @@ func (a *App) MarkEventStarted(ctx context.Context, chatID int64, in models.Even
 	if in.StartedAt != nil && in.EndedAt != nil && !in.EndedAt.After(*in.StartedAt) {
 		return models.EventRun{}, fmt.Errorf("%w: конец события раньше начала", models.ErrInvalid)
 	}
-	localDate := logic.LocalDate(at, loc)
+	localDate := a.dayAt(ctx, chatID, loc, at, now).Date
 	day, event, err := a.reportedEvent(ctx, p, loc, now, localDate, in)
 	if err != nil {
 		return models.EventRun{}, err

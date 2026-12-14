@@ -27,6 +27,7 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/agent/prompts"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/react"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/run"
+	"github.com/PaulRychkov/motivation-bot/internal/agent/skills"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/tools"
 	"github.com/PaulRychkov/motivation-bot/internal/config"
 	"github.com/PaulRychkov/motivation-bot/internal/contracts"
@@ -163,6 +164,10 @@ func Start(dataDir, openrouterKey, model, tasksMCP, pomodoroMCP string) string {
 	llm := openrouter.New(cfg.OpenRouterAPIKey, cfg.OpenRouterBaseURL)
 	llm.ReasoningEffort = cfg.LLMReasoningEffort
 	store := prompts.New(cfg.PromptDir, bot.PromptsFS, run.Fallbacks)
+	library, err := skills.Load(bot.SkillsFS)
+	if err != nil {
+		return err.Error()
+	}
 	coreCli := coreclient.New(cfg.CoreURL)
 	engine := &react.Engine{
 		LLM:           llm,
@@ -180,6 +185,7 @@ func Start(dataDir, openrouterKey, model, tasksMCP, pomodoroMCP string) string {
 		Engine:  engine,
 		LLM:     llm,
 		Prompts: store,
+		Skills:  library,
 
 		TasksBase:    tools.RestBase(cfg.TasksMCPURL, cfg.TasksURL),
 		PomodoroBase: tools.RestBase(cfg.PomodoroMCPURL, cfg.PomodoroURL),

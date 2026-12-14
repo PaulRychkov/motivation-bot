@@ -28,8 +28,6 @@ func TestNudgeSaysWhatIsHappeningAndWhatToDo(t *testing.T) {
 			"Уже 2 ч 30 мин без помидоров. Начни с одного помидора."},
 		{map[string]any{"reason": "activity_recent", "recent_minutes": 14, "window_minutes": 30, "top_apps": []appMinutes{{Label: "Shorts", Minutes: 14}}},
 			"За последние 30 мин — 14 мин в телефоне (Shorts 14 мин). Отложи его и вернись к делу."},
-		{map[string]any{"reason": "activity_persist", "recent_minutes": 9},
-			"После прошлого сообщения телефон не отпускает: 9 мин. Отложи его и запусти помидор."},
 	}
 	for _, c := range cases {
 		if got := Nudge(c.context); got != c.want {

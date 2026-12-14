@@ -124,6 +124,24 @@ func TestOfflineActivityReachesThePomodoro(t *testing.T) {
 	}
 }
 
+func TestAWorkoutOfASilentPhoneReachesItsDayLater(t *testing.T) {
+	f, day := newOfflineFixture(t)
+	f.sync(3*1440 + 600)
+	if got := day.taken(); len(got) != 0 {
+		t.Fatalf("the phone has not answered yet: %+v", got)
+	}
+	healthBatch(t, f.a, "late", `{"t":"2026-12-09T02:15:00.000Z","kind":"workout","package":"com.mi.health","label":"Mi Fitness","end":"2026-12-09T03:25:00.000Z","record_id":"gym","modified_ms":1,"exercise":"strength_training"}`)
+	f.sync(3*1440 + 605)
+	got := day.taken()
+	if len(got) != 1 || !got[0].From.Equal(f.at(0)) || !got[0].To.Equal(f.at(1440)) || len(got[0].Segments) == 0 {
+		t.Fatalf("the workout of three days ago belongs to its own day: %+v", got)
+	}
+	f.sync(3*1440 + 610)
+	if got := day.taken(); len(got) != 0 {
+		t.Fatalf("an unchanged day is not sent again: %+v", got)
+	}
+}
+
 func TestOfflineSyncWaitsBetweenRuns(t *testing.T) {
 	f, _ := newOfflineFixture(t)
 	if !f.a.offlineSyncDue(testChatID, f.at(600)) || f.a.offlineSyncDue(testChatID, f.at(602)) || !f.a.offlineSyncDue(testChatID, f.at(606)) {

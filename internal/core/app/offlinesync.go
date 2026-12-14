@@ -15,7 +15,10 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/core/pomoclient"
 )
 
-const offlineSyncEvery = 5 * time.Minute
+const (
+	offlineSyncEvery = 5 * time.Minute
+	offlineSyncDays  = 7
+)
 
 func offlineSyncKey(chatID int64) string { return fmt.Sprintf("offline_sync:%d", chatID) }
 
@@ -26,8 +29,8 @@ func (a *App) syncOffline(ctx context.Context, p models.ChatProfile, loc *time.L
 	sent := a.offlineSent(ctx, p.ChatID)
 	kept := map[string]string{}
 	changed := false
-	for _, at := range []time.Time{now.In(loc).AddDate(0, 0, -1), now} {
-		date := logic.LocalDate(at, loc)
+	for back := offlineSyncDays - 1; back >= 0; back-- {
+		date := logic.LocalDate(now.In(loc).AddDate(0, 0, -back), loc)
 		hash, err := a.sendOfflineDay(ctx, p, loc, date, now, sent[date])
 		if err != nil {
 			a.Log.Warn("активность вне ноутбука не отправлена в помидор", zap.String("date", date), zap.Error(err))

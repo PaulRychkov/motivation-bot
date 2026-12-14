@@ -128,9 +128,10 @@ func (s *Service) fallbackText(req contracts.AgentRequest) string {
 }
 
 type surroundings struct {
-	text  string
-	check verify.Check
-	loc   *time.Location
+	text    string
+	history []models.DialogMessage
+	check   verify.Check
+	loc     *time.Location
 }
 
 func (s *Service) surroundings(ctx context.Context, chatID int64, messages int) surroundings {
@@ -145,6 +146,7 @@ func (s *Service) surroundings(ctx context.Context, chatID int64, messages int) 
 	if err != nil {
 		s.Log.Warn("переписка недоступна", zap.Error(err))
 	}
+	out.history = history
 	dialog := transcript.Text(history, out.loc, messages)
 	out.text = dateContext(now) + plan + journal + "\n## Последняя переписка\n" + dialog
 	out.check = verify.Check{Facts: append([]string{journal, dateContext(now)}, data.day.Facts...), Plans: []string{plan}, Minute: now.Hour()*60 + now.Minute(), Changes: 1}

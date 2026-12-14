@@ -17,13 +17,49 @@ import (
 )
 
 const (
-	reviewedMessages  = 40
+	messagesInReview  = 24
+	reviewedAtOnce    = 12
+	reviewedBack      = 6 * time.Hour
 	selfReviewTimeout = 3 * time.Minute
 )
 
+func contextTime(values map[string]any, key string) time.Time {
+	switch v := values[key].(type) {
+	case time.Time:
+		return v
+	case string:
+		if t, err := time.Parse(time.RFC3339Nano, v); err == nil {
+			return t
+		}
+	}
+	return time.Time{}
+}
+
+func toReview(history []models.DialogMessage, since time.Time) []string {
+	var refs []string
+	for _, m := range history {
+		if m.Role == models.RoleAssistant && m.DeletedAt == nil && m.FormID == nil && m.CreatedAt.After(since) && strings.TrimSpace(m.Text()) != "" {
+			refs = append(refs, "#"+m.Ref())
+		}
+	}
+	if len(refs) > reviewedAtOnce {
+		refs = refs[len(refs)-reviewedAtOnce:]
+	}
+	return refs
+}
+
 func (s *Service) selfReview(ctx context.Context, req contracts.AgentRequest, run *trace.Run) {
 	chatID := contextChat(req.Context)
-	around := s.surroundings(ctx, chatID, reviewedMessages)
+	around := s.surroundings(ctx, chatID, messagesInReview)
+	since := contextTime(req.Context, "since")
+	if since.IsZero() {
+		since = s.now().Add(-reviewedBack)
+	}
+	refs := toReview(around.history, since)
+	if len(refs) == 0 {
+		run.Finish(models.RunSkipped, "Новых сообщений нет")
+		return
+	}
 	check := around.check
 	clock := func() time.Time { return s.now().In(around.loc) }
 	guard := func(text string) error {
@@ -38,7 +74,7 @@ func (s *Service) selfReview(ctx context.Context, req contracts.AgentRequest, ru
 	defer cancel()
 	text, err := s.Engine.RunHooked(runCtx, src, []openrouter.Message{
 		{Role: "system", Content: s.Prompts.Get("self_review")},
-		{Role: "user", Content: around.text},
+		{Role: "user", Content: around.text + "\n## Проверь\nТолько эти сообщения: " + strings.Join(refs, ", ") + "\n"},
 	}, react.Hooks{Step: func(step react.Step) {
 		run.React(step)
 		if step.Kind != react.StepTool || step.Error != "" {

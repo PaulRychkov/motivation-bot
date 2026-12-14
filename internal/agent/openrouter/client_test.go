@@ -265,6 +265,45 @@ func TestChatNoReasoningOptionByDefault(t *testing.T) {
 	}
 }
 
+func TestAReplyCutOffInItsThoughtsIsAskedAgainWithShortThinking(t *testing.T) {
+	var efforts []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in ChatRequest
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			t.Fatal(err)
+		}
+		effort := ""
+		if in.Reasoning != nil {
+			effort = in.Reasoning.Effort
+		}
+		efforts = append(efforts, effort)
+		if len(efforts) == 1 {
+			_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"","reasoning":"Let me check the journal line by line"}}],"usage":{"completion_tokens":4096}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"Ошибок нет"}}],"usage":{"completion_tokens":300}}`))
+	}))
+	defer srv.Close()
+	msg, err := New("k", srv.URL).Chat(context.Background(), ChatRequest{Model: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.Content != "Ошибок нет" || strings.Join(efforts, ",") != ",low" || msg.Usage.CompletionTokens != 4396 {
+		t.Errorf("answer %q, efforts %v, usage %+v", msg.Content, efforts, msg.Usage)
+	}
+}
+
+func TestThoughtsThatNeverEndAreNotAnAnswer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"","reasoning":"Let me check the journal line by line"}}]}`))
+	}))
+	defer srv.Close()
+	msg, err := New("k", srv.URL).Chat(context.Background(), ChatRequest{Model: "m"})
+	if err != nil || msg.Content != "" || !msg.CutOff() {
+		t.Errorf("%+v, %v", msg, err)
+	}
+}
+
 func TestAnswerFromReasoning(t *testing.T) {
 	cases := map[string]string{
 		"Готов.": "Готов.",

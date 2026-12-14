@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 
@@ -20,14 +21,52 @@ const formShown = "Форма уже показана Павлу, он види�
 
 type Desk struct {
 	mu    sync.Mutex
-	shown int
+	shown []string
 	asked bool
 }
 
 func (d *Desk) Shown() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.shown > 0
+	return len(d.shown) > 0
+}
+
+const (
+	stemLength  = 5
+	shortWord   = 3
+	repeatShare = 0.75
+)
+
+var formTalk = stems("записал записано готово отметь отметил форма форме форму выбери выберите пожалуйста поправь исправь нажми кнопки кнопками показал ниже выше можешь нужно если всё так что")
+
+func stems(text string) map[string]bool {
+	out := map[string]bool{}
+	words := strings.FieldsFunc(strings.ReplaceAll(strings.ToLower(text), "ё", "е"), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	for _, w := range words {
+		runes := []rune(w)
+		if len(runes) < shortWord && !unicode.IsDigit(runes[0]) {
+			continue
+		}
+		out[string(runes[:min(len(runes), stemLength)])] = true
+	}
+	return out
+}
+
+func (d *Desk) Repeats(text string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.shown) == 0 || strings.Contains(text, "?") {
+		return false
+	}
+	known := stems(strings.Join(d.shown, " "))
+	said := stems(text)
+	old := 0
+	for word := range said {
+		if known[word] || formTalk[word] {
+			old++
+		}
+	}
+	return float64(old) >= repeatShare*float64(len(said))
 }
 
 func (d *Desk) claimQuestion() error {
@@ -40,10 +79,10 @@ func (d *Desk) claimQuestion() error {
 	return nil
 }
 
-func (d *Desk) put() {
+func (d *Desk) put(text string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.shown++
+	d.shown = append(d.shown, text)
 }
 
 type FormScope struct {
@@ -63,7 +102,7 @@ func (s FormScope) open(ctx context.Context, in models.FormOpening) (string, err
 	if err != nil {
 		return "", err
 	}
-	s.Desk.put()
+	s.Desk.put(card.Text)
 	return fmt.Sprintf(formShown, card.Text), nil
 }
 

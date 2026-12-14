@@ -1,0 +1,198 @@
+package chat
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"go.uber.org/zap"
+
+	"github.com/PaulRychkov/motivation-bot/internal/contracts"
+)
+
+const testToken = "secret"
+
+type stand struct {
+	url  string
+	hub  *Hub
+	sent []contracts.TgUpdate
+	core []string
+}
+
+func newStand(t *testing.T) *stand {
+	t.Helper()
+	s := &stand{hub: NewHub()}
+	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		s.core = append(s.core, r.Method+" "+r.URL.String()+" "+string(raw))
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/internal/v1/messages/"):
+			_, _ = w.Write([]byte(`{"messages":[{"id":"m1"}]}`))
+		case strings.HasPrefix(r.URL.Path, "/internal/v1/runs/"):
+			_, _ = w.Write([]byte(`{"runs":[{"id":"r1"}]}`))
+		case strings.HasPrefix(r.URL.Path, "/internal/v1/attachments/"):
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"a1"}`))
+		default:
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		}
+	}))
+	t.Cleanup(core.Close)
+	server := &Server{
+		Core: core.URL, ChatID: 42, Token: testToken, Hub: s.hub, Log: zap.NewNop(), HTTP: core.Client(), Origins: []string{"http://wails.localhost"},
+		Web: fstest.MapFS{"index.html": {Data: []byte("<title>Чат</title>")}, "assets/app.js": {Data: []byte("1")}},
+		Send: func(upd contracts.TgUpdate) error {
+			s.sent = append(s.sent, upd)
+			return nil
+		},
+	}
+	front := httptest.NewServer(server.Router())
+	t.Cleanup(front.Close)
+	s.url = front.URL
+	return s
+}
+
+func (s *stand) do(t *testing.T, method, path, token, body string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequest(method, s.url+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(raw)
+}
+
+func TestTheChatIsClosedWithoutTheKey(t *testing.T) {
+	s := newStand(t)
+	for _, token := range []string{"", "wrong"} {
+		for _, path := range []string{"/api/threads", "/chat/api/threads/dialog", "/api/events", "/api/attachments/x"} {
+			if status, _ := s.do(t, http.MethodGet, path, token, ""); status != http.StatusUnauthorized {
+				t.Errorf("%s with the key %q: %d", path, token, status)
+			}
+		}
+	}
+	if len(s.core) != 0 {
+		t.Errorf("the bot was asked: %v", s.core)
+	}
+	if status, _ := s.do(t, http.MethodGet, "/api/threads?token="+testToken, "", ""); status != http.StatusOK {
+		t.Errorf("the key in the address: %d", status)
+	}
+}
+
+func TestThePageIsServedUnderBothRoots(t *testing.T) {
+	s := newStand(t)
+	for path, want := range map[string]int{"/": 200, "/chat/": 200, "/chat": 200, "/chat/assets/app.js": 200, "/chat/nothing": 404} {
+		if status, _ := s.do(t, http.MethodGet, path, "", ""); status != want {
+			t.Errorf("%s: %d, want %d", path, status, want)
+		}
+	}
+}
+
+func TestAThreadHoldsItsRunsAndOnlyTheDialogHasMessages(t *testing.T) {
+	s := newStand(t)
+	_, dialog := s.do(t, http.MethodGet, "/chat/api/threads/dialog?before=2026-12-14T10:00:00Z", testToken, "")
+	_, watch := s.do(t, http.MethodGet, "/api/threads/watch", testToken, "")
+	if dialog != `{"runs":[{"id":"r1"}],"messages":[{"id":"m1"}]}` || watch != `{"runs":[{"id":"r1"}],"messages":[]}` {
+		t.Errorf("dialog %s, watch %s", dialog, watch)
+	}
+	if len(s.core) != 3 || !strings.Contains(s.core[1], "thread=dialog") || !strings.Contains(s.core[1], "before=2026-12-14T10") {
+		t.Errorf("asked %v", s.core)
+	}
+	if status, _ := s.do(t, http.MethodGet, "/api/threads/unknown", testToken, ""); status != http.StatusNotFound {
+		t.Errorf("an unknown thread: %d", status)
+	}
+}
+
+func TestAMessageOfTheAppReachesTheBot(t *testing.T) {
+	s := newStand(t)
+	status, _ := s.do(t, http.MethodPost, "/api/messages", testToken, `{"text":" обед ","attachments":["7274b5ab-0000-4000-8000-000000000000"]}`)
+	if status != http.StatusAccepted || len(s.sent) != 1 {
+		t.Fatalf("%d, sent %+v", status, s.sent)
+	}
+	if m := s.sent[0]; m.Text != "обед" || m.ChatID != 42 || m.Channel != contracts.ChannelApp || len(m.Attachments) != 1 || m.MessageID != 0 {
+		t.Errorf("sent %+v", m)
+	}
+	for _, body := range []string{`{"text":"  "}`, `{`, `{"text":"` + strings.Repeat("я", textLimit+1) + `"}`} {
+		if status, _ := s.do(t, http.MethodPost, "/api/messages", testToken, body); status < 400 {
+			t.Errorf("%.20s: %d", body, status)
+		}
+	}
+}
+
+func TestOnlyPicturesAreTaken(t *testing.T) {
+	s := newStand(t)
+	if status, _ := s.do(t, http.MethodPost, "/api/attachments", testToken, "hello"); status != http.StatusUnsupportedMediaType {
+		t.Errorf("text: %d", status)
+	}
+	if status, body := s.do(t, http.MethodPost, "/api/attachments", testToken, "\xff\xd8\xff\xe0 picture"); status != http.StatusCreated || body != `{"id":"a1"}` {
+		t.Errorf("a picture: %d %s", status, body)
+	}
+}
+
+func TestAFormIsPressedInTheApp(t *testing.T) {
+	s := newStand(t)
+	if status, _ := s.do(t, http.MethodPost, "/api/forms/f1/press", testToken, `{"act":"g0"}`); status != http.StatusOK {
+		t.Fatal(status)
+	}
+	if s.core[0] != `POST /internal/v1/forms/42/f1/press?channel=app {"act":"g0"}` {
+		t.Errorf("asked %s", s.core[0])
+	}
+}
+
+func TestEventsArriveLive(t *testing.T) {
+	s := newStand(t)
+	ctx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+	defer stop()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, s.url+"/chat/api/events?token="+testToken, nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	lines := bufio.NewScanner(resp.Body)
+	for lines.Scan() {
+		switch line := lines.Text(); {
+		case line == "event: ready":
+			s.hub.Publish([]byte(`{"type":"run"}`))
+		case strings.HasPrefix(line, "data: {\"type\""):
+			var ev struct{ Type string }
+			if json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &ev) != nil || ev.Type != "run" {
+				t.Fatalf("got %s", line)
+			}
+			return
+		}
+	}
+	t.Fatal("no event arrived")
+}
+
+func TestASlowViewerIsDropped(t *testing.T) {
+	hub := NewHub()
+	events, leave := hub.Join()
+	for range backlog + 1 {
+		hub.Publish([]byte("x"))
+	}
+	leave()
+	n := 0
+	for range events {
+		n++
+	}
+	if n != backlog {
+		t.Errorf("%d events", n)
+	}
+}

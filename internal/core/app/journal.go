@@ -72,7 +72,10 @@ func (a *App) journal(ctx context.Context, p models.ChatProfile, loc *time.Locat
 	}
 	in.Health = health
 	for _, date := range datesBetween(from, to, loc) {
-		a.journalDay(ctx, p, loc, date, now, &in, lack)
+		until := a.journalDay(ctx, p, loc, date, now, &in, lack)
+		if silence := logic.LaptopSilence(until, now, loc); silence != "" && date == logic.LocalDate(now, loc) && until.Before(to) {
+			missing = append(missing, "ноутбук: "+silence)
+		}
 	}
 	if phone, err := a.phoneTimeline(ctx, p.ChatID, from, to, loc); err == nil {
 		in.Phone, in.Media = phone.Apps, phone.Media
@@ -99,7 +102,7 @@ func datesBetween(from, to time.Time, loc *time.Location) []string {
 	return out
 }
 
-func (a *App) journalDay(ctx context.Context, p models.ChatProfile, loc *time.Location, date string, now time.Time, in *logic.JournalInput, lack func(string, error)) {
+func (a *App) journalDay(ctx context.Context, p models.ChatProfile, loc *time.Location, date string, now time.Time, in *logic.JournalInput, lack func(string, error)) *time.Time {
 	if occs, err := a.Tasks.Occurrences(ctx, date, date, ""); err == nil {
 		byID, planOccs := occurrencePlan(occs)
 		in.Phases = append(in.Phases, a.eventDay(ctx, p, loc, now, date, byID, planOccs).Phases...)
@@ -109,12 +112,12 @@ func (a *App) journalDay(ctx context.Context, p models.ChatProfile, loc *time.Lo
 	raw, err := a.PomoReport.LaptopReport(ctx, date, loc.String())
 	if err != nil {
 		lack("ноутбук "+date, err)
-		return
+		return nil
 	}
 	report, err := logic.ParseLaptopReport(raw, loc)
 	if err != nil {
 		lack("ноутбук "+date, err)
-		return
+		return nil
 	}
 	for _, s := range report.Timeline {
 		if n := len(in.Laptop); n > 0 && s.Start.Before(in.Laptop[n-1].End) {
@@ -122,6 +125,7 @@ func (a *App) journalDay(ctx context.Context, p models.ChatProfile, loc *time.Lo
 		}
 		in.Laptop = append(in.Laptop, s)
 	}
+	return report.Until
 }
 
 func (a *App) sessions(ctx context.Context, from, to time.Time) ([]pomoclient.Session, error) {

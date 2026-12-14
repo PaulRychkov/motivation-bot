@@ -15,6 +15,7 @@ type DataStatusInput struct {
 	Health         []HealthSession
 	LaptopKnown    bool
 	LaptopTracking bool
+	LaptopUntil    *time.Time
 }
 
 func DayFacts(d EventDay, health []HealthSession, date string, loc *time.Location) []string {
@@ -60,6 +61,9 @@ func DataStatus(in DataStatusInput) []string {
 		laptop = "ноутбук: нет связи с учётом активности, что на нём происходит — неизвестно"
 	case !in.LaptopTracking:
 		laptop = "ноутбук: сейчас выключен или не записывает активность"
+		if silence := LaptopSilence(in.LaptopUntil, in.Now, in.Location); silence != "" {
+			laptop += "; " + silence
+		}
 	}
 	out = append(out, laptop)
 

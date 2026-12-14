@@ -172,11 +172,37 @@ func (u rawUsage) usage() Usage {
 	}
 }
 
+const (
+	finishedByLimit = "length"
+	effortLow       = "low"
+	effortNone      = "none"
+)
+
+func (m Message) CutOff() bool { return m.FinishReason == finishedByLimit }
+
 func (c *Client) Chat(ctx context.Context, in ChatRequest) (Message, error) {
 	in.Stream = false
 	if in.Reasoning == nil && c.ReasoningEffort != "" {
 		in.Reasoning = &ReasoningOptions{Effort: c.ReasoningEffort}
 	}
+	msg, err := c.once(ctx, in)
+	if err != nil || !msg.CutOff() {
+		return msg, err
+	}
+	effort := effortLow
+	if in.Reasoning != nil && in.Reasoning.Effort == effortLow {
+		effort = effortNone
+	}
+	in.Reasoning = &ReasoningOptions{Effort: effort}
+	again, err := c.once(ctx, in)
+	if err != nil {
+		return msg, nil
+	}
+	again.Usage = again.Usage.Plus(msg.Usage)
+	return again, nil
+}
+
+func (c *Client) once(ctx context.Context, in ChatRequest) (Message, error) {
 	body, err := json.Marshal(in)
 	if err != nil {
 		return Message{}, fmt.Errorf("marshal chat request: %w", err)
@@ -207,7 +233,7 @@ func (c *Client) Chat(ctx context.Context, in ChatRequest) (Message, error) {
 	if msg.Role == "" {
 		msg.Role = "assistant"
 	}
-	if len(in.Tools) == 0 && len(msg.ToolCalls) == 0 && strings.TrimSpace(msg.Content) == "" && strings.TrimSpace(msg.Reasoning) != "" {
+	if !msg.CutOff() && len(in.Tools) == 0 && len(msg.ToolCalls) == 0 && strings.TrimSpace(msg.Content) == "" && strings.TrimSpace(msg.Reasoning) != "" {
 		// The answer came as "reasoning" with an empty content (AI Gateway with reasoning models). A request
 		// with tools leaves this to the caller, which may find a tool call in it.
 		msg.Content = AnswerFromReasoning(msg.Reasoning)

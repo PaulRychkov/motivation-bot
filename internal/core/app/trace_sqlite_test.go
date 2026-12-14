@@ -171,6 +171,12 @@ func TestTheBotReviewsItsMessagesOnlyWhenThereIsSomethingNew(t *testing.T) {
 		if got := asked(); got != tc.want {
 			t.Errorf("%d: asked %d times, want %d", i, got, tc.want)
 		}
+		if i == 0 {
+			done := models.AgentRun{ChatID: testChatID, Kind: models.KindSelfReview, Thread: models.ThreadWatch, Status: models.RunDone, StartedAt: now}
+			if err := a.DB.Create(&done).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }
 

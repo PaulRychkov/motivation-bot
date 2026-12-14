@@ -107,7 +107,11 @@ func (f *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var in models.FormOpening
 		read(&in)
 		f.forms = append(f.forms, in)
-		reply(models.FormCard{ID: uuid.New(), Kind: in.Kind, Text: "1. Бицепс — 6 подходов"})
+		card := models.FormCard{ID: uuid.New(), Kind: in.Kind, Text: "1. Бицепс — 6 подходов"}
+		if in.Choice != nil {
+			card.Text = in.Choice.Question + "\n" + strings.Join(in.Choice.Options, "\n")
+		}
+		reply(card)
 	case strings.Contains(path, "/journal/"):
 		reply(f.journal)
 	default:

@@ -516,7 +516,7 @@ func (w *Wellness) addNutrition(s *Static) {
 		})
 
 	s.Add("food_search",
-		"Найти продукт в таблице составов USDA: id, название, насколько совпало и состав на 100 г. Нужен, чтобы ответить на вопрос о составе продукта; перед log_meal искать не обязательно.",
+		"Найти продукт в таблице составов USDA: id, название, насколько совпало и состав на 100 г. Только для вопроса о составе продукта; перед log_meal не вызывай, он ищет сам.",
 		obj(map[string]any{"query": prop("string", "продукт по-русски или по-английски")}, "query"),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			var in struct {

@@ -172,9 +172,10 @@ func TestDayFactsAndDataStatus(t *testing.T) {
 	if strings.Contains(text, "тренировок не было") {
 		t.Errorf("the sleep line is about sleep only:\n%s", text)
 	}
-	in.Health, in.Phone.ReceivedAt, in.LaptopTracking = []HealthSession{sleep}, evAt(11, 50), false
+	until := evAt(10, 32)
+	in.Health, in.Phone.ReceivedAt, in.LaptopTracking, in.LaptopUntil = []HealthSession{sleep}, evAt(11, 50), false, &until
 	text = strings.Join(DataStatus(in), "\n")
-	for _, part := range []string{"сейчас выключен", "последние в 11:50", "сон: данные с браслета есть"} {
+	for _, part := range []string{"сейчас выключен", "последняя запись в 10:32, что было позже — неизвестно", "последние в 11:50", "сон: данные с браслета есть"} {
 		if !strings.Contains(text, part) {
 			t.Errorf("status must hold %q:\n%s", part, text)
 		}

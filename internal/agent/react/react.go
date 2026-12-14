@@ -78,10 +78,14 @@ type Hooks struct {
 	Step    func(Step)
 	Review  func(draft string, done []string) string
 	Shown   func() bool
+	Repeats func(text string) bool
 }
 
 func (h Hooks) silent(text string) bool {
-	return h.Shown != nil && h.Shown() && (strings.TrimSpace(text) == "" || approved(text))
+	if h.Shown == nil || !h.Shown() {
+		return false
+	}
+	return strings.TrimSpace(text) == "" || approved(text) || (h.Repeats != nil && h.Repeats(text))
 }
 
 func (h Hooks) step(s Step) {
@@ -480,7 +484,7 @@ func normalize(m openrouter.Message, known map[string]bool, step int) openrouter
 			m.ToolCalls[i].ID = fmt.Sprintf("call_%d_%d", step, i)
 		}
 	}
-	if len(m.ToolCalls) == 0 && m.Content == "" && strings.TrimSpace(m.Reasoning) != "" {
+	if len(m.ToolCalls) == 0 && m.Content == "" && !m.CutOff() && strings.TrimSpace(m.Reasoning) != "" {
 		// Some gateways (AI Gateway with reasoning models) return the whole output, answer and all, as
 		// "reasoning" with an empty content. Recover a tool call from it, or else the answer.
 		r := thinkRe.ReplaceAllString(m.Reasoning, "")

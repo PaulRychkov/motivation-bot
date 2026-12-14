@@ -50,6 +50,11 @@ func (a *App) daySnapshot(ctx context.Context, p models.ChatProfile, loc *time.L
 	if st, err := a.laptopStatus(ctx); err == nil && st != nil {
 		status.LaptopKnown, status.LaptopTracking = true, st.Tracking
 	}
+	if raw, err := a.PomoReport.LaptopReport(ctx, localDate, loc.String()); err == nil {
+		if report, err := logic.ParseLaptopReport(raw, loc); err == nil {
+			status.LaptopUntil = report.Until
+		}
+	}
 	snap.DataStatus = logic.DataStatus(status)
 	return snap, nil
 }

@@ -62,13 +62,28 @@ func TestWordsAfterAFormAreChecked(t *testing.T) {
 	core := &fakeCore{}
 	svc, llm, _ := stand(t, core,
 		toolCall("ask_choice", `{"question":"Что завтра?","options":["Зал","Бег"]}`),
-		openrouter.Message{Content: "Выбери, пожалуйста."}, openrouter.Message{Content: "ГОТОВО"})
+		openrouter.Message{Content: "По журналу зал был вчера, поэтому советую пробежку."}, openrouter.Message{Content: "ГОТОВО"})
 	svc.TasksBase = fakeTasks(t)
 	raw, _ := json.Marshal(contracts.TgUpdate{ChatID: testChat, MessageID: 5, Text: "что делать завтра?"})
 	if err := svc.handleUpdate(context.Background(), raw); err != nil {
 		t.Fatal(err)
 	}
-	if len(llm.asked) != 3 || len(core.sent) != 1 || core.sent[0].Text != "Выбери, пожалуйста." {
+	if len(llm.asked) != 3 || len(core.sent) != 1 || core.sent[0].Text != "По журналу зал был вчера, поэтому советую пробежку." {
+		t.Errorf("%d model calls, sent %+v", len(llm.asked), core.sent)
+	}
+}
+
+func TestWordsThatRepeatTheFormAreNotSent(t *testing.T) {
+	core := &fakeCore{}
+	svc, llm, _ := stand(t, core,
+		toolCall("ask_choice", `{"question":"Что завтра?","options":["Зал","Бег"]}`),
+		openrouter.Message{Content: "Отметь в форме, что завтра: зал или бег."})
+	svc.TasksBase = fakeTasks(t)
+	raw, _ := json.Marshal(contracts.TgUpdate{ChatID: testChat, MessageID: 5, Text: "что делать завтра?"})
+	if err := svc.handleUpdate(context.Background(), raw); err != nil {
+		t.Fatal(err)
+	}
+	if len(llm.asked) != 2 || len(core.sent) != 0 {
 		t.Errorf("%d model calls, sent %+v", len(llm.asked), core.sent)
 	}
 }

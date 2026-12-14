@@ -94,12 +94,22 @@ type LaptopSpan struct {
 
 type LaptopReport struct {
 	Date         string           `json:"date"`
+	Until        *time.Time       `json:"laptop_until,omitempty"`
 	Totals       LaptopTotals     `json:"totals"`
 	Activities   []LaptopActivity `json:"activities"`
 	Segments     int              `json:"segments"`
 	Timeline     []LaptopSpan     `json:"timeline"`
 	Browser      *BrowserReport   `json:"browser,omitempty"`
 	BrowserState string           `json:"browser_state"`
+}
+
+const laptopFresh = 20 * time.Minute
+
+func LaptopSilence(until *time.Time, now time.Time, loc *time.Location) string {
+	if until == nil || now.Sub(*until) < laptopFresh {
+		return ""
+	}
+	return "последняя запись в " + clockText(*until, now, loc) + ", что было позже — неизвестно"
 }
 
 func (r LaptopReport) Recorded() bool {
@@ -113,6 +123,7 @@ func (r LaptopReport) UsefulSeconds() int {
 
 type rawLaptopReport struct {
 	Date       string           `json:"date"`
+	Until      *time.Time       `json:"laptop_until"`
 	Totals     LaptopTotals     `json:"totals"`
 	Activities []LaptopActivity `json:"activities"`
 	Segments   int              `json:"segments"`
@@ -173,6 +184,7 @@ func ParseLaptopReport(raw []byte, loc *time.Location) (LaptopReport, error) {
 	}
 	out := LaptopReport{
 		Date:         base.Date,
+		Until:        base.Until,
 		Totals:       base.Totals,
 		Activities:   base.Activities,
 		Segments:     base.Segments,

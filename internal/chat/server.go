@@ -1,0 +1,302 @@
+package chat
+
+import (
+	"bytes"
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"go.uber.org/zap"
+
+	"github.com/PaulRychkov/motivation-bot/internal/contracts"
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
+)
+
+const (
+	Prefix = "/chat"
+
+	photoLimit     = 16 << 20
+	textLimit      = 8000
+	photosAtOnce   = 8
+	answerTimeout  = 30 * time.Second
+	heartbeatEvery = 20 * time.Second
+)
+
+type Server struct {
+	Core    string
+	ChatID  int64
+	Token   string
+	Web     fs.FS
+	Send    func(contracts.TgUpdate) error
+	Hub     *Hub
+	Log     *zap.Logger
+	HTTP    *http.Client
+	Origins []string
+}
+
+func (s *Server) Router() *gin.Engine {
+	gin.SetMode(gin.ReleaseMode)
+	r := gin.New()
+	r.Use(gin.Recovery(), s.cors)
+	r.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
+	for _, root := range []string{"", Prefix} {
+		api := r.Group(root+"/api", s.authorized)
+		api.GET("/threads", s.pass(http.MethodGet, "/threads/{chat}"))
+		api.GET("/usage", s.pass(http.MethodGet, "/usage/{chat}"))
+		api.GET("/threads/:thread", s.thread)
+		api.GET("/events", s.events)
+		api.POST("/messages", s.send)
+		api.POST("/attachments", s.upload)
+		api.GET("/attachments/:id", s.pass(http.MethodGet, "/attachments/{id}"))
+		api.GET("/forms/:id", s.pass(http.MethodGet, "/forms/{chat}/{id}"))
+		api.POST("/forms/:id/press", s.pass(http.MethodPost, "/forms/{chat}/{id}/press?channel="+contracts.ChannelApp))
+	}
+	r.NoRoute(s.page)
+	return r
+}
+
+func (s *Server) cors(c *gin.Context) {
+	origin := c.GetHeader("Origin")
+	for _, allowed := range s.Origins {
+		if origin == allowed {
+			h := c.Writer.Header()
+			h.Set("Access-Control-Allow-Origin", origin)
+			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			h.Set("Vary", "Origin")
+		}
+	}
+	if c.Request.Method == http.MethodOptions {
+		c.AbortWithStatus(http.StatusNoContent)
+	}
+}
+
+func (s *Server) authorized(c *gin.Context) {
+	given := strings.TrimPrefix(strings.TrimSpace(c.GetHeader("Authorization")), "Bearer ")
+	if given == "" {
+		given = c.Query("token")
+	}
+	if s.Token == "" || subtle.ConstantTimeCompare([]byte(given), []byte(s.Token)) != 1 {
+		fail(c, http.StatusUnauthorized, "нужен ключ доступа")
+	}
+}
+
+func fail(c *gin.Context, status int, message string) {
+	c.AbortWithStatusJSON(status, gin.H{"error": gin.H{"message": message}})
+}
+
+func (s *Server) address(c *gin.Context, path string) string {
+	return s.Core + "/internal/v1" + strings.NewReplacer(
+		"{chat}", fmt.Sprint(s.ChatID), "{id}", url.PathEscape(c.Param("id")),
+	).Replace(path)
+}
+
+func (s *Server) ask(ctx context.Context, method, address, mime string, body io.Reader) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, address, body)
+	if err != nil {
+		return nil, err
+	}
+	if mime != "" {
+		req.Header.Set("Content-Type", mime)
+	}
+	return s.HTTP.Do(req)
+}
+
+func (s *Server) unavailable(c *gin.Context, err error) {
+	if !errors.Is(err, context.Canceled) {
+		s.Log.Warn("бот не ответил чату", zap.Error(err))
+	}
+	fail(c, http.StatusBadGateway, "бот сейчас не отвечает")
+}
+
+func relay(c *gin.Context, resp *http.Response) {
+	defer resp.Body.Close()
+	for _, name := range []string{"Content-Type", "Cache-Control"} {
+		if v := resp.Header.Get(name); v != "" {
+			c.Header(name, v)
+		}
+	}
+	c.Status(resp.StatusCode)
+	_, _ = io.Copy(c.Writer, resp.Body)
+}
+
+func (s *Server) pass(method, path string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx, done := context.WithTimeout(c.Request.Context(), answerTimeout)
+		defer done()
+		resp, err := s.ask(ctx, method, s.address(c, path), c.ContentType(), c.Request.Body)
+		if err != nil {
+			s.unavailable(c, err)
+			return
+		}
+		relay(c, resp)
+	}
+}
+
+type page struct {
+	Runs     json.RawMessage `json:"runs"`
+	Messages json.RawMessage `json:"messages"`
+}
+
+func (s *Server) part(ctx context.Context, address string, into *page) error {
+	resp, err := s.ask(ctx, http.MethodGet, address, "", nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s: %s", address, resp.Status)
+	}
+	return json.NewDecoder(resp.Body).Decode(into)
+}
+
+func (s *Server) thread(c *gin.Context) {
+	thread := c.Param("thread")
+	if !models.KnownThread(thread) {
+		fail(c, http.StatusNotFound, "такого чата нет")
+		return
+	}
+	q := url.Values{"limit": {c.DefaultQuery("limit", "40")}}
+	if before := c.Query("before"); before != "" {
+		q.Set("before", before)
+	}
+	ctx, done := context.WithTimeout(c.Request.Context(), answerTimeout)
+	defer done()
+	out := page{Messages: json.RawMessage("[]")}
+	if thread == models.ThreadDialog {
+		if err := s.part(ctx, s.address(c, "/messages/{chat}?"+q.Encode()), &out); err != nil {
+			s.unavailable(c, err)
+			return
+		}
+	}
+	q.Set("thread", thread)
+	if err := s.part(ctx, s.address(c, "/runs/{chat}?"+q.Encode()), &out); err != nil {
+		s.unavailable(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+func (s *Server) send(c *gin.Context) {
+	var in struct {
+		Text        string      `json:"text"`
+		Attachments []uuid.UUID `json:"attachments"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	in.Text = strings.TrimSpace(in.Text)
+	switch {
+	case in.Text == "" && len(in.Attachments) == 0:
+		fail(c, http.StatusBadRequest, "пустое сообщение")
+		return
+	case len([]rune(in.Text)) > textLimit || len(in.Attachments) > photosAtOnce:
+		fail(c, http.StatusRequestEntityTooLarge, "слишком большое сообщение")
+		return
+	}
+	now := time.Now().UTC()
+	upd := contracts.TgUpdate{UpdateID: now.UnixNano(), ChatID: s.ChatID, Text: in.Text, Channel: contracts.ChannelApp, Date: now}
+	for _, id := range in.Attachments {
+		upd.Attachments = append(upd.Attachments, id.String())
+	}
+	if err := s.Send(upd); err != nil {
+		s.Log.Warn("сообщение из чата не передано", zap.Error(err))
+		fail(c, http.StatusBadGateway, "сообщение не передано, попробуй ещё раз")
+		return
+	}
+	c.JSON(http.StatusAccepted, gin.H{"sent_at": now})
+}
+
+func (s *Server) upload(c *gin.Context) {
+	raw, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, photoLimit))
+	if err != nil {
+		fail(c, http.StatusRequestEntityTooLarge, "фото больше 16 МБ")
+		return
+	}
+	mime := http.DetectContentType(raw)
+	if !strings.HasPrefix(mime, "image/") {
+		fail(c, http.StatusUnsupportedMediaType, "это не изображение")
+		return
+	}
+	ctx, done := context.WithTimeout(c.Request.Context(), answerTimeout)
+	defer done()
+	resp, err := s.ask(ctx, http.MethodPost, s.address(c, "/attachments/{chat}"), mime, bytes.NewReader(raw))
+	if err != nil {
+		s.unavailable(c, err)
+		return
+	}
+	relay(c, resp)
+}
+
+func (s *Server) events(c *gin.Context) {
+	events, leave := s.Hub.Join()
+	defer leave()
+	h := c.Writer.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-cache, no-transform")
+	h.Set("X-Accel-Buffering", "no")
+	c.Status(http.StatusOK)
+	beat := time.NewTicker(heartbeatEvery)
+	defer beat.Stop()
+	write := func(line string) bool {
+		if _, err := io.WriteString(c.Writer, line); err != nil {
+			return false
+		}
+		c.Writer.Flush()
+		return true
+	}
+	if !write("event: ready\ndata: {}\n\n") {
+		return
+	}
+	for {
+		select {
+		case <-c.Request.Context().Done():
+			return
+		case <-beat.C:
+			if !write(": beat\n\n") {
+				return
+			}
+		case event, ok := <-events:
+			if !ok || !write("data: "+string(event)+"\n\n") {
+				return
+			}
+		}
+	}
+}
+
+func (s *Server) page(c *gin.Context) {
+	if s.Web == nil || c.Request.Method != http.MethodGet {
+		fail(c, http.StatusNotFound, "нет такой страницы")
+		return
+	}
+	path := c.Request.URL.Path
+	if path == Prefix {
+		c.Redirect(http.StatusMovedPermanently, Prefix+"/")
+		return
+	}
+	name := strings.Trim(strings.TrimPrefix(path, Prefix), "/")
+	if name == "" {
+		name = "index.html"
+	}
+	raw, err := fs.ReadFile(s.Web, name)
+	if err != nil {
+		fail(c, http.StatusNotFound, "нет такой страницы")
+		return
+	}
+	c.Header("Cache-Control", "no-cache")
+	if strings.HasPrefix(name, "assets/") {
+		c.Header("Cache-Control", "public, max-age=31536000, immutable")
+	}
+	http.ServeContent(c.Writer, c.Request, name, time.Time{}, bytes.NewReader(raw))
+}

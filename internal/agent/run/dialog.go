@@ -174,7 +174,7 @@ func (s *Service) think(ctx context.Context, upd contracts.TgUpdate, profile mod
 	}
 	desk := &tools.Desk{}
 	hooks := react.Hooks{
-		Shown: desk.Shown,
+		Shown: desk.Shown, Repeats: desk.Repeats,
 		Step: func(step react.Step) {
 			run.React(step)
 			if step.Kind == react.StepTool && step.Error == "" {

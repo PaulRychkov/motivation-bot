@@ -1,107 +1,217 @@
 package dev.rychkov.motivator
 
+import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
-import android.content.Context
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
-import android.view.Menu
-import android.view.MenuItem
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.Toast
-import mobile.Mobile
+import android.widget.FrameLayout
+import android.widget.TextView
+import android.window.OnBackInvokedDispatcher
 
 class MainActivity : Activity() {
 
     private lateinit var web: WebView
+    private lateinit var notice: TextView
+    private val main = Handler(Looper.getMainLooper())
+    private val reload = Runnable { open() }
+    private var broken = false
+    private var cameraAsked: PermissionRequest? = null
+    private var filesAsked: ValueCallback<Array<Uri>>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        startServer()
         web = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            webViewClient = WebViewClient()
-            loadUrl(Mobile.baseURL())
+            settings.mediaPlaybackRequiresUserGesture = false
+            settings.textZoom = 100
+            webViewClient = Page()
+            webChromeClient = Chrome()
+            addJavascriptInterface(JsHost(), "ChatHost")
         }
-        setContentView(web)
+        notice = TextView(this).apply {
+            setText(R.string.connecting)
+            gravity = Gravity.CENTER
+            textSize = 16f
+        }
+        val root = FrameLayout(this).apply { fitsSystemWindows = true }
+        for (view in listOf(web, notice)) {
+            root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        }
+        setContentView(root)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { back() }
+        }
+        showPage(false)
+        open()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        web.onResume()
+        if (broken) open()
+    }
+
+    override fun onPause() {
+        main.removeCallbacks(reload)
+        web.onPause()
+        super.onPause()
     }
 
     override fun onDestroy() {
+        main.removeCallbacks(reload)
+        web.destroy()
         super.onDestroy()
-        if (isFinishing) {
-            Mobile.stop()
+    }
+
+    @Deprecated("Android до 13 сообщает о кнопке «Назад» только так")
+    override fun onBackPressed() = back()
+
+    private fun back() {
+        web.evaluateJavascript("window.dispatchEvent(new Event('app-back', { cancelable: true }))") { unhandled ->
+            if (unhandled != "false") moveTaskToBack(true)
         }
     }
 
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menu.add(0, MENU_SETTINGS, 0, getString(R.string.menu_settings))
-        return true
+    private fun open() {
+        main.removeCallbacks(reload)
+        broken = false
+        web.loadUrl(BuildConfig.CHAT_URL)
     }
 
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        if (item.itemId == MENU_SETTINGS) {
-            showSettingsDialog()
+    private fun showPage(shown: Boolean) {
+        web.visibility = if (shown) View.VISIBLE else View.INVISIBLE
+        notice.visibility = if (shown) View.GONE else View.VISIBLE
+    }
+
+    private fun fail() {
+        broken = true
+        notice.setText(R.string.no_connection)
+        showPage(false)
+        main.removeCallbacks(reload)
+        main.postDelayed(reload, RETRY_MS)
+    }
+
+    private fun own(url: Uri): Boolean {
+        val home = Uri.parse(BuildConfig.CHAT_URL)
+        return url.scheme == home.scheme && url.authority == home.authority
+    }
+
+    private fun openOutside(url: Uri) {
+        if (url.scheme != "http" && url.scheme != "https") return
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, url))
+        } catch (_: ActivityNotFoundException) {
+        }
+    }
+
+    private inner class Page : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            if (own(request.url)) return false
+            openOutside(request.url)
             return true
         }
-        return super.onOptionsItemSelected(item)
-    }
 
-    private fun prefs() = getSharedPreferences("bot", Context.MODE_PRIVATE)
+        override fun onPageFinished(view: WebView, url: String) {
+            if (!broken) showPage(true)
+        }
 
-    private fun startServer() {
-        val err = Mobile.start(
-            filesDir.absolutePath,
-            prefs().getString("key", "") ?: "",
-            prefs().getString("model", "thinkingmachines/inkling-2-small") ?: "",
-            prefs().getString("tasks_mcp", "") ?: "",
-            prefs().getString("pomo_mcp", "") ?: "",
-        )
-        if (err.isNotEmpty()) {
-            Toast.makeText(this, err, Toast.LENGTH_LONG).show()
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            if (request.isForMainFrame) fail()
+        }
+
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+            if (request.isForMainFrame) fail()
+        }
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            recreate()
+            return true
         }
     }
 
-    private fun field(hintRes: Int, key: String, def: String): EditText =
-        EditText(this).apply {
-            hint = getString(hintRes)
-            setText(prefs().getString(key, def))
-        }
-
-    private fun showSettingsDialog() {
-        val keyInput = field(R.string.key_hint, "key", "")
-        val modelInput = field(R.string.model_hint, "model", "thinkingmachines/inkling-2-small")
-        val tasksInput = field(R.string.tasks_mcp_hint, "tasks_mcp", "")
-        val pomoInput = field(R.string.pomo_mcp_hint, "pomo_mcp", "")
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 24, 48, 0)
-            addView(keyInput)
-            addView(modelInput)
-            addView(tasksInput)
-            addView(pomoInput)
-        }
-        AlertDialog.Builder(this)
-            .setTitle(getString(R.string.menu_settings))
-            .setView(box)
-            .setPositiveButton(getString(R.string.save)) { _, _ ->
-                prefs().edit()
-                    .putString("key", keyInput.text.toString().trim())
-                    .putString("model", modelInput.text.toString().trim())
-                    .putString("tasks_mcp", tasksInput.text.toString().trim())
-                    .putString("pomo_mcp", pomoInput.text.toString().trim())
-                    .apply()
-                Mobile.stop()
-                startServer()
-                web.reload()
+    private inner class Chrome : WebChromeClient() {
+        override fun onPermissionRequest(request: PermissionRequest) {
+            if (!own(request.origin) || PermissionRequest.RESOURCE_VIDEO_CAPTURE !in request.resources) {
+                request.deny()
+                return
             }
-            .setNegativeButton(getString(R.string.cancel), null)
-            .show()
+            if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                allow(request)
+                return
+            }
+            cameraAsked = request
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), ASK_CAMERA)
+        }
+
+        override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+            filesAsked?.onReceiveValue(null)
+            filesAsked = callback
+            val pick = Intent(Intent.ACTION_GET_CONTENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("image/*")
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
+            return try {
+                startActivityForResult(pick, ASK_FILES)
+                true
+            } catch (_: ActivityNotFoundException) {
+                filesAsked = null
+                false
+            }
+        }
+    }
+
+    private fun allow(request: PermissionRequest) = request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (requestCode != ASK_CAMERA) return
+        val request = cameraAsked ?: return
+        cameraAsked = null
+        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) allow(request) else request.deny()
+    }
+
+    @Deprecated("Activity без androidx другого способа не даёт")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != ASK_FILES) return
+        filesAsked?.onReceiveValue(picked(resultCode, data) ?: WebChromeClient.FileChooserParams.parseResult(resultCode, data))
+        filesAsked = null
+    }
+
+    private fun picked(resultCode: Int, data: Intent?): Array<Uri>? {
+        val clip = data?.clipData ?: return null
+        if (resultCode != RESULT_OK) return null
+        return Array(clip.itemCount) { clip.getItemAt(it).uri }
+    }
+
+    inner class JsHost {
+        @JavascriptInterface
+        fun token(): String = BuildConfig.CHAT_TOKEN
+
+        @JavascriptInterface
+        fun openLink(url: String) = runOnUiThread { openOutside(Uri.parse(url)) }
     }
 
     private companion object {
-        const val MENU_SETTINGS = 1
+        const val RETRY_MS = 3_000L
+        const val ASK_CAMERA = 1
+        const val ASK_FILES = 2
     }
 }

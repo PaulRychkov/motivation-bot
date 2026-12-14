@@ -1,6 +1,7 @@
 import { KeyRound, ListTree, LoaderCircle, MessageCircle } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Api, Denied, findKey, keepKey } from './api'
+import { useBack } from './back'
 import Composer from './components/Composer'
 import { ThreadList, ThreadTabs, UsageCard } from './components/Threads'
 import Timeline from './components/Timeline'
@@ -151,6 +152,7 @@ function Chat({ api, onDenied }: { api: Api; onDenied: () => void }) {
   }
 
   const fresh = useCallback((t: Thread) => t.last_at !== null && Date.parse(t.last_at) > Date.parse(seen[t.id] ?? '1970-01-01'), [seen])
+  useBack(current !== dialog, () => open(dialog))
   const thread = threads.find((t) => t.id === current)
   const feed = feeds[current]
   const list = { threads, current, fresh, onOpen: open }

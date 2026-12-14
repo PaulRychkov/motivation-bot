@@ -14,9 +14,10 @@ $out = Join-Path $env:TEMP 'bot-release'
 if (Test-Path $out) { Remove-Item -Recurse -Force $out }
 New-Item -ItemType Directory $out | Out-Null
 
+& "$PSScriptRoot\build-chat.ps1" -WebOnly
 $env:CGO_ENABLED = '0'; $env:GOOS = 'linux'; $env:GOARCH = 'amd64'
 try {
-    foreach ($s in 'core-service', 'agent-service', 'telegram-service', 'agent-scenarios') {
+    foreach ($s in 'core-service', 'agent-service', 'telegram-service', 'chat-service', 'agent-scenarios') {
         go build -o (Join-Path $out $s) ".\cmd\$s"
         if ($LASTEXITCODE) { throw "build $s failed" }
     }
@@ -43,11 +44,11 @@ try {
     Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED -ErrorAction SilentlyContinue
 }
 Copy-Item -Recurse prompts, migrations (Join-Path $out '.')
-Copy-Item deploy\vm\*.sh $out
+Copy-Item deploy\vm\*.sh, docker-compose.yml $out
 Set-Content -NoNewline -Encoding ascii (Join-Path $out 'VERSION') $ver
 
 ssh $Target 'rm -rf ~/bot-release'
 scp -q -r $out "${Target}:bot-release"
 if ($LASTEXITCODE) { throw 'upload failed' }
-ssh $Target 'cd ~/bot-release && sed -i ''s/\r$//'' *.sh && chmod +x *.sh core-service agent-service telegram-service agent-scenarios tasks pomo; bash diagnose.sh'
+ssh $Target 'cd ~/bot-release && sed -i ''s/\r$//'' *.sh && chmod +x *.sh core-service agent-service telegram-service chat-service agent-scenarios tasks pomo; bash diagnose.sh'
 Write-Host "uploaded $ver to ${Target}:bot-release"

@@ -1,5 +1,6 @@
 import { LoaderCircle, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { useBack } from '../back'
 import { shrink } from '../photo'
 
 export default function Camera({ onShot, onClose, onMissing }: { onShot: (photo: Blob) => void; onClose: () => void; onMissing: () => void }) {
@@ -7,6 +8,7 @@ export default function Camera({ onShot, onClose, onMissing }: { onShot: (photo:
   const [ready, setReady] = useState(false)
   const missing = useRef(onMissing)
   missing.current = onMissing
+  useBack(true, onClose)
 
   useEffect(() => {
     let stream: MediaStream | null = null

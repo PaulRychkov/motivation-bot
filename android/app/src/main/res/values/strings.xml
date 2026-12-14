@@ -1,11 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Мотиватор</string>
-    <string name="menu_settings">Настройки</string>
-    <string name="key_hint">Ключ OpenRouter</string>
-    <string name="model_hint">Модель (напр. thinkingmachines/inkling-2-small)</string>
-    <string name="tasks_mcp_hint">MCP tasks (напр. http://127.0.0.1:18081/mcp)</string>
-    <string name="pomo_mcp_hint">MCP pomodoro (напр. http://127.0.0.1:18082/mcp)</string>
-    <string name="save">Сохранить</string>
-    <string name="cancel">Отмена</string>
+    <string name="app_name">Чат</string>
+    <string name="connecting">Подключаюсь к боту…</string>
+    <string name="no_connection">Нет связи с ботом.\nПробую ещё раз…</string>
 </resources>

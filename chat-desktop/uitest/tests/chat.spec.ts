@@ -100,6 +100,20 @@ test('a photo takes two presses and can be removed', async ({ page }) => {
   expect(Math.min(...sizes)).toBeGreaterThan(1000)
 })
 
+test('back closes the camera, then returns to the dialog, then leaves', async ({ page }) => {
+  await enter(page)
+  const back = () => page.evaluate(() => window.dispatchEvent(new Event('app-back', { cancelable: true })))
+  await page.getByRole('button', { name: 'Сфотографировать' }).click()
+  await expect(page.getByTestId('camera')).toBeVisible()
+  expect(await back()).toBe(false)
+  await expect(page.getByTestId('camera')).toHaveCount(0)
+  await openThread(page, 'Данные')
+  await expect(page.getByLabel('Сообщение', { exact: true })).toBeHidden()
+  expect(await back()).toBe(false)
+  await expect(page.getByLabel('Сообщение', { exact: true })).toBeVisible()
+  expect(await back()).toBe(true)
+})
+
 test('a form is filled with buttons', async ({ page }) => {
   await enter(page)
   await page.getByRole('button', { name: 'Записать тренировку' }).click()

@@ -11,16 +11,27 @@ val keystoreProps = Properties().apply {
     if (keystorePropsFile.exists()) FileInputStream(keystorePropsFile).use { load(it) }
 }
 
+val versionProps = Properties().apply {
+    FileInputStream(rootProject.file("version.properties")).use { load(it) }
+}
+val buildNumber = versionProps.getProperty("build").trim().toInt()
+val syncPropsFile = rootProject.file("sync.properties")
+val syncProps = Properties().apply {
+    if (syncPropsFile.exists()) FileInputStream(syncPropsFile).use { load(it) }
+}
+
 android {
     namespace = "dev.rychkov.motivator"
     compileSdk = 36
 
     defaultConfig {
         applicationId = "dev.rychkov.motivator"
-        minSdk = 24
+        minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 100 + buildNumber
+        versionName = "1.0.$buildNumber"
+        buildConfigField("String", "CHAT_URL", "\"${syncProps.getProperty("url", "http://10.0.2.2:8084/chat/")}\"")
+        buildConfigField("String", "CHAT_TOKEN", "\"${syncProps.getProperty("token", "")}\"")
     }
 
     signingConfigs {
@@ -44,6 +55,10 @@ android {
         }
     }
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -52,8 +67,4 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
-}
-
-dependencies {
-    implementation(fileTree("libs") { include("*.aar") })
 }

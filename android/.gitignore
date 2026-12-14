@@ -5,3 +5,4 @@ app/build/
 build/
 .gradle/
 .kotlin/
+sync.properties

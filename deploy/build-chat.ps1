@@ -1,31 +1,28 @@
+param([switch]$WebOnly)
+
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
+$frontend = Join-Path $repo 'chat-desktop\frontend'
+$webdist = Join-Path $repo 'cmd\chat-service\webdist'
 
-Write-Host "== chat frontend =="
-Push-Location "$repo\chat-desktop\frontend"
-npm install
-npm run build
-Pop-Location
+Push-Location $frontend
+try {
+    npm ci
+    if ($LASTEXITCODE) { throw 'npm ci failed' }
+    npm run build
+    if ($LASTEXITCODE) { throw 'frontend build failed' }
+} finally {
+    Pop-Location
+}
+Remove-Item (Join-Path $webdist 'assets') -Recurse -Force -ErrorAction SilentlyContinue
+Copy-Item (Join-Path $frontend 'dist\*') $webdist -Recurse -Force
+if ($WebOnly) { return }
 
-Write-Host "== chat-service webdist =="
-$webdist = "$repo\cmd\chat-service\webdist"
-New-Item -ItemType Directory -Force $webdist | Out-Null
-Remove-Item "$webdist\assets" -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item "$webdist\index.html" -Force -ErrorAction SilentlyContinue
-Copy-Item "$repo\chat-desktop\frontend\dist\*" $webdist -Recurse -Force
-
-Write-Host "== chat-service (linux/amd64, для VM) =="
-$env:GOOS = "linux"; $env:GOARCH = "amd64"; $env:CGO_ENABLED = "0"
-go build -o "$repo\cmd\chat-service\chat-service.bin" ./cmd/chat-service
-Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED
-
-Write-Host "== Windows chat (Wails) =="
-Push-Location "$repo\chat-desktop"
-& "$env:USERPROFILE\go\bin\wails.exe" build
-Pop-Location
-
-Write-Host "Готово:"
-Write-Host "  chat-service бинарь:  $repo\cmd\chat-service\chat-service.bin (для VM)"
-Write-Host "  Windows-чат:          $repo\chat-desktop\build\bin\motivator-chat.exe"
-Write-Host ""
-Write-Host "Деплой chat-service на VM: scp chat-service.bin + Dockerfile.prebuilt, docker compose up -d chat-service"
+Push-Location (Join-Path $repo 'chat-desktop')
+try {
+    & "$env:USERPROFILE\go\bin\wails.exe" build -s
+    if ($LASTEXITCODE) { throw 'desktop build failed' }
+} finally {
+    Pop-Location
+}
+Write-Host "built $repo\chat-desktop\build\bin\motivator-chat.exe"

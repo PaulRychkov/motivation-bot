@@ -1,6 +1,7 @@
 import { Bell, MousePointerClick } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { openLink, type Api } from '../api'
+import { useBack } from '../back'
 import { clock } from '../format'
 import type { Message } from '../types'
 
@@ -23,6 +24,7 @@ function rich(text: string): ReactNode[] {
 export function Picture({ api, id }: { api: Api; id: string }) {
   const [src, setSrc] = useState('')
   const [large, setLarge] = useState(false)
+  useBack(large, () => setLarge(false))
   useEffect(() => {
     let alive = true
     api.picture(id).then(

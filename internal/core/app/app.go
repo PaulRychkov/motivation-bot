@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -48,6 +49,8 @@ type App struct {
 
 	measuredMu sync.Mutex
 	measured   map[uuid.UUID]measuredWorkout
+
+	bodyCurrent atomic.Bool
 }
 
 func New(db *gorm.DB, prod kafkax.Sender, cfg config.Config, log *zap.Logger) *App {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -46,6 +47,9 @@ func (a *App) storeActivityEvents(ctx context.Context, env cloudevents.Envelope)
 		}
 	}
 	result.Duplicates = len(batch.Events) - result.Stored
+	if slices.ContainsFunc(batch.Events, func(ev models.DeviceEvent) bool { return ev.Kind == logic.PhoneBody }) {
+		a.bodyCurrent.Store(false)
+	}
 	a.notePhoneCoverage(ctx, batch)
 	a.Log.Info("события телефона сохранены",
 		zap.Int64("chat_id", batch.ChatID), zap.String("device_id", batch.DeviceID),
@@ -72,7 +76,7 @@ func replaceHealthRecords(tx *gorm.DB, batch logic.ActivityBatch) error {
 	}
 	var existing []models.DeviceEvent
 	if err := tx.Where("chat_id = ? AND device_id = ? AND kind IN ? AND occurred_at >= ?",
-		batch.ChatID, batch.DeviceID, []string{logic.PhoneSleep, logic.PhoneWorkout}, since.Add(-logic.HealthReplaceWindow)).
+		batch.ChatID, batch.DeviceID, logic.HealthKinds, since.Add(-logic.HealthReplaceWindow)).
 		Find(&existing).Error; err != nil {
 		return err
 	}

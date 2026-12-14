@@ -92,10 +92,11 @@ func (f *fakeTasks) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPut:
 		var in struct {
 			Date string          `json:"date"`
+			At   *time.Time      `json:"at"`
 			Data json.RawMessage `json:"data"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
-		f.records[id] = tasksclient.Record{ID: id, Kind: kind, Date: in.Date, Data: in.Data}
+		f.records[id] = tasksclient.Record{ID: id, Kind: kind, Date: in.Date, At: in.At, Data: in.Data}
 		reply(f.records[id])
 	case r.Method == http.MethodDelete:
 		delete(f.records, id)

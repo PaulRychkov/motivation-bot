@@ -13,6 +13,7 @@ import (
 const (
 	PhoneSleep   = "sleep"
 	PhoneWorkout = "workout"
+	PhoneBody    = "body"
 
 	nightSleepEndsBefore = 15 * time.Hour
 	HealthLookback       = 24 * time.Hour
@@ -84,8 +85,10 @@ type WorkoutLine struct {
 }
 
 func IsHealthKind(kind string) bool {
-	return kind == PhoneSleep || kind == PhoneWorkout
+	return kind == PhoneSleep || kind == PhoneWorkout || kind == PhoneBody
 }
+
+var HealthKinds = []string{PhoneSleep, PhoneWorkout, PhoneBody}
 
 type healthDetail struct {
 	End        string `json:"end"`

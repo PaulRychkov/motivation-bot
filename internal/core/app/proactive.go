@@ -59,6 +59,7 @@ func (a *App) proactiveTick(ctx context.Context) {
 		localMin := logic.LocalMinutes(now, loc)
 		silent := logic.IsPaused(p.PausedUntil, localDate) || logic.InQuietHours(p.QuietStartMin, p.QuietEndMin, localMin)
 		a.syncWorkouts(ctx, p, loc, now, silent)
+		a.syncBody(ctx, p, loc)
 		if silent {
 			continue
 		}

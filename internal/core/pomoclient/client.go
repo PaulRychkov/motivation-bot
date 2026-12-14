@@ -101,6 +101,7 @@ type Session struct {
 	EndedAt                *time.Time `json:"ended_at"`
 	PlannedDurationSeconds int        `json:"planned_duration_seconds"`
 	Outcome                *string    `json:"outcome"`
+	PausedAt               *time.Time `json:"paused_at"`
 	PausedTotalSeconds     int        `json:"paused_total_seconds"`
 	Label                  *string    `json:"label"`
 	TaskTitleSnapshot      *string    `json:"task_title_snapshot"`
@@ -117,6 +118,18 @@ func (s Session) Title() string {
 	return ""
 }
 
+func (s Session) Settled(now time.Time) Session {
+	due := s.StartedAt.Add(time.Duration(s.PlannedDurationSeconds+s.PausedTotalSeconds) * time.Second)
+	if s.EndedAt != nil || !due.Before(now) {
+		return s
+	}
+	if s.PausedAt != nil {
+		due = *s.PausedAt
+	}
+	s.EndedAt = &due
+	return s
+}
+
 func (c *Client) Sessions(ctx context.Context, from, to time.Time) ([]Session, error) {
 	q := url.Values{}
 	q.Set("from", from.UTC().Format(time.RFC3339))
@@ -130,6 +143,10 @@ func (c *Client) Sessions(ctx context.Context, from, to time.Time) ([]Session, e
 	}
 	if err := json.Unmarshal(body, &wrapped); err != nil {
 		return nil, fmt.Errorf("decode pomodoro sessions: %w", err)
+	}
+	now := time.Now()
+	for i, s := range wrapped.Sessions {
+		wrapped.Sessions[i] = s.Settled(now)
 	}
 	return wrapped.Sessions, nil
 }

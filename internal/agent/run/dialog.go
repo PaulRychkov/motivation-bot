@@ -23,12 +23,12 @@ import (
 )
 
 const (
-	turnTimeout     = 4 * time.Minute
-	historyFetched  = 60
-	historyLimit    = 30
-	skillsLookBack  = 3
-	titleLength     = 80
-	journalLeast    = 5
+	turnTimeout    = 4 * time.Minute
+	historyFetched = 60
+	historyLimit   = 30
+	skillsLookBack = 3
+	titleLength    = 80
+	journalLeast   = 5
 )
 
 func (s *Service) handleUpdate(ctx context.Context, value []byte) error {
@@ -161,18 +161,20 @@ func (s *Service) think(ctx context.Context, upd contracts.TgUpdate, profile mod
 		run.Step(models.AgentStep{Kind: models.StepSkill, Name: name, Output: "открыт по словам сообщения", StartedAt: s.now().UTC()})
 	}
 
-	plan, journal := renderDay(data.day, data.dayErr == nil), renderJournal(data.journal, data.jourErr)
-	system := s.buildSystemPrompt(profile, notes, created, open) + plan + journal + dateContext(clock())
+	plan, journal, body := renderDay(data.day, data.dayErr == nil), renderJournal(data.journal, data.jourErr), s.bodyContext(ctx, clock)
+	system := s.buildSystemPrompt(profile, notes, created, open) + body + plan + journal + dateContext(clock())
 	msgs := append([]openrouter.Message{{Role: "system", Content: system}}, transcript.Messages(history, clock().Location(), historyLimit)...)
 	msgs[len(msgs)-1].Content += replyNote(history, upd) + photos
 
-	check := verify.Check{Facts: append([]string{journal, dateContext(clock()), photos}, data.day.Facts...), Plans: []string{plan}, Minute: logic.LocalMinutes(s.now(), clock().Location())}
+	check := verify.Check{Facts: append([]string{journal, body, dateContext(clock()), photos}, data.day.Facts...), Plans: []string{plan}, Minute: logic.LocalMinutes(s.now(), clock().Location())}
 	for _, m := range history {
 		if m.Role == models.RoleUser {
 			check.Facts = append(check.Facts, transcript.Label(m, clock().Location()), m.Text())
 		}
 	}
+	desk := &tools.Desk{}
 	hooks := react.Hooks{
+		Shown: desk.Shown,
 		Step: func(step react.Step) {
 			run.React(step)
 			if step.Kind == react.StepTool && step.Error == "" {
@@ -184,6 +186,11 @@ func (s *Service) think(ctx context.Context, upd contracts.TgUpdate, profile mod
 		},
 	}
 	sources := s.dialogSources(upd.ChatID, profile.Timezone)
+	if s.TasksBase != "" {
+		sources = append(sources, tools.NewFormTools(tools.FormScope{
+			Core: s.Core, Tasks: s.TasksBase, ChatID: upd.ChatID, Channel: upd.Channel, RunID: run.ID(), Photos: upd.Attachments, Now: clock, Desk: desk,
+		}))
+	}
 	if wrote(history) {
 		sources = append(sources, tools.NewEditTools(s.Core, upd.ChatID, nil))
 	}
@@ -193,6 +200,9 @@ func (s *Service) think(ctx context.Context, upd contracts.TgUpdate, profile mod
 		return "", err
 	}
 	if final = transcript.Strip(final); final == "" {
+		if desk.Shown() {
+			return "", nil
+		}
 		return "", errors.New("модель ответила пустым текстом")
 	}
 	return final, nil
@@ -207,6 +217,13 @@ func remember(check *verify.Check, step react.Step) {
 	if tools.ActionLabel(step.Name) != "" {
 		check.Changes++
 	}
+}
+
+func (s *Service) bodyContext(ctx context.Context, clock tools.Clock) string {
+	if s.TasksBase == "" {
+		return ""
+	}
+	return tools.NewWellness(s.TasksBase, clock).Context(ctx)
 }
 
 func lastSaid(history []models.DialogMessage, count int) []string {
@@ -268,8 +285,11 @@ func (s *Service) dialogSources(chatID int64, timezone string) []tools.Source {
 	}
 	var resolve tools.TaskRef
 	if s.TasksBase != "" {
-		sources = append(sources, tools.NewTasksTools(s.TasksBase, clock))
+		sources = append(sources, tools.NewTasksTools(s.TasksBase, clock), tools.NewWellness(s.TasksBase, clock).Tools())
 		resolve = tools.TaskResolver(s.TasksBase, clock)
+	}
+	if s.Knowledge != nil {
+		sources = append(sources, s.Knowledge.Tools(s.Research))
 	}
 	if s.PomodoroBase != "" {
 		sources = append(sources, tools.NewPomodoroTools(s.PomodoroBase, resolve, clock))

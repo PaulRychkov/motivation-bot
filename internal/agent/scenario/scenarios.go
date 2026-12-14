@@ -33,7 +33,7 @@ type TurnSpec struct {
 // exact tool calls, so the same scenarios judge the real model.
 func Scenarios() []Scenario {
 	ago := halfAnHourAgo()
-	return []Scenario{
+	return append(bodyScenarios(), []Scenario{
 		{Name: "приветствие", Turns: []TurnSpec{{
 			Say: "Привет! Как дела?",
 			IdealAnswer: func(string, []string) string {
@@ -316,7 +316,7 @@ func Scenarios() []Scenario {
 			Ideal: [][]IdealCall{C("tasks_create_task", `{"title":"Вынести мусор"}`)},
 			Check: taskCheck("мусор", nil),
 		}}},
-	}
+	}...)
 }
 
 func halfAnHourAgo() time.Time {

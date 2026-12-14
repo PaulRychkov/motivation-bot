@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"strings"
@@ -53,11 +54,32 @@ func (a *App) reportedMeal(ctx context.Context, p models.ChatProfile, in models.
 	f := &forms.Meal{Record: in.Record, Kind: in.Kind, Title: strings.TrimSpace(in.Title), Note: strings.TrimSpace(in.Note), Source: sourceBot}
 	if f.Record == "" {
 		f.Record = uuid.NewString()
+	} else {
+		kept, err := a.Tasks.Record(ctx, tasksclient.RecordMeal, f.Record)
+		if err != nil {
+			return nil, err
+		}
+		var was tasksclient.Meal
+		if err := json.Unmarshal(kept.Data, &was); err != nil {
+			return nil, fmt.Errorf("еда %s: %w", f.Record, err)
+		}
+		if in.At == nil && kept.At != nil {
+			at = kept.At.UTC()
+		}
+		f.Kind, f.Title, f.Photo = firstOf(f.Kind, was.Kind), firstOf(f.Title, was.Title), was.Photo
+		for _, it := range was.Items {
+			f.Items = append(f.Items, forms.Item(it))
+		}
 	}
 	f.Date, f.At, f.Clock = a.dayAt(ctx, p.ChatID, loc, at, now).Date, at.Format(time.RFC3339), at.In(loc).Format("15:04")
 	if f.Kind == "" {
 		f.Kind = mealKindAt(at.In(loc))
 	}
+	if len(in.Items) == 0 && len(f.Items) > 0 {
+		f.Open()
+		return f, a.saveMeal(ctx, f)
+	}
+	f.Items = nil
 	if len(in.Items) == 0 {
 		dishes, err := a.frequentDishes(ctx)
 		if err != nil {
@@ -182,8 +204,11 @@ func (a *App) saveMeal(ctx context.Context, f *forms.Meal) error {
 	for _, it := range f.Items {
 		data.Items = append(data.Items, tasksclient.FoodItem(it))
 	}
-	_, err = a.Tasks.SaveRecord(ctx, tasksclient.RecordMeal, f.Record, tasksclient.RecordInput{Date: f.Date, At: &at, Data: data})
-	return err
+	if _, err = a.Tasks.SaveRecord(ctx, tasksclient.RecordMeal, f.Record, tasksclient.RecordInput{Date: f.Date, At: &at, Data: data}); err != nil {
+		return err
+	}
+	f.Day = a.dayFood(ctx, f.Date)
+	return nil
 }
 
 func (a *App) photoPreview(ctx context.Context, id string) string {

@@ -87,7 +87,7 @@ func (a *App) journal(ctx context.Context, p models.ChatProfile, loc *time.Locat
 		lack("помидоры", err)
 	}
 	in.Extra = append(a.journalMessages(ctx, p, from, to), a.journalTasks(ctx, from, to)...)
-	return logic.BuildJournal(in), missing
+	return a.journalRecords(ctx, loc, from, to, logic.BuildJournal(in)), missing
 }
 
 func datesBetween(from, to time.Time, loc *time.Location) []string {

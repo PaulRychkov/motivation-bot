@@ -43,25 +43,26 @@ type Group struct {
 	Name      string     `json:"name"`
 	Planned   int        `json:"planned,omitempty"`
 	Sets      int        `json:"sets,omitempty"`
+	Stated    int        `json:"stated,omitempty"`
 	Exercises []Exercise `json:"exercises"`
 	All       bool       `json:"all,omitempty"`
 }
 
 type Workout struct {
-	Record     string   `json:"record,omitempty"`
-	Date       string   `json:"date"`
-	When       string   `json:"when,omitempty"`
-	Title      string   `json:"title"`
-	ProgramID  string   `json:"program_id,omitempty"`
-	ProgramDay *int     `json:"program_day,omitempty"`
-	NoWeights  bool     `json:"no_weights,omitempty"`
-	Groups     []Group  `json:"groups"`
-	Others     []string `json:"others,omitempty"`
-	Picked     []string `json:"picked"`
-	Screen     string   `json:"screen"`
-	Step       int      `json:"step"`
-	At         int      `json:"at"`
-	SetAt      int      `json:"set_at"`
+	Record     string                `json:"record,omitempty"`
+	Date       string                `json:"date"`
+	When       string                `json:"when,omitempty"`
+	Title      string                `json:"title"`
+	ProgramID  string                `json:"program_id,omitempty"`
+	ProgramDay *int                  `json:"program_day,omitempty"`
+	NoWeights  bool                  `json:"no_weights,omitempty"`
+	Groups     []Group               `json:"groups"`
+	Others     []string              `json:"others,omitempty"`
+	Picked     []string              `json:"picked"`
+	Screen     string                `json:"screen"`
+	Step       int                   `json:"step"`
+	At         int                   `json:"at"`
+	SetAt      int                   `json:"set_at"`
 	StartedAt  *time.Time            `json:"started_at,omitempty"`
 	EndedAt    *time.Time            `json:"ended_at,omitempty"`
 	Catalog    map[string][]Exercise `json:"catalog,omitempty"`
@@ -91,7 +92,7 @@ func (w *Workout) Fill(name string, sets int, done []Exercise) {
 		w.toggle(g.Name)
 	}
 	if sets > 0 {
-		g.Sets = sets
+		g.Sets, g.Stated = sets, sets
 	}
 	for _, e := range done {
 		at := slices.IndexFunc(g.Exercises, func(x Exercise) bool { return strings.EqualFold(x.Name, e.Name) })
@@ -188,7 +189,7 @@ func (g Group) Total() int {
 		}
 	}
 	if total > 0 {
-		return total
+		return max(total, g.Stated)
 	}
 	return g.Sets
 }
@@ -365,6 +366,7 @@ func (w *Workout) pressGroup(act string) (Event, error) {
 		case kind == "p" && e.Picked:
 			e.changeSets(1)
 		case kind == "m" && e.Picked:
+			g.Stated = max(0, g.Stated-1)
 			e.changeSets(-1)
 			g.spread()
 		case kind == "e" && !e.Picked:
@@ -405,6 +407,7 @@ func (w *Workout) pressExercise(act string) (Event, error) {
 		return EventNone, nil
 	case "s-":
 		if e.Sets > 1 {
+			g.Stated = max(0, g.Stated-1)
 			e.changeSets(-1)
 			w.SetAt = min(w.SetAt, e.Sets-1)
 		}

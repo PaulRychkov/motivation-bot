@@ -94,6 +94,19 @@ func (c *Client) Journal(ctx context.Context, chatID int64, in models.JournalQue
 	return out, err
 }
 
+func (c *Client) OpenForm(ctx context.Context, chatID int64, channel string, in models.FormOpening) (models.FormCard, error) {
+	var out models.FormCard
+	err := c.do(ctx, http.MethodPost, fmt.Sprintf("/internal/v1/forms/%d?channel=%s", chatID, url.QueryEscape(channel)), in, &out)
+	return out, err
+}
+
+func (c *Client) PressForm(ctx context.Context, chatID int64, channel, id, act string) (models.FormCard, error) {
+	var out models.FormCard
+	path := fmt.Sprintf("/internal/v1/forms/%d/%s/press?channel=%s", chatID, url.PathEscape(id), url.QueryEscape(channel))
+	err := c.do(ctx, http.MethodPost, path, map[string]any{"act": act}, &out)
+	return out, err
+}
+
 func (c *Client) SaveAttachment(ctx context.Context, chatID int64, mime string, body []byte) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/internal/v1/attachments/%d", c.base, chatID), bytes.NewReader(body))
 	if err != nil {

@@ -32,6 +32,8 @@ type Service struct {
 	LLM          react.LLM
 	Prompts      *prompts.Store
 	Skills       *skills.Library
+	Knowledge    *tools.Knowledge
+	Research     *tools.Research
 	TasksBase    string
 	PomodoroBase string
 	Now          func() time.Time

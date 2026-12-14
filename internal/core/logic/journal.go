@@ -100,8 +100,12 @@ func BuildJournal(in JournalInput) []models.JournalEntry {
 		add(sessionEntry(s, in.Now))
 	}
 	add(in.Extra...)
-	sort.SliceStable(out, func(i, j int) bool { return out[i].At.Before(out[j].At) })
+	SortJournal(out)
 	return out
+}
+
+func SortJournal(entries []models.JournalEntry) {
+	sort.SliceStable(entries, func(i, j int) bool { return entries[i].At.Before(entries[j].At) })
 }
 
 func ptrTime(t time.Time) *time.Time { return &t }

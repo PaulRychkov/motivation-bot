@@ -217,9 +217,9 @@ func ensureUUID(id *uuid.UUID) {
 	}
 }
 
-func (m *ChatProfile) BeforeCreate(*gorm.DB) error   { ensureUUID(&m.ID); return nil }
-func (m *Intervention) BeforeCreate(*gorm.DB) error  { ensureUUID(&m.ID); return nil }
-func (m *InboxEvent) BeforeCreate(*gorm.DB) error    { ensureUUID(&m.ID); return nil }
+func (m *ChatProfile) BeforeCreate(*gorm.DB) error  { ensureUUID(&m.ID); return nil }
+func (m *Intervention) BeforeCreate(*gorm.DB) error { ensureUUID(&m.ID); return nil }
+func (m *InboxEvent) BeforeCreate(*gorm.DB) error   { ensureUUID(&m.ID); return nil }
 func (m *DialogMessage) BeforeCreate(*gorm.DB) error {
 	ensureUUID(&m.ID)
 	if m.Origin == "" {
@@ -227,12 +227,12 @@ func (m *DialogMessage) BeforeCreate(*gorm.DB) error {
 	}
 	return nil
 }
-func (m *AgentNote) BeforeCreate(*gorm.DB) error     { ensureUUID(&m.ID); return nil }
-func (m *EventRun) BeforeCreate(*gorm.DB) error      { ensureUUID(&m.ID); return nil }
-func (m *BotQuestion) BeforeCreate(*gorm.DB) error   { ensureUUID(&m.ID); return nil }
-func (m *NudgeClaim) BeforeCreate(*gorm.DB) error    { ensureUUID(&m.ID); return nil }
-func (m *OutboxEvent) BeforeCreate(*gorm.DB) error   { ensureUUID(&m.ID); return nil }
-func (m *DeviceEvent) BeforeCreate(*gorm.DB) error   { ensureUUID(&m.ID); return nil }
+func (m *AgentNote) BeforeCreate(*gorm.DB) error   { ensureUUID(&m.ID); return nil }
+func (m *EventRun) BeforeCreate(*gorm.DB) error    { ensureUUID(&m.ID); return nil }
+func (m *BotQuestion) BeforeCreate(*gorm.DB) error { ensureUUID(&m.ID); return nil }
+func (m *NudgeClaim) BeforeCreate(*gorm.DB) error  { ensureUUID(&m.ID); return nil }
+func (m *OutboxEvent) BeforeCreate(*gorm.DB) error { ensureUUID(&m.ID); return nil }
+func (m *DeviceEvent) BeforeCreate(*gorm.DB) error { ensureUUID(&m.ID); return nil }
 
 const (
 	EventRunSourceButton = "button"

@@ -34,6 +34,7 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/agent/react"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/run"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/skills"
+	"github.com/PaulRychkov/motivation-bot/internal/agent/tools"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/transcript"
 	"github.com/PaulRychkov/motivation-bot/internal/config"
 	"github.com/PaulRychkov/motivation-bot/internal/contracts"
@@ -112,6 +113,10 @@ func NewStack(opts Options) (*Stack, error) {
 	if err != nil {
 		return nil, err
 	}
+	knowledge, err := tools.LoadKnowledge(bot.KnowledgeFS)
+	if err != nil {
+		return nil, err
+	}
 	rec := &recorder{inner: opts.LLM}
 	step := opts.StepTimeout
 	if step <= 0 {
@@ -134,6 +139,8 @@ func NewStack(opts Options) (*Stack, error) {
 		LLM:          rec,
 		Prompts:      prompts.New(cfg.PromptDir, bot.PromptsFS, run.Fallbacks),
 		Skills:       library,
+		Knowledge:    knowledge,
+		Research:     tools.NewResearch(""),
 		TasksBase:    cfg.TasksURL,
 		PomodoroBase: cfg.PomodoroURL,
 	}

@@ -59,6 +59,7 @@ type fakeCore struct {
 	ends    []models.RunFinish
 	sent    []models.OutgoingMessage
 	edits   map[string]string
+	forms   []models.FormOpening
 }
 
 func (f *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -102,6 +103,11 @@ func (f *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		read(&in)
 		f.edits[path[strings.LastIndex(path, "/")+1:]] = in.Text
 		reply(models.DialogMessage{ID: f.history[0].ID})
+	case strings.Contains(path, "/forms/"):
+		var in models.FormOpening
+		read(&in)
+		f.forms = append(f.forms, in)
+		reply(models.FormCard{ID: uuid.New(), Kind: in.Kind, Text: "1. Бицепс — 6 подходов"})
 	case strings.Contains(path, "/journal/"):
 		reply(f.journal)
 	default:

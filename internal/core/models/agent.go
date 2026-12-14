@@ -70,14 +70,14 @@ type Tokens struct {
 }
 
 type AgentRun struct {
-	ID         uuid.UUID  `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
-	ChatID     int64      `gorm:"not null" json:"chat_id"`
-	Thread     string     `gorm:"not null" json:"thread"`
-	Kind       string     `gorm:"not null" json:"kind"`
-	Title      string     `gorm:"not null" json:"title"`
-	Status     string     `gorm:"not null" json:"status"`
-	Result     string     `gorm:"not null" json:"result"`
-	Model      string     `gorm:"not null" json:"model"`
+	ID         uuid.UUID `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
+	ChatID     int64     `gorm:"not null" json:"chat_id"`
+	Thread     string    `gorm:"not null" json:"thread"`
+	Kind       string    `gorm:"not null" json:"kind"`
+	Title      string    `gorm:"not null" json:"title"`
+	Status     string    `gorm:"not null" json:"status"`
+	Result     string    `gorm:"not null" json:"result"`
+	Model      string    `gorm:"not null" json:"model"`
 	Tokens     `gorm:"embedded"`
 	ModelCalls int         `gorm:"not null" json:"model_calls"`
 	ToolCalls  int         `gorm:"not null" json:"tool_calls"`

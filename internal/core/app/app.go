@@ -63,7 +63,7 @@ func New(db *gorm.DB, prod kafkax.Sender, cfg config.Config, log *zap.Logger) *A
 		lastTrace:  map[string]string{},
 
 		reviewAsked: map[int64]time.Time{},
-		dayStarts:  map[string]dayStart{},
+		dayStarts:   map[string]dayStart{},
 
 		offlineSyncedAt: map[int64]time.Time{},
 		measured:        map[uuid.UUID]measuredWorkout{},

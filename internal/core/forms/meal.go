@@ -63,6 +63,7 @@ type Meal struct {
 	Photo  string  `json:"photo,omitempty"`
 	Source string  `json:"source,omitempty"`
 	Note   string  `json:"note,omitempty"`
+	Day    string  `json:"day,omitempty"`
 	Dishes []Dish  `json:"dishes,omitempty"`
 	All    bool    `json:"all,omitempty"`
 	Screen string  `json:"screen"`
@@ -263,15 +264,19 @@ func (m *Meal) View() View {
 }
 
 func (m *Meal) note() string {
-	if m.Note != "" {
-		return m.Note
+	out := "Записано."
+	if m.Day != "" {
+		out += " " + m.Day
 	}
-	return "Записано."
+	if m.Note != "" {
+		out += "\n" + m.Note
+	}
+	return out
 }
 
 func (m *Meal) viewMain(v *View) {
 	v.Table = m.table()
-	v.Note = m.note() + " Нажми на продукт, чтобы поправить граммы."
+	v.Note = m.note() + "\nНажми на продукт, чтобы поправить граммы."
 	items := []Button{}
 	for i, it := range m.Items {
 		items = append(items, Button{Text: fmt.Sprintf("%s · %s г", it.Name, number(it.Grams)), Act: "i" + strconv.Itoa(i)})

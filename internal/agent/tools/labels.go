@@ -24,6 +24,17 @@ var actionLabels = map[string]string{
 	"mute_nudges":              "отключил напоминания о работе",
 	"edit_message":             "исправил своё сообщение",
 	"delete_message":           "удалил своё сообщение",
+	"ask_choice":               "показал вопрос с кнопками",
+	"log_workout":              "записал тренировку",
+	"ask_workout":              "показал форму тренировки",
+	"set_program":              "сохранил программу",
+	"log_meal":                 "записал еду",
+	"show_dishes":              "показал карточки блюд",
+	"log_body":                 "записал вес",
+	"set_profile":              "сохранил данные о теле",
+	"save_goal":                "записал цель",
+	"delete_record":            "удалил запись",
+	"switch_section":           "переключил раздел приложения",
 }
 
 // ActionLabel says what a tool that changes something did, or "" for a read-only tool.

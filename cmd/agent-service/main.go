@@ -54,6 +54,10 @@ func main() {
 	if err != nil {
 		log.Fatal("скиллы", zap.Error(err))
 	}
+	knowledge, err := tools.LoadKnowledge(bot.KnowledgeFS)
+	if err != nil {
+		log.Fatal("база знаний", zap.Error(err))
+	}
 	core := coreclient.New(cfg.CoreURL)
 
 	engine := &react.Engine{
@@ -74,6 +78,9 @@ func main() {
 		LLM:     llm,
 		Prompts: store,
 		Skills:  library,
+
+		Knowledge: knowledge,
+		Research:  tools.NewResearch(""),
 
 		TasksBase:    tools.RestBase(cfg.TasksMCPURL, cfg.TasksURL),
 		PomodoroBase: tools.RestBase(cfg.PomodoroMCPURL, cfg.PomodoroURL),

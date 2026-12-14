@@ -2,6 +2,8 @@ package forms
 
 import (
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -107,6 +109,25 @@ func TestWorkoutIsFilledFromWords(t *testing.T) {
 	}
 	if strings.Join(w.Picked, ",") != "Бицепс,Шея" || w.group("Шея").Total() != 2 {
 		t.Errorf("picked %v", w.Picked)
+	}
+}
+
+func TestStatedSetsStayWhenOnlyOneExerciseIsNamed(t *testing.T) {
+	w := bicepsDay()
+	w.Fill("Бицепс", 6, []Exercise{{Name: "Паук", Sets: 3, Weight: 14, Reps: 12}})
+	w.Show()
+	b := w.group("Бицепс")
+	if b.Total() != 6 || len(b.DoneExercises()) != 1 || b.DoneExercises()[0].Sets != 3 {
+		t.Fatalf("biceps %+v", b)
+	}
+	paw := slices.IndexFunc(b.Exercises, func(e Exercise) bool { return e.Name == "Паук" })
+	press(t, w, "edit", "next", fmt.Sprintf("p%d", paw))
+	if b.Total() != 6 {
+		t.Errorf("one more set of the named exercise gives %d", b.Total())
+	}
+	press(t, w, fmt.Sprintf("m%d", paw))
+	if b.Total() != 5 {
+		t.Errorf("one set less gives %d", b.Total())
 	}
 }
 

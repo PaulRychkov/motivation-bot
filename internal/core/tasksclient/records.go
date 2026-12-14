@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -17,6 +18,7 @@ const (
 	RecordProgram = "program"
 	RecordWorkout = "workout"
 	RecordMeal    = "meal"
+	RecordBody    = "body"
 
 	WorkoutConfirmed = "confirmed"
 	WorkoutSkipped   = "skipped"
@@ -133,12 +135,43 @@ type FoodItem struct {
 }
 
 type Meal struct {
-	Title  string     `json:"title"`
-	Kind   string     `json:"kind"`
-	Items  []FoodItem `json:"items"`
-	Photo  string     `json:"photo,omitempty"`
-	Source string     `json:"source,omitempty"`
-	Note   string     `json:"note,omitempty"`
+	Title  string             `json:"title"`
+	Kind   string             `json:"kind"`
+	Items  []FoodItem         `json:"items"`
+	Total  map[string]float64 `json:"total,omitempty"`
+	Photo  string             `json:"photo,omitempty"`
+	Source string             `json:"source,omitempty"`
+	Note   string             `json:"note,omitempty"`
+}
+
+type Body struct {
+	Weight float64 `json:"weight"`
+	Fat    float64 `json:"fat"`
+	Source string  `json:"source"`
+}
+
+func (b Body) Words() string {
+	var parts []string
+	if b.Weight > 0 {
+		parts = append(parts, "вес "+strconv.FormatFloat(b.Weight, 'f', -1, 64)+" кг")
+	}
+	if b.Fat > 0 {
+		parts = append(parts, "жир "+strconv.FormatFloat(b.Fat, 'f', -1, 64)+"%")
+	}
+	return strings.Join(parts, ", ")
+}
+
+type DayFood struct {
+	Date  string             `json:"date"`
+	Meals int                `json:"meals"`
+	Total map[string]float64 `json:"total"`
+}
+
+type Nutrition struct {
+	Targets struct {
+		Values map[string]float64 `json:"values"`
+	} `json:"targets"`
+	Days []DayFood `json:"days"`
 }
 
 type Dish struct {
@@ -206,6 +239,18 @@ func (c *Client) call(ctx context.Context, method, path string, in, out any) err
 func (c *Client) Records(ctx context.Context, kind, from, to string) ([]Record, error) {
 	var out []Record
 	err := c.call(ctx, http.MethodGet, "/records/"+kind+"?"+url.Values{"from": {from}, "to": {to}}.Encode(), nil, &out)
+	return out, err
+}
+
+func (c *Client) Record(ctx context.Context, kind, id string) (Record, error) {
+	var out Record
+	err := c.call(ctx, http.MethodGet, "/records/"+kind+"/"+url.PathEscape(id), nil, &out)
+	return out, err
+}
+
+func (c *Client) Nutrition(ctx context.Context, from, to string) (Nutrition, error) {
+	var out Nutrition
+	err := c.call(ctx, http.MethodGet, "/nutrition/overview?"+url.Values{"from": {from}, "to": {to}}.Encode(), nil, &out)
 	return out, err
 }
 

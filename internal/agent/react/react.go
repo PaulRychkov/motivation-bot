@@ -77,6 +77,11 @@ type Hooks struct {
 	Message func(openrouter.Message)
 	Step    func(Step)
 	Review  func(draft string, done []string) string
+	Shown   func() bool
+}
+
+func (h Hooks) silent(text string) bool {
+	return h.Shown != nil && h.Shown() && (strings.TrimSpace(text) == "" || approved(text))
 }
 
 func (h Hooks) step(s Step) {
@@ -167,6 +172,9 @@ func (e *Engine) RunHooked(ctx context.Context, src tools.Source, messages []ope
 		}
 		resp = normalize(resp, known, i)
 		if len(resp.ToolCalls) == 0 {
+			if check.draft == "" && hooks.silent(resp.Content) {
+				return "", nil
+			}
 			if resp.Content != "" {
 				if note := check.note(resp.Content, actions); note != "" {
 					hooks.step(Step{Kind: StepCheck, Input: resp.Content, Output: note, Started: time.Now()})
@@ -212,6 +220,9 @@ func (e *Engine) RunHooked(ctx context.Context, src tools.Source, messages []ope
 	if check.draft != "" {
 		emit(openrouter.Message{Role: "assistant", Content: check.draft})
 		return check.draft, nil
+	}
+	if hooks.silent("") {
+		return "", nil
 	}
 	if text := e.finalAnswer(ctx, msgs, defs, known, hooks); text != "" {
 		emit(openrouter.Message{Role: "assistant", Content: text})

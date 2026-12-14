@@ -51,6 +51,10 @@ func (e *Env) Reset(ctx context.Context) error {
 		}
 	}
 
+	if err := e.resetRecords(ctx); err != nil {
+		return fmt.Errorf("записи спорта и питания: %w", err)
+	}
+
 	e.IDs = map[string]string{}
 	var mirror []Obj
 	for _, s := range standardDay {

@@ -180,10 +180,14 @@ func (s *Service) think(ctx context.Context, upd contracts.TgUpdate, profile mod
 			}
 		},
 		Review: func(draft string, _ []string) string {
-			return reviewNote(upd.Text, check.Remarks(transcript.Strip(draft)))
+			return reviewNote(upd.Text, check.Remarks(transcript.Strip(draft)), wrote(history))
 		},
 	}
-	box := s.Skills.Box(tools.NewCombined(s.dialogSources(upd.ChatID, profile.Timezone)...), open)
+	sources := s.dialogSources(upd.ChatID, profile.Timezone)
+	if wrote(history) {
+		sources = append(sources, tools.NewEditTools(s.Core, upd.ChatID, nil))
+	}
+	box := s.Skills.Box(tools.NewCombined(sources...), open)
 	final, err := s.Engine.RunHooked(ctx, box, msgs, hooks)
 	if err != nil {
 		return "", err
@@ -227,7 +231,16 @@ func replyNote(history []models.DialogMessage, upd contracts.TgUpdate) string {
 	return ""
 }
 
-func reviewNote(asked string, remarks []string) string {
+func wrote(history []models.DialogMessage) bool {
+	for _, m := range history {
+		if m.Role == models.RoleAssistant && m.DeletedAt == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func reviewNote(asked string, remarks []string, wroteBefore bool) string {
 	var b strings.Builder
 	b.WriteString("Проверка перед отправкой, она бывает один раз. Твой ответ выше Павлу ещё не ушёл.\n")
 	if asked != "" {
@@ -236,7 +249,9 @@ func reviewNote(asked string, remarks []string) string {
 	b.WriteString("1. Всё ли, что он просил и сообщил, сделано и записано инструментами? Нет — вызови их сейчас.\n")
 	b.WriteString("2. Каждое время, число и событие в ответе взято из журнала, переписки или инструментов? План не выдан за факт?\n")
 	b.WriteString("3. Нет ли вопроса, на который ответ есть в данных или который ты решаешь сам? Найди или реши и вопрос убери.\n")
-	b.WriteString("4. Нет ли выше твоих неверных сообщений? Исправь их через edit_message.\n")
+	if wroteBefore {
+		b.WriteString("4. Опровергают ли новые данные что-то из твоих прежних сообщений? Если да — исправь их через edit_message.\n")
+	}
 	for _, r := range remarks {
 		b.WriteString("Замечание: " + r + "\n")
 	}
@@ -249,7 +264,7 @@ func (s *Service) dialogSources(chatID int64, timezone string) []tools.Source {
 	sources := []tools.Source{
 		tools.NewCoreTools(s.Core, chatID),
 		tools.NewJournalTool(s.Core, chatID, clock),
-		tools.NewDialogTools(s.Core, chatID, clock, nil),
+		tools.NewChatTool(s.Core, chatID, clock),
 	}
 	var resolve tools.TaskRef
 	if s.TasksBase != "" {

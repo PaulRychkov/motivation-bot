@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/tools"
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
 func TestDialogSourcesGiveFullToolset(t *testing.T) {
@@ -17,7 +18,7 @@ func TestDialogSourcesGiveFullToolset(t *testing.T) {
 		have[d.Function.Name] = true
 	}
 	for _, name := range []string{
-		"get_profile", "update_profile", "get_day_report", "save_note", "get_journal", "read_chat", "edit_message", "delete_message",
+		"get_profile", "update_profile", "get_day_report", "save_note", "get_journal", "read_chat",
 		"tasks_list_day", "tasks_find", "tasks_create_task", "tasks_update_task", "tasks_delete_task", "tasks_mark",
 		"pomodoro_status", "pomodoro_start", "pomodoro_control", "pomodoro_plan", "pomodoro_update_settings",
 	} {
@@ -30,6 +31,25 @@ func TestDialogSourcesGiveFullToolset(t *testing.T) {
 	for _, d := range tools.NewCombined(bare.dialogSources(1, "")...).Definitions(context.Background()) {
 		if strings.HasPrefix(d.Function.Name, "tasks_") || strings.HasPrefix(d.Function.Name, "pomodoro_") {
 			t.Fatalf("без адресов сервисов их инструменты не нужны: %s", d.Function.Name)
+		}
+	}
+}
+
+func TestEditingIsOfferedOnlyWhenThereIsSomethingToEdit(t *testing.T) {
+	deleted := time.Now()
+	cases := []struct {
+		name    string
+		history []models.DialogMessage
+		want    bool
+	}{
+		{"пусто", nil, false},
+		{"только Павел", []models.DialogMessage{{Role: models.RoleUser}}, false},
+		{"сообщение бота удалено", []models.DialogMessage{{Role: models.RoleAssistant, DeletedAt: &deleted}}, false},
+		{"бот писал", []models.DialogMessage{{Role: models.RoleUser}, {Role: models.RoleAssistant}}, true},
+	}
+	for _, c := range cases {
+		if got := wrote(c.history); got != c.want {
+			t.Fatalf("%s: %v", c.name, got)
 		}
 	}
 }

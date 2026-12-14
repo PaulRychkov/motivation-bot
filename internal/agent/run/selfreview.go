@@ -32,7 +32,7 @@ func (s *Service) selfReview(ctx context.Context, req contracts.AgentRequest, ru
 		}
 		return nil
 	}
-	src := tools.NewCombined(tools.NewJournalTool(s.Core, chatID, clock), tools.NewDialogTools(s.Core, chatID, clock, guard))
+	src := tools.NewCombined(tools.NewJournalTool(s.Core, chatID, clock), tools.NewChatTool(s.Core, chatID, clock), tools.NewEditTools(s.Core, chatID, guard))
 	fixed := 0
 	runCtx, cancel := context.WithTimeout(ctx, selfReviewTimeout)
 	defer cancel()

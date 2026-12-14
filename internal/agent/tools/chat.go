@@ -153,7 +153,7 @@ func JournalText(j models.Journal) string {
 	return b.String()
 }
 
-func NewDialogTools(core *coreclient.Client, chatID int64, now Clock, checkEdit func(string) error) *Static {
+func NewChatTool(core *coreclient.Client, chatID int64, now Clock) *Static {
 	s := NewStatic()
 	s.Add("read_chat",
 		"Прочитать переписку с Павлом, включая сообщения, которые бот прислал сам, и нажатые кнопки: у каждого дата, время и номер. Без аргументов — последние сообщения; можно за день, за промежуток или по словам.",
@@ -190,12 +190,16 @@ func NewDialogTools(core *coreclient.Client, chatID int64, now Clock, checkEdit 
 			}
 			return "Сообщений нет.", nil
 		})
+	return s
+}
 
+func NewEditTools(core *coreclient.Client, chatID int64, checkEdit func(string) error) *Static {
+	s := NewStatic()
 	edits := 0
 	s.Add("edit_message",
 		"Исправить своё уже отправленное сообщение: текст заменится и в Telegram, и в приложении. Вызывай сам, как только видишь, что написал неправду или не к месту. Новый текст — сообщение целиком, без слов «исправлено».",
 		obj(map[string]any{
-			"message": prop("string", "номер сообщения из метки, например #1a2b3c4d"),
+			"message": prop("string", "номер твоего сообщения из метки, например #1a2b3c4d"),
 			"text":    prop("string", "верный текст сообщения целиком"),
 		}, "message", "text"),
 		func(ctx context.Context, args json.RawMessage) (string, error) {

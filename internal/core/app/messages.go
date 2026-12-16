@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/PaulRychkov/motivation-bot/internal/contracts"
+	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 	"github.com/PaulRychkov/motivation-bot/internal/kafkax"
 )
@@ -85,15 +86,19 @@ func (a *App) SendMessage(ctx context.Context, chatID int64, channel string, in 
 	if strings.TrimSpace(in.Text) == "" {
 		return models.DialogMessage{}, fmt.Errorf("%w: пустое сообщение", models.ErrInvalid)
 	}
+	if !models.KnownOrigin(in.Origin) {
+		return models.DialogMessage{}, fmt.Errorf("%w: неизвестное происхождение сообщения %q", models.ErrInvalid, in.Origin)
+	}
 	p, err := a.ProfileByChatID(ctx, chatID)
 	if err != nil {
 		return models.DialogMessage{}, err
 	}
-	origin := in.Origin
-	if origin == "" {
-		origin = models.OriginDialog
+	if in.Origin == models.OriginDialog {
+		if err := a.checkPermit(ctx, p, in); err != nil {
+			return models.DialogMessage{}, err
+		}
 	}
-	return a.post(ctx, p, post{Text: in.Text, ReplyTo: in.ReplyTo, RunID: in.RunID, Origin: origin, Attachments: in.Attachments, Channel: channel})
+	return a.post(ctx, p, post{Text: in.Text, ReplyTo: in.ReplyTo, RunID: in.RunID, Origin: in.Origin, Attachments: in.Attachments, Channel: channel})
 }
 
 func (a *App) MessageByRef(ctx context.Context, p models.ChatProfile, ref string) (models.DialogMessage, error) {
@@ -254,10 +259,33 @@ func (a *App) SaveAttachment(ctx context.Context, in models.Attachment) (models.
 	if in.ChatID == 0 || len(in.Body) == 0 || !strings.HasPrefix(in.Mime, "image/") {
 		return in, fmt.Errorf("%w: нужна картинка", models.ErrInvalid)
 	}
+	if thumb, err := logic.Thumbnail(in.Body); err == nil {
+		in.Thumb = thumb
+	} else {
+		a.Log.Warn("превью картинки не сделано", zap.Error(err))
+	}
 	if err := a.DB.WithContext(ctx).Create(&in).Error; err != nil {
 		return in, fmt.Errorf("save attachment: %w", err)
 	}
 	return in, nil
+}
+
+func (a *App) AttachmentThumb(ctx context.Context, id uuid.UUID) (models.Attachment, error) {
+	file, err := a.Attachment(ctx, id)
+	if err != nil {
+		return file, err
+	}
+	if len(file.Thumb) == 0 {
+		thumb, err := logic.Thumbnail(file.Body)
+		if err != nil {
+			return file, nil
+		}
+		file.Thumb = thumb
+		if err := a.DB.WithContext(ctx).Model(&models.Attachment{}).Where("id = ?", id).Update("thumb", thumb).Error; err != nil {
+			a.Log.Warn("превью картинки не сохранено", zap.Error(err))
+		}
+	}
+	return models.Attachment{ID: file.ID, ChatID: file.ChatID, Mime: "image/jpeg", Body: file.Thumb, CreatedAt: file.CreatedAt}, nil
 }
 
 func (a *App) Attachment(ctx context.Context, id uuid.UUID) (models.Attachment, error) {

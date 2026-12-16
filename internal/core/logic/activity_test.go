@@ -190,7 +190,8 @@ func TestNormalizeCategory(t *testing.T) {
 		{"com.instagram.android", "other", "social"},
 		{"com.google.android.youtube", "video", "video"},
 		{"org.telegram.messenger", "communication", "communication"},
-		{"com.android.chrome", "other", "other"},
+		{"com.android.chrome", "social", "browser"},
+		{"org.telegram.messenger", "social", "communication"},
 		{"com.some.unknowngame", "other", "games"},
 		{"ru.ozon.app.android", "", "other"},
 	}

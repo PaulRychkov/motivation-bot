@@ -44,15 +44,7 @@ func (a *App) deadlineTick(ctx context.Context) {
 		if err != nil {
 			continue
 		}
-		localDate := logic.LocalDate(now, loc)
-		localMin := logic.LocalMinutes(now, loc)
-		if logic.IsPaused(p.PausedUntil, localDate) {
-			continue
-		}
-		if logic.InQuietHours(p.QuietStartMin, p.QuietEndMin, localMin) {
-			continue
-		}
-		tomorrow := nextDate(localDate)
+		tomorrow := nextDate(logic.LocalDate(now, loc))
 		for _, t := range tasks {
 			a.maybeRemindDue(ctx, p, loc, now, t, tomorrow)
 		}

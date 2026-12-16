@@ -1,0 +1,226 @@
+package worklog
+
+const unknownLabel = "Параметр"
+
+var argLabels = map[string]string{
+	"action":                 "Действие",
+	"activity":               "Уровень активности",
+	"activity_kind":          "Вид занятия",
+	"area":                   "Область",
+	"as_planned":             "Всё по программе",
+	"auto_start_break":       "Перерыв стартует сам",
+	"auto_start_focus":       "Помидор стартует сам",
+	"birth_date":             "Дата рождения",
+	"break_minutes":          "Перерыв, мин",
+	"by_set":                 "Подходы по одному",
+	"cancelled":              "События не было",
+	"carbs":                  "Углеводы",
+	"clear":                  "Снять ручную привязку",
+	"confidence":             "Уверенность",
+	"confirm_start":          "Спросить о начале",
+	"date":                   "День",
+	"day_blocks":             "Помидоров в блоке",
+	"day_end":                "Конец дня",
+	"day_of_month":           "День месяца",
+	"day_report":             "Время отчёта о дне",
+	"day_start":              "Начало дня",
+	"days":                   "Дни",
+	"deadline":               "Срок",
+	"default_tone":           "Тон",
+	"description":            "Описание",
+	"details":                "Условия",
+	"due":                    "Срок",
+	"duration_minutes":       "Длительность, мин",
+	"effort_minutes":         "Объём работы, мин",
+	"end_time":               "Конец",
+	"ended":                  "Конец",
+	"ended_at":               "Конец",
+	"estimate":               "Значение на глаз",
+	"evening_review":         "Вечерний итог",
+	"event":                  "Событие",
+	"every_n":                "Через сколько дней или недель",
+	"exercises":              "Упражнения",
+	"expires_at":             "Забыть после",
+	"extra_water":            "Лишняя вода, кг",
+	"fat":                    "Жиры",
+	"fiber":                  "Клетчатка",
+	"focus_minutes":          "Фокус, мин",
+	"food":                   "Продукт из таблицы",
+	"free_ping_daily_budget": "Пингов в день",
+	"from":                   "С",
+	"goal":                   "Цель",
+	"grams":                  "Граммы",
+	"groups":                 "Группы мышц",
+	"height":                 "Рост, см",
+	"include_inactive":       "Выключенные тоже",
+	"intervention_id":        "Сообщение бота",
+	"is_active":              "Задача включена",
+	"items":                  "Продукты",
+	"kcal":                   "Ккал на 100 г",
+	"key":                    "Ключ заметки",
+	"kind":                   "Вид",
+	"kinds":                  "Виды событий",
+	"label":                  "Метка",
+	"least_minutes":          "Не короче, мин",
+	"limit":                  "Сколько",
+	"long_break_minutes":     "Длинный перерыв, мин",
+	"meal":                   "Запись о еде",
+	"message":                "Сообщение",
+	"metric":                 "Показатель",
+	"minutes":                "Минуты",
+	"mode":                   "Порядок дней",
+	"morning_plan":           "Утренний план",
+	"multiple":               "Можно несколько",
+	"name":                   "Название",
+	"not_done":               "Тренировки не было",
+	"note":                   "Заметка",
+	"occurrence_id":          "День задачи",
+	"off":                    "Снова напоминать",
+	"on":                     "Включить",
+	"options":                "Варианты",
+	"order":                  "Порядок",
+	"outcome":                "Исход",
+	"parent":                 "Родительская тема",
+	"pause_until":            "Пауза до",
+	"persona":                "Персона",
+	"priority":               "Приоритет",
+	"protein":                "Белки",
+	"query":                  "Запрос",
+	"question":               "Вопрос",
+	"reason":                 "Причина",
+	"record":                 "Запись",
+	"refresh":                "Пересобрать",
+	"repeat":                 "Повторение",
+	"reps":                   "Повторов",
+	"requires_pomodoro":      "Делается помидорами",
+	"reschedulable":          "Можно переносить",
+	"resting_hr":             "Пульс покоя",
+	"section":                "Раздел",
+	"session_id":             "Сессия помидора",
+	"sets":                   "Подходов",
+	"sex":                    "Пол",
+	"short_break_minutes":    "Короткий перерыв, мин",
+	"skipped":                "Пропущена",
+	"slot":                   "Слот плана",
+	"overlay_size":           "Размер оверлея",
+	"overlay_digits_size":    "Размер цифр оверлея",
+	"overlay_buttons_size":   "Размер кнопок оверлея",
+	"sound_enabled":          "Звук",
+	"start":                  "С чего начинаем",
+	"start_time":             "Начало",
+	"started":                "Начало",
+	"started_at":             "Начало",
+	"status":                 "Статус",
+	"subtype":                "Подтип",
+	"target":                 "К чему идём",
+	"target_date":            "День задачи",
+	"task":                   "Задача",
+	"task_external_id":       "Задача",
+	"text":                   "Текст",
+	"time":                   "Время",
+	"timezone":               "Часовой пояс",
+	"title":                  "Название",
+	"to":                     "По",
+	"topic":                  "Тема",
+	"type":                   "Тип",
+	"unit":                   "Единица",
+	"until":                  "До",
+	"value":                  "Значение",
+	"weekday":                "День недели",
+	"weekdays":               "Дни недели",
+	"weight":                 "Вес, кг",
+	"window_share_percent":   "Доля окна, %",
+	"quiet_start":            "Тихие часы с",
+	"quiet_end":              "Тихие часы до",
+	"amount":                 "Количество словами",
+	"group":                  "Группа продукта",
+	"state":                  "Как приготовлено",
+	"flags":                  "Особенности состава",
+	"guess":                  "Вес на глаз, г",
+	"photo":                  "Блок разбора фото",
+	"verdict":                "Итог",
+	"total_kcal":             "Итог, ккал",
+}
+
+var toolLabels = map[string]map[string]string{
+	"log_body":                 {"fat": "Жир, %"},
+	"save_goal":                {"note": "Запись в ход цели", "start": "С чего начинаем"},
+	"nutrition_overview":       {"days": "Сколько дней"},
+	"pomodoro_start":           {"slot": "Слот плана"},
+	"tasks_topics":             {"name": "Новое название"},
+	"pomodoro_presets":         {"name": "Имя пресета"},
+	"get_journal":              {"date": "День"},
+	"set_program":              {"title": "Название"},
+	"log_meal":                 {"title": "Название", "note": "Пояснение", "time": "Когда ел"},
+	"show_dishes":              {"time": "Когда ел"},
+	"edit_message":             {"text": "Новый текст"},
+	"pomodoro_activity":        {"date": "День"},
+	"tasks_update_task":        {"date": "Новый день", "title": "Новое название", "task": "Задача"},
+	"report_event":             {"event": "Событие"},
+	"pomodoro_set_slot":        {"label": "Метка"},
+	"pomodoro_relabel_session": {"label": "Новая метка", "task": "Новая задача"},
+	"set_intervention_outcome": {"outcome": "Реакция"},
+	"revise_meal":              {"meal": "Запись о еде", "items": "Продукты", "grams": "Вес продукта, г", "name": "Продукт из таблицы"},
+}
+
+var enumArgs = map[string]bool{
+	"action": true, "activity_kind": true, "area": true, "default_tone": true, "kind": true, "kinds": true, "mode": true,
+	"order": true, "outcome": true, "repeat": true, "sex": true, "status": true, "type": true, "verdict": true,
+}
+
+func labelFor(tool, key string) string {
+	if label, ok := toolLabels[tool][key]; ok {
+		return label
+	}
+	if label, ok := argLabels[key]; ok {
+		return label
+	}
+	return unknownLabel
+}
+
+func hasLabel(tool, key string) bool {
+	if _, ok := toolLabels[tool][key]; ok {
+		return true
+	}
+	_, ok := argLabels[key]
+	return ok
+}
+
+var globalWords = map[string]string{
+	"gentle": "мягкий", "neutral": "нейтральный", "energetic": "энергичный", "strict": "строгий", "humorous": "с юмором",
+	"activated": "начал работу", "partial": "частично", "ignored": "не отреагировал", "refused": "отказался", "rescheduled": "перенёс",
+	"free_ping": "лёгкий пинг", "question": "вопрос",
+	"once": "один раз", "daily": "каждый день", "weekdays": "по будням", "weekends": "по выходным", "days_of_week": "по дням недели",
+	"every_n_days": "раз в несколько дней", "every_n_weeks": "раз в несколько недель", "monthly": "раз в месяц",
+	"useful": "работа", "unplanned": "нужное вне плана", "rest": "отдых",
+	"pause": "пауза", "resume": "продолжить", "stop": "завершить", "cancel": "отменить", "start_break": "начать перерыв", "skip_break": "пропустить перерыв",
+	"list": "показать", "create": "создать", "rename": "переименовать", "move": "переместить", "archive": "скрыть", "delete": "удалить",
+	"save": "сохранить", "assign": "закрепить за днём недели",
+	"breakfast": "завтрак", "lunch": "обед", "dinner": "ужин", "snack": "перекус",
+	"strength": "силовая", "cardio": "кардио", "mobility": "подвижность", "sport": "спорт", "other": "другое",
+	"cycle": "по кругу", "frequent": "частые", "calories": "по калорийности", "density": "по плотности питательных веществ",
+	"worst": "худшие", "best": "лучшие", "protein": "по белку", "fiber": "по клетчатке", "salt": "по соли",
+	"saturated": "по насыщенным жирам", "sugar": "по сахару",
+	"male": "мужской", "female": "женский",
+	"body": "тело", "nutrition": "питание", "day": "день", "work": "работа",
+	"active": "идёт", "done": "сделана", "dropped": "отменена", "skip": "пропущена", "progress": "добавить минуты",
+	"workout": "тренировка", "meal": "еда", "goal": "цель",
+	"sleep": "сон", "event": "события дня", "pomodoro": "помидоры", "laptop": "ноутбук", "phone": "телефон",
+	"media": "видео", "task": "задачи", "message": "сообщения",
+}
+
+var toolWords = map[string]map[string]string{
+	"set_program":   {"weekdays": "по дням недели"},
+	"save_goal":     {"done": "достигнута"},
+	"delete_record": {"workout": "тренировка", "meal": "запись о еде", "body": "запись о весе", "goal": "цель"},
+	"get_journal":   {"body": "вес", "meal": "еда", "workout": "тренировки", "task": "задачи"},
+	"revise_meal":   {"lower": "всего было меньше", "higher": "всего было больше", "right": "теперь верно"},
+}
+
+func valueWord(tool, value string) (string, bool) {
+	if word, ok := toolWords[tool][value]; ok {
+		return word, true
+	}
+	word, ok := globalWords[value]
+	return word, ok
+}

@@ -54,11 +54,8 @@ func TestDayReportUsesConfirmedEventStarts(t *testing.T) {
 	if strings.Join(got, "; ") != strings.Join(want, "; ") {
 		t.Fatalf("events of the report:\n got %v\nwant %v", got, want)
 	}
-	if r.NeutralMinutes != 90 {
-		t.Fatalf("lunch 60 by fact and the walk 30 by plan, got neutral %d", r.NeutralMinutes)
-	}
-	if !strings.Contains(view.Message, "14:20–15:20 Обед (старт подтверждён)") {
-		t.Fatalf("the report says when the lunch really was:\n%s", view.Message)
+	if r.NeutralMinutes != 60 || r.Events[1].Outcome != logic.OutcomeUnknown {
+		t.Fatalf("lunch 60 by fact, nobody knows about the walk: neutral %d, %+v", r.NeutralMinutes, r.Events[1])
 	}
 	var missing []string
 	for _, s := range r.Missing() {

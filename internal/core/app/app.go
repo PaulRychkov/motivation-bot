@@ -36,8 +36,8 @@ type App struct {
 	pushMu     sync.Mutex
 	lastPush   map[uuid.UUID]time.Time
 
-	traceMu   sync.Mutex
-	lastTrace map[string]string
+	traceMu    sync.Mutex
+	decisionMu sync.Mutex
 
 	reviewAsked map[int64]time.Time
 
@@ -63,7 +63,6 @@ func New(db *gorm.DB, prod kafkax.Sender, cfg config.Config, log *zap.Logger) *A
 		Pomo:       pomoclient.New(cfg.PomodoroURL),
 		PomoReport: pomoclient.NewWithToken(cfg.PomodoroReportURL, cfg.PomodoroReportKey),
 		lastPush:   map[uuid.UUID]time.Time{},
-		lastTrace:  map[string]string{},
 
 		reviewAsked: map[int64]time.Time{},
 		dayStarts:   map[string]dayStart{},

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 
 	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
@@ -73,7 +74,7 @@ func (a *App) correctMessage(ctx context.Context, p models.ChatProfile, c models
 	if err == nil {
 		old := wrong.Text()
 		if _, err = a.EditMessage(ctx, p.ChatID, wrong.ID.String(), text); err == nil {
-			a.record(ctx, p.ChatID, models.ThreadWatch, "correction", "Исправил своё сообщение", models.RunDone, text,
+			a.record(ctx, p.ChatID, models.ThreadWatch, kindCorrection, "Исправил своё сообщение", models.RunDone, text,
 				logStep("Было", old), logStep("Стало", text))
 			return
 		}
@@ -85,7 +86,10 @@ func (a *App) correctMessage(ctx context.Context, p models.ChatProfile, c models
 		replyTo = iv.TelegramMessageID
 	}
 	ivID := c.InterventionID
-	a.sendBotMessage(ctx, p, correlationCorrection+c.ID.String(), text, replyTo, nil, &ivID)
+	runID := uuid.New()
+	a.sendBotMessage(ctx, p, correlationCorrection+c.ID.String(), text, replyTo, nil, &ivID, &runID)
+	a.recordRun(ctx, models.AgentRun{ID: runID, ChatID: p.ChatID, Thread: models.ThreadWatch, Kind: kindCorrection, Title: "Отправил поправку к своему сообщению"},
+		models.RunFinish{Status: models.RunDone, Result: text})
 }
 
 func (a *App) claimCorrection(ctx context.Context, c models.NudgeClaim, loc *time.Location, now time.Time, day logic.EventDay) (string, bool) {

@@ -16,6 +16,11 @@ const (
 	dishesShown = 8
 	leastGrams  = 1
 	mostGrams   = 5000
+
+	VerdictLower  = "lower"
+	VerdictHigher = "higher"
+	VerdictRight  = "right"
+	approxSign    = "≈"
 )
 
 type MealKind struct {
@@ -30,11 +35,14 @@ type Item struct {
 	Grams     float64            `json:"grams"`
 	FoodID    string             `json:"food_id,omitempty"`
 	Basis     string             `json:"basis,omitempty"`
+	Estimated bool               `json:"estimated,omitempty"`
+	Approx    bool               `json:"approx,omitempty"`
 	Nutrients map[string]float64 `json:"nutrients"`
 }
 
 func (i *Item) weigh(grams float64) {
 	grams = math.Round(min(mostGrams, max(leastGrams, grams)))
+	i.Estimated = false
 	if i.Grams > 0 {
 		scaled := make(map[string]float64, len(i.Nutrients))
 		for key, v := range i.Nutrients {
@@ -69,6 +77,22 @@ type Meal struct {
 	Screen string  `json:"screen"`
 	ItemAt int     `json:"item_at"`
 	Share  float64 `json:"share,omitempty"`
+
+	Confirmed bool   `json:"confirmed,omitempty"`
+	Verdict   string `json:"-"`
+}
+
+func (m *Meal) Answer() string {
+	if len(m.Items) == 0 {
+		return ""
+	}
+	sum := map[string]float64{}
+	for _, it := range m.Items {
+		for key, v := range it.Nutrients {
+			sum[key] += v
+		}
+	}
+	return fmt.Sprintf("%s ккал · Б %s · Ж %s · У %s", number(math.Round(sum["kcal"])), number(math.Round(sum["protein"])), number(math.Round(sum["fat"])), number(math.Round(sum["carbs"])))
 }
 
 func (m *Meal) Offer(dishes []Dish) { m.Dishes, m.Screen = dishes, screenPick }
@@ -86,6 +110,9 @@ func (m *Meal) Press(act string) (Event, error) {
 	case act == "edit" && m.Screen == screenDone:
 		m.Screen = screenMain
 		return EventNone, nil
+	case m.Screen == screenDone && (act == VerdictLower || act == VerdictHigher || act == VerdictRight):
+		m.Verdict = act
+		return EventRevise, nil
 	case act == "back" && m.Screen == screenGone:
 		m.Screen = screenMain
 		return EventSave, nil
@@ -197,7 +224,11 @@ func (m *Meal) table() *Table {
 }
 
 func (i Item) cells(name string) []string {
-	out := []string{name, number(math.Round(i.Grams))}
+	grams := number(math.Round(i.Grams))
+	if i.Estimated {
+		grams = approxSign + grams
+	}
+	out := []string{name, grams}
 	for _, key := range []string{"kcal", "protein", "fat", "carbs", "fiber"} {
 		v, known := i.Nutrients[key]
 		if !known {
@@ -256,7 +287,10 @@ func (m *Meal) View() View {
 	case screenDone:
 		v.Table = m.table()
 		v.Note = m.note()
-		v.Rows = [][]Button{{{Text: "Исправить", Act: "edit"}}}
+		v.Rows = [][]Button{
+			{{Text: "Меньше", Act: VerdictLower}, {Text: "Больше", Act: VerdictHigher}, {Text: "Верно", Act: VerdictRight}},
+			{{Text: "Исправить", Act: "edit"}},
+		}
 	default:
 		m.viewMain(&v)
 	}
@@ -306,7 +340,7 @@ func (m *Meal) viewItem(v *View) {
 	v.Title = it.Name
 	v.Table = &Table{Head: m.table().Head, Rows: [][]string{it.cells(it.Name)}}
 	if it.Basis != "" {
-		v.Note = "Состав: " + it.Basis
+		v.Note = "Основание: " + it.Basis
 	}
 	v.Rows = [][]Button{
 		{{Text: "−100", Act: "w-100"}, {Text: "−10", Act: "w-10"}, {Text: "−1", Act: "w-1"}, {Text: "+1", Act: "w1"}, {Text: "+10", Act: "w10"}, {Text: "+100", Act: "w100"}},

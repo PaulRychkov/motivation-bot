@@ -158,7 +158,8 @@ func (f *fakeService) DayReport(_ context.Context, chatID int64, date string) (l
 	if chatID != 42 {
 		return logic.DayReportView{}, models.ErrNotFound
 	}
-	return logic.DayReportView{Report: logic.DayReport{Date: date, Score: 6.5}, Message: "Итог дня: 6,5/10"}, nil
+	score := 6.5
+	return logic.DayReportView{Report: logic.DayReport{Date: date, Score: &score}, Message: "Итог дня: 6,5/10"}, nil
 }
 
 func (f *fakeService) PhoneActivity(context.Context, int64) (models.PhoneActivity, error) {

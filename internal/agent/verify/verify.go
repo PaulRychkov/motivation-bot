@@ -135,9 +135,6 @@ func (c Check) onlyPlanned(draft string, facts Evidence, unknown []string) []str
 
 func (c Check) Remarks(draft string) []string {
 	_, out := c.Figures(draft)
-	if strings.Contains(draft, "?") {
-		out = append(out, "В ответе есть вопрос. Если ответ можно найти в журнале, переписке или инструментах либо решить самому — сделай это и вопрос убери.")
-	}
 	if c.Changes == 0 {
 		for _, m := range doneRe.FindAllStringSubmatch(draft, -1) {
 			if m[1] == "" {

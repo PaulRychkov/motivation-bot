@@ -35,7 +35,6 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/agent/run"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/skills"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/tools"
-	"github.com/PaulRychkov/motivation-bot/internal/agent/transcript"
 	"github.com/PaulRychkov/motivation-bot/internal/config"
 	"github.com/PaulRychkov/motivation-bot/internal/contracts"
 	"github.com/PaulRychkov/motivation-bot/internal/core/app"
@@ -117,7 +116,7 @@ func NewStack(opts Options) (*Stack, error) {
 	if err != nil {
 		return nil, err
 	}
-	rec := &recorder{inner: opts.LLM}
+	rec := &recorder{inner: opts.LLM, results: map[string]string{}}
 	step := opts.StepTimeout
 	if step <= 0 {
 		step = 60 * time.Second
@@ -153,7 +152,7 @@ func NewStack(opts Options) (*Stack, error) {
 }
 
 func openCoreDB(path string) (*gorm.DB, error) {
-	dsn := "file:" + filepath.ToSlash(path) + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
+	dsn := "file:" + filepath.ToSlash(path) + "?_txlock=immediate&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
 	db, err := gorm.Open(gormlite.Open(dsn), &gorm.Config{
 		TranslateError: true,
 		Logger:         gormlogger.Default.LogMode(gormlogger.Silent),
@@ -174,6 +173,9 @@ func openCoreDB(path string) (*gorm.DB, error) {
 
 // Close stops core and removes its database.
 func (s *Stack) Close() {
+	flushed, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = s.svc.Close(flushed)
 	s.core.Close()
 	if sqlDB, err := s.coreDB.DB(); err == nil {
 		_ = sqlDB.Close()
@@ -235,6 +237,7 @@ type Turn struct {
 	Say     string
 	Reply   string
 	Calls   []Call
+	Order   models.Order
 	Elapsed time.Duration
 	Err     error
 }
@@ -244,6 +247,14 @@ type Call struct {
 	Name   string
 	Args   map[string]any
 	Result string
+}
+
+func (c Call) shown(withArgs bool) string {
+	if !withArgs {
+		return c.Name
+	}
+	args, _ := json.Marshal(c.Args)
+	return c.Name + truncate(string(args), 300) + " → " + oneLine(c.Result, 200)
 }
 
 // Failed reports whether the tool returned an error.
@@ -261,14 +272,15 @@ func (s *Stack) Say(ctx context.Context, text string) Turn {
 	raw, _ := json.Marshal(upd)
 	start := time.Now()
 	err := s.svc.HandleMessage(ctx, kafkax.TopicTgUpdates, nil, raw)
+	if err == nil {
+		err = s.svc.Flush(ctx)
+	}
 	t := Turn{Say: text, Elapsed: time.Since(start), Err: err}
 	t.Reply = s.out.text(s.chatID)
-	t.Calls = s.llm.calls(text)
+	t.Calls = s.llm.calls()
+	s.coreDB.WithContext(ctx).Order("created_at DESC").Limit(1).Find(&t.Order)
 	return t
 }
-
-// Fallback is the canned reply the bot gives when the model produced nothing.
-func Fallback() string { return run.Fallbacks["fallback_dialog"] }
 
 // outbox is the bus: it keeps what the agent sent to the chat.
 type outbox struct {
@@ -303,62 +315,59 @@ func (o *outbox) text(chatID int64) string {
 	return strings.Join(parts, "\n")
 }
 
-// recorder passes requests to the model and keeps the last request of the turn, which holds all tool traffic.
+// recorder passes requests to the model and keeps the tool traffic of the turn.
 type recorder struct {
-	mu    sync.Mutex
-	inner react.LLM
-	last  []openrouter.Message
-	final openrouter.Message
+	mu      sync.Mutex
+	inner   react.LLM
+	asked   []openrouter.ToolCall
+	results map[string]string
 }
 
 func (r *recorder) set(l react.LLM) { r.mu.Lock(); r.inner = l; r.mu.Unlock() }
-func (r *recorder) reset()          { r.mu.Lock(); r.last, r.final = nil, openrouter.Message{}; r.mu.Unlock() }
+func (r *recorder) reset()          { r.mu.Lock(); r.asked, r.results = nil, map[string]string{}; r.mu.Unlock() }
 
 func (r *recorder) Chat(ctx context.Context, in openrouter.ChatRequest) (openrouter.Message, error) {
 	r.mu.Lock()
 	inner := r.inner
+	r.note(in.Messages)
 	r.mu.Unlock()
-	resp, err := inner.Chat(ctx, in)
-	r.mu.Lock()
-	if len(in.Tools) > 0 || len(r.last) == 0 { // the closing request may drop the tools; keep the fuller one
-		r.last = append([]openrouter.Message{}, in.Messages...)
-		r.final = resp
-	}
-	r.mu.Unlock()
-	return resp, err
+	return inner.Chat(ctx, in)
 }
 
-// calls lists the tool calls of the turn that began with the user's text, with their results.
-func (r *recorder) calls(said string) []Call {
+func (r *recorder) note(msgs []openrouter.Message) {
+	known := map[string]bool{}
+	for _, c := range r.asked {
+		known[c.ID] = true
+	}
+	for _, m := range msgs {
+		for _, c := range m.ToolCalls {
+			if !known[c.ID] {
+				known[c.ID] = true
+				r.asked = append(r.asked, c)
+			}
+		}
+		if m.Role == "tool" {
+			r.results[m.ToolCallID] = m.Content
+		}
+	}
+}
+
+// calls lists the tool calls of the turn with their results.
+func (r *recorder) calls() []Call {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	msgs := append(append([]openrouter.Message{}, r.last...), r.final)
-	start := -1
-	for i, m := range msgs {
-		if m.Role == "user" && transcript.Strip(m.Content) == said {
-			start = i
-		}
-	}
-	results := map[string]string{}
-	for _, m := range msgs[start+1:] {
-		if m.Role == "tool" {
-			results[m.ToolCallID] = m.Content
-		}
-	}
 	var out []Call
-	for _, m := range msgs[start+1:] {
-		for _, tc := range m.ToolCalls {
-			var args map[string]any
-			_ = json.Unmarshal([]byte(tc.Function.Arguments), &args)
-			if args == nil {
-				args = map[string]any{}
-			}
-			res, ok := results[tc.ID]
-			if !ok {
-				continue // the call was made but not executed (the turn ended first)
-			}
-			out = append(out, Call{Name: tc.Function.Name, Args: args, Result: res})
+	for _, c := range r.asked {
+		result, executed := r.results[c.ID]
+		if !executed {
+			continue
 		}
+		args := map[string]any{}
+		_ = json.Unmarshal([]byte(c.Function.Arguments), &args)
+		if args == nil {
+			args = map[string]any{}
+		}
+		out = append(out, Call{Name: c.Function.Name, Args: args, Result: result})
 	}
 	return out
 }

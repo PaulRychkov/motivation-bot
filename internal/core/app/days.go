@@ -3,13 +3,16 @@ package app
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"go.uber.org/zap"
+	"gorm.io/datatypes"
 	"gorm.io/gorm/clause"
 
 	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
+	"github.com/PaulRychkov/motivation-bot/internal/texts"
 )
 
 const (
@@ -145,8 +148,8 @@ func (a *App) shareDayStarts(ctx context.Context, p models.ChatProfile, loc *tim
 		return
 	}
 	for _, d := range fresh {
-		a.recordOnChange(ctx, p.ChatID, models.ThreadData, "day_start:"+d.Date, "Граница дня "+d.Date, models.RunDone,
-			fmt.Sprintf("Сутки %s начались в %s, с началом сна; всё раньше относится к предыдущему дню", d.Date, d.StartsAt.In(loc).Format("15:04")))
+		a.recordOnChange(ctx, p.ChatID, models.ThreadData, kindDayStart+":"+d.Date, "Граница дня "+texts.DateRuISO(d.Date), models.RunDone,
+			fmt.Sprintf("Сутки %s начались в %s, с началом сна; всё раньше относится к предыдущему дню", texts.DateRuISO(d.Date), d.StartsAt.In(loc).Format("15:04")))
 		a.completeDayReport(ctx, p, loc, d.Date, now)
 	}
 }
@@ -164,15 +167,39 @@ func (a *App) completeDayReport(ctx context.Context, p models.ChatProfile, loc *
 		Limit(1).Find(&sent).Error; err != nil || len(sent) == 0 || now.Sub(sent[0].CreatedAt) > editableFor {
 		return
 	}
+	when := texts.DateRuISO(date)
 	report, err := a.buildDayReport(ctx, p, loc, date, now)
 	if err != nil {
 		a.Log.Warn("отчёт о дне после сна", zap.String("date", date), zap.Error(err))
+		a.broke(ctx, p.ChatID, loc, models.ThreadPlan, kindDayReportFix, "Не смог пересчитать отчёт за "+when, err.Error())
 		return
 	}
-	if _, err := a.EditMessage(ctx, p.ChatID, sent[0].ID.String(), logic.RenderDayReport(report).Fallback()); err != nil {
+	a.noteReportGaps(ctx, p, loc, when, report)
+	text := logic.RenderDayReport(report)
+	if _, err := a.EditMessage(ctx, p.ChatID, sent[0].ID.String(), text); err != nil {
 		a.Log.Warn("отчёт о дне не дополнен", zap.String("date", date), zap.Error(err))
+		a.broke(ctx, p.ChatID, loc, models.ThreadPlan, kindDayReportFix, "Не смог дополнить отчёт за "+when, err.Error())
 		return
 	}
-	a.record(ctx, p.ChatID, models.ThreadPlan, models.KindDayReport, "Отчёт за "+date+" дополнен", models.RunDone,
-		"День закончился со сном, отчёт пересчитан и сообщение обновлено")
+	a.recordRun(ctx, models.AgentRun{ChatID: p.ChatID, Thread: models.ThreadPlan, Kind: models.KindDayReport, Title: "Отчёт за " + when + " дополнен"},
+		models.RunFinish{
+			Status: models.RunDone, Result: "День закончился со сном, отчёт пересчитан и сообщение обновлено",
+			Data: datatypes.JSON(logic.DayReportRunData(report)),
+		})
+}
+
+func (a *App) noteReportGaps(ctx context.Context, p models.ChatProfile, loc *time.Location, when string, report logic.DayReport) {
+	missing := report.Missing()
+	if len(missing) == 0 {
+		return
+	}
+	lines := make([]string, 0, len(missing))
+	for _, s := range missing {
+		line := s.Name
+		if s.Note != "" {
+			line += ": " + s.Note
+		}
+		lines = append(lines, line)
+	}
+	a.broke(ctx, p.ChatID, loc, models.ThreadData, kindReportGaps, "Отчёт за "+when+" собран без части данных", strings.Join(lines, "\n"))
 }

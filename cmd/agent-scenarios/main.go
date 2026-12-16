@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,7 +29,7 @@ func main() {
 	pomoSrc := flag.String("pomodoro-src", "../pomodoro", "pomodoro checkout (its uitest-server is built and started)")
 	tasksBin := flag.String("tasks-bin", "", "prebuilt tasks backend binary instead of -tasks-src")
 	pomoBin := flag.String("pomodoro-bin", "", "prebuilt pomodoro uitest-server binary instead of -pomodoro-src")
-	only := flag.String("only", "", "run only scenarios whose name contains this text")
+	only := flag.String("only", "", "run only scenarios whose name contains one of these texts, separated by commas")
 	ideal := flag.Bool("ideal", false, "use the scripted model instead of the real one (checks the harness itself)")
 	model := flag.String("model", "", "model id (default LLM_MODEL from the environment or config)")
 	timeout := flag.Duration("timeout", 30*time.Minute, "overall time limit")
@@ -49,7 +50,7 @@ func main() {
 	var llm *openrouter.Client
 	if !*ideal {
 		llm = openrouter.New(cfg.OpenRouterAPIKey, cfg.OpenRouterBaseURL)
-		llm.ReasoningEffort, llm.Fallback = cfg.LLMReasoningEffort, cfg.LLMFallbackModel
+		llm.ReasoningEffort, llm.Interchangeable = cfg.LLMReasoningEffort, cfg.DialogModels()
 		if err := preflight(ctx, llm, *model, cfg.OpenRouterBaseURL); err != nil {
 			fail("%v", err)
 		}
@@ -78,7 +79,7 @@ func main() {
 
 	var picked []scenario.Scenario
 	for _, sc := range scenario.Scenarios() {
-		if *only == "" || strings.Contains(sc.Name, *only) {
+		if chosen(sc.Name, *only) {
 			picked = append(picked, sc)
 		}
 	}
@@ -171,4 +172,8 @@ func oneLine(s string, max int) string {
 func fail(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, format+"\n", args...)
 	os.Exit(2)
+}
+
+func chosen(name, only string) bool {
+	return only == "" || slices.ContainsFunc(strings.Split(only, ","), func(part string) bool { return strings.Contains(name, strings.TrimSpace(part)) })
 }

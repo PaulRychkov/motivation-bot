@@ -181,7 +181,7 @@ func NewPomodoroTools(base string, tasks TaskRef, now Clock) *Static {
 		})
 
 	s.Add("pomodoro_get_settings",
-		"Настройки таймера: длины фокуса и перерывов (секунды), блоки помидоров до длинного перерыва, начало и конец активного дня (минуты от полуночи), доля окна под задачу окна, автостарт, звук.",
+		"Настройки помидора: длины фокуса и перерывов, блоки помидоров до длинного перерыва, начало и конец активного дня, доля окна под задачу окна, автостарт, звук, размеры оверлея на экране.",
 		nil,
 		func(ctx context.Context, _ json.RawMessage) (string, error) {
 			current, err := p.c.getObject(ctx, "/api/v1/settings")
@@ -192,7 +192,7 @@ func NewPomodoroTools(base string, tasks TaskRef, now Clock) *Static {
 		})
 
 	s.Add("pomodoro_update_settings",
-		"Изменить настройки таймера по умолчанию. Передавай только то, что меняется. План дня пересоберётся сам.",
+		"Изменить настройки помидора: длины, активный день, автостарт, звук, размер оверлея на экране. Передавай только то, что меняется. План дня пересоберётся сам.",
 		obj(map[string]any{
 			"focus_minutes":        prop("integer", "длина помидора"),
 			"short_break_minutes":  prop("integer", "короткий перерыв"),
@@ -204,6 +204,9 @@ func NewPomodoroTools(base string, tasks TaskRef, now Clock) *Static {
 			"auto_start_break":     prop("boolean", "перерыв стартует сам"),
 			"auto_start_focus":     prop("boolean", "следующий помидор стартует сам"),
 			"sound_enabled":        prop("boolean", "звук"),
+			"overlay_size":         prop("integer", "диаметр круга оверлея на экране, 60–600; один шаг — 10, текущий размер в pomodoro_get_settings"),
+			"overlay_digits_size":  prop("integer", "размер цифр оверлея, 12–160; один шаг — 2"),
+			"overlay_buttons_size": prop("integer", "размер кнопок оверлея, 16–96; один шаг — 2"),
 		}),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			patch, err := settingsPatch(args)
@@ -218,6 +221,9 @@ func NewPomodoroTools(base string, tasks TaskRef, now Clock) *Static {
 				return "", err
 			}
 			for k, v := range patch {
+				if k == "overlay" {
+					v = over(current[k], v)
+				}
 				current[k] = v
 			}
 			raw, err := p.c.do(ctx, http.MethodPut, "/api/v1/settings", current)
@@ -437,7 +443,31 @@ func (p *pomodoroAPI) settingsView(m map[string]any) map[string]any {
 			delete(v, k)
 		}
 	}
+	if overlay, ok := m["overlay"].(map[string]any); ok {
+		for name, field := range overlaySizes {
+			if size, ok := overlay[field]; ok {
+				v[name] = size
+			}
+		}
+	}
 	return v
+}
+
+var overlaySizes = map[string]string{
+	"overlay_size":         "size",
+	"overlay_digits_size":  "digits_size",
+	"overlay_buttons_size": "buttons_size",
+}
+
+func over(current, patch any) any {
+	out := map[string]any{}
+	for _, layer := range []any{current, patch} {
+		fields, _ := layer.(map[string]any)
+		for k, v := range fields {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 // settingsPatch turns the agent's minutes and HH:MM into the seconds and minutes the pomodoro settings keep.
@@ -445,6 +475,7 @@ func settingsPatch(args json.RawMessage) (map[string]any, error) {
 	patch, err := patchArgs(args, []string{
 		"focus_minutes", "short_break_minutes", "long_break_minutes", "day_blocks", "day_start", "day_end",
 		"window_share_percent", "auto_start_break", "auto_start_focus", "sound_enabled",
+		"overlay_size", "overlay_digits_size", "overlay_buttons_size",
 	})
 	if err != nil {
 		return nil, err
@@ -454,8 +485,12 @@ func settingsPatch(args json.RawMessage) (map[string]any, error) {
 		"short_break_minutes": "short_break_seconds",
 		"long_break_minutes":  "long_break_seconds",
 	}
-	out := map[string]any{}
+	out, overlay := map[string]any{}, map[string]any{}
 	for k, v := range patch {
+		if field, ok := overlaySizes[k]; ok {
+			overlay[field], out["overlay"] = v, overlay
+			continue
+		}
 		if target, ok := seconds[k]; ok {
 			minutes, ok := v.(float64)
 			if !ok || minutes <= 0 {

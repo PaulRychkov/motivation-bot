@@ -5,12 +5,13 @@ The bot core and the only owner of the bot database (PostgreSQL, port 5435). HTT
 ## What it does
 
 - **Migrations** — golang-migrate from `migrations/` at start (chat_profiles, interventions, inbox_events, dialog_messages, agent_notes, events_outbox, device_events).
-- **Scheduler** — morning_plan / evening_review / day_report at the profile times in its timezone; anti-duplication via partial UNIQUE (chat_profile_id, kind, local_date); quiet hours (also across midnight) and paused_until hold sending.
+- **Scheduler** — morning_plan / day_report (evening_review only with the report turned off) at the profile times in its timezone; anti-duplication via partial UNIQUE (chat_profile_id, kind, local_date); quiet hours (also across midnight) and paused_until hold sending.
 - **Deadlines (pull)** — polling tasks REST: tasks due today/tomorrow + today's pending occurrences with a past start_time; suppression by occurrence.skipped from the inbox.
 - **Inbox + dispatcher** — consumer of tasks.events / pomodoro.events / phone.events → inbox_events (idempotent by UNIQUE(source, event_id)) → one dispatcher runs the event through the activation matcher (data-model §4 rules) in one transaction.
 - **Phone events** — `phone.activity.events` batches are stored directly in device_events (insert-or-ignore by (device_id, occurred_at, kind, package, title)); `logic.BuildPhoneTimeline` turns them into app, screen and media intervals.
-- **Day report** — at `day_report_min` (default 22:00) builds the day from tasks, pomodoro sessions and plan, the laptop activity report and the phone timeline, scores it 0–10 and sends it as a `day_report` intervention; see the root README for the formula.
+- **Day report** — at `day_report_min` (default 22:00) builds the day from tasks, pomodoro sessions, the laptop activity report, the phone timeline, the band and the previous days, finds what decided it and sends it as a `day_report` intervention; see the root README.
 - **Workers** — closing expired windows (~5 min, pending → ignored with empty evidence), resending unsent interventions, retention (dialog 30 days / last 200, inbox 90 days, device events `BOT_DEVICE_EVENTS_RETENTION_DAYS`), outbox relay → `bot.events`.
+- **Dialog orders** — every scheduler tick sends the open orders with `next_at <= now` to the agent as `bot.agent-requests` `{correlation_id: "order:<id>:<attempts>", kind: "order", context: {chat_id, order_id}}` (quiet hours do not apply) and moves `next_at` 10 minutes ahead as a lease; a failed send leaves `next_at` as it was.
 - **Intervention texts** — a request to the agent via `bot.agent-requests` {correlation_id, kind, context}; the answer `bot.agent-responses` {text, tone} → sent to `bot.tg-outgoing`; the `bot.tg-sent` confirmation stores telegram_message_id and emits intervention.sent.
 
 ## REST API
@@ -35,7 +36,11 @@ Internal for agent-service and tools (`/internal/v1`):
 - `GET /phone/activity/{chat_id}` — the latest phone usage snapshot
 - `GET /day/{chat_id}` — the day snapshot (tasks + pomodoro plan)
 - `GET /activity/{chat_id}/phone?date=YYYY-MM-DD` — the phone timeline of a local day
-- `GET /day-report/{chat_id}?date=YYYY-MM-DD` — day report preview {report, text, message} without sending anything
+- `GET /day-report/{chat_id}?date=YYYY-MM-DD` — day report preview {report, message} without sending anything
+- `GET /orders/{chat_id}/latest` — the newest dialog order in any status, `{"order": {...}}` or `{"order": null}`
+- `GET /orders/{chat_id}/{id}` — one dialog order of the chat (404 for an order of another chat)
+- `PUT /orders/{chat_id}` — insert or fully update an order by id; the core sets chat_profile_id and updated_at, validates the status (400 otherwise), sets closed_at and clears next_at on answered/dropped, clears closed_at on open; saving an open order drops the other open orders of the chat
+- `POST /messages/{chat_id}?channel=` — a bot message with a required `origin`; a `dialog` message goes out only with a `permit` that covers its text, a `run_id` and an order of this chat, otherwise 400
 
 Errors: `{"error":{"code":"...","message":"..."}}`.
 

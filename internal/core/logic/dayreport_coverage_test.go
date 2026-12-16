@@ -50,19 +50,6 @@ func TestPhoneSummaryFillsMissingTimeline(t *testing.T) {
 	if len(r.Games) != 1 || r.Games[0].Name != "Brawl Stars" || r.TopDistractions[0].Name != "YouTube" {
 		t.Errorf("игры и главные отвлечения по сводке: %+v %+v", r.Games, r.TopDistractions)
 	}
-	text := RenderDayReport(r)
-	for _, want := range []string{
-		"• отвлечения — 3 ч 06 мин (19%), из них 3 ч 06 мин по сводке телефона",
-		"Телефон: в приложениях 4 ч 25 мин, разблокировок 47 — по сводке на 21:58, по часам не разложено.",
-		"• YouTube — 2 ч 39 мин (телефон)",
-	} {
-		if !strings.Contains(text.Facts, want) {
-			t.Errorf("в фактах нет %q:\n%s", want, text.Facts)
-		}
-	}
-	if strings.Contains(text.Facts, "20:00 отвлечения") {
-		t.Errorf("сводка не раскладывается по часам:\n%s", text.Facts)
-	}
 }
 
 func TestIncompleteTimelineAddsSummaryRest(t *testing.T) {
@@ -90,20 +77,15 @@ func TestMissingPhoneNeverShowsZeroDistraction(t *testing.T) {
 	if r.PhoneMeasured || !r.Preliminary {
 		t.Fatalf("без телефона оценка предварительная: %+v", r)
 	}
-	for _, p := range r.ScoreParts {
-		if p.Key == "balance" && (p.Points != 0 || p.Detail != "отвлечения на телефоне не измерены") {
-			t.Errorf("баланс без телефона не начисляется: %+v", p)
-		}
+	if r.Score != nil || len(r.ScoreParts) != 0 {
+		t.Errorf("без телефона оценки нет: %v %+v", r.Score, r.ScoreParts)
 	}
 	text := RenderDayReport(r)
-	if !strings.Contains(text.Justification, "отвлечения на телефоне не измерены") || strings.Contains(text.Justification, "отвлечения 0 мин") {
-		t.Errorf("обоснование: %s", text.Justification)
+	if strings.Contains(text, "Отвлечени") || !strings.Contains(text, "без оценки") {
+		t.Errorf("про отвлечения без телефона не говорится ничего:\n%s", text)
 	}
-	if !strings.Contains(text.Facts, "телефон не измерен") || !strings.Contains(text.Facts, "Телефон: данных нет, отвлечения на нём не измерены.") {
-		t.Errorf("строка отвлечений без телефона:\n%s", text.Facts)
-	}
-	if strings.Contains(text.Insights, "Завтра: убрать") || strings.Contains(text.Insights, "телефон в другой комнате") {
-		t.Errorf("совет про баланс без данных телефона не даётся:\n%s", text.Insights)
+	if !strings.Contains(text, "Не видно: телефон весь день") {
+		t.Errorf("сказано, чего не видно:\n%s", text)
 	}
 }
 
@@ -140,17 +122,14 @@ func TestLaptopTimelinePlacesMinutesByHour(t *testing.T) {
 	if r.DistractionMinutes != 20 || r.LongestFocus.Minutes != 180 {
 		t.Errorf("отдых с развлекательной категорией — отвлечение, работа на ноутбуке — фокус: %d, %+v", r.DistractionMinutes, r.LongestFocus)
 	}
-	if r.UnknownMinutes != 30 || r.Preliminary || r.CoveragePercent != 97 {
-		t.Errorf("день покрыт: без данных %d, предварительная %v, данных %d%%", r.UnknownMinutes, r.Preliminary, r.CoveragePercent)
+	if r.UnknownMinutes != 0 || r.AwayMinutes != 60 || r.NeutralMinutes != 180+520 {
+		t.Errorf("день покрыт: без данных %d, не за экраном %d, прочее %d", r.UnknownMinutes, r.AwayMinutes, r.NeutralMinutes)
 	}
-	text := RenderDayReport(r)
-	for _, want := range []string{"09:00 продуктивно 60 (Работа)", "12:00 нейтрально 30 (ноутбук без ввода), без данных 30", "13:00 нейтрально 40 (Chrome), отвлечения 20 (развлекательное видео)"} {
-		if !strings.Contains(text.Facts, want) {
-			t.Errorf("в часах нет %q:\n%s", want, text.Facts)
-		}
+	if n := hourMinutes(r, "12:00", ClassAway); n != 60 {
+		t.Errorf("ноутбук без ввода и телефон молчит — не за экраном: %d", n)
 	}
-	if strings.Contains(text.Title, "предварительная") {
-		t.Errorf("при полном покрытии оценка окончательная: %s", text.Title)
+	if n := hourMinutes(r, "13:00", ClassDistraction); n != 20 {
+		t.Errorf("развлекательное видео в 13 часов: %d", n)
 	}
 }
 
@@ -246,7 +225,7 @@ func TestSampleReport20261209(t *testing.T) {
 	if r.DistractionMinutes == 0 || !r.Preliminary {
 		t.Errorf("отвлечения %d, предварительная %v", r.DistractionMinutes, r.Preliminary)
 	}
-	t.Log("\n" + RenderDayReport(r).Fallback())
+	t.Log("\n" + RenderDayReport(r))
 }
 
 func TestFocusSessionDoesNotOverrideLaptopTimeline(t *testing.T) {
@@ -256,31 +235,10 @@ func TestFocusSessionDoesNotOverrideLaptopTimeline(t *testing.T) {
 	if r.ProductiveMinutes != 225 {
 		t.Errorf("productive %d, want 180 from the laptop timeline plus 45 outside it", r.ProductiveMinutes)
 	}
-	text := RenderDayReport(r)
-	if !strings.Contains(text.Facts, "12:00 нейтрально 30 (ноутбук без ввода)") || !strings.Contains(text.Facts, "16:00 продуктивно 45 (Чтение)") {
-		t.Errorf("hours:\n%s", text.Facts)
+	if hourMinutes(r, "12:00", ClassProductive) != 0 || hourMinutes(r, "16:00", ClassProductive) != 45 {
+		t.Errorf("hours: %+v", r.Hours)
 	}
 	if r.FocusMinutes != 75 {
 		t.Errorf("focus minutes %d", r.FocusMinutes)
-	}
-}
-
-func TestDataGapOnlyWhenMostSourcesMissing(t *testing.T) {
-	src := func(ok ...bool) DayReport {
-		names := []string{"задачи", "помидоры", "ноутбук", "браузер", "телефон", "браслет"}
-		var r DayReport
-		for i, n := range names {
-			r.Sources = append(r.Sources, SourceStatus{Name: n, OK: ok[i]})
-		}
-		return r
-	}
-	if g := src(true, true, true, true, true, false).DataGap(); g != "" {
-		t.Errorf("одного браслета мало для предупреждения: %q", g)
-	}
-	if g := src(true, false, false, false, true, true).DataGap(); !strings.Contains(g, "помидоры, ноутбук") {
-		t.Errorf("половина источников: %q", g)
-	}
-	if g := src(true, false, false, false, false, false).DataGap(); !strings.Contains(g, "ни из одного источника") {
-		t.Errorf("ничего не пришло: %q", g)
 	}
 }

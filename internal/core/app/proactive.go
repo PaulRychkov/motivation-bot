@@ -11,6 +11,7 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 	"github.com/PaulRychkov/motivation-bot/internal/core/pomoclient"
+	"github.com/PaulRychkov/motivation-bot/internal/texts"
 )
 
 func (a *App) RunProactivePoller(ctx context.Context) {
@@ -57,10 +58,11 @@ func (a *App) proactiveTick(ctx context.Context) {
 		a.syncOffline(ctx, p, loc, now)
 		localDate := logic.LocalDate(now, loc)
 		localMin := logic.LocalMinutes(now, loc)
-		silent := logic.IsPaused(p.PausedUntil, localDate) || logic.InQuietHours(p.QuietStartMin, p.QuietEndMin, localMin)
-		a.syncWorkouts(ctx, p, loc, now, silent)
+		quiet := silenceReason(p, localDate, localMin)
+		a.syncWorkouts(ctx, p, loc, now, quiet != "")
 		a.syncBody(ctx, p, loc)
-		if silent {
+		if quiet != "" {
+			a.holdBack(ctx, p, loc, kindSilence, "Не писал", quiet)
 			continue
 		}
 		occs, err := a.Tasks.Occurrences(ctx, localDate, localDate, "pending")
@@ -81,6 +83,19 @@ func (a *App) proactiveTick(ctx context.Context) {
 		a.maybeLaptopRestNudge(ctx, p, loc, now, byID, occs, localDate, localMin, day)
 	}
 }
+
+const (
+	workNudgeSubject  = "Не писал о работе"
+	stallNudgeSubject = "Не писал о простое"
+	laptopRestSubject = "Не писал об отдыхе за ноутбуком"
+
+	reasonMuted      = "ты просил не напоминать"
+	reasonRestWindow = "время без напоминаний"
+	reasonNoPending  = "дел на сегодня нет"
+	reasonRecentWork = "недавно шла работа"
+	reasonLaptopBusy = "ноутбук занят"
+	reasonTooSoon    = "слишком рано после прошлого напоминания"
+)
 
 const (
 	stageSoon       = "soon"
@@ -135,7 +150,8 @@ func (a *App) remindMeetingsSoon(ctx context.Context, p models.ChatProfile, loc 
 			if localMin < start-lead || localMin >= start {
 				continue
 			}
-			if _, busy := eventAt(byID, occs, localMin, taskID, true); busy {
+			if other, busy := eventAt(byID, occs, localMin, taskID, true); busy {
+				a.holdBack(ctx, p, loc, kindMeeting, meetingSubject(title), "в это время идёт «"+other+"»")
 				continue
 			}
 			a.createMeetingReminder(ctx, p, loc, now, taskID, title, localDate, start, start-localMin, stageSoon, false)
@@ -143,6 +159,9 @@ func (a *App) remindMeetingsSoon(ctx context.Context, p models.ChatProfile, loc 
 		}
 		snoozed, released := a.taskSnoozed(ctx, p, taskID, localDate, now)
 		if snoozed {
+			if localMin >= start-lead && localMin <= start+silence*4 {
+				a.holdBack(ctx, p, loc, kindMeeting, meetingSubject(title), "ты просил подождать")
+			}
 			continue
 		}
 		if released {
@@ -155,11 +174,36 @@ func (a *App) remindMeetingsSoon(ctx context.Context, p models.ChatProfile, loc 
 		case localMin >= start && localMin <= start+1:
 			a.createMeetingReminder(ctx, p, loc, now, taskID, title, localDate, start, 0, stageStart, true)
 		case localMin >= start+silence && localMin <= start+silence*4:
-			if !logic.Muted(p.MutedUntil, now) && !a.focusRunningSince(ctx, loc, start-lead) {
+			switch {
+			case logic.Muted(p.MutedUntil, now):
+				a.holdBack(ctx, p, loc, kindMeeting, meetingSubject(title), reasonMuted)
+			case a.focusRunningSince(ctx, loc, start-lead):
+				a.holdBack(ctx, p, loc, kindMeeting, meetingSubject(title), "помидор уже идёт")
+			default:
 				a.createMeetingReminder(ctx, p, loc, now, taskID, title, localDate, start, localMin-start, stageNoPomodoro, true)
 			}
 		}
 	}
+}
+
+func meetingSubject(title string) string {
+	return "Не напоминал о «" + title + "»"
+}
+
+func (a *App) nudgeBlocked(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, localMin int, day logic.EventDay, kind, subject string) bool {
+	switch {
+	case logic.Muted(p.MutedUntil, now):
+		a.holdBack(ctx, p, loc, kind, subject, reasonMuted)
+	case logic.InDailyWindow(localMin, a.Cfg.PhoneRestStartMin, a.Cfg.PhoneRestEndMin):
+		a.holdBack(ctx, p, loc, kind, subject, reasonRestWindow)
+	default:
+		busy, ok := day.Busy(now)
+		if !ok {
+			return false
+		}
+		a.holdBack(ctx, p, loc, kind, subject, "идёт «"+busy+"»")
+	}
+	return true
 }
 
 func requiresPomodoro(task map[string]any) bool {
@@ -245,15 +289,13 @@ func (a *App) createMeetingReminder(ctx context.Context, p models.ChatProfile, l
 }
 
 func (a *App) maybeWorkNudge(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, byID map[string]map[string]any, occs []map[string]any, localDate string, localMin int, day logic.EventDay) {
-	if logic.Muted(p.MutedUntil, now) || logic.InDailyWindow(localMin, a.Cfg.PhoneRestStartMin, a.Cfg.PhoneRestEndMin) {
-		return
-	}
-	if _, busy := day.Busy(now); busy {
+	if a.nudgeBlocked(ctx, p, loc, now, localMin, day, kindWorkNudge, workNudgeSubject) {
 		return
 	}
 
 	pending, titles := pendingWork(byID, occs)
 	if pending == 0 {
+		a.holdBack(ctx, p, loc, kindWorkNudge, workNudgeSubject, reasonNoPending)
 		return
 	}
 
@@ -263,23 +305,28 @@ func (a *App) maybeWorkNudge(ctx context.Context, p models.ChatProfile, loc *tim
 	}
 	last := a.lastActivityAt(ctx, day, now)
 	if !last.IsZero() && now.Sub(last) < time.Duration(gap)*time.Minute {
+		a.holdBack(ctx, p, loc, kindWorkNudge, workNudgeSubject, reasonRecentWork)
 		return
 	}
 	if a.laptopBusy(ctx) {
+		a.holdBack(ctx, p, loc, kindWorkNudge, workNudgeSubject, reasonLaptopBusy)
 		return
 	}
 
 	activity, err := a.PhoneActivity(ctx, p.ChatID)
 	if err != nil {
+		a.broke(ctx, p.ChatID, loc, models.ThreadWatch, kindWorkNudge, workNudgeSubject+": не удалось узнать, чем занят телефон", err.Error())
 		return
 	}
 	phoneActive := activity.UpdatedAt != nil && now.Sub(*activity.UpdatedAt) < 25*time.Minute &&
 		(activity.NowDistractingMinutes > 0 || activity.LastHourDistractingMinutes >= a.Cfg.WorkNudgePhoneMin)
 	if !phoneActive {
+		a.holdBack(ctx, p, loc, kindWorkNudge, workNudgeSubject, "телефон не отвлекает")
 		return
 	}
 
 	if !a.nudgeCooldownPassed(ctx, p.ChatID, localDate, now, a.Cfg.WorkNudgeCooldownMin, 90) {
+		a.holdBack(ctx, p, loc, kindWorkNudge, workNudgeSubject, reasonTooSoon)
 		return
 	}
 
@@ -297,6 +344,7 @@ func (a *App) maybeWorkNudge(ctx context.Context, p models.ChatProfile, loc *tim
 	})
 	if err != nil {
 		a.Log.Error("нудж по работе", zap.Error(err))
+		a.broke(ctx, p.ChatID, loc, models.ThreadWatch, kindWorkNudge, "Не удалось написать о работе", err.Error())
 		return
 	}
 	if iv == nil {
@@ -313,7 +361,7 @@ func (a *App) maybeWorkNudge(ctx context.Context, p models.ChatProfile, loc *tim
 }
 
 func (a *App) maybeStallNudge(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, byID map[string]map[string]any, occs []map[string]any, localDate string, localMin int, day logic.EventDay) {
-	if logic.Muted(p.MutedUntil, now) || logic.InDailyWindow(localMin, a.Cfg.PhoneRestStartMin, a.Cfg.PhoneRestEndMin) {
+	if a.nudgeBlocked(ctx, p, loc, now, localMin, day, kindStallNudge, stallNudgeSubject) {
 		return
 	}
 	gap := a.Cfg.StallGapMin
@@ -327,27 +375,30 @@ func (a *App) maybeStallNudge(ctx context.Context, p models.ChatProfile, loc *ti
 		}
 	}
 	if localMin < since+gap {
-		return
-	}
-	if _, busy := day.Busy(now); busy {
+		a.holdBack(ctx, p, loc, kindStallNudge, stallNudgeSubject, "ещё рано, простой не набрался")
 		return
 	}
 	pending, titles := pendingWork(byID, occs)
 	if pending == 0 {
+		a.holdBack(ctx, p, loc, kindStallNudge, stallNudgeSubject, reasonNoPending)
 		return
 	}
 	last := a.lastActivityAt(ctx, day, now)
 	if !last.IsZero() && now.Sub(last) < time.Duration(gap)*time.Minute {
+		a.holdBack(ctx, p, loc, kindStallNudge, stallNudgeSubject, reasonRecentWork)
 		return
 	}
 	if a.laptopBusy(ctx) {
+		a.holdBack(ctx, p, loc, kindStallNudge, stallNudgeSubject, reasonLaptopBusy)
 		return
 	}
 	if a.blind(ctx, p.ChatID, now) {
 		a.Log.Info("нудж по простою пропущен: ни ноутбук, ни телефон не присылают данные")
+		a.holdBack(ctx, p, loc, kindStallNudge, stallNudgeSubject, "ни ноутбук, ни телефон не присылают данные")
 		return
 	}
 	if !a.nudgeCooldownPassed(ctx, p.ChatID, localDate, now, a.Cfg.StallCooldownMin, 150) {
+		a.holdBack(ctx, p, loc, kindStallNudge, stallNudgeSubject, reasonTooSoon)
 		return
 	}
 	stallMin := localMin - since
@@ -367,6 +418,7 @@ func (a *App) maybeStallNudge(ctx context.Context, p models.ChatProfile, loc *ti
 	})
 	if err != nil {
 		a.Log.Error("нудж по простою", zap.Error(err))
+		a.broke(ctx, p.ChatID, loc, models.ThreadWatch, kindStallNudge, "Не удалось написать о простое", err.Error())
 		return
 	}
 	if iv == nil {
@@ -453,29 +505,38 @@ func (a *App) nudgeAt(ctx context.Context, key, localDate string) time.Time {
 }
 
 func (a *App) maybeLaptopRestNudge(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, byID map[string]map[string]any, occs []map[string]any, localDate string, localMin int, day logic.EventDay) {
-	if logic.Muted(p.MutedUntil, now) || localMin < p.MorningPlanMin || localMin >= p.EveningReviewMin {
+	if len(a.laptopSources()) == 0 {
 		return
 	}
-	if logic.InDailyWindow(localMin, a.Cfg.PhoneRestStartMin, a.Cfg.PhoneRestEndMin) {
+	if localMin < p.MorningPlanMin || localMin >= p.EveningReviewMin {
+		a.holdBack(ctx, p, loc, kindLaptopRest, laptopRestSubject, "день ещё не начался или уже закончился")
 		return
 	}
-	if _, busy := day.Busy(now); busy {
+	if a.nudgeBlocked(ctx, p, loc, now, localMin, day, kindLaptopRest, laptopRestSubject) {
 		return
 	}
 	st, err := a.laptopStatus(ctx)
 	if err != nil {
 		a.Log.Debug("активность ноутбука недоступна", zap.Error(err))
+		a.broke(ctx, p.ChatID, loc, models.ThreadWatch, kindLaptopRest, laptopRestSubject+": ноутбук не отвечает", err.Error())
 		return
 	}
 	restMin, rest := laptopRestMinutes(st, now)
-	if !rest || restMin < positiveOr(a.Cfg.LaptopRestNudgeMin, 20) {
+	if !rest {
+		a.holdBack(ctx, p, loc, kindLaptopRest, laptopRestSubject, "отдыха за ноутбуком нет")
+		return
+	}
+	if least := positiveOr(a.Cfg.LaptopRestNudgeMin, 20); restMin < least {
+		a.holdBack(ctx, p, loc, kindLaptopRest, laptopRestSubject, fmt.Sprintf("отдых идёт меньше %s", texts.Minutes(least)))
 		return
 	}
 	if a.pomodoroOnBreak(ctx) {
+		a.holdBack(ctx, p, loc, kindLaptopRest, laptopRestSubject, "идёт перерыв помидора")
 		return
 	}
 	key := laptopRestNudgeKey(p.ChatID)
 	if last := a.nudgeAt(ctx, key, localDate); !last.IsZero() && now.Sub(last) < time.Duration(positiveOr(a.Cfg.LaptopRestCooldownMin, 30))*time.Minute {
+		a.holdBack(ctx, p, loc, kindLaptopRest, laptopRestSubject, reasonTooSoon)
 		return
 	}
 	_, titles := pendingWork(byID, occs)
@@ -494,6 +555,7 @@ func (a *App) maybeLaptopRestNudge(ctx context.Context, p models.ChatProfile, lo
 	})
 	if err != nil {
 		a.Log.Error("нудж по отдыху на ноутбуке", zap.Error(err))
+		a.broke(ctx, p.ChatID, loc, models.ThreadWatch, kindLaptopRest, "Не удалось написать об отдыхе за ноутбуком", err.Error())
 		return
 	}
 	if iv == nil {

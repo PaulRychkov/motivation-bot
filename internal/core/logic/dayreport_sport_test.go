@@ -1,7 +1,6 @@
 package logic
 
 import (
-	"strings"
 	"testing"
 	"time"
 
@@ -36,23 +35,11 @@ func activity(r DayReport, name string) (ActivityLine, bool) {
 
 func TestUnmarkedGymIsNotSport(t *testing.T) {
 	r := BuildDayReport(gymDayInput())
-	if r.SportMinutes != 0 || r.Classes[1].Minutes != 0 {
-		t.Errorf("зал только в плане, без отметки и браслета — не спорт: %d", r.SportMinutes)
+	if r.SportMinutes != 0 || r.NeutralMinutes != 0 {
+		t.Errorf("зал только в плане, без отметки и браслета — не время дня: спорт %d, прочее %d", r.SportMinutes, r.NeutralMinutes)
 	}
-	if r.NeutralMinutes != 130 {
-		t.Errorf("время зала остаётся в плане как нейтральное: %d", r.NeutralMinutes)
-	}
-	a, ok := activity(r, "Зал")
-	if !ok || a.Class != ClassNeutral || a.Source != sourceUnmarked {
-		t.Errorf("зал в занятиях помечен как неотмеченный план: %+v", a)
-	}
-	for _, p := range r.ScoreParts {
-		if p.Key == "sport" && p.Points != 0 {
-			t.Errorf("за неотмеченный план баллов за спорт нет: %+v", p)
-		}
-	}
-	if text := RenderDayReport(r).Facts; !strings.Contains(text, "• спорт — 0 мин (0%)") || !strings.Contains(text, "• Зал — 1 ч 10 мин (по расписанию без отметки)") {
-		t.Errorf("факты:\n%s", text)
+	if a, ok := activity(r, "Зал"); ok {
+		t.Errorf("план без подтверждения не попадает в занятия: %+v", a)
 	}
 }
 
@@ -63,9 +50,6 @@ func TestLateGymCountsOnlyTheBandWorkout(t *testing.T) {
 	r := BuildDayReport(in)
 	if r.SportMinutes != 40 {
 		t.Errorf("план зала и браслет в другое время не складываются (было 70+40=110): %d", r.SportMinutes)
-	}
-	if line := RenderDayReport(r).Facts; !strings.Contains(line, "• спорт — 40 мин (4%)") {
-		t.Errorf("факты:\n%s", line)
 	}
 }
 
@@ -78,8 +62,8 @@ func TestMarkedGymCountsOnce(t *testing.T) {
 	if r.SportMinutes != 70 {
 		t.Errorf("отмеченный зал и браслет внутри него — один раз: %d", r.SportMinutes)
 	}
-	if a, ok := activity(r, "Зал"); !ok || a.Class != ClassSport || a.Source != sourceSchedule {
-		t.Errorf("отмеченный зал — спорт по расписанию: %+v", a)
+	if a, ok := activity(r, "Зал"); !ok || a.Class != ClassSport || a.Source != sourceFact {
+		t.Errorf("отмеченный зал — спорт: %+v", a)
 	}
 }
 

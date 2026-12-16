@@ -32,7 +32,7 @@ func fakeTasks(t *testing.T) string {
 	return srv.URL
 }
 
-func TestAFormNeedsNoExtraMessageAndNoReview(t *testing.T) {
+func TestAFormNeedsNoExtraMessage(t *testing.T) {
 	core := &fakeCore{}
 	svc, llm, _ := stand(t, core, toolCall("log_workout", `{"groups":[{"name":"Бицепс","sets":6}],"started":"9:45","ended":"10:21"}`), openrouter.Message{Content: "ГОТОВО"})
 	svc.TasksBase = fakeTasks(t)
@@ -40,6 +40,7 @@ func TestAFormNeedsNoExtraMessageAndNoReview(t *testing.T) {
 	if err := svc.handleUpdate(context.Background(), raw); err != nil {
 		t.Fatal(err)
 	}
+	settle(t, svc)
 	if len(core.sent) != 0 || len(llm.asked) != 2 || len(core.ends) != 1 || core.ends[0].Status != models.RunDone {
 		t.Fatalf("sent %+v, %d model calls, ends %+v", core.sent, len(llm.asked), core.ends)
 	}
@@ -58,31 +59,40 @@ func TestAFormNeedsNoExtraMessageAndNoReview(t *testing.T) {
 	}
 }
 
-func TestWordsAfterAFormAreChecked(t *testing.T) {
-	core := &fakeCore{}
-	svc, llm, _ := stand(t, core,
-		toolCall("ask_choice", `{"question":"Что завтра?","options":["Зал","Бег"]}`),
-		openrouter.Message{Content: "По журналу зал был вчера, поэтому советую пробежку."}, openrouter.Message{Content: "ГОТОВО"})
-	svc.TasksBase = fakeTasks(t)
-	raw, _ := json.Marshal(contracts.TgUpdate{ChatID: testChat, MessageID: 5, Text: "что делать завтра?"})
-	if err := svc.handleUpdate(context.Background(), raw); err != nil {
-		t.Fatal(err)
-	}
-	if len(llm.asked) != 3 || len(core.sent) != 1 || core.sent[0].Text != "По журналу зал был вчера, поэтому советую пробежку." {
-		t.Errorf("%d model calls, sent %+v", len(llm.asked), core.sent)
+func TestAQuestionWithButtonsIsShownOnlyWhenItIsNeeded(t *testing.T) {
+	question := toolCall("ask_choice", `{"question":"Что завтра?","options":["Зал","Бег"]}`)
+	for name, tc := range map[string]struct {
+		mayAsk string
+		forms  int
+		sent   string
+		status string
+	}{
+		"needed":   {`{"needed":true,"why":"в плане пусто"}`, 1, "", models.OrderOpen},
+		"needless": {`{"needed":false,"why":"в плане зал","choose":"назвать зал"}`, 0, "Завтра зал.", models.OrderAnswered},
+	} {
+		core := &fakeCore{}
+		svc, llm, _ := stand(t, core, question, openrouter.Message{Content: "Завтра зал."})
+		svc.TasksBase, llm.mayAsk = fakeTasks(t), tc.mayAsk
+		tell(t, svc, "что делать завтра?")
+		settle(t, svc)
+		sent := ""
+		for _, m := range core.sent {
+			sent += m.Text
+		}
+		if len(core.forms) != tc.forms || sent != tc.sent || core.orders[0].Status != tc.status || core.orders[0].NextAt != nil {
+			t.Errorf("%s: %d forms, sent %q, order %+v", name, len(core.forms), sent, core.orders[0])
+		}
 	}
 }
 
 func TestWordsThatRepeatTheFormAreNotSent(t *testing.T) {
 	core := &fakeCore{}
 	svc, llm, _ := stand(t, core,
-		toolCall("ask_choice", `{"question":"Что завтра?","options":["Зал","Бег"]}`),
-		openrouter.Message{Content: "Отметь в форме, что завтра: зал или бег."})
+		toolCall("log_workout", `{"groups":[{"name":"Бицепс","sets":6}]}`),
+		openrouter.Message{Content: "Записал в форме: бицепс, 6 подходов."})
 	svc.TasksBase = fakeTasks(t)
-	raw, _ := json.Marshal(contracts.TgUpdate{ChatID: testChat, MessageID: 5, Text: "что делать завтра?"})
-	if err := svc.handleUpdate(context.Background(), raw); err != nil {
-		t.Fatal(err)
-	}
+	tell(t, svc, "бицепс 6 подходов")
+	settle(t, svc)
 	if len(llm.asked) != 2 || len(core.sent) != 0 {
 		t.Errorf("%d model calls, sent %+v", len(llm.asked), core.sent)
 	}

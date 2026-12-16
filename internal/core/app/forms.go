@@ -140,8 +140,14 @@ func (a *App) PressForm(ctx context.Context, chatID int64, id uuid.UUID, act, ch
 		if err != nil {
 			return err
 		}
-		if event == forms.EventSave {
-			if failed = a.saveForm(ctx, p, form); failed != nil {
+		switch event {
+		case forms.EventSave:
+			if failed = a.saveForm(ctx, tx, p, form); failed != nil {
+				form, err = forms.Load(row.Kind, row.State)
+				return err
+			}
+		case forms.EventRevise:
+			if failed = a.reviseFromButton(ctx, tx, p, form.(*forms.Meal)); failed != nil {
 				form, err = forms.Load(row.Kind, row.State)
 				return err
 			}
@@ -157,6 +163,9 @@ func (a *App) PressForm(ctx context.Context, chatID int64, id uuid.UUID, act, ch
 	if err != nil {
 		return models.FormCard{}, err
 	}
+	if event == forms.EventSave || event == forms.EventRevise {
+		a.noteFormSave(ctx, p, form, failed)
+	}
 	view := form.View()
 	if failed != nil {
 		a.Log.Warn("форма не записана", zap.String("kind", row.Kind), zap.Error(failed))
@@ -171,12 +180,41 @@ func (a *App) PressForm(ctx context.Context, chatID int64, id uuid.UUID, act, ch
 	return cardOf(row, view), nil
 }
 
-func (a *App) saveForm(ctx context.Context, p models.ChatProfile, form forms.Form) error {
+func (a *App) noteFormSave(ctx context.Context, p models.ChatProfile, form forms.Form, failure error) {
+	var kind, saved, failed string
+	switch f := form.(type) {
+	case *forms.Meal:
+		kind, saved, failed = kindMeal, "Записана еда", "Не записал еду"
+		if f.Verdict != "" {
+			saved, failed = "Пересчитана еда", "Не пересчитал еду"
+		}
+		if f.Gone() {
+			saved = "Удалена запись о еде"
+		}
+		if f.Title != "" {
+			saved, failed = saved+": "+f.Title, failed+": "+f.Title
+		}
+	case *forms.Workout:
+		kind, saved, failed = kindWorkoutSave, "Записана тренировка "+f.When, "Не записал тренировку "+f.When
+		if f.Skipped() {
+			saved = "Тренировка " + f.When + " отмечена пропущенной"
+		}
+	default:
+		return
+	}
+	if failure != nil {
+		a.record(ctx, p.ChatID, models.ThreadBody, kind, failed, models.RunFailed, failure.Error())
+		return
+	}
+	a.record(ctx, p.ChatID, models.ThreadBody, kind, saved, models.RunDone, "Запись сохранена в приложении задач")
+}
+
+func (a *App) saveForm(ctx context.Context, db *gorm.DB, p models.ChatProfile, form forms.Form) error {
 	switch f := form.(type) {
 	case *forms.Workout:
 		return a.saveWorkout(ctx, f)
 	case *forms.Meal:
-		return a.saveMeal(ctx, f)
+		return a.saveMealForm(ctx, db, p, f)
 	}
 	return nil
 }
@@ -286,6 +324,9 @@ func (a *App) OpenForm(ctx context.Context, chatID int64, channel string, in mod
 		}
 		req.Form, req.Subject = form, workoutSubject(form.Record)
 	case in.Kind == forms.KindMeal && in.Meal != nil:
+		if card, opened, err := a.openedMeal(ctx, chatID, in.Meal.Token); err != nil || opened {
+			return card, err
+		}
 		form, err := a.reportedMeal(ctx, p, *in.Meal)
 		if err != nil {
 			return models.FormCard{}, invalidFrom(err)
@@ -294,7 +335,17 @@ func (a *App) OpenForm(ctx context.Context, chatID int64, channel string, in mod
 	default:
 		return models.FormCard{}, fmt.Errorf("%w: неизвестная форма %q", models.ErrInvalid, in.Kind)
 	}
-	return a.openForm(ctx, p, req)
+	card, err := a.openForm(ctx, p, req)
+	meal, isMeal := req.Form.(*forms.Meal)
+	if isMeal && err != nil && in.Meal != nil {
+		if opened, found, lookup := a.openedMeal(ctx, chatID, in.Meal.Token); lookup == nil && found {
+			return opened, nil
+		}
+	}
+	if isMeal && err == nil {
+		card.Answer = meal.Answer()
+	}
+	return card, err
 }
 
 func invalidFrom(err error) error {
@@ -332,6 +383,9 @@ func (a *App) formCards(ctx context.Context, chatID int64, ids []uuid.UUID) (map
 			continue
 		}
 		card := cardOf(row, form.View())
+		if meal, ok := form.(*forms.Meal); ok {
+			card.Answer = meal.Answer()
+		}
 		out[row.ID] = &card
 	}
 	return out, nil

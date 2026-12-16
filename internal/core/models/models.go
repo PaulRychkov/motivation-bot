@@ -18,6 +18,7 @@ const (
 	KindPraise           = "praise"
 	KindDayReport        = "day_report"
 	KindSelfReview       = "self_review"
+	KindOrder            = "order"
 
 	TriggerSchedule = "schedule"
 	TriggerAgent    = "agent"

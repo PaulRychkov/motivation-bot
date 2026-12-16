@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,6 +32,7 @@ const (
 	photosAtOnce   = 8
 	answerTimeout  = 30 * time.Second
 	heartbeatEvery = 20 * time.Second
+	defaultPage    = "40"
 )
 
 type Server struct {
@@ -58,7 +60,8 @@ func (s *Server) Router() *gin.Engine {
 		api.GET("/events", s.events)
 		api.POST("/messages", s.send)
 		api.POST("/attachments", s.upload)
-		api.GET("/attachments/:id", s.pass(http.MethodGet, "/attachments/{id}"))
+		api.GET("/attachments/:id", s.attachment)
+		api.GET("/runs/:id", s.pass(http.MethodGet, "/runs/{chat}/{id}"))
 		api.POST("/forms", s.openForm)
 		api.GET("/forms/:id", s.pass(http.MethodGet, "/forms/{chat}/{id}"))
 		api.POST("/forms/:id/press", s.pass(http.MethodPost, "/forms/{chat}/{id}/press?channel="+contracts.ChannelApp))
@@ -148,6 +151,25 @@ func (s *Server) pass(method, path string) gin.HandlerFunc {
 type page struct {
 	Runs     json.RawMessage `json:"runs"`
 	Messages json.RawMessage `json:"messages"`
+	More     bool            `json:"more"`
+}
+
+func (p page) full(limit int) bool {
+	for _, raw := range []json.RawMessage{p.Runs, p.Messages} {
+		var items []json.RawMessage
+		if json.Unmarshal(raw, &items) == nil && len(items) >= limit {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) attachment(c *gin.Context) {
+	path := "/attachments/{id}"
+	if size := c.Query("size"); size != "" {
+		path += "?size=" + url.QueryEscape(size)
+	}
+	s.pass(http.MethodGet, path)(c)
 }
 
 func (s *Server) part(ctx context.Context, address string, into *page) error {
@@ -168,7 +190,11 @@ func (s *Server) thread(c *gin.Context) {
 		fail(c, http.StatusNotFound, "такого чата нет")
 		return
 	}
-	q := url.Values{"limit": {c.DefaultQuery("limit", "40")}}
+	limit, err := strconv.Atoi(c.DefaultQuery("limit", defaultPage))
+	if err != nil || limit < 1 {
+		limit = 40
+	}
+	q := url.Values{"limit": {strconv.Itoa(limit)}}
 	if before := c.Query("before"); before != "" {
 		q.Set("before", before)
 	}
@@ -186,6 +212,7 @@ func (s *Server) thread(c *gin.Context) {
 		s.unavailable(c, err)
 		return
 	}
+	out.More = out.full(limit)
 	c.JSON(http.StatusOK, out)
 }
 

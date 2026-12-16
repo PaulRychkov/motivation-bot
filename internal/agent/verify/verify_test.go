@@ -45,7 +45,6 @@ func TestRemarksAskForWorkInsteadOfWords(t *testing.T) {
 		"Pavel did it":                    {"Ты сделал всё, что хотел.", 0, 0},
 		"a plan told as a fact":           {"Зал был с 07:10.", 0, 1},
 		"a plan for later":                {"Обед по плану в 11:00.", 0, 0},
-		"a question":                      {"Во сколько был зал?", 0, 1},
 	} {
 		if got := (Check{Facts: facts, Plans: plans, Minute: 600, Changes: tc.changes}).Remarks(tc.draft); len(got) != tc.want {
 			t.Errorf("%s: %v, want %d", name, got, tc.want)

@@ -15,6 +15,8 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/kafkax"
 )
 
+const phoneAdviceSubject = "Не писал про телефон"
+
 type phoneApp struct {
 	Package           string `json:"package"`
 	Label             string `json:"label"`
@@ -125,6 +127,7 @@ func (a *App) evaluateDistraction(ctx context.Context, value []byte) {
 	cur, labels, cats := phoneSample(payload, windowEnd)
 
 	if logic.InDailyWindow(logic.LocalMinutes(windowEnd, loc), a.Cfg.PhoneRestStartMin, a.Cfg.PhoneRestEndMin) {
+		a.holdBack(ctx, profile, loc, kindPhoneAdvice, phoneAdviceSubject, reasonRestWindow)
 		a.savePhoneState(ctx, payload.ChatID, appendPhoneSample(state, cur, a.Cfg.PhoneRecentWindowMin))
 		return
 	}
@@ -145,6 +148,7 @@ func (a *App) recommendRecent(ctx context.Context, profile models.ChatProfile, l
 		return false
 	}
 	if !coolPassed(state.LastNudge.At, windowEnd, a.Cfg.PhoneRecentCooldownMin) {
+		a.holdBack(ctx, profile, loc, kindPhoneAdvice, phoneAdviceSubject, "недавно уже писал")
 		return false
 	}
 
@@ -204,6 +208,7 @@ func (a *App) emitPhoneNudge(ctx context.Context, profile models.ChatProfile, lo
 	})
 	if err != nil {
 		a.Log.Error("создание рекомендации по активности", zap.Error(err))
+		a.broke(ctx, profile.ChatID, loc, models.ThreadWatch, kindPhoneAdvice, "Не удалось написать про телефон", err.Error())
 		return nil
 	}
 	return iv

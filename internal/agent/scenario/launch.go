@@ -96,6 +96,7 @@ func Launch(ctx context.Context, o LaunchOptions) (*Services, error) {
 	tasks.Env = append(os.Environ(),
 		"TASKS_DB_DRIVER=sqlite",
 		"TASKS_DB_PATH="+filepath.Join(dir, "tasks.db"),
+		"TASKS_HTTP_HOST=127.0.0.1",
 		"TASKS_HTTP_PORT="+strconv.Itoa(tasksPort),
 		"TASKS_TIMEZONE="+Timezone,
 		"TASKS_KAFKA_BROKERS="+nowhere,

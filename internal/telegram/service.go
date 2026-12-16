@@ -120,6 +120,9 @@ func (s *Service) HandleOutgoing(ctx context.Context, topic string, _, value []b
 			s.Log.Debug("chat action", zap.Error(err))
 		}
 		return nil
+	case msg.ReactTo != 0:
+		s.react(ctx, msg)
+		return nil
 	case msg.DeleteMessageID != 0:
 		err = s.remove(ctx, msg)
 	case msg.EditMessageID != 0:
@@ -182,6 +185,19 @@ func (s *Service) edit(ctx context.Context, msg contracts.TgOutgoing) error {
 		}
 		return err
 	}, nil)
+}
+
+func (s *Service) react(ctx context.Context, msg contracts.TgOutgoing) {
+	params := &tgbot.SetMessageReactionParams{ChatID: msg.ChatID, MessageID: int(msg.ReactTo)}
+	if msg.Reaction != "" {
+		params.Reaction = []tgmodels.ReactionType{{
+			Type:              tgmodels.ReactionTypeTypeEmoji,
+			ReactionTypeEmoji: &tgmodels.ReactionTypeEmoji{Emoji: msg.Reaction},
+		}}
+	}
+	if _, err := s.Bot.SetMessageReaction(ctx, params); err != nil {
+		s.Log.Debug("реакция на сообщение", zap.Int64("chat_id", msg.ChatID), zap.Int64("message_id", msg.ReactTo), zap.Error(err))
+	}
 }
 
 func (s *Service) remove(ctx context.Context, msg contracts.TgOutgoing) error {

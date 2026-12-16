@@ -34,7 +34,7 @@ run() {
   trap 'rm -f "$envf"' RETURN
   printf '%s\n' "$envs" | grep -v '^$' >"$envf"
   echo "образ $image, сеть bot-agent-service, прокси: ${proxies:-нет}"
-  $D run --rm --name bot-scenarios-run --network container:bot-agent-service --env-file "$envf" \
+  $D run --rm --name bot-scenarios-run --network container:bot-agent-service --env-file "$envf" -e BOT_PROMPT_DIR=/r/prompts \
     -v "$DIR":/r:ro --entrypoint /r/agent-scenarios "$image" \
     -tasks-bin /r/tasks -pomodoro-bin /r/pomo ${model:+-model "$model"} ${args[@]+"${args[@]}"}
 }

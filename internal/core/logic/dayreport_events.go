@@ -6,7 +6,6 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
-// Where the time of an offline event in the day report comes from.
 const (
 	EventByPlan      = "plan"
 	EventByConfirmed = PhaseSourceConfirmed
@@ -14,9 +13,18 @@ const (
 	EventByChain     = PhaseSourceChain
 	EventByDeclined  = "declined"
 	EventByPending   = "pending"
+
+	OutcomeHappened = "happened"
+	OutcomeMissed   = "missed"
+	OutcomeUnknown  = "unknown"
+
+	missedInSleep    = "sleep"
+	missedAtLaptop   = "laptop"
+	missedNoWorkout  = "no_workout"
+	missedByAnswer   = "answer"
+	workoutSyncGrace = 2 * time.Hour
 )
 
-// EventLine is one offline event of the day as the report places it.
 type EventLine struct {
 	Title   string `json:"title"`
 	From    string `json:"from,omitempty"`
@@ -24,18 +32,78 @@ type EventLine struct {
 	Minutes int    `json:"minutes"`
 	Source  string `json:"source"`
 	Open    bool   `json:"open,omitempty"`
+	Sport   bool   `json:"sport,omitempty"`
+	Outcome string `json:"outcome"`
+	Reason  string `json:"reason,omitempty"`
 }
 
-// reportEvents places the day's offline events (timed, without pomodoros). With the realized event
-// day a started chain is placed by its realized phases (a late start moves the whole chain, the gym
-// takes the band workout), an event the user said he has not started is left out, and the rest
-// stay on the plan. Without it the plan of the day snapshot is used as before.
-func reportEvents(in DayReportInput, loc *time.Location) ([]plannedEvent, []EventLine) {
+type eventEvidence struct {
+	night *HealthSession
+	busy  []LaptopSpan
+	cover screenCoverage
+	band  bool
+}
+
+func evidenceOf(in DayReportInput, cover screenCoverage, loc *time.Location) eventEvidence {
+	e := eventEvidence{night: NightSleep(in.Health, in.Date, loc), cover: cover, band: in.HealthOK}
+	if in.Laptop != nil {
+		for _, s := range in.Laptop.Signs() {
+			e.busy = append(e.busy, LaptopSpan{Start: s.From, End: s.To})
+		}
+	}
+	return e
+}
+
+func (e eventEvidence) asleep(start, end time.Time) bool {
+	return e.night != nil && mostly(overlap(start, end, e.night.Start, e.night.End), start, end)
+}
+
+func (e eventEvidence) judge(start, end time.Time, sport bool) (outcome, reason string) {
+	if e.asleep(start, end) {
+		return OutcomeMissed, missedInSleep
+	}
+	atLaptop := time.Duration(0)
+	for _, s := range e.busy {
+		atLaptop += overlap(start, end, s.Start, s.End)
+	}
+	switch {
+	case mostly(atLaptop, start, end):
+		return OutcomeMissed, missedAtLaptop
+	case sport && e.band && e.cover.phoneSees(end.Add(workoutSyncGrace)):
+		return OutcomeMissed, missedNoWorkout
+	}
+	return OutcomeUnknown, ""
+}
+
+func overlap(aFrom, aTo, bFrom, bTo time.Time) time.Duration {
+	from, to := clampSpan(aFrom, aTo, bFrom, bTo)
+	if !to.After(from) {
+		return 0
+	}
+	return to.Sub(from)
+}
+
+func mostly(part time.Duration, start, end time.Time) bool {
+	return end.After(start) && part*2 >= end.Sub(start)
+}
+
+func reportEvents(in DayReportInput, cover screenCoverage, loc *time.Location) ([]plannedEvent, []EventLine) {
+	evidence := evidenceOf(in, cover, loc)
+	completed := completedEvents(in.Tasks)
+	var events []plannedEvent
+	lines := []EventLine{}
+	byPlan := func(ev plannedEvent, startMin string) {
+		line := eventLine(ev, false, loc)
+		line.Outcome, line.Reason = evidence.judge(ev.Start, ev.End, ev.Sport)
+		if completed[eventKey(ev.Title, startMin)] && line.Reason != missedInSleep {
+			line.Outcome, line.Reason = OutcomeHappened, ""
+			events = append(events, ev)
+		}
+		lines = append(lines, line)
+	}
 	if in.Events == nil || len(in.Events.Events) == 0 {
-		events := plannedEvents(in.Tasks, in.Date, loc, in.To)
-		lines := make([]EventLine, 0, len(events))
-		for _, ev := range events {
-			lines = append(lines, eventLine(ev, false, loc))
+		for _, ev := range plannedEvents(in.Tasks, in.Date, loc, in.To) {
+			byPlan(ev, ev.Start.In(loc).Format("15:04"))
 		}
 		return events, lines
 	}
@@ -45,48 +113,44 @@ func reportEvents(in DayReportInput, loc *time.Location) ([]plannedEvent, []Even
 	for _, p := range d.Phases {
 		phases[p.TaskID] = append(phases[p.TaskID], p)
 	}
-	completed := completedEvents(in.Tasks)
-	var events []plannedEvent
-	lines := []EventLine{}
 	for _, e := range d.Events {
 		if e.RequiresPomodoro || e.DurationMin <= 0 {
 			continue
 		}
 		sport := IsSportTitle(e.Title) || e.Measured()
+		start, end := d.plannedSpan(e)
 		switch {
-		case e.Missed && !realized[e.TaskID]:
 		case declined[e.TaskID] && len(phases[e.TaskID]) == 0:
-			if start, _ := d.plannedSpan(e); start.Before(in.To) {
-				lines = append(lines, EventLine{Title: e.Title, Source: EventByDeclined})
+			if start.Before(in.To) {
+				lines = append(lines, EventLine{Title: e.Title, Source: EventByDeclined, Sport: sport, Outcome: OutcomeMissed, Reason: missedByAnswer})
 			}
 		case realized[e.TaskID]:
 			got := false
 			for _, p := range phases[e.TaskID] {
-				if !p.Start.Before(in.To) {
+				if !p.Start.Before(in.To) || (p.Source != EventByWorkout && evidence.asleep(p.Start, p.End)) {
 					continue
 				}
-				ev := plannedEvent{Title: e.Title, Start: p.Start, End: p.End, Sport: sport, Source: p.Source, Done: true}
+				ev := plannedEvent{Title: e.Title, Start: p.Start, End: p.End, Sport: sport, Source: p.Source}
 				if ev.End.After(in.To) {
 					ev.End = in.To
 				}
 				events = append(events, ev)
-				lines = append(lines, eventLine(ev, p.Open, loc))
+				line := eventLine(ev, p.Open, loc)
+				line.Outcome = OutcomeHappened
+				lines = append(lines, line)
 				got = true
 			}
-			if !got && !d.Day.Add(minutes(e.StartMin)).After(in.To) {
-				lines = append(lines, EventLine{Title: e.Title, Source: EventByPending})
+			if !got && !start.After(in.To) {
+				lines = append(lines, EventLine{Title: e.Title, Source: EventByPending, Sport: sport, Outcome: OutcomeUnknown})
 			}
 		default:
-			start, end := d.plannedSpan(e)
 			if !start.Before(in.To) {
 				continue
 			}
 			if end.After(in.To) {
 				end = in.To
 			}
-			ev := plannedEvent{Title: e.Title, Start: start, End: end, Sport: sport, Source: EventByPlan, Done: completed[eventKey(e.Title, clock(e.StartMin))]}
-			events = append(events, ev)
-			lines = append(lines, eventLine(ev, false, loc))
+			byPlan(plannedEvent{Title: e.Title, Start: start, End: end, Sport: sport, Source: EventByPlan}, clock(e.StartMin))
 		}
 	}
 	return events, lines
@@ -104,6 +168,7 @@ func eventLine(ev plannedEvent, open bool, loc *time.Location) EventLine {
 		Minutes: int(end.Sub(start) / time.Minute),
 		Source:  ev.Source,
 		Open:    open,
+		Sport:   ev.Sport,
 	}
 }
 
@@ -111,8 +176,6 @@ func eventKey(title, start string) string {
 	return title + "|" + start
 }
 
-// completedEvents is the timed events of the day snapshot that were marked completed, by title and
-// planned start: such an event happened even when no start was confirmed in the dialog.
 func completedEvents(tasks []models.DayTask) map[string]bool {
 	out := map[string]bool{}
 	for _, t := range tasks {

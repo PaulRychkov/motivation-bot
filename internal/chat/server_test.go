@@ -109,7 +109,7 @@ func TestAThreadHoldsItsRunsAndOnlyTheDialogHasMessages(t *testing.T) {
 	s := newStand(t)
 	_, dialog := s.do(t, http.MethodGet, "/chat/api/threads/dialog?before=2026-12-14T10:00:00Z", testToken, "")
 	_, watch := s.do(t, http.MethodGet, "/api/threads/watch", testToken, "")
-	if dialog != `{"runs":[{"id":"r1"}],"messages":[{"id":"m1"}]}` || watch != `{"runs":[{"id":"r1"}],"messages":[]}` {
+	if dialog != `{"runs":[{"id":"r1"}],"messages":[{"id":"m1"}],"more":false}` || watch != `{"runs":[{"id":"r1"}],"messages":[],"more":false}` {
 		t.Errorf("dialog %s, watch %s", dialog, watch)
 	}
 	if len(s.core) != 3 || !strings.Contains(s.core[1], "thread=dialog") || !strings.Contains(s.core[1], "before=2026-12-14T10") {
@@ -117,6 +117,35 @@ func TestAThreadHoldsItsRunsAndOnlyTheDialogHasMessages(t *testing.T) {
 	}
 	if status, _ := s.do(t, http.MethodGet, "/api/threads/unknown", testToken, ""); status != http.StatusNotFound {
 		t.Errorf("an unknown thread: %d", status)
+	}
+}
+
+func TestAFullPageTellsThatThereIsMore(t *testing.T) {
+	s := newStand(t)
+	_, page := s.do(t, http.MethodGet, "/api/threads/watch?limit=1", testToken, "")
+	if page != `{"runs":[{"id":"r1"}],"messages":[],"more":true}` {
+		t.Errorf("a full page: %s", page)
+	}
+	_, page = s.do(t, http.MethodGet, "/api/threads/watch?limit=nonsense", testToken, "")
+	if !strings.Contains(page, `"more":false`) || !strings.Contains(s.core[1], "limit=40") {
+		t.Errorf("a broken limit: %s, asked %v", page, s.core)
+	}
+}
+
+func TestARunIsOpenedWholeAndAPictureComesSmall(t *testing.T) {
+	s := newStand(t)
+	for _, path := range []string{"/api/runs/r7", "/chat/api/attachments/a1?size=thumb", "/api/attachments/a1"} {
+		if status, _ := s.do(t, http.MethodGet, path, testToken, ""); status != http.StatusOK && status != http.StatusCreated {
+			t.Fatalf("%s: %d", path, status)
+		}
+	}
+	want := []string{
+		"GET /internal/v1/runs/42/r7 ",
+		"GET /internal/v1/attachments/a1?size=thumb ",
+		"GET /internal/v1/attachments/a1 ",
+	}
+	if !slices.Equal(s.core, want) {
+		t.Errorf("asked %v", s.core)
 	}
 }
 

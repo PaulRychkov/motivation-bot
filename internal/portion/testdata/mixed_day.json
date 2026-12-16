@@ -1,0 +1,464 @@
+{
+ "lines": [
+  {
+   "name": "каша овсяная на молоке с грецкими орехами",
+   "group": "whole_grains",
+   "state": "boiled",
+   "per_100": {
+    "kcal": 112,
+    "protein": 3.6,
+    "fat": 4.2,
+    "carbs": 15.0
+   },
+   "query": "каша овсяная молочная"
+  },
+  {
+   "name": "сок 100% апельсиновый",
+   "amount": "300мл",
+   "group": "drinks",
+   "per_100": {
+    "kcal": 45,
+    "protein": 0.7,
+    "fat": 0.2,
+    "carbs": 10.4
+   },
+   "query": "сок апельсиновый"
+  },
+  {
+   "name": "чипсы начос",
+   "amount": "4",
+   "group": "other",
+   "per_100": {
+    "kcal": 500,
+    "protein": 7,
+    "fat": 25,
+    "carbs": 62
+   },
+   "query": "чипсы начос"
+  },
+  {
+   "name": "морс ягодный немного сахара",
+   "amount": "250мл",
+   "group": "drinks",
+   "per_100": {
+    "kcal": 42,
+    "protein": 0.1,
+    "fat": 0.1,
+    "carbs": 10.2
+   },
+   "query": "морс ягодный"
+  },
+  {
+   "name": "рис с индейкой под белым соусом",
+   "flags": [
+    "пп"
+   ],
+   "group": "ready_dishes",
+   "state": "boiled",
+   "per_100": {
+    "kcal": 140,
+    "protein": 9.0,
+    "fat": 4.4,
+    "carbs": 16.2
+   },
+   "query": "рис с индейкой"
+  },
+  {
+   "name": "салат цезарь с курицей и белым соусом",
+   "flags": [
+    "пп"
+   ],
+   "group": "ready_dishes",
+   "per_100": {
+    "kcal": 145,
+    "protein": 10,
+    "fat": 8.5,
+    "carbs": 6.0
+   },
+   "query": "салат цезарь с курицей"
+  },
+  {
+   "name": "эклер",
+   "amount": "1 как вчера",
+   "group": "sweets",
+   "guess": 35,
+   "per_100": {
+    "kcal": 345,
+    "protein": 5.5,
+    "fat": 21,
+    "carbs": 33
+   },
+   "query": "эклер"
+  },
+  {
+   "name": "пп десерт, маленький кусочек морковного торта",
+   "amount": "1",
+   "flags": [
+    "пп"
+   ],
+   "group": "sweets",
+   "per_100": {
+    "kcal": 330,
+    "protein": 6,
+    "fat": 15,
+    "carbs": 42
+   },
+   "query": "пп десерт"
+  },
+  {
+   "name": "куриная ножка запечённая",
+   "amount": "1",
+   "group": "poultry",
+   "state": "baked",
+   "per_100": {
+    "kcal": 190,
+    "protein": 23,
+    "fat": 10,
+    "carbs": 0
+   },
+   "query": "куриная ножка запечённая"
+  },
+  {
+   "name": "запечённые овощи: тыква, цукини, сладкий перец",
+   "amount": "немного",
+   "group": "vegetables_other",
+   "state": "baked",
+   "per_100": {
+    "kcal": 60,
+    "protein": 1.5,
+    "fat": 3,
+    "carbs": 7,
+    "fiber": 2.5
+   },
+   "query": "запечённые овощи"
+  }
+ ],
+ "catalogue": {
+  "каша овсяная молочная": [
+   {
+    "id": "56203000",
+    "name": "Oatmeal, no added fat",
+    "per_100": {
+     "kcal": 71,
+     "protein": 2.5,
+     "fat": 1.5,
+     "carbs": 12.0
+    },
+    "portions": [
+     {
+      "name": "1 cup, cooked",
+      "grams": 170.0
+     },
+     {
+      "name": "1 cup, dry, yields",
+      "grams": 760.0
+     },
+     {
+      "name": "1 oz, dry, yields",
+      "grams": 110.0
+     }
+    ],
+    "match": 0.5
+   }
+  ],
+  "сок апельсиновый": [
+   {
+    "id": "61210220",
+    "name": "Orange juice, 100%",
+    "per_100": {
+     "kcal": 45,
+     "protein": 0.7,
+     "fat": 0.2,
+     "carbs": 10.4
+    },
+    "portions": [
+     {
+      "name": "1 fl oz (no ice)",
+      "grams": 31.0
+     },
+     {
+      "name": "1 fl oz (with ice)",
+      "grams": 23.0
+     },
+     {
+      "name": "1 fl oz (NFS)",
+      "grams": 31.0
+     },
+     {
+      "name": "1 fun size box (4.23 fl oz)",
+      "grams": 131.0
+     },
+     {
+      "name": "1 juice box/pouch (6.75 fl oz)",
+      "grams": 209.0
+     }
+    ],
+    "match": 0.6
+   }
+  ],
+  "чипсы начос": [
+   {
+    "id": "54401110",
+    "name": "Tortilla chips, nacho cheese flavor (Doritos)",
+    "per_100": {
+     "kcal": 519.0,
+     "protein": 7.36,
+     "fat": 27.4,
+     "carbs": 60.8,
+     "fiber": 5.1,
+     "sugar": 2.59,
+     "saturated": 3.88,
+     "cholesterol": 0.0,
+     "alcohol": 0.0,
+     "caffeine": 0.0,
+     "water": 1.66,
+     "potassium": 223.0,
+     "calcium": 137.0,
+     "magnesium": 75.0,
+     "phosphorus": 252.0,
+     "iron": 1.16,
+     "zinc": 1.38,
+     "copper": 0.102,
+     "selenium": 7.4,
+     "vitamin_a": 6.0,
+     "vitamin_c": 0.4,
+     "vitamin_d": 0.0,
+     "vitamin_e": 6.24,
+     "vitamin_k": 1.3,
+     "vitamin_b1": 0.153,
+     "vitamin_b2": 0.136,
+     "vitamin_b3": 1.29,
+     "vitamin_b6": 0.22,
+     "vitamin_b9": 13.0,
+     "vitamin_b12": 0.0,
+     "choline": 22.5,
+     "salt": 1.73,
+     "omega3": 0.272,
+     "epa_dha": 0.0,
+     "carotenoids": 0.9,
+     "flavonoids": 0.0,
+     "added_sugar": 0.0
+    },
+    "portions": [
+     {
+      "name": "1 chip",
+      "grams": 3.0
+     },
+     {
+      "name": "1 small single serving bag",
+      "grams": 28.0
+     },
+     {
+      "name": "1 medium single serving bag",
+      "grams": 57.0
+     },
+     {
+      "name": "1 large single serving bag",
+      "grams": 85.0
+     },
+     {
+      "name": "1 100 calorie package",
+      "grams": 20.0
+     }
+    ],
+    "match": 0.9
+   }
+  ],
+  "морс ягодный": [],
+  "рис с индейкой": [],
+  "салат цезарь с курицей": [
+   {
+    "id": "27446360",
+    "name": "Chicken or turkey caesar garden salad, chicken and/or turkey, lettuce, tomato, cheese, no dressing",
+    "per_100": {
+     "kcal": 60.0,
+     "protein": 8.68,
+     "fat": 1.95,
+     "carbs": 2.71,
+     "fiber": 1.0,
+     "sugar": 0.96,
+     "saturated": 0.751,
+     "cholesterol": 23.0,
+     "alcohol": 0.0,
+     "caffeine": 0.0,
+     "water": 85.5,
+     "potassium": 264.0,
+     "calcium": 61.0,
+     "magnesium": 24.0,
+     "phosphorus": 101.0,
+     "iron": 0.89,
+     "zinc": 0.53,
+     "copper": 0.051,
+     "selenium": 7.1,
+     "vitamin_a": 189.0,
+     "vitamin_c": 8.4,
+     "vitamin_d": 0.0,
+     "vitamin_e": 0.54,
+     "vitamin_k": 109.0,
+     "vitamin_b1": 0.062,
+     "vitamin_b2": 0.098,
+     "vitamin_b3": 2.6,
+     "vitamin_b6": 0.15,
+     "vitamin_b9": 46.0,
+     "vitamin_b12": 0.11,
+     "choline": 22.9,
+     "salt": 0.655,
+     "omega3": 0.057,
+     "epa_dha": 0.0,
+     "carotenoids": 4.84,
+     "flavonoids": 3.2,
+     "added_sugar": 0.0
+    },
+    "portions": [
+     {
+      "name": "1 cup",
+      "grams": 90.0
+     },
+     {
+      "name": "1 salad",
+      "grams": 286.0
+     },
+     {
+      "name": "1 Wendy's salad",
+      "grams": 261.0
+     },
+     {
+      "name": "1 McDonald's salad",
+      "grams": 311.0
+     }
+    ],
+    "match": 0.6
+   }
+  ],
+  "эклер": [],
+  "пп десерт": [],
+  "куриная ножка запечённая": [
+   {
+    "id": "24142300",
+    "name": "Chicken drumstick, baked, broiled, or roasted, skin eaten, from raw",
+    "per_100": {
+     "kcal": 190.0,
+     "protein": 23.2,
+     "fat": 10.1,
+     "carbs": 0.0,
+     "fiber": 0.0,
+     "sugar": 0.0,
+     "saturated": 2.72,
+     "cholesterol": 129.0,
+     "alcohol": 0.0,
+     "caffeine": 0.0,
+     "water": 66.0,
+     "potassium": 246.0,
+     "calcium": 11.0,
+     "magnesium": 22.0,
+     "phosphorus": 194.0,
+     "iron": 1.1,
+     "zinc": 2.35,
+     "copper": 0.071,
+     "selenium": 26.7,
+     "vitamin_a": 12.0,
+     "vitamin_c": 0.0,
+     "vitamin_d": 0.1,
+     "vitamin_e": 0.19,
+     "vitamin_k": 3.2,
+     "vitamin_b1": 0.092,
+     "vitamin_b2": 0.202,
+     "vitamin_b3": 5.37,
+     "vitamin_b6": 0.381,
+     "vitamin_b9": 4.0,
+     "vitamin_b12": 0.39,
+     "choline": 67.4,
+     "salt": 0.883,
+     "omega3": 0.107,
+     "epa_dha": 11.0,
+     "carotenoids": 0.011,
+     "flavonoids": 0.0,
+     "added_sugar": 0.0
+    },
+    "portions": [
+     {
+      "name": "1 cup, cooked, diced",
+      "grams": 135.0
+     },
+     {
+      "name": "1 small drumstick",
+      "grams": 45.0
+     },
+     {
+      "name": "1 medium drumstick",
+      "grams": 60.0
+     },
+     {
+      "name": "1 large drumstick",
+      "grams": 80.0
+     },
+     {
+      "name": "1 oz, cooked",
+      "grams": 28.35
+     }
+    ],
+    "match": 0.9
+   }
+  ],
+  "запечённые овощи": [
+   {
+    "id": "75217010",
+    "name": "Eggplant, cooked, no added fat",
+    "per_100": {
+     "kcal": 27.0,
+     "protein": 1.05,
+     "fat": 0.19,
+     "carbs": 6.3,
+     "fiber": 3.2,
+     "sugar": 3.78,
+     "saturated": 0.036,
+     "cholesterol": 0.0,
+     "alcohol": 0.0,
+     "caffeine": 0.0,
+     "water": 91.4,
+     "potassium": 246.0,
+     "calcium": 10.0,
+     "magnesium": 15.0,
+     "phosphorus": 26.0,
+     "iron": 0.25,
+     "zinc": 0.17,
+     "copper": 0.087,
+     "selenium": 0.3,
+     "vitamin_a": 1.0,
+     "vitamin_c": 2.0,
+     "vitamin_d": 0.0,
+     "vitamin_e": 0.32,
+     "vitamin_k": 3.8,
+     "vitamin_b1": 0.038,
+     "vitamin_b2": 0.038,
+     "vitamin_b3": 0.661,
+     "vitamin_b6": 0.081,
+     "vitamin_b9": 20.0,
+     "vitamin_b12": 0.0,
+     "choline": 7.4,
+     "salt": 0.318,
+     "omega3": 0.014,
+     "epa_dha": 0.0,
+     "carotenoids": 0.051,
+     "flavonoids": 46.0,
+     "added_sugar": 0.0
+    },
+    "portions": [
+     {
+      "name": "1 slice",
+      "grams": 55.0
+     },
+     {
+      "name": "1 cup",
+      "grams": 95.0
+     },
+     {
+      "name": "1 whole",
+      "grams": 540.0
+     }
+    ],
+    "match": 0.5
+   }
+  ]
+ }
+}

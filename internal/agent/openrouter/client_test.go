@@ -127,7 +127,7 @@ func TestChatRetriesOnceOnOverload(t *testing.T) {
 	}))
 	defer srv.Close()
 	msg, err := New("k", srv.URL).Chat(context.Background(), ChatRequest{Model: "m"})
-	if err != nil || msg.Content != "ок" || calls != 2 {
+	if err != nil || msg.Content != "ок" || calls != 2 || msg.Attempts != 2 {
 		t.Fatalf("msg=%+v err=%v calls=%d", msg, err, calls)
 	}
 }
@@ -146,7 +146,7 @@ func TestChatKeepsRetryingWithinTheDeadline(t *testing.T) {
 	defer srv.Close()
 	c := New("k", srv.URL)
 	c.RetryDelays = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
-	if msg, err := c.Chat(context.Background(), ChatRequest{Model: "m"}); err != nil || msg.Content != "ок" || calls != 4 {
+	if msg, err := c.Chat(context.Background(), ChatRequest{Model: "m"}); err != nil || msg.Content != "ок" || calls != 4 || msg.Attempts != 4 {
 		t.Fatalf("msg=%+v err=%v calls=%d", msg, err, calls)
 	}
 
@@ -159,7 +159,7 @@ func TestChatKeepsRetryingWithinTheDeadline(t *testing.T) {
 	}
 }
 
-func TestTheFallbackAnswersWhileTheModelIsOverItsLimit(t *testing.T) {
+func TestTheOtherModelAnswersWhileOneIsOverItsLimit(t *testing.T) {
 	var asked []string
 	limited := map[string]bool{"main": true}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -177,7 +177,7 @@ func TestTheFallbackAnswersWhileTheModelIsOverItsLimit(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := New("k", srv.URL)
-	c.Fallback = "spare"
+	c.Interchangeable = []string{"main", "spare"}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	for range 2 {
@@ -189,7 +189,7 @@ func TestTheFallbackAnswersWhileTheModelIsOverItsLimit(t *testing.T) {
 	if !slices.Equal(asked, []string{"main", "spare", "spare"}) {
 		t.Errorf("asked %v: a model over its limit is left alone until the time the gateway named", asked)
 	}
-	c.limit("main", 0)
+	c.close("main", 0)
 	limited["main"] = false
 	if msg, err := c.Chat(ctx, ChatRequest{Model: "main"}); err != nil || msg.Model != "main" {
 		t.Errorf("the model must return when its limit is over: %+v %v", msg, err)
@@ -198,6 +198,38 @@ func TestTheFallbackAnswersWhileTheModelIsOverItsLimit(t *testing.T) {
 	started := time.Now()
 	if _, err := c.Chat(ctx, ChatRequest{Model: "main"}); err == nil || time.Since(started) > 2*time.Second {
 		t.Errorf("both are limited for longer than the time left: %v", err)
+	}
+}
+
+func TestTheOtherModelAnswersWhileOneIsClosedForTheRegion(t *testing.T) {
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Model string `json:"model"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		asked = append(asked, in.Model)
+		if in.Model == "spare" {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":{"message":"spare is not available in your region","type":"model_unavailable_in_region"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ок"}}]}`))
+	}))
+	defer srv.Close()
+	c := New("k", srv.URL)
+	c.Interchangeable = []string{"main", "spare"}
+	for range 2 {
+		if msg, err := c.Chat(context.Background(), ChatRequest{Model: "spare"}); err != nil || msg.Model != "main" {
+			t.Fatalf("msg=%+v err=%v", msg, err)
+		}
+	}
+	if !slices.Equal(asked, []string{"spare", "main", "main"}) {
+		t.Errorf("asked %v: a closed model is not asked again at once", asked)
+	}
+	photo := ChatRequest{Model: "spare", Messages: []Message{{Role: "user", Images: []string{"data:,"}}}}
+	if _, err := c.Chat(context.Background(), photo); err == nil || asked[len(asked)-1] != "spare" {
+		t.Errorf("a photo goes only to the model that can see: asked %v, err %v", asked, err)
 	}
 }
 

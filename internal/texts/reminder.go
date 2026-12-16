@@ -33,9 +33,9 @@ func DeadlineReminder(context map[string]any) string {
 	if start == "" {
 		date, _ := context["target_date"].(string)
 		if d, err := time.Parse("2006-01-02", date); err == nil {
-			return fmt.Sprintf("Срок задачи %s — %s. Успеваешь?", quoted, d.Format("02.01"))
+			return fmt.Sprintf("Срок задачи %s — %s.", quoted, d.Format("02.01"))
 		}
-		return fmt.Sprintf("У задачи %s подходит срок. Успеваешь?", quoted)
+		return fmt.Sprintf("У задачи %s подходит срок.", quoted)
 	}
 	stage, _ := context["stage"].(string)
 	requires, _ := context["requires_pomodoro"].(bool)
@@ -44,14 +44,14 @@ func DeadlineReminder(context map[string]any) string {
 	case "start":
 		return fmt.Sprintf("%s — по плану %s. Запусти помидор.", start, quoted)
 	case "no_pomodoro":
-		return fmt.Sprintf("%s по плану с %s, прошло %s, а помидор не запущен. Начни с одного помидора.", quoted, start, minutesText(minutes))
+		return fmt.Sprintf("%s по плану с %s, прошло %s, а помидор не запущен. Начни с одного помидора.", quoted, start, Minutes(minutes))
 	case "resume":
 		return fmt.Sprintf("Возвращаемся к задаче %s (по плану с %s). Запусти помидор.", quoted, start)
 	}
 	if requires {
-		return fmt.Sprintf("Через %s, в %s — %s. Приготовься к первому помидору.", minutesText(minutes), start, quoted)
+		return fmt.Sprintf("Через %s, в %s — %s. Приготовься к первому помидору.", Minutes(minutes), start, quoted)
 	}
-	return fmt.Sprintf("Через %s, в %s — %s.", minutesText(minutes), start, quoted)
+	return fmt.Sprintf("Через %s, в %s — %s.", Minutes(minutes), start, quoted)
 }
 
 func intValue(v any) int {
@@ -66,7 +66,7 @@ func intValue(v any) int {
 	return 0
 }
 
-func minutesText(m int) string {
+func Minutes(m int) string {
 	if m < 1 {
 		m = 1
 	}

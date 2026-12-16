@@ -15,16 +15,24 @@ const (
 	previewQuality = 72
 )
 
-func PhotoPreview(body []byte) (string, error) {
+func Thumbnail(body []byte) ([]byte, error) {
 	src, _, err := image.Decode(bytes.NewReader(body))
 	if err != nil {
-		return "", fmt.Errorf("картинка: %w", err)
+		return nil, fmt.Errorf("картинка: %w", err)
 	}
 	var out bytes.Buffer
 	if err := jpeg.Encode(&out, shrink(src, previewSide), &jpeg.Options{Quality: previewQuality}); err != nil {
-		return "", fmt.Errorf("превью: %w", err)
+		return nil, fmt.Errorf("превью: %w", err)
 	}
-	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(out.Bytes()), nil
+	return out.Bytes(), nil
+}
+
+func PhotoPreview(body []byte) (string, error) {
+	thumb, err := Thumbnail(body)
+	if err != nil {
+		return "", err
+	}
+	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(thumb), nil
 }
 
 func shrink(src image.Image, side int) image.Image {

@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/PaulRychkov/motivation-bot/internal/contracts"
+	"github.com/PaulRychkov/motivation-bot/internal/texts"
 )
 
 const (
@@ -30,6 +31,7 @@ const (
 	EventSave
 	EventDone
 	EventCancel
+	EventRevise
 )
 
 type Button struct {
@@ -212,22 +214,8 @@ func number(v float64) string {
 	return strings.Replace(strconv.FormatFloat(v, 'f', -1, 64), ".", ",", 1)
 }
 
-func plural(n int, one, few, many string) string {
-	d := n % 100
-	if d > 10 && d < 20 {
-		return many
-	}
-	switch d % 10 {
-	case 1:
-		return one
-	case 2, 3, 4:
-		return few
-	}
-	return many
-}
-
 func setsText(n int) string {
-	return fmt.Sprintf("%d %s", n, plural(n, "подход", "подхода", "подходов"))
+	return texts.Count(n, "подход", "подхода", "подходов")
 }
 
 func pairs(buttons []Button) [][]Button {

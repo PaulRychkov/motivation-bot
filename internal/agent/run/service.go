@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -37,6 +38,43 @@ type Service struct {
 	TasksBase    string
 	PomodoroBase string
 	Now          func() time.Time
+	Patience     time.Duration
+
+	traceOnce sync.Once
+	tracing   *trace.Tracer
+
+	lanes     lanes
+	startOnce sync.Once
+	life      context.Context
+	stop      context.CancelFunc
+}
+
+func (s *Service) tracer() *trace.Tracer {
+	s.traceOnce.Do(func() {
+		if s.tracing == nil {
+			s.tracing = trace.New(s.Core, s.Log)
+		}
+	})
+	return s.tracing
+}
+
+func (s *Service) start() {
+	s.startOnce.Do(func() { s.life, s.stop = context.WithCancel(context.Background()) })
+}
+
+func (s *Service) Flush(ctx context.Context) error {
+	if err := s.lanes.wait(ctx); err != nil {
+		return err
+	}
+	return s.tracer().Wait(ctx)
+}
+
+func (s *Service) Close(ctx context.Context) error {
+	s.start()
+	s.stop()
+	err := s.Flush(ctx)
+	s.tracer().Close()
+	return err
 }
 
 func (s *Service) HandleMessage(ctx context.Context, topic string, _, value []byte) error {
@@ -69,7 +107,7 @@ func (s *Service) clockIn(timezone string) tools.Clock {
 	return func() time.Time { return s.now().In(loc) }
 }
 
-func (s *Service) ask(ctx context.Context, run *trace.Run, req openrouter.ChatRequest) (openrouter.Message, error) {
+func (s *Service) ask(ctx context.Context, run *trace.Run, purpose string, req openrouter.ChatRequest) (openrouter.Message, error) {
 	if req.Model == "" {
 		req.Model = s.Cfg.LLMModel
 	}
@@ -80,7 +118,9 @@ func (s *Service) ask(ctx context.Context, run *trace.Run, req openrouter.ChatRe
 	defer cancel()
 	started := time.Now()
 	msg, err := s.LLM.Chat(callCtx, req)
-	run.React(react.ModelStep(req, msg, err, started))
+	step := react.ModelStep(req, msg, err, started)
+	step.Purpose = purpose
+	run.React(step)
 	return msg, err
 }
 
@@ -92,7 +132,7 @@ func (s *Service) typing(ctx context.Context, chatID int64) func() {
 		t := time.NewTicker(typingEvery)
 		defer t.Stop()
 		for {
-			s.send(contracts.TgOutgoing{CorrelationID: "typing-" + uuid.NewString(), ChatID: chatID, Action: contracts.ActionTyping})
+			s.out(contracts.TgOutgoing{CorrelationID: "typing-" + uuid.NewString(), ChatID: chatID, Action: contracts.ActionTyping})
 			select {
 			case <-ctx.Done():
 				return
@@ -106,11 +146,7 @@ func (s *Service) typing(ctx context.Context, chatID int64) func() {
 	}
 }
 
-func (s *Service) sendText(chatID int64, text string) {
-	s.send(contracts.TgOutgoing{CorrelationID: "dlg-" + uuid.NewString(), ChatID: chatID, Text: text})
-}
-
-func (s *Service) send(msg contracts.TgOutgoing) {
+func (s *Service) out(msg contracts.TgOutgoing) {
 	b, err := json.Marshal(msg)
 	if err != nil {
 		s.Log.Error("marshal tg outgoing", zap.Error(err))

@@ -1,0 +1,10 @@
+name_ru	name_en	aliases	unit	amount	amount_unit	source
+Яйцо куриное категории С3	Egg, category C3	яйцо с3,egg c3	piece	40	g	GOST 31654-2012 chicken egg categories: C3 weighs 35.0-44.9 g, midpoint
+Яйцо куриное категории С2	Egg, category C2	яйцо с2,egg c2	piece	50	g	GOST 31654-2012 chicken egg categories: C2 weighs 45.0-54.9 g, midpoint
+Яйцо куриное категории С1	Egg, category C1	яйцо с1,egg c1	piece	60	g	GOST 31654-2012 chicken egg categories: C1 weighs 55.0-64.9 g, midpoint
+Яйцо куриное категории С0	Egg, category C0	яйцо с0,отборное яйцо,egg c0	piece	70	g	GOST 31654-2012 chicken egg categories: C0 weighs 65.0-74.9 g, midpoint
+Чайная ложка	Teaspoon	ч. л.,ч.л.,чайная ложка,tsp,teaspoon	tsp	5	ml	metric teaspoon, 5 ml
+Десертная ложка	Dessert spoon	дес. л.,десертная ложка,dessert spoon	dessert_spoon	10	ml	metric dessert spoon, 10 ml
+Столовая ложка	Tablespoon	ст. л.,ст.л.,столовая ложка,tbsp,tablespoon	tbsp	15	ml	metric tablespoon, 15 ml
+Гранёный стакан до края	Faceted glass, to the brim	гранёный стакан,стакан,glass	glass	250	ml	faceted glass of 250 ml to the brim, https://www.rbc.ru/life/news/68d3f1559a7947c2dfd16033 (secondary source, plain fact)
+Чашка	Cup	чашка,cup	cup	240	ml	nutrition labelling cup, 240 ml (US FDA 21 CFR 101.9)

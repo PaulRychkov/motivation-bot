@@ -1,0 +1,36 @@
+package portion
+
+type EstimateHistory struct {
+	confirmed map[string]LastPortion
+	seen      map[string]LastPortion
+}
+
+func NewEstimateHistory(newestFirst []*Estimate) *EstimateHistory {
+	h := &EstimateHistory{confirmed: map[string]LastPortion{}, seen: map[string]LastPortion{}}
+	for _, est := range newestFirst {
+		revised := est.Revised()
+		for _, it := range est.Items {
+			if it.Dish == "" || it.Grams.Mid <= 0 {
+				continue
+			}
+			last := LastPortion{Grams: it.Grams.Mid / it.portionScale(), Per100: it.Per100.Clone()}
+			if _, ok := h.seen[it.Dish]; !ok {
+				h.seen[it.Dish] = last
+			}
+			if _, ok := h.confirmed[it.Dish]; !ok && (revised || it.Evidence.Stated()) {
+				h.confirmed[it.Dish] = last
+			}
+		}
+	}
+	return h
+}
+
+func (h *EstimateHistory) Last(dish string, same bool) (LastPortion, bool) {
+	if same {
+		if last, ok := h.seen[dish]; ok {
+			return last, true
+		}
+	}
+	last, ok := h.confirmed[dish]
+	return last, ok
+}

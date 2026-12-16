@@ -1,0 +1,157 @@
+package run
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
+	"github.com/PaulRychkov/motivation-bot/internal/contracts"
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
+	"github.com/PaulRychkov/motivation-bot/internal/kafkax"
+)
+
+const noteOrder = `{"task":"запомнить, что Павел не пьёт кофе","needs":[{"must":"заметка сохранена","check":"change","tool":"save_note"}]}`
+
+func retry(t *testing.T, svc *Service, id uuid.UUID) {
+	t.Helper()
+	raw, _ := json.Marshal(contracts.AgentRequest{CorrelationID: "order:" + id.String(), Kind: models.KindOrder, Context: map[string]any{"chat_id": testChat, "order_id": id.String()}})
+	if err := svc.HandleMessage(context.Background(), kafkax.TopicAgentRequests, nil, raw); err != nil {
+		t.Fatal(err)
+	}
+	settle(t, svc)
+}
+
+func refusals() []openrouter.Message {
+	return slices.Repeat([]openrouter.Message{{Content: "Запомнил, больше не предложу."}}, stepsPerAttempt)
+}
+
+func TestAnAnswerThatDoesNotDoTheTaskIsNeverSent(t *testing.T) {
+	core := &fakeCore{}
+	svc, llm, bus := stand(t, core, refusals()...)
+	llm.order = noteOrder
+	tell(t, svc, "запомни: я не пью кофе")
+	settle(t, svc)
+
+	order := core.orders[0]
+	if len(core.sent) != 0 || len(llm.asked) != stepsPerAttempt || order.Status != models.OrderOpen || order.Attempts != 1 || order.NextAt == nil || !order.NextAt.Equal(svc.now().Add(time.Minute)) {
+		t.Fatalf("sent %+v, asked %d, order %+v", core.sent, len(llm.asked), order)
+	}
+	if end := core.ends[0]; end.Status != models.RunFailed || !strings.HasPrefix(end.Result, "Ответ не отправлен: Не сделано: заметка сохранена") || !strings.HasSuffix(end.Result, "Следующая попытка в 11:01.") {
+		t.Errorf("end %+v", end)
+	}
+
+	for range retryAfter {
+		llm.answers = refusals()
+		retry(t, svc, order.ID)
+	}
+	order = core.orders[0]
+	if len(core.sent) != 0 || order.Status != models.OrderOpen || order.Attempts != len(retryAfter)+1 || order.NextAt != nil {
+		t.Fatalf("sent %+v, order %+v", core.sent, order)
+	}
+	if got := bus.reactions(t); !slices.Equal(got, []string{"✍", "✍", "✍", "✍", "🤷"}) {
+		t.Errorf("reactions %q", got)
+	}
+	if got := strings.Count(strings.Join(llm.checks, " "), "order"); got != 1 {
+		t.Errorf("the task was read %d times", got)
+	}
+}
+
+func TestARetryFinishesTheTask(t *testing.T) {
+	core := &fakeCore{}
+	svc, llm, bus := stand(t, core, refusals()...)
+	llm.order = noteOrder
+	tell(t, svc, "запомни: я не пью кофе")
+	settle(t, svc)
+	llm.answers = []openrouter.Message{toolCall("save_note", `{"key":"food.coffee","note":"не пьёт кофе"}`), {Content: "Запомнил: кофе не предлагаю."}}
+	retry(t, svc, core.orders[0].ID)
+	order := core.orders[0]
+	if len(core.sent) != 1 || core.sent[0].Text != "Запомнил: кофе не предлагаю." || order.Status != models.OrderAnswered || len(order.Effects) != 1 || order.Effects[0].Tool != "save_note" {
+		t.Fatalf("sent %+v, order %+v", core.sent, order)
+	}
+	if got := bus.reactions(t); !slices.Equal(got, []string{"✍", ""}) {
+		t.Errorf("reactions %q", got)
+	}
+	retry(t, svc, order.ID)
+	if len(core.sent) != 1 || len(core.runs) != 2 {
+		t.Errorf("an answered task was taken again: %d sent, %d runs", len(core.sent), len(core.runs))
+	}
+}
+
+func TestTheJudgeHoldsTheAnswerBack(t *testing.T) {
+	core := &fakeCore{}
+	svc, llm, _ := stand(t, core, openrouter.Message{Content: "Хорошего дня!"}, toolCall("get_journal", `{}`), openrouter.Message{Content: "Данных о сне за сегодня нет: телефон их не прислал."})
+	llm.judge = func(matter string) string {
+		if strings.Contains(matter, "Хорошего дня!") && !strings.Contains(matter, "Данных о сне за сегодня нет") {
+			return `{"needs":[{"id":1,"met":false,"why":"нет времени сна"}]}`
+		}
+		return approves(matter)
+	}
+	tell(t, svc, "во сколько я лёг?")
+	settle(t, svc)
+	if len(core.sent) != 1 || core.sent[0].Text != "Данных о сне за сегодня нет: телефон их не прислал." {
+		t.Fatalf("sent %+v", core.sent)
+	}
+}
+
+func TestANewMessageIsAnsweredTogetherWithTheUnfinishedOne(t *testing.T) {
+	core := &fakeCore{}
+	svc, llm, _ := stand(t, core, openrouter.Message{Content: "Первый ответ."}, openrouter.Message{Content: "Ответ на оба вопроса."})
+	arrived := make(chan struct{})
+	once := true
+	llm.during = func() {
+		if once {
+			once = false
+			go func() { defer close(arrived); tell(t, svc, "и что завтра?") }()
+			for range 200 {
+				if svc.lanes.interrupted(testChat) {
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			t.Error("the second message did not arrive")
+		}
+	}
+	tell(t, svc, "что сегодня?")
+	<-arrived
+	settle(t, svc)
+	if len(core.sent) != 1 || core.sent[0].Text != "Ответ на оба вопроса." {
+		t.Fatalf("sent %+v", core.sent)
+	}
+	if len(core.orders) != 2 || core.orders[0].Status != models.OrderDropped || core.orders[1].Status != models.OrderAnswered || !slices.Equal(core.orders[1].Said, []string{"что сегодня?", "и что завтра?"}) {
+		t.Errorf("orders %+v", core.orders)
+	}
+	if len(core.ends) != 2 || core.ends[0].Status != models.RunSkipped || core.ends[1].Status != models.RunDone {
+		t.Errorf("ends %+v", core.ends)
+	}
+}
+
+func TestAnAnswerTheCoreDidNotTakeIsTriedAgain(t *testing.T) {
+	core := &fakeCore{deaf: true}
+	svc, _, _ := stand(t, core, openrouter.Message{Content: "Сегодня зал."})
+	tell(t, svc, "что сегодня?")
+	settle(t, svc)
+	if order := core.orders[0]; order.Status != models.OrderOpen || order.Attempts != 1 || order.NextAt == nil {
+		t.Errorf("order %+v", order)
+	}
+}
+
+func TestAContinuedTaskTakesTheOldWordsAndWork(t *testing.T) {
+	older := models.Order{
+		ID: uuid.New(), Status: models.OrderOpen, Attempts: 2, LastReason: "нет заметки", Task: "запомнить про кофе", Said: []string{"запомни: я не пью кофе"},
+		Needs: []models.OrderNeed{{ID: 1, Must: "заметка сохранена", Check: models.NeedChange, Tool: "save_note"}}, Effects: []models.OrderEffect{{Tool: "save_note", Output: "ok"}},
+	}
+	core := &fakeCore{orders: []models.Order{older}}
+	svc, llm, _ := stand(t, core, openrouter.Message{Content: "Запомнил: кофе не предлагаю."})
+	llm.order = strings.Replace(noteOrder, "{", `{"continues":true,"complaint":true,`, 1)
+	tell(t, svc, "ну что?")
+	settle(t, svc)
+	if core.orders[0].Status != models.OrderDropped || len(core.orders[1].Effects) != 1 || len(core.orders[1].Said) != 2 || len(core.sent) != 1 {
+		t.Fatalf("orders %+v, sent %+v", core.orders, core.sent)
+	}
+}

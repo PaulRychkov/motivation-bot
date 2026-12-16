@@ -169,7 +169,8 @@ type nutritionSummary struct {
 	Findings  []struct {
 		Text string `json:"text"`
 	} `json:"findings"`
-	Score *float64 `json:"score"`
+	Score     *float64 `json:"score"`
+	ScoreNote string   `json:"score_note"`
 }
 
 func figure(v float64) string {
@@ -572,6 +573,8 @@ func (w *Wellness) nutritionText(ctx context.Context, days int, order string) (s
 	} else {
 		if o.Score != nil {
 			fmt.Fprintf(&b, "Оценка рациона: %s из 100.\n", figure(*o.Score))
+		} else if o.ScoreNote != "" {
+			fmt.Fprintf(&b, "Оценка рациона: %s.\n", o.ScoreNote)
 		}
 		b.WriteString("В среднем за день с записями (норма):\n")
 		for _, n := range o.Nutrients {

@@ -2,11 +2,16 @@ package run
 
 import (
 	"context"
+	"io/fs"
 	"strings"
 	"testing"
 	"time"
 
+	bot "github.com/PaulRychkov/motivation-bot"
+	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
+	"github.com/PaulRychkov/motivation-bot/internal/agent/skills"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/tools"
+	"github.com/PaulRychkov/motivation-bot/internal/agent/worklog"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
@@ -70,6 +75,49 @@ func TestDateContextNamesDays(t *testing.T) {
 	for _, want := range []string{"09:05, пятница (2026-12-11)", "суббота 2026-12-12", "четверг 2026-12-17"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("нет %q в %q", want, got)
+		}
+	}
+}
+
+func TestEveryToolAndSkillIsDescribedInRussianInTheWorkLog(t *testing.T) {
+	library, err := skills.Load(bot.SkillsFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	knowledge, err := tools.LoadKnowledge(bot.KnowledgeFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := fs.Glob(bot.SkillsFS, "*.md")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("навыки не найдены: %v", err)
+	}
+	var skillNames []string
+	for _, file := range files {
+		skillNames = append(skillNames, strings.TrimSuffix(file, ".md"))
+	}
+	s := &Service{TasksBase: "http://tasks", PomodoroBase: "http://pomodoro", Skills: library, Knowledge: knowledge, Research: tools.NewResearch("")}
+	accept := func(string) error { return nil }
+	source := s.dialogTools(tools.FormScope{ChatID: 1}, "Europe/Moscow", accept)
+	var defs []openrouter.Tool
+	for _, open := range [][]string{nil, skillNames} {
+		defs = append(defs, library.Box(source, open, nil).Definitions(context.Background())...)
+	}
+	seen := map[string]bool{}
+	for _, d := range defs {
+		seen[d.Function.Name] = true
+	}
+	for _, name := range []string{skills.OpenTool, "get_day_report", "ask_choice", "edit_message", "tasks_create_task", "pomodoro_start", "log_meal"} {
+		if !seen[name] {
+			t.Fatalf("в наборе нет инструмента %s, проверка ничего не стоит", name)
+		}
+	}
+	if gaps := worklog.Gaps(defs); len(gaps) > 0 {
+		t.Fatalf("в журнале работы нет описания по-русски:\n%s", strings.Join(gaps, "\n"))
+	}
+	for _, name := range skillNames {
+		if worklog.SkillTitle(name) == name {
+			t.Fatalf("у навыка %s нет русского названия", name)
 		}
 	}
 }

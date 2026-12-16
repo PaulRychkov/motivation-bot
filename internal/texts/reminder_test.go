@@ -23,7 +23,7 @@ func TestDeadlineReminderNamesTheTaskAndTime(t *testing.T) {
 		{map[string]any{"stage": "resume", "task_title": "Работа", "start_time": "10:00", "minutes_until": 75, "requires_pomodoro": true},
 			"Возвращаемся к задаче «Работа» (по плану с 10:00). Запусти помидор."},
 		{map[string]any{"task_title": "Отчёт", "target_date": "2026-12-12", "reason": "дедлайн задачи"},
-			"Срок задачи «Отчёт» — 12.12. Успеваешь?"},
+			"Срок задачи «Отчёт» — 12.12."},
 	}
 	for _, c := range cases {
 		if got := DeadlineReminder(c.context); got != c.want {

@@ -152,7 +152,7 @@ func TestDayFactsAndDataStatus(t *testing.T) {
 	sleep := HealthSession{Kind: PhoneSleep, RecordID: "n", Start: evAt(-1, 0), End: evAt(6, 10)}
 	d := withWorkouts(gymEventDay([]EventFact{{TaskID: "prep", Start: evAt(6, 45)}}, []HealthSession{w}, evAt(12, 0), map[string]bool{"lunch": true}), w)
 	facts := strings.Join(DayFacts(d, []HealthSession{sleep, w}, "2026-12-11", eventLoc), "\n")
-	for _, part := range []string{"Сон по браслету: 23:00–06:10, 7 ч 10 мин", "07:10–08:20 силовая", "Сборы в зал — 06:45–07:10 (старт подтверждён)", "Обед — не начато или не состоялось"} {
+	for _, part := range []string{"Сон 23:00–06:10, 7 ч 10 мин", "силовая 07:10–08:20", "Сборы в зал — 06:45–07:10 (старт подтверждён)", "Обед — не начато или не состоялось"} {
 		if !strings.Contains(facts, part) {
 			t.Errorf("facts must hold %q:\n%s", part, facts)
 		}

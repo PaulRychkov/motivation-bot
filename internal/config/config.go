@@ -25,6 +25,7 @@ type Config struct {
 	LLMModel          string
 	LLMVisionModel    string
 	LLMFallbackModel  string
+	LLMCheckModel     string
 	LLMTimeoutSec     int
 	LLMMaxTokens      int
 	// LLMReasoningEffort is sent as the gateway's reasoning.effort when set (BOT_LLM_REASONING_EFFORT).
@@ -110,6 +111,7 @@ func Load() Config {
 	v.SetDefault("LLM_MODEL", "thinkingmachines/inkling-2-small")
 	v.SetDefault("LLM_VISION_MODEL", "meta/muse-ember")
 	v.SetDefault("LLM_FALLBACK_MODEL", "meta/muse-ember")
+	v.SetDefault("LLM_CHECK_MODEL", "")
 	v.SetDefault("LLM_TIMEOUT_SECONDS", 90)
 	v.SetDefault("LLM_MAX_TOKENS", 8192)
 	v.SetDefault("LLM_REASONING_EFFORT", "low")
@@ -178,6 +180,7 @@ func Load() Config {
 		LLMModel:           v.GetString("LLM_MODEL"),
 		LLMVisionModel:     v.GetString("LLM_VISION_MODEL"),
 		LLMFallbackModel:   v.GetString("LLM_FALLBACK_MODEL"),
+		LLMCheckModel:      v.GetString("LLM_CHECK_MODEL"),
 		LLMTimeoutSec:      v.GetInt("LLM_TIMEOUT_SECONDS"),
 		LLMMaxTokens:       v.GetInt("LLM_MAX_TOKENS"),
 		LLMReasoningEffort: strings.TrimSpace(v.GetString("LLM_REASONING_EFFORT")),
@@ -298,4 +301,11 @@ func loadDotEnv(path string) {
 			_ = os.Setenv(key, val)
 		}
 	}
+}
+
+func (c *Config) DialogModels() []string {
+	if c.LLMFallbackModel == "" {
+		return nil
+	}
+	return []string{c.LLMModel, c.LLMFallbackModel}
 }

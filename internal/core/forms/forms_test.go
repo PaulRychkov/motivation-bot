@@ -196,6 +196,28 @@ func TestMealTableAndWeights(t *testing.T) {
 	}
 }
 
+func TestRecordedMealOffersVerdictsAndOneLineAnswer(t *testing.T) {
+	m := lunch()
+	m.Show()
+	rows := m.View().Rows
+	if len(rows) != 2 || len(rows[0]) != 3 || rows[0][0].Text != "Меньше" || rows[0][1].Text != "Больше" || rows[0][2].Text != "Верно" || rows[1][0].Text != "Исправить" {
+		t.Fatalf("buttons %+v", rows)
+	}
+	if got := m.Answer(); got != "432 ккал · Б 53 · Ж 7 · У 40" {
+		t.Errorf("the one-line answer is %q", got)
+	}
+	m.Items[0].Estimated = true
+	if got := m.Items[0].cells("Гречка")[1]; got != "≈200" {
+		t.Errorf("an estimated weight is shown as %q", got)
+	}
+	if ev := press(t, m, VerdictLower); ev != EventRevise || m.Verdict != VerdictLower {
+		t.Errorf("a verdict button gave event %v and verdict %q", ev, m.Verdict)
+	}
+	if ev := press(t, m, "edit"); ev != EventNone || m.Shown() {
+		t.Errorf("the edit button did not open the editor: %v %s", ev, m.Screen)
+	}
+}
+
 func TestDishIsTakenFromTheCards(t *testing.T) {
 	m := &Meal{Date: "2026-12-14", Kind: "breakfast"}
 	m.Offer([]Dish{{Title: "Овсянка", Kcal: 350, Items: lunch().Items}})

@@ -19,6 +19,8 @@ import (
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/tools"
+	"github.com/PaulRychkov/motivation-bot/internal/agent/worklog"
+	"github.com/PaulRychkov/motivation-bot/internal/texts"
 )
 
 // ErrNoAnswer means the model wrote no answer and no tool changed anything, so there is nothing to tell the user.
@@ -51,41 +53,88 @@ const finalNudge = "Инструменты больше не вызывай. О�
 
 type action struct {
 	name string
+	key  string
 	err  string
+}
+
+type outcome struct {
+	out    string
+	failed bool
+	tries  int
+}
+
+const toolTries = 3
+
+func (o outcome) settled() bool { return o.tries > 0 && (!o.failed || o.tries >= toolTries) }
+
+func withoutFailed(actions []action, key string) []action {
+	out := actions[:0]
+	for _, a := range actions {
+		if a.key != key || a.err == "" {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 const (
 	StepModel = "model"
 	StepTool  = "tool"
 	StepCheck = "check"
+	StepLog   = "log"
+)
+
+const (
+	inputLimit   = 12000
+	messageLimit = 3000
+	summaryRunes = 120
+
+	checkTitle       = "Проверка перед отправкой"
+	passedSummary    = "ответ пропущен"
+	heldSummary      = "ответ не пропущен"
+	repeatTitle      = "Повторный вызов пропущен"
+	finalTitle       = "Прошу ответ без инструментов"
+	summaryTitle     = "Ответ собран кодом из выполненных действий"
+	repeatedCallNote = "Этот вызов уже выполнен выше, второй раз он не запускался."
+	reasonSteps      = "достигнут предел шагов"
+	reasonTime       = "не хватило времени на ответ"
+	reasonSilent     = "модель не написала текст"
+	reasonRepeats    = "модель повторяла одни и те же вызовы"
+	reasonLLM        = "модель не ответила после выполненных действий"
 )
 
 type Step struct {
-	Kind     string
-	Name     string
-	Input    string
-	Output   string
-	Thinking string
-	Error    string
-	Calls    []string
-	Started  time.Time
-	Took     time.Duration
-	Usage    openrouter.Usage
+	Kind      string
+	Name      string
+	Title     string
+	Summary   string
+	Purpose   string
+	Model     string
+	Attempts  int
+	Input     string
+	Output    string
+	Thinking  string
+	Error     string
+	Truncated bool
+	Calls     []openrouter.ToolCall
+	Started   time.Time
+	Took      time.Duration
+	Usage     openrouter.Usage
+}
+
+type Ruling struct {
+	Pass    bool
+	Text    string
+	Note    string
+	Reasons []string
+	Act     bool
 }
 
 type Hooks struct {
 	Message func(openrouter.Message)
 	Step    func(Step)
-	Review  func(draft string, done []string) string
-	Shown   func() bool
-	Repeats func(text string) bool
-}
-
-func (h Hooks) silent(text string) bool {
-	if h.Shown == nil || !h.Shown() {
-		return false
-	}
-	return strings.TrimSpace(text) == "" || approved(text) || (h.Repeats != nil && h.Repeats(text))
+	Gate    func(ctx context.Context, draft string) (Ruling, error)
+	Stale   func() bool
 }
 
 func (h Hooks) step(s Step) {
@@ -94,51 +143,17 @@ func (h Hooks) step(s Step) {
 	}
 }
 
-type review struct {
-	ask   func(string, []string) string
-	draft string
-}
+func (h Hooks) stale() bool { return h.Stale != nil && h.Stale() }
 
-func (r *review) note(text string, actions []action) string {
-	if r.ask == nil {
-		return ""
-	}
-	var done []string
-	for _, a := range actions {
-		if a.err == "" {
-			done = append(done, a.name)
-		}
-	}
-	note := r.ask(text, done)
-	r.ask = nil
-	if note != "" {
-		r.draft = text
-	}
-	return note
-}
+var ErrStale = errors.New("пришло новое сообщение")
 
-var reviewTalkRe = regexp.MustCompile(`(?i)черновик|проверк[аиу] перед отправк|замечани[ея] проверк`)
+type Unfulfilled struct{ Reasons []string }
 
-func (r *review) settle(text string) string {
-	if r.draft == "" {
-		return text
+func (u *Unfulfilled) Error() string {
+	if len(u.Reasons) == 0 {
+		return "задание не выполнено"
 	}
-	if first, rest, found := strings.Cut(strings.TrimSpace(text), "\n"); found && approved(first) {
-		text = strings.TrimSpace(rest)
-	}
-	if approved(text) || (reviewTalkRe.MatchString(text) && !reviewTalkRe.MatchString(r.draft)) {
-		return r.draft
-	}
-	return text
-}
-
-var approvals = map[string]bool{
-	"готово": true, "отправить": true, "отправляй": true, "можно отправлять": true, "ок": true, "ok": true,
-	"всё верно": true, "все верно": true, "верно": true, "done": true, "ready": true,
-}
-
-func approved(text string) bool {
-	return approvals[strings.ToLower(strings.Trim(text, " \t\r\n.!*`\"«»"))]
+	return "задание не выполнено: " + strings.Join(u.Reasons, " ")
 }
 
 // Run drives the loop. onMessage sees every message that becomes part of the dialog (the assistant's steps, tool
@@ -148,92 +163,196 @@ func (e *Engine) Run(ctx context.Context, src tools.Source, messages []openroute
 }
 
 func (e *Engine) RunHooked(ctx context.Context, src tools.Source, messages []openrouter.Message, hooks Hooks) (string, error) {
-	msgs := make([]openrouter.Message, len(messages))
-	copy(msgs, messages)
-	emit := func(m openrouter.Message) {
-		if hooks.Message != nil {
-			hooks.Message(m)
-		}
+	t := &turn{
+		engine: e, src: src, hooks: hooks, base: messages, msgs: append([]openrouter.Message{}, messages...),
+		known: knownTools(ctx, src), seen: map[string]outcome{}, choice: choiceAuto,
 	}
-	check := &review{ask: hooks.Review}
+	if hooks.Gate != nil {
+		return t.deliver(ctx)
+	}
+	return t.answer(ctx)
+}
 
-	known := knownTools(ctx, src)
-	var defs []openrouter.Tool
+const (
+	choiceAuto     = "auto"
+	choiceNone     = "none"
+	choiceRequired = "required"
 
-	var actions []action
-	seen := map[string]string{} // name+args → result, for repeated calls
-	for i := 0; i < e.maxIter(); i++ {
-		if e.lowOnTime(ctx) {
-			break
+	restartEvery = 2
+	resultsShown = 8000
+	resultShown  = 1500
+)
+
+type turn struct {
+	engine  *Engine
+	src     tools.Source
+	hooks   Hooks
+	base    []openrouter.Message
+	msgs    []openrouter.Message
+	known   map[string]bool
+	defs    []openrouter.Tool
+	seen    map[string]outcome
+	actions []action
+	results []string
+	choice  string
+}
+
+func (t *turn) emit(m openrouter.Message) {
+	if t.hooks.Message != nil {
+		t.hooks.Message(m)
+	}
+}
+
+func (t *turn) think(ctx context.Context, step int) (openrouter.Message, error) {
+	t.defs = t.src.Definitions(ctx)
+	resp, err := t.engine.chat(ctx, t.msgs, t.defs, t.choice, t.hooks)
+	if err != nil && t.choice != choiceAuto && ctx.Err() == nil {
+		resp, err = t.engine.chat(ctx, t.msgs, t.defs, choiceAuto, t.hooks)
+	}
+	t.choice = choiceAuto
+	if err != nil {
+		return resp, fmt.Errorf("llm chat: %w", err)
+	}
+	return normalize(resp, t.known, step), nil
+}
+
+func (t *turn) act(ctx context.Context, resp openrouter.Message) (fresh int) {
+	t.emit(resp)
+	t.msgs = append(t.msgs, resp)
+	for _, tc := range resp.ToolCalls {
+		key := tc.Function.Name + "\x00" + canonicalArgs(tc.Function.Arguments)
+		before := t.seen[key]
+		out := before.out
+		if before.settled() {
+			t.hooks.step(Step{
+				Kind: StepLog, Name: tc.Function.Name, Title: repeatTitle, Input: tc.Function.Arguments, Output: repeatedCallNote,
+				Summary: worklog.Tool(tc.Function.Name, tc.Function.Arguments, "", "").Title, Started: time.Now(),
+			})
+			out = "Этот вызов уже выполнен, результат выше. Не повторяй его — переходи к ответу пользователю."
+		} else {
+			fresh++
+			var errText string
+			started := time.Now()
+			out, errText = t.engine.execute(ctx, t.src, tc)
+			t.hooks.step(Step{Kind: StepTool, Name: tc.Function.Name, Input: tc.Function.Arguments, Output: out, Error: errText,
+				Started: started, Took: time.Since(started)})
+			t.seen[key] = outcome{out: out, failed: errText != "", tries: before.tries + 1}
+			t.actions = withoutFailed(t.actions, key)
+			if tools.ActionLabel(tc.Function.Name) != "" || errText != "" {
+				t.actions = append(t.actions, action{name: tc.Function.Name, key: key, err: errText})
+			}
+			t.results = append(t.results, tc.Function.Name+" "+truncate(tc.Function.Arguments, summaryRunes)+"\n"+truncate(out, resultShown))
 		}
-		defs = src.Definitions(ctx)
-		resp, err := e.chat(ctx, msgs, defs, "auto", hooks)
+		toolMsg := openrouter.Message{Role: "tool", ToolCallID: tc.ID, Content: out}
+		t.emit(toolMsg)
+		t.msgs = append(t.msgs, toolMsg)
+	}
+	return fresh
+}
+
+func (t *turn) deliver(ctx context.Context) (string, error) {
+	var reasons []string
+	held := 0
+	for i := 0; i < t.engine.maxIter() && !t.engine.lowOnTime(ctx); i++ {
+		if t.hooks.stale() {
+			return "", ErrStale
+		}
+		resp, err := t.think(ctx, i)
 		if err != nil {
-			if len(actions) == 0 && check.draft == "" {
-				return "", fmt.Errorf("llm chat: %w", err)
+			return "", err
+		}
+		if t.hooks.stale() {
+			return "", ErrStale
+		}
+		if len(resp.ToolCalls) > 0 {
+			if t.act(ctx, resp) == 0 {
+				t.choice = choiceNone
 			}
+			continue
+		}
+		started := time.Now()
+		ruling, err := t.hooks.Gate(ctx, resp.Content)
+		if err != nil {
+			return "", err
+		}
+		t.report(ruling, resp.Content, started)
+		if ruling.Pass {
+			if t.hooks.stale() {
+				return "", ErrStale
+			}
+			t.emit(openrouter.Message{Role: "assistant", Content: ruling.Text})
+			return ruling.Text, nil
+		}
+		held++
+		reasons = ruling.Reasons
+		t.retry(resp, ruling, held)
+	}
+	return "", &Unfulfilled{Reasons: reasons}
+}
+
+func (t *turn) retry(resp openrouter.Message, ruling Ruling, held int) {
+	note := openrouter.Message{Role: "system", Content: ruling.Note}
+	if ruling.Act {
+		t.choice = choiceRequired
+	}
+	if held%restartEvery != 0 {
+		if strings.TrimSpace(resp.Content) != "" {
+			t.msgs = append(t.msgs, openrouter.Message{Role: "assistant", Content: resp.Content})
+		}
+		t.msgs = append(t.msgs, note)
+		return
+	}
+	t.msgs = append([]openrouter.Message{}, t.base...)
+	if len(t.results) > 0 {
+		t.msgs = append(t.msgs, openrouter.Message{Role: "system", Content: "Инструменты уже вернули:\n" + truncate(strings.Join(t.results, "\n\n"), resultsShown)})
+	}
+	t.msgs = append(t.msgs, note)
+}
+
+func (t *turn) report(ruling Ruling, draft string, started time.Time) {
+	step := Step{Kind: StepCheck, Title: checkTitle, Summary: passedSummary, Input: "Черновик ответа:\n" + draft, Output: ruling.Text, Started: started, Took: time.Since(started)}
+	if !ruling.Pass {
+		step.Summary = heldSummary
+		step.Output = "Не пропущено:\n- " + strings.Join(ruling.Reasons, "\n- ")
+	}
+	t.hooks.step(step)
+}
+
+func (t *turn) answer(ctx context.Context) (string, error) {
+	reason := reasonSteps
+	for i := 0; i < t.engine.maxIter(); i++ {
+		if t.engine.lowOnTime(ctx) {
+			reason = reasonTime
 			break
 		}
-		resp = normalize(resp, known, i)
-		if len(resp.ToolCalls) == 0 {
-			if check.draft == "" && hooks.silent(resp.Content) {
-				return "", nil
+		resp, err := t.think(ctx, i)
+		if err != nil {
+			if len(t.actions) == 0 {
+				return "", err
 			}
+			reason = reasonLLM
+			break
+		}
+		if len(resp.ToolCalls) == 0 {
 			if resp.Content != "" {
-				if note := check.note(resp.Content, actions); note != "" {
-					hooks.step(Step{Kind: StepCheck, Input: resp.Content, Output: note, Started: time.Now()})
-					msgs = append(msgs, resp, openrouter.Message{Role: "system", Content: note})
-					continue
-				}
-				resp.Content = check.settle(resp.Content)
-				emit(resp)
+				t.emit(resp)
 				return resp.Content, nil
 			}
+			reason = reasonSilent
 			break
 		}
-		emit(resp)
-		msgs = append(msgs, resp)
-
-		repeated := 0
-		for _, tc := range resp.ToolCalls {
-			key := tc.Function.Name + "\x00" + canonicalArgs(tc.Function.Arguments)
-			out, again := seen[key]
-			if again {
-				repeated++
-				out = "Этот вызов уже выполнен, результат выше. Не повторяй его — переходи к ответу пользователю."
-			} else {
-				var errText string
-				started := time.Now()
-				out, errText = e.execute(ctx, src, tc)
-				hooks.step(Step{Kind: StepTool, Name: tc.Function.Name, Input: tc.Function.Arguments, Output: out, Error: errText,
-					Started: started, Took: time.Since(started)})
-				seen[key] = out
-				if tools.ActionLabel(tc.Function.Name) != "" || errText != "" {
-					actions = append(actions, action{name: tc.Function.Name, err: errText})
-				}
-			}
-			toolMsg := openrouter.Message{Role: "tool", ToolCallID: tc.ID, Content: out}
-			emit(toolMsg)
-			msgs = append(msgs, toolMsg)
-		}
-		if repeated == len(resp.ToolCalls) {
+		if t.act(ctx, resp) == 0 {
+			reason = reasonRepeats
 			break
 		}
 	}
-
-	if check.draft != "" {
-		emit(openrouter.Message{Role: "assistant", Content: check.draft})
-		return check.draft, nil
-	}
-	if hooks.silent("") {
-		return "", nil
-	}
-	if text := e.finalAnswer(ctx, msgs, defs, known, hooks); text != "" {
-		emit(openrouter.Message{Role: "assistant", Content: text})
+	if text := t.engine.finalAnswer(ctx, t.msgs, t.defs, t.known, t.hooks, reason); text != "" {
+		t.emit(openrouter.Message{Role: "assistant", Content: text})
 		return text, nil
 	}
-	if text := summarize(actions); text != "" {
-		emit(openrouter.Message{Role: "assistant", Content: text})
+	if text := summarize(t.actions); text != "" {
+		t.hooks.step(Step{Kind: StepLog, Title: summaryTitle, Summary: texts.Shorten(text, summaryRunes), Output: text, Started: time.Now()})
+		t.emit(openrouter.Message{Role: "assistant", Content: text})
 		return text, nil
 	}
 	return "", ErrNoAnswer
@@ -300,25 +419,80 @@ func (e *Engine) chat(ctx context.Context, msgs []openrouter.Message, defs []ope
 }
 
 func ModelStep(req openrouter.ChatRequest, resp openrouter.Message, err error, started time.Time) Step {
-	step := Step{Kind: StepModel, Name: req.Model, Output: resp.Content, Thinking: resp.Reasoning, Usage: resp.Usage, Started: started, Took: time.Since(started)}
-	if n := len(req.Messages); n > 0 {
-		step.Input = req.Messages[n-1].Content
+	step := Step{
+		Kind: StepModel, Name: req.Model, Model: resp.Model, Attempts: resp.Attempts, Output: resp.Content, Thinking: resp.Reasoning,
+		Calls: resp.ToolCalls, Usage: resp.Usage, Started: started, Took: time.Since(started),
 	}
+	step.Input, step.Truncated = renderRequest(req)
 	if err != nil {
 		step.Error = err.Error()
-	}
-	for _, tc := range resp.ToolCalls {
-		step.Calls = append(step.Calls, tc.Function.Name)
 	}
 	return step
 }
 
+var roleWords = map[string]string{"user": "Пользователь", "assistant": "Модель", "tool": "Результат инструмента", "system": "Система"}
+
+func renderRequest(req openrouter.ChatRequest) (string, bool) {
+	history, turn := splitTurn(req.Messages)
+	var b strings.Builder
+	if len(history) > 0 && history[0].Role == "system" {
+		fmt.Fprintf(&b, "Системная инструкция: %s\n", texts.Count(utf8.RuneCountInString(history[0].Content), "знак", "знака", "знаков"))
+		history = history[1:]
+	}
+	if len(history) > 0 {
+		fmt.Fprintf(&b, "Предыдущих сообщений диалога: %d\n", len(history))
+	}
+	truncated := false
+	for _, m := range turn {
+		part := renderMessage(m)
+		if utf8.RuneCountInString(b.String())+utf8.RuneCountInString(part) > inputLimit {
+			b.WriteString("\n…")
+			truncated = true
+			break
+		}
+		b.WriteString("\n" + part + "\n")
+	}
+	return strings.TrimSpace(b.String()), truncated
+}
+
+func splitTurn(msgs []openrouter.Message) (history, turn []openrouter.Message) {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == "user" {
+			return msgs[:i], msgs[i:]
+		}
+	}
+	return nil, msgs
+}
+
+func renderMessage(m openrouter.Message) string {
+	text := cut(m.Content, messageLimit)
+	if len(m.Images) > 0 {
+		text += fmt.Sprintf(" [картинок: %d]", len(m.Images))
+	}
+	if len(m.ToolCalls) > 0 {
+		titles := make([]string, 0, len(m.ToolCalls))
+		for _, tc := range m.ToolCalls {
+			titles = append(titles, worklog.Tool(tc.Function.Name, tc.Function.Arguments, "", "").Title)
+		}
+		text = strings.TrimSpace(text + "\nВызывает: " + strings.Join(titles, "; "))
+	}
+	return roleWords[m.Role] + ":\n" + text
+}
+
+func cut(s string, limit int) string {
+	if utf8.RuneCountInString(s) <= limit {
+		return s
+	}
+	return string([]rune(s)[:limit]) + "…"
+}
+
 // finalAnswer asks the model, with tools off, to answer from what is already in the dialog. It is used when the
 // model stopped without text, ran out of steps or of time, or started repeating itself.
-func (e *Engine) finalAnswer(ctx context.Context, msgs []openrouter.Message, defs []openrouter.Tool, known map[string]bool, hooks Hooks) string {
+func (e *Engine) finalAnswer(ctx context.Context, msgs []openrouter.Message, defs []openrouter.Tool, known map[string]bool, hooks Hooks, reason string) string {
 	if ctx.Err() != nil {
 		return ""
 	}
+	hooks.step(Step{Kind: StepLog, Title: finalTitle, Summary: reason, Started: time.Now()})
 	ask := append(append([]openrouter.Message{}, msgs...), openrouter.Message{Role: "system", Content: finalNudge})
 	resp, err := e.chat(ctx, ask, defs, "none", hooks)
 	if err != nil {

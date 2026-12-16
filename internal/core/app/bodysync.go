@@ -68,6 +68,7 @@ func (a *App) syncWorkouts(ctx context.Context, p models.ChatProfile, loc *time.
 		record, fresh, err := a.measure(ctx, id, s, logic.LocalDate(s.Start, loc))
 		if err != nil {
 			a.Log.Warn("тренировка не записана в историю", zap.Error(err))
+			a.broke(ctx, p.ChatID, loc, models.ThreadBody, kindWorkoutSync, "Не записал тренировку с браслета "+workoutWhen(logic.LocalDate(s.Start, loc), tasksclient.Workout{StartedAt: &s.Start, EndedAt: &s.End}, loc), err.Error())
 			continue
 		}
 		if fresh {
@@ -149,8 +150,9 @@ func (a *App) surveyWorkout(ctx context.Context, p models.ChatProfile, loc *time
 		form.Open()
 		if _, err := a.openForm(ctx, p, formRequest{Kind: forms.KindWorkout, Subject: workoutSubject(r.ID), Form: form, Origin: models.OriginBackground}); err != nil {
 			a.Log.Warn("опрос о тренировке не отправлен", zap.Error(err))
+			a.broke(ctx, p.ChatID, loc, models.ThreadBody, kindSurvey, "Не смог спросить о тренировке "+form.When, err.Error())
 			return
 		}
-		a.record(ctx, p.ChatID, models.ThreadBody, "survey", "Опрос о тренировке "+form.When, models.RunDone, "Форма с группами по программе показана: "+form.Title)
+		a.record(ctx, p.ChatID, models.ThreadBody, kindSurvey, "Опрос о тренировке "+form.When, models.RunDone, "Форма с группами по программе показана: "+form.Title)
 	}
 }

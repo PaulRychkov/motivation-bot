@@ -1,0 +1,16 @@
+ALTER TABLE agent_steps DROP COLUMN truncated;
+ALTER TABLE agent_steps DROP COLUMN raw_error;
+ALTER TABLE agent_steps DROP COLUMN response;
+ALTER TABLE agent_steps DROP COLUMN request;
+ALTER TABLE agent_steps DROP COLUMN side_effect;
+ALTER TABLE agent_steps DROP COLUMN attempts;
+ALTER TABLE agent_steps DROP COLUMN reasoning_tokens;
+ALTER TABLE agent_steps DROP COLUMN model;
+ALTER TABLE agent_steps DROP COLUMN summary;
+ALTER TABLE agent_steps DROP COLUMN title;
+DROP INDEX IF EXISTS agent_runs_change_idx;
+DROP INDEX IF EXISTS agent_runs_kind_idx;
+ALTER TABLE agent_runs DROP COLUMN data;
+ALTER TABLE agent_runs DROP COLUMN last_at;
+ALTER TABLE agent_runs DROP COLUMN repeats;
+ALTER TABLE agent_runs DROP COLUMN reasoning_tokens;

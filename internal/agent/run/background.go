@@ -8,12 +8,16 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+	"gorm.io/datatypes"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
+	"github.com/PaulRychkov/motivation-bot/internal/agent/talk"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/trace"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/transcript"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/verify"
+	"github.com/PaulRychkov/motivation-bot/internal/agent/worklog"
 	"github.com/PaulRychkov/motivation-bot/internal/contracts"
+	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 	"github.com/PaulRychkov/motivation-bot/internal/kafkax"
 	"github.com/PaulRychkov/motivation-bot/internal/texts"
@@ -23,34 +27,19 @@ const (
 	dialogInBackground = 14
 	withheldMark       = "НЕ ПИСАТЬ"
 	draftsPerMessage   = 2
+
+	dayReportKey  = "day_report"
+	figuresTitle  = "Сверка цифр с данными"
+	codeTextTitle = "Ушёл текст, собранный кодом"
+	nothingToSay  = "модель не ответила, а по данным сказать нечего"
+	noQuestions   = "Вопросов Павлу не задавай: назови факт и что сделать."
+	fallbackTitle = "Модель не ответила, ушёл запасной текст"
 )
 
-type backgroundKind struct {
-	thread   string
-	title    string
-	required bool
-}
-
-var backgroundKinds = map[string]backgroundKind{
-	models.KindMorningPlan:      {models.ThreadPlan, "Утренний план", true},
-	models.KindEveningReview:    {models.ThreadPlan, "Вечерний итог", true},
-	models.KindDayReport:        {models.ThreadPlan, "Отчёт о дне", true},
-	models.KindDeadlineReminder: {models.ThreadPlan, "Напоминание", false},
-	models.KindPraise:           {models.ThreadPlan, "Похвала", false},
-	models.KindFreePing:         {models.ThreadWatch, "Пинг", false},
-	models.KindQuestion:         {models.ThreadWatch, "Наблюдение", false},
-	models.KindSelfReview:       {models.ThreadWatch, "Проверка своих сообщений", false},
-}
-
-var reasonTitles = map[string]string{
-	"activity_recent":     "Телефон за последние часы",
-	"work_nudge":          "Дела стоят, телефон в руках",
-	"stall_nudge":         "Работа стоит",
-	"laptop_rest":         "Отдых за ноутбуком",
-	"meeting_soon":        "Скоро событие",
-	"meeting_start":       "Событие начинается",
-	"meeting_no_pomodoro": "Событие идёт без помидора",
-	"meeting_resume":      "Обещанное начало",
+var requiredKinds = map[string]bool{
+	models.KindMorningPlan:   true,
+	models.KindEveningReview: true,
+	models.KindDayReport:     true,
 }
 
 func (s *Service) handleAgentRequest(ctx context.Context, value []byte) error {
@@ -62,18 +51,13 @@ func (s *Service) handleAgentRequest(ctx context.Context, value []byte) error {
 	if req.CorrelationID == "" {
 		return nil
 	}
-	kind, known := backgroundKinds[req.Kind]
-	if !known {
-		kind = backgroundKind{thread: models.ThreadWatch, title: req.Kind}
+	if req.Kind == models.KindOrder {
+		s.again(req.Context)
+		return nil
 	}
-	title := kind.title
-	if reason, _ := req.Context["reason"].(string); reasonTitles[reason] != "" {
-		title = reasonTitles[reason]
-	}
-	if task, _ := req.Context["task_title"].(string); task != "" {
-		title += ": " + task
-	}
-	run := trace.Start(ctx, s.Core, s.Log, models.AgentRun{ChatID: contextChat(req.Context), Thread: kind.thread, Kind: req.Kind, Title: title})
+	reason, _ := req.Context["reason"].(string)
+	task, _ := req.Context["task_title"].(string)
+	run := s.tracer().Start(models.AgentRun{ChatID: contextChat(req.Context), Thread: models.KindThread(req.Kind), Kind: req.Kind, Title: texts.MessageTitle(req.Kind, reason, task)})
 	if req.Kind == models.KindSelfReview {
 		s.selfReview(ctx, req, run)
 		return nil
@@ -83,18 +67,18 @@ func (s *Service) handleAgentRequest(ctx context.Context, value []byte) error {
 	if t, ok := req.Context["tone"].(string); ok && t != "" {
 		resp.Tone = t
 	}
-	if id := run.ID(); id != nil {
-		resp.RunID = id.String()
-	}
+	resp.RunID = run.ID().String()
+	var data datatypes.JSON
 	if req.Kind == models.KindDayReport {
-		resp.Text = s.generateDayReport(ctx, req, run)
+		resp.Text = s.dayReportMessage(req)
+		data = datatypes.JSON(logic.DayReportRunData(req.Context[dayReportKey]))
 	} else {
-		resp.Text, resp.Withheld = s.writeBackground(ctx, req, kind, resp.Tone, run)
+		resp.Text, resp.Withheld = s.writeBackground(ctx, req, resp.Tone, run)
 	}
 	if resp.Withheld != "" {
 		run.Finish(models.RunSkipped, "Не написал: "+resp.Withheld)
 	} else {
-		run.Finish(models.RunDone, resp.Text)
+		run.Complete(models.RunFinish{Status: models.RunDone, Result: resp.Text, Data: data})
 	}
 	b, err := json.Marshal(resp)
 	if err != nil {
@@ -120,9 +104,6 @@ func (s *Service) fallbackText(req contracts.AgentRequest) string {
 	text := texts.Fallback(req.Kind, req.Context)
 	if text == texts.FallbackBodies[req.Kind] {
 		text = s.Prompts.Get("fallback_" + req.Kind)
-	}
-	if text == "" {
-		text = s.Prompts.Get("fallback_dialog")
 	}
 	return text
 }
@@ -158,7 +139,15 @@ func (s *Service) surroundings(ctx context.Context, chatID int64, messages int) 
 	return out
 }
 
-func (s *Service) writeBackground(ctx context.Context, req contracts.AgentRequest, kind backgroundKind, tone string, run *trace.Run) (text, withheld string) {
+func (s *Service) writeBackground(ctx context.Context, req contracts.AgentRequest, tone string, run *trace.Run) (text, withheld string) {
+	text, withheld = s.compose(ctx, req, tone, run)
+	if text == "" && withheld == "" {
+		withheld = nothingToSay
+	}
+	return text, withheld
+}
+
+func (s *Service) compose(ctx context.Context, req contracts.AgentRequest, tone string, run *trace.Run) (text, withheld string) {
 	fallback := s.fallbackText(req)
 	payload, err := json.Marshal(map[string]any{"kind": req.Kind, "tone": tone, "context": req.Context})
 	if err != nil {
@@ -173,16 +162,23 @@ func (s *Service) writeBackground(ctx context.Context, req contracts.AgentReques
 		{Role: "user", Content: "## Задание\n" + string(payload) + "\n" + around.text},
 	}
 	for draft := 0; draft < draftsPerMessage; draft++ {
-		msg, err := s.ask(ctx, run, openrouter.ChatRequest{Temperature: openrouter.Float(0.3), Messages: msgs})
+		msg, err := s.ask(ctx, run, worklog.PurposeMessage, openrouter.ChatRequest{Temperature: openrouter.Float(0.3), Messages: msgs})
 		if err != nil {
 			s.Log.Warn("LLM недоступен, запасной текст", zap.String("kind", req.Kind), zap.Error(err))
+			run.Step(fallbackStep(err))
 			return fallback, ""
 		}
 		answer := transcript.Strip(msg.Content)
-		if reason, refused := refusal(answer); refused && !kind.required {
+		if reason, refused := refusal(answer); refused && !requiredKinds[req.Kind] {
 			return "", reason
 		}
 		unknown, remarks := check.Figures(answer)
+		if draft > 0 {
+			answer = talk.WithoutQuestions(answer)
+		}
+		if strings.Contains(answer, "?") {
+			remarks = append(remarks, noQuestions)
+		}
 		if answer != "" && len(remarks) == 0 {
 			return answer, ""
 		}
@@ -190,14 +186,28 @@ func (s *Service) writeBackground(ctx context.Context, req contracts.AgentReques
 			break
 		}
 		note := strings.Join(remarks, "\n")
-		run.Step(models.AgentStep{Kind: models.StepCheck, Name: "сверка с данными", Input: answer, Output: note, StartedAt: s.now().UTC()})
+		run.Step(models.AgentStep{
+			Kind: models.StepCheck, Name: "сверка с данными", Title: figuresTitle, Summary: figuresSummary(remarks),
+			Input: answer, Output: note, StartedAt: s.now().UTC(),
+		})
 		if draft > 0 && len(unknown) == 0 {
 			return answer, ""
 		}
 		msgs = append(msgs, openrouter.Message{Role: "assistant", Content: answer}, openrouter.Message{Role: "user", Content: note + "\nНапиши сообщение заново, только с тем, что есть в данных."})
 	}
-	run.Log("Запасной текст", "Ответ модели не сошёлся с данными, ушёл текст, собранный кодом.")
+	run.Log(codeTextTitle, "ответ модели не сошёлся с данными", "Ответ модели не сошёлся с данными, ушёл текст, собранный кодом.")
 	return fallback, ""
+}
+
+func fallbackStep(err error) models.AgentStep {
+	return models.AgentStep{
+		Kind: models.StepLog, Title: fallbackTitle, Error: worklog.LLMError(err.Error()), RawError: err.Error(),
+		Summary: "вместо ответа модели ушёл запасной текст", StartedAt: time.Now().UTC(),
+	}
+}
+
+func figuresSummary(remarks []string) string {
+	return texts.Count(len(remarks), "расхождение", "расхождения", "расхождений") + " с данными"
 }
 
 func refusal(answer string) (string, bool) {

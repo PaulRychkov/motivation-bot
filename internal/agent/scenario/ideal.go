@@ -27,7 +27,30 @@ func NewIdeal(sc Scenario) *Ideal {
 	return &Ideal{turns: m}
 }
 
+const draftMark = "## Ответ, который собираются отправить\n"
+
+func approval(in openrouter.ChatRequest) (string, bool) {
+	matter := in.Messages[len(in.Messages)-1].Content
+	switch system := in.Messages[0].Content; {
+	case strings.HasPrefix(system, "Ты разбираешь, чего Павел хочет"):
+		return `{"task":"выполнить просьбу","needs":[{"must":"просьба выполнена","check":"text"}]}`, true
+	case strings.HasPrefix(system, "Бот хочет задать"):
+		return `{"needed":true,"why":"по сценарию"}`, true
+	case strings.HasPrefix(system, "Ты приёмщик"):
+		_, quote, _ := strings.Cut(matter, draftMark)
+		if _, card, shown := strings.Cut(matter, "## Показано Павлу карточкой\n"); shown {
+			quote, _, _ = strings.Cut(card, "\n\n")
+		}
+		raw, _ := json.Marshal(map[string]any{"needs": []map[string]any{{"id": 1, "met": true, "quote": quote}}, "doubts": []map[string]any{{"id": 1, "ok": true}, {"id": 2, "ok": true}, {"id": 3, "ok": true}}})
+		return string(raw), true
+	}
+	return "", false
+}
+
 func (m *Ideal) Chat(_ context.Context, in openrouter.ChatRequest) (openrouter.Message, error) {
+	if text, mine := approval(in); mine {
+		return openrouter.Message{Role: "assistant", Content: text}, nil
+	}
 	start, spec := -1, TurnSpec{}
 	for i := len(in.Messages) - 1; i >= 0; i-- {
 		msg := in.Messages[i]

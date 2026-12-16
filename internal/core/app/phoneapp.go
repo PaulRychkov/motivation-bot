@@ -40,6 +40,10 @@ func (a *App) storePhoneAppHeartbeat(ctx context.Context, env cloudevents.Envelo
 	for _, c := range missing {
 		ids = append(ids, c.ID)
 	}
+	a.decide(ctx, decision{
+		ChatID: hb.ChatID, Thread: models.ThreadData, Kind: kindPhoneBeat, Title: "Приложение телефона отозвалось", Status: models.RunDone,
+		Tally: []tally{{Label: "сигналов", Count: 1}},
+	})
 	a.Log.Info("сигнал приложения телефона",
 		zap.Int64("chat_id", hb.ChatID), zap.String("device_id", hb.DeviceID), zap.String("version", hb.AppVersion),
 		zap.String("trigger", hb.Trigger), zap.Bool("enabled", hb.Enabled), zap.Strings("missing", ids),
@@ -109,19 +113,23 @@ func (a *App) checkPhoneApps(ctx context.Context, profiles []models.ChatProfile)
 			continue
 		}
 		localDate := logic.LocalDate(now, loc)
-		quiet := logic.IsPaused(p.PausedUntil, localDate) ||
-			logic.InQuietHours(p.QuietStartMin, p.QuietEndMin, logic.LocalMinutes(now, loc))
+		quiet := silenceReason(p, localDate, logic.LocalMinutes(now, loc))
 		notices := logic.PhoneAppNotices(st, a.phoneAppAlerts(ctx, p.ChatID), now, a.phoneAppSilent(), loc)
 		var keep *logic.PhoneAppAlerts
 		for _, n := range notices {
 			if n.Text != "" {
-				if quiet {
+				if quiet != "" {
+					a.holdBack(ctx, p, loc, kindPhoneApp, "Не предупредил о приложении телефона", quiet)
 					break
 				}
-				if err := a.deliverBotMessage(ctx, p, "phone_app:"+uuid.NewString(), n.Text, nil, nil, nil); err != nil {
+				runID := uuid.New()
+				if err := a.deliverBotMessage(ctx, p, "phone_app:"+uuid.NewString(), n.Text, nil, nil, nil, &runID); err != nil {
 					a.Log.Warn("предупреждение о приложении телефона не отправлено", zap.Int64("chat_id", p.ChatID), zap.Error(err))
+					a.broke(ctx, p.ChatID, loc, models.ThreadWatch, kindPhoneApp, "Не смог предупредить о приложении телефона", err.Error())
 					break
 				}
+				a.recordRun(ctx, models.AgentRun{ID: runID, ChatID: p.ChatID, Thread: models.ThreadWatch, Kind: kindPhoneApp, Title: "Предупредил о приложении телефона"},
+					models.RunFinish{Status: models.RunDone, Result: n.Text})
 				a.Log.Info("предупреждение о приложении телефона", zap.Int64("chat_id", p.ChatID), zap.String("text", n.Text))
 			}
 			next := n.Next

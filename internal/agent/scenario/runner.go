@@ -63,19 +63,16 @@ func runOne(ctx context.Context, s *Stack, sc Scenario, ideal bool) Result {
 	return r
 }
 
-// turnProblems are the checks every turn must pass: an answer came, it is not the canned fallback, and no tool
-// failed unless the scenario is about a failure.
+// turnProblems are the checks every turn must pass: an answer came and no tool failed unless the scenario is
+// about a failure.
 func turnProblems(spec TurnSpec, t Turn) []string {
 	var p []string
 	if t.Err != nil {
 		p = append(p, "ошибка обработки: "+t.Err.Error())
 	}
 	reply := strings.TrimSpace(t.Reply)
-	switch {
-	case reply == "":
-		p = append(p, "бот ничего не ответил")
-	case reply == Fallback():
-		p = append(p, "бот ответил заглушкой «"+reply+"»")
+	if reply == "" {
+		p = append(p, "бот ничего не ответил: "+heldBack(t))
 	}
 	if !spec.ToolErrorsOK {
 		for _, c := range t.Calls {
@@ -85,6 +82,18 @@ func turnProblems(spec TurnSpec, t Turn) []string {
 		}
 	}
 	return p
+}
+
+func heldBack(t Turn) string {
+	var needs []string
+	for _, n := range t.Order.Needs {
+		needs = append(needs, n.Must+" ["+n.Check+" "+n.Tool+"]")
+	}
+	said := []string{"задание: " + t.Order.Task, "требования: " + strings.Join(needs, "; "), "причина: " + t.Order.LastReason}
+	if n := len(t.Order.Rejected); n > 0 {
+		said = append(said, "последний отклонённый: "+t.Order.Rejected[n-1])
+	}
+	return truncate(strings.Join(said, " | "), 1200)
 }
 
 // Report is a readable table of the results.
@@ -102,7 +111,7 @@ func Report(results []Result) string {
 		for _, t := range r.Turns {
 			var calls []string
 			for _, c := range t.Calls {
-				calls = append(calls, c.Name)
+				calls = append(calls, c.shown(!r.Passed()))
 			}
 			b.WriteString(fmt.Sprintf("     > %s\n     < %s\n     tools: [%s], %.1fs\n", t.Say, oneLine(t.Reply, 300), strings.Join(calls, ", "), t.Elapsed.Seconds()))
 		}

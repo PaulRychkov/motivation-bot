@@ -22,6 +22,7 @@ type AgentStore interface {
 	AddStep(ctx context.Context, runID uuid.UUID, step models.AgentStep) (models.AgentStep, error)
 	FinishRun(ctx context.Context, runID uuid.UUID, in models.RunFinish) (models.AgentRun, error)
 	Runs(ctx context.Context, q models.RunQuery) ([]models.AgentRun, error)
+	Run(ctx context.Context, chatID int64, id uuid.UUID) (models.AgentRun, error)
 	ThreadList(ctx context.Context, chatID int64) ([]models.ThreadSummary, error)
 	Usage(ctx context.Context, chatID int64) (models.UsageSummary, error)
 	SendMessage(ctx context.Context, chatID int64, channel string, in models.OutgoingMessage) (models.DialogMessage, error)
@@ -30,10 +31,16 @@ type AgentStore interface {
 	SearchDialog(ctx context.Context, chatID int64, q models.DialogQuery) ([]models.DialogMessage, error)
 	SaveAttachment(ctx context.Context, in models.Attachment) (models.Attachment, error)
 	Attachment(ctx context.Context, id uuid.UUID) (models.Attachment, error)
+	AttachmentThumb(ctx context.Context, id uuid.UUID) (models.Attachment, error)
 	Journal(ctx context.Context, chatID int64, q models.JournalQuery) (models.Journal, error)
 	OpenForm(ctx context.Context, chatID int64, channel string, in models.FormOpening) (models.FormCard, error)
 	PressForm(ctx context.Context, chatID int64, id uuid.UUID, act, channel string) (models.FormCard, error)
 	FormByID(ctx context.Context, chatID int64, id uuid.UUID) (models.FormCard, error)
+	ReviseMeal(ctx context.Context, chatID int64, in models.MealRevise) (models.MealRevision, error)
+	OpenEstimate(ctx context.Context, chatID int64) (models.OpenEstimate, bool, error)
+	LatestOrder(ctx context.Context, chatID int64) (models.Order, bool, error)
+	GetOrder(ctx context.Context, chatID int64, id uuid.UUID) (models.Order, error)
+	SaveOrder(ctx context.Context, chatID int64, in models.Order) (models.Order, error)
 }
 
 func (h *Handler) agentRoutes(in *gin.RouterGroup) {
@@ -41,6 +48,7 @@ func (h *Handler) agentRoutes(in *gin.RouterGroup) {
 	in.POST("/runs/:id/steps", h.addStep)
 	in.POST("/runs/:id/finish", h.finishRun)
 	in.GET("/runs/:chat_id", h.listRuns)
+	in.GET("/runs/:chat_id/:id", h.run)
 	in.GET("/threads/:chat_id", h.threads)
 	in.GET("/usage/:chat_id", h.usage)
 	in.GET("/messages/:chat_id", h.searchMessages)
@@ -53,6 +61,11 @@ func (h *Handler) agentRoutes(in *gin.RouterGroup) {
 	in.POST("/forms/:chat_id", h.openForm)
 	in.GET("/forms/:chat_id/:id", h.form)
 	in.POST("/forms/:chat_id/:id/press", h.pressForm)
+	in.POST("/meals/:chat_id/revise", h.reviseMeal)
+	in.GET("/estimates/:chat_id/open", h.openEstimate)
+	in.GET("/orders/:chat_id/latest", h.latestOrder)
+	in.GET("/orders/:chat_id/:id", h.order)
+	in.PUT("/orders/:chat_id", h.saveOrder)
 }
 
 func (h *Handler) answer(c *gin.Context, status int, body any, err error) {
@@ -144,6 +157,19 @@ func (h *Handler) listRuns(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.Query("limit"))
 	runs, err := h.svc.Runs(c.Request.Context(), models.RunQuery{ChatID: chatID, Thread: c.Query("thread"), Before: before, Limit: limit})
 	h.answer(c, http.StatusOK, gin.H{"runs": runs}, err)
+}
+
+func (h *Handler) run(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	id, ok := idParam(c)
+	if !ok {
+		return
+	}
+	run, err := h.svc.Run(c.Request.Context(), chatID, id)
+	h.answer(c, http.StatusOK, run, err)
 }
 
 func (h *Handler) threads(c *gin.Context) {
@@ -285,7 +311,11 @@ func (h *Handler) attachment(c *gin.Context) {
 	if !ok {
 		return
 	}
-	file, err := h.svc.Attachment(c.Request.Context(), id)
+	load := h.svc.Attachment
+	if c.Query("size") == "thumb" {
+		load = h.svc.AttachmentThumb
+	}
+	file, err := load(c.Request.Context(), id)
 	if err != nil {
 		h.fail(c, err)
 		return
@@ -315,4 +345,65 @@ func (h *Handler) journal(c *gin.Context) {
 	q.LeastMinutes, _ = strconv.Atoi(c.Query("least_minutes"))
 	journal, err := h.svc.Journal(c.Request.Context(), chatID, q)
 	h.answer(c, http.StatusOK, journal, err)
+}
+
+func (h *Handler) reviseMeal(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	in, ok := body[models.MealRevise](c)
+	if !ok {
+		return
+	}
+	out, err := h.svc.ReviseMeal(c.Request.Context(), chatID, in)
+	h.answer(c, http.StatusOK, out, err)
+}
+
+func (h *Handler) openEstimate(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	est, found, err := h.svc.OpenEstimate(c.Request.Context(), chatID)
+	h.answer(c, http.StatusOK, gin.H{"found": found, "estimate": est}, err)
+}
+
+func (h *Handler) latestOrder(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	order, found, err := h.svc.LatestOrder(c.Request.Context(), chatID)
+	var shown *models.Order
+	if found {
+		shown = &order
+	}
+	h.answer(c, http.StatusOK, gin.H{"order": shown}, err)
+}
+
+func (h *Handler) order(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	id, ok := idParam(c)
+	if !ok {
+		return
+	}
+	order, err := h.svc.GetOrder(c.Request.Context(), chatID, id)
+	h.answer(c, http.StatusOK, order, err)
+}
+
+func (h *Handler) saveOrder(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	in, ok := body[models.Order](c)
+	if !ok {
+		return
+	}
+	order, err := h.svc.SaveOrder(c.Request.Context(), chatID, in)
+	h.answer(c, http.StatusOK, order, err)
 }

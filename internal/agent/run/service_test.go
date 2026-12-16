@@ -19,6 +19,7 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/agent/prompts"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/react"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/skills"
+	"github.com/PaulRychkov/motivation-bot/internal/agent/worklog"
 	"github.com/PaulRychkov/motivation-bot/internal/config"
 	"github.com/PaulRychkov/motivation-bot/internal/contracts"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
@@ -31,12 +32,56 @@ type script struct {
 	mu      sync.Mutex
 	answers []openrouter.Message
 	asked   []openrouter.ChatRequest
+	order   string
+	judge   func(matter string) string
+	mayAsk  string
+	checks  []string
+	during  func()
+}
+
+const plainOrder = `{"task":"ответить Павлу","needs":[{"must":"дан ответ","check":"text"}]}`
+
+func approves(matter string) string {
+	quote := matter[strings.LastIndex(matter, "\n## Ответ, который собираются отправить\n")+len("\n## Ответ, который собираются отправить\n"):]
+	if _, card, shown := strings.Cut(matter, "## Показано Павлу карточкой\n"); shown {
+		quote, _, _ = strings.Cut(card, "\n\n")
+	}
+	raw, _ := json.Marshal(map[string]any{"needs": []map[string]any{{"id": 1, "met": true, "quote": quote}, {"id": 2, "met": true, "quote": quote}}})
+	return string(raw)
+}
+
+func (s *script) gate(in openrouter.ChatRequest) (string, bool) {
+	matter := in.Messages[len(in.Messages)-1].Content
+	switch system := in.Messages[0].Content; {
+	case strings.HasPrefix(system, "Ты разбираешь, чего Павел хочет"):
+		s.checks = append(s.checks, "order")
+		if s.order != "" {
+			return s.order, true
+		}
+		return plainOrder, true
+	case strings.HasPrefix(system, "Ты приёмщик"):
+		s.checks = append(s.checks, "judge")
+		if s.judge != nil {
+			return s.judge(matter), true
+		}
+		return approves(matter), true
+	case strings.HasPrefix(system, "Бот хочет задать"):
+		s.checks = append(s.checks, "question")
+		return s.mayAsk, true
+	}
+	return "", false
 }
 
 func (s *script) Chat(_ context.Context, in openrouter.ChatRequest) (openrouter.Message, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if text, mine := s.gate(in); mine {
+		return openrouter.Message{Role: models.RoleAssistant, Content: text}, nil
+	}
 	s.asked = append(s.asked, in)
+	if s.during != nil {
+		s.during()
+	}
 	if len(s.answers) == 0 {
 		return openrouter.Message{}, context.DeadlineExceeded
 	}
@@ -60,6 +105,8 @@ type fakeCore struct {
 	sent    []models.OutgoingMessage
 	edits   map[string]string
 	forms   []models.FormOpening
+	orders  []models.Order
+	deaf    bool
 }
 
 func (f *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -69,6 +116,22 @@ func (f *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	read := func(v any) { _ = json.NewDecoder(r.Body).Decode(v) }
 	path := r.URL.Path
 	switch {
+	case strings.Contains(path, "/orders/") && r.Method == http.MethodPut:
+		var in models.Order
+		read(&in)
+		reply(f.saveOrder(in))
+	case strings.HasSuffix(path, "/latest") && strings.Contains(path, "/orders/"):
+		out := map[string]any{"order": nil}
+		if n := len(f.orders); n > 0 {
+			out["order"] = f.orders[n-1]
+		}
+		reply(out)
+	case strings.Contains(path, "/orders/"):
+		for _, o := range f.orders {
+			if strings.HasSuffix(path, o.ID.String()) {
+				reply(o)
+			}
+		}
 	case strings.HasSuffix(path, "/profiles/ensure"):
 		reply(map[string]any{"profile": models.ChatProfile{ChatID: testChat, Timezone: "Asia/Qyzylorda", DefaultTone: "neutral"}})
 	case strings.Contains(path, "/profiles/"):
@@ -94,6 +157,10 @@ func (f *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.Contains(path, "/messages/") && r.Method == http.MethodPost:
 		var out models.OutgoingMessage
 		read(&out)
+		if f.deaf {
+			http.Error(w, "{}", http.StatusServiceUnavailable)
+			return
+		}
 		f.sent = append(f.sent, out)
 		reply(models.DialogMessage{ID: uuid.New()})
 	case strings.Contains(path, "/messages/") && r.Method == http.MethodPatch:
@@ -117,6 +184,20 @@ func (f *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		reply(map[string]any{})
 	}
+}
+
+func (f *fakeCore) saveOrder(in models.Order) models.Order {
+	if in.ID == uuid.Nil {
+		in.ID, in.CreatedAt = uuid.New(), time.Date(2026, 12, 14, 6, 0, 0, 0, time.UTC)
+	}
+	for i, o := range f.orders {
+		if o.ID == in.ID {
+			f.orders[i] = in
+			return in
+		}
+	}
+	f.orders = append(f.orders, in)
+	return in
 }
 
 type sink struct {
@@ -165,56 +246,110 @@ func stand(t *testing.T, core *fakeCore, answers ...openrouter.Message) (*Servic
 	}, llm, bus
 }
 
+func settle(t *testing.T, svc *Service) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := svc.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func message(role, origin, text string, at time.Time) models.DialogMessage {
 	return models.DialogMessage{ID: uuid.MustParse("1a2b3c4d-0000-4000-8000-000000000000"), Role: role, Origin: origin, Content: &text, CreatedAt: at}
 }
 
-func TestTheDialogSeesTimesAndChecksTheAnswerOnce(t *testing.T) {
+func (s *sink) reactions(t *testing.T) []string {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for _, raw := range s.sent[kafkax.TopicTgOutgoing] {
+		var m contracts.TgOutgoing
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		if m.ReactTo != 0 {
+			out = append(out, m.Reaction)
+		}
+		if m.Text != "" {
+			t.Errorf("a text went past the core: %q", m.Text)
+		}
+	}
+	return out
+}
+
+func tell(t *testing.T, svc *Service, text string) {
+	t.Helper()
+	raw, _ := json.Marshal(contracts.TgUpdate{ChatID: testChat, MessageID: 5, Text: text})
+	if err := svc.HandleMessage(context.Background(), kafkax.TopicTgUpdates, nil, raw); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTheDialogSeesTimesAndSendsOnlyTheAnswerThatPassed(t *testing.T) {
+	const asked, right = "Во сколько был зал и когда пошла работа?", "Зал был 09:45–10:21, работа пошла в 10:45."
 	at := time.Date(2026, 12, 14, 5, 45, 0, 0, time.UTC)
 	core := &fakeCore{
 		history: []models.DialogMessage{
 			message(models.RoleAssistant, models.OriginBackground, "Работа стоит уже 60 минут", at.Add(-20*time.Minute)),
-			message(models.RoleUser, models.OriginDialog, "Сейчас работа стартанула", at),
+			message(models.RoleUser, models.OriginDialog, asked, at),
 		},
 		journal: models.Journal{Entries: []models.JournalEntry{{}}, Text: "- 09:45–10:21 (36 мин) Тренировка [по браслету]\n"},
 	}
-	svc, llm, _ := stand(t, core,
-		openrouter.Message{Content: "Во сколько был зал?", Usage: openrouter.Usage{PromptTokens: 900, CostUSD: 0.001}},
-		openrouter.Message{Content: "[14.12 11:00 #ffffffff] Зал был 09:45–10:21, работа пошла в 10:45."},
+	svc, llm, bus := stand(t, core,
+		openrouter.Message{Content: "Во сколько был зал?", Model: "vendor/small", Attempts: 2, Usage: openrouter.Usage{PromptTokens: 900, ReasoningTokens: 40, CostUSD: 0.001}},
+		openrouter.Message{Content: "[14.12 11:00 #ffffffff] " + right},
 	)
-	raw, _ := json.Marshal(contracts.TgUpdate{ChatID: testChat, MessageID: 5, Text: "Сейчас работа стартанула"})
-	if err := svc.HandleMessage(context.Background(), kafkax.TopicTgUpdates, nil, raw); err != nil {
-		t.Fatal(err)
-	}
-	if len(core.sent) != 1 || core.sent[0].Text != "Зал был 09:45–10:21, работа пошла в 10:45." || core.sent[0].RunID == nil {
+	llm.order = `{"task":"сказать, когда были зал и работа","needs":[{"must":"названо время зала","check":"text"}]}`
+	tell(t, svc, asked)
+	settle(t, svc)
+	if len(core.sent) != 1 || core.sent[0].Text != right || core.sent[0].RunID == nil || !core.sent[0].Permit.Covers(right) {
 		t.Fatalf("sent %+v", core.sent)
 	}
-	if len(llm.asked) != 2 {
-		t.Fatalf("the model was asked %d times", len(llm.asked))
+	if len(llm.asked) != 2 || strings.Join(llm.checks, " ") != "order judge judge" {
+		t.Fatalf("the model was asked %d times, checks %v", len(llm.asked), llm.checks)
 	}
 	first := llm.asked[0].Messages
-	if !strings.Contains(first[0].Content, "09:45–10:21 (36 мин) Тренировка") {
-		t.Error("the journal is not in the prompt")
+	for _, want := range []string{"09:45–10:21 (36 мин) Тренировка", "## Задание, которое надо выполнить сейчас\nсказать, когда были зал и работа", "1. названо время зала"} {
+		if !strings.Contains(first[0].Content, want) {
+			t.Errorf("%q is not in the prompt", want)
+		}
 	}
-	if got := first[len(first)-1].Content; got != "[14.12 10:45 #1a2b3c4d] Сейчас работа стартанула" {
+	if got := first[len(first)-1].Content; got != "[14.12 10:45 #1a2b3c4d] "+asked {
 		t.Errorf("the last message is %q", got)
 	}
 	if got := first[len(first)-2].Content; !strings.Contains(got, "бот написал сам] Работа стоит уже 60 минут") {
 		t.Errorf("the background message is %q", got)
 	}
 	note := llm.asked[1].Messages[len(llm.asked[1].Messages)-1].Content
-	if !strings.Contains(note, "«Сейчас работа стартанула»") || !strings.Contains(note, "есть вопрос") {
-		t.Errorf("the check says %q", note)
+	if !strings.Contains(note, "Ответ не отправлен") || !strings.Contains(note, "Вопрос Павлу не нужен") {
+		t.Errorf("the gate says %q", note)
 	}
-	kinds := map[string]int{}
-	for _, step := range core.steps {
-		kinds[step.Kind]++
-	}
-	if kinds[models.StepModel] != 2 || kinds[models.StepCheck] != 1 || kinds[models.StepSkill] == 0 {
-		t.Errorf("steps %v", kinds)
-	}
-	if len(core.ends) != 1 || core.ends[0].Status != models.RunDone || core.runs[0].Thread != models.ThreadDialog {
+	if len(core.ends) != 1 || core.ends[0].Status != models.RunDone || core.runs[0].Thread != models.ThreadDialog || core.runs[0].Title != asked {
 		t.Errorf("run %+v %+v", core.runs, core.ends)
+	}
+	if len(core.orders) != 1 || core.orders[0].Status != models.OrderAnswered || core.orders[0].NextAt != nil || len(core.orders[0].Needs) != 1 {
+		t.Errorf("order %+v", core.orders)
+	}
+	if len(bus.reactions(t)) != 0 {
+		t.Error("an answered message needs no reaction")
+	}
+	var written models.AgentStep
+	var verdicts []string
+	for _, step := range core.steps {
+		if step.Kind == models.StepModel && step.Title == "Пишу ответ" && written.ID == uuid.Nil {
+			written = step
+		}
+		if step.Kind == models.StepCheck {
+			verdicts = append(verdicts, step.Title+": "+step.Summary)
+		}
+	}
+	if written.Model != "vendor/small" || written.Attempts != 2 || written.ReasoningTokens != 40 || written.PromptTokens != 900 || !strings.Contains(written.Input, "Системная инструкция:") || !strings.Contains(written.Input, asked) {
+		t.Errorf("the first model step: %+v", written)
+	}
+	if strings.Join(verdicts, "; ") != "Проверка перед отправкой: ответ не пропущен; Проверка перед отправкой: ответ пропущен" {
+		t.Errorf("checks %q", verdicts)
 	}
 }
 
@@ -241,6 +376,7 @@ func TestABackgroundMessageSaysOnlyWhatTheDataSays(t *testing.T) {
 		if err := svc.HandleMessage(context.Background(), kafkax.TopicAgentRequests, nil, raw); err != nil {
 			t.Fatal(err)
 		}
+		settle(t, svc)
 		resp := bus.response(t)
 		if resp.Text != tc.text || resp.Withheld != tc.withheld || resp.RunID == "" {
 			t.Errorf("%s: %+v", name, resp)
@@ -266,6 +402,7 @@ func TestTheBotCorrectsItsOwnMessage(t *testing.T) {
 	if err := svc.HandleMessage(context.Background(), kafkax.TopicAgentRequests, nil, raw); err != nil {
 		t.Fatal(err)
 	}
+	settle(t, svc)
 	if len(core.edits) != 1 || core.edits["#1a2b3c4d"] != "Зал был 09:45–10:21." {
 		t.Errorf("edits %v", core.edits)
 	}
@@ -274,5 +411,50 @@ func TestTheBotCorrectsItsOwnMessage(t *testing.T) {
 	}
 	if len(core.ends) != 1 || core.ends[0].Status != models.RunDone || core.ends[0].Result != "Исправил время зала." {
 		t.Errorf("end %+v", core.ends)
+	}
+}
+
+func TestTheFallbackAfterAFailedModelIsLoggedInRussian(t *testing.T) {
+	core := &fakeCore{}
+	svc, _, _ := stand(t, core)
+	raw, _ := json.Marshal(contracts.AgentRequest{CorrelationID: "c1", Kind: models.KindQuestion, Context: map[string]any{
+		"chat_id": testChat, "reason": "stall_nudge", "stall_minutes": 150, "pending_titles": []string{"Диплом"},
+	}})
+	if err := svc.HandleMessage(context.Background(), kafkax.TopicAgentRequests, nil, raw); err != nil {
+		t.Fatal(err)
+	}
+	settle(t, svc)
+	if len(core.runs) != 1 || core.runs[0].Title != "Работа стоит" || core.runs[0].Kind != models.KindQuestion {
+		t.Fatalf("run %+v", core.runs)
+	}
+	var model, fallback models.AgentStep
+	for _, step := range core.steps {
+		switch step.Kind {
+		case models.StepModel:
+			model = step
+		case models.StepLog:
+			fallback = step
+		}
+	}
+	if model.Title != "Пишу сообщение" || model.Error != "Модель не ответила вовремя" || model.RawError != "context deadline exceeded" {
+		t.Errorf("the model step: %+v", model)
+	}
+	if fallback.Title != "Модель не ответила, ушёл запасной текст" || fallback.Error != model.Error || fallback.RawError != model.RawError {
+		t.Errorf("the fallback step: %+v", fallback)
+	}
+}
+
+func TestAnActionOfTheAgentIsNotedInTheBodyThread(t *testing.T) {
+	core := &fakeCore{}
+	svc, _, _ := stand(t, core)
+	args := `{"weight": 80}`
+	svc.recordWrite(testChat, react.Step{Kind: react.StepTool, Name: "set_profile", Input: args, Output: "сохранено"})
+	svc.recordWrite(testChat, react.Step{Kind: react.StepTool, Name: "get_profile", Input: "{}", Output: "{}"})
+	settle(t, svc)
+	if len(core.runs) != 1 || core.runs[0].Thread != models.ThreadBody || core.runs[0].Title != worklog.Done("set_profile", args) || core.runs[0].Title == "" {
+		t.Fatalf("runs %+v", core.runs)
+	}
+	if len(core.steps) != 1 || core.steps[0].Kind != models.StepTool || core.steps[0].ID == uuid.Nil || len(core.ends) != 1 || core.ends[0].Status != models.RunDone {
+		t.Errorf("steps %+v ends %+v", core.steps, core.ends)
 	}
 }

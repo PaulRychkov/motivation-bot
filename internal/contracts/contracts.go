@@ -43,6 +43,8 @@ type TgOutgoing struct {
 	HTML            bool         `json:"html,omitempty"`
 	EditMessageID   int64        `json:"edit_message_id,omitempty"`
 	DeleteMessageID int64        `json:"delete_message_id,omitempty"`
+	ReactTo         int64        `json:"react_to,omitempty"`
+	Reaction        string       `json:"reaction,omitempty"`
 
 	// Action, when set, is a chat action instead of a message: "typing" shows "печатает…" while the agent works.
 	// Such an outgoing has no text and gets no TgSent.

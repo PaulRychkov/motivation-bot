@@ -9,7 +9,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/coreclient"
-	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
 func NewCoreTools(core *coreclient.Client, chatID int64) *Static {
@@ -95,48 +94,8 @@ func NewCoreTools(core *coreclient.Client, chatID int64) *Static {
 			return `{"status":"ok"}`, nil
 		})
 
-	s.Add("send_ping",
-		"Инициировать проактивное касание вне расписания: free_ping (лёгкий пинг, тратит дневной бюджет) или question (уточняющий вопрос, вне бюджета). Может быть подавлено тихими часами, паузой, бюджетом или skipped-задачей — тогда вернётся status=suppressed.",
-		map[string]any{
-			"type":     "object",
-			"required": []string{"kind", "reason"},
-			"properties": map[string]any{
-				"kind":             map[string]any{"type": "string", "enum": []string{"free_ping", "question"}},
-				"reason":           map[string]any{"type": "string", "description": "зачем пингуешь — попадёт в контекст генерации текста"},
-				"task_external_id": map[string]any{"type": "string", "description": "UUID задачи из tasks, если пинг про конкретную задачу"},
-				"target_date":      map[string]any{"type": "string", "description": "YYYY-MM-DD, день вхождения задачи"},
-			},
-		},
-		func(ctx context.Context, args json.RawMessage) (string, error) {
-			var in struct {
-				Kind           string  `json:"kind"`
-				Reason         string  `json:"reason"`
-				TaskExternalID *string `json:"task_external_id"`
-				TargetDate     *string `json:"target_date"`
-			}
-			if err := json.Unmarshal(args, &in); err != nil {
-				return "", fmt.Errorf("невалидные аргументы: %w", err)
-			}
-			req := models.AgentInterventionRequest{
-				ChatID:         chatID,
-				Kind:           in.Kind,
-				TaskExternalID: in.TaskExternalID,
-				TargetDate:     in.TargetDate,
-				Context:        map[string]any{"reason": in.Reason},
-			}
-			if in.TaskExternalID != nil {
-				src := models.SourceTasks
-				req.TaskSource = &src
-			}
-			res, err := core.CreateIntervention(ctx, req)
-			if err != nil {
-				return "", err
-			}
-			return MustJSON(res), nil
-		})
-
 	s.Add("save_note",
-		"Сохранить заметку в долгосрочную память (upsert по key). Ключи с неймспейсом через точку, например timing.best_ping_hours.",
+		"Сохранить заметку в долгосрочную память (upsert по key). Ключи с неймспейсом через точку, например timing.best_ping_hours. Заметка не меняет расписание, настройки и записи: для них есть свои инструменты.",
 		map[string]any{
 			"type":     "object",
 			"required": []string{"key", "note"},
@@ -335,9 +294,9 @@ func NewCoreTools(core *coreclient.Client, chatID int64) *Static {
 }
 
 var dayReportView = []string{
-	"date", "from", "to", "score", "score_parts", "productive_minutes", "sport_minutes", "distraction_minutes",
-	"neutral_minutes", "unknown_minutes", "focus_minutes", "laptop_useful_minutes", "longest_focus", "pickups",
-	"phone_screen_minutes", "coverage_percent", "preliminary", "plan",
+	"date", "wake", "from", "to", "score", "score_parts", "target_minutes", "productive_minutes", "sport_minutes",
+	"distraction_minutes", "neutral_minutes", "away_minutes", "unknown_minutes", "longest_focus", "work_from", "work_to",
+	"pickups", "phone_screen_minutes", "coverage_percent", "plan", "efforts", "food", "review", "blind",
 }
 
 // CompactDayReport keeps the figures and the text of a day report and drops its timelines.

@@ -1,7 +1,6 @@
 package logic
 
 import (
-	"strings"
 	"testing"
 	"time"
 
@@ -126,11 +125,11 @@ func TestBuildDayReportGoodDay(t *testing.T) {
 	if r.Plan.Percent == nil || *r.Plan.Percent != 79 || r.Plan.EffortDone != 1 || r.Plan.LargestLeftover != "Печать" {
 		t.Errorf("план: %+v", r.Plan)
 	}
-	if r.Score != 8.9 {
-		t.Errorf("оценка хорошего дня %.1f, ожидалось 8.9 (%+v)", r.Score, r.ScoreParts)
+	if r.Score == nil || *r.Score != 9.6 {
+		t.Errorf("оценка хорошего дня %v, ожидалось 9.6 (%+v)", r.Score, r.ScoreParts)
 	}
-	if !r.Preliminary || r.CoveragePercent != 60 {
-		t.Errorf("40%% окна без данных — оценка предварительная: %v, данных %d%%", r.Preliminary, r.CoveragePercent)
+	if r.Preliminary || r.CoveragePercent < 99 || r.AwayMinutes == 0 {
+		t.Errorf("телефон и ноутбук видны и молчат — человек не за экраном, а не «без данных»: %v, данных %d%%, не за экраном %d", r.Preliminary, r.CoveragePercent, r.AwayMinutes)
 	}
 	if r.Pickups == nil || *r.Pickups != 40 {
 		t.Errorf("разблокировки: %v", r.Pickups)
@@ -153,35 +152,15 @@ func TestPlanCompletionAloneDoesNotMakeGoodDay(t *testing.T) {
 		Tasks:    []models.DayTask{{Title: "Английский", Kind: models.DayTaskEffort, EffortMinutes: 20, ProgressMinutes: 25, Status: "completed"}},
 		Pomodoro: &models.PomodoroSummary{Total: 2, Credit: 2},
 		Sessions: []FocusSession{focus("Английский", 9, 0, 9, 25), focus("Работа", 11, 0, 11, 25)},
+		Laptop:   &LaptopReport{Segments: 1},
 		Phone:    phoneOf(150, phoneApp("YouTube", "video", 13, 0, 16, 0)),
 	}
 	r := BuildDayReport(in)
 	if r.Plan.Percent == nil || *r.Plan.Percent != 100 {
 		t.Fatalf("план выполнен полностью: %+v", r.Plan)
 	}
-	if r.Score >= 3 {
-		t.Errorf("день с 50 мин работы и 3 ч YouTube не может быть хорошим при выполненном плане: %.1f %+v", r.Score, r.ScoreParts)
-	}
-	if r.Score != 1.6 {
-		t.Errorf("оценка %.1f, ожидалось 1.6 по формуле", r.Score)
-	}
-}
-
-func TestEmptyDayScoresZeroAndReportsMissingSources(t *testing.T) {
-	r := BuildDayReport(DayReportInput{Date: "2026-12-10", Location: time.UTC, From: at(6, 0, 0), To: at(22, 0, 0)})
-	if r.Score != 0 || r.UnknownMinutes != 960 {
-		t.Errorf("день без данных: оценка %.1f, без данных %d", r.Score, r.UnknownMinutes)
-	}
-	if len(r.Missing()) != 6 {
-		t.Fatalf("все шесть источников отсутствуют: %+v", r.Missing())
-	}
-	text := RenderDayReport(r)
-	if !strings.Contains(text.Facts, "Нет данных: задачи — сервис задач недоступен") ||
-		!strings.Contains(text.Facts, "телефон — события телефона за этот день не приходили") {
-		t.Errorf("недостающие источники перечисляются одной строкой:\n%s", text.Facts)
-	}
-	if !strings.Contains(text.Facts, "06:00–22:00 без данных") {
-		t.Errorf("пустые часы склеиваются в одну строку:\n%s", text.Facts)
+	if r.Score == nil || *r.Score >= 3 {
+		t.Errorf("день с 50 мин работы и 3 ч YouTube не может быть хорошим при выполненном плане: %v %+v", r.Score, r.ScoreParts)
 	}
 }
 
@@ -249,52 +228,6 @@ func TestFocusSessionSpan(t *testing.T) {
 	}
 }
 
-func TestRenderDayReport(t *testing.T) {
-	r := BuildDayReport(goodDayInput())
-	text := RenderDayReport(r)
-	if text.Title != "Итог дня, чт 10.12 (06:00–22:00): 8,9/10 (оценка предварительная: данных 60%)" {
-		t.Errorf("заголовок: %q", text.Title)
-	}
-	for _, want := range []string{
-		"Время по видам (16 ч):",
-		"• продуктивно — 6 ч 40 мин (42%), из них 40 мин на ноутбуке вне помидоров",
-		"• спорт — 1 ч 10 мин (7%)",
-		"Самый длинный фокус: 2 ч (10:00–12:00).",
-		"Телефон: экран 40 мин, разблокировок 40.",
-		"План: 79% — помидоры 10 из 12, задачи на объём 1 из 2.",
-		"• программирование — 6 ч 20 мин (ноутбук)",
-		"06:00–07:00 без данных",
-		"18:00 спорт 30 (Зал), нейтрально 30 (Сборы в зал)",
-		"YouTube: «Лекция по Go» — 10 мин, ноутбук",
-		"Из чего оценка: объём 4,5 из 4,5 · фокус 1,5 из 1,5 · баланс 1,1 из 2 · спорт 1,0 из 1 · план 0,8 из 1.",
-	} {
-		if !strings.Contains(text.Facts, want) {
-			t.Errorf("в фактах нет %q:\n%s", want, text.Facts)
-		}
-	}
-	if strings.Contains(text.Facts, "Нет данных") {
-		t.Errorf("при всех источниках строки «Нет данных» нет")
-	}
-	if !strings.HasPrefix(text.Insights, "Хорошо: цель по продуктивному времени выполнена") || !strings.Contains(text.Insights, "Завтра: ") {
-		t.Errorf("детерминированные выводы:\n%s", text.Insights)
-	}
-	full := text.Fallback()
-	if !strings.HasPrefix(full, text.Title+" — продуктивно 6 ч 40 мин из цели 6 ч") || telegramLength(full) > TelegramTextLimit {
-		t.Errorf("фолбэк-текст (%d симв.):\n%s", telegramLength(full), full)
-	}
-}
-
-func TestComposeDayReportFitsTelegram(t *testing.T) {
-	facts := strings.Repeat("строка фактов про день и занятия\n", 400)
-	out := ComposeDayReport("Итог дня: 5,0/10", "обоснование", facts, "Хорошо: да\nПлохо: нет\nЗавтра: зал")
-	if telegramLength(out) > TelegramTextLimit {
-		t.Fatalf("сообщение длиннее лимита Telegram: %d", telegramLength(out))
-	}
-	if !strings.HasSuffix(out, "Завтра: зал") || !strings.Contains(out, "…") {
-		t.Errorf("урезаются факты, а не разбор:\n%s", out[len(out)-200:])
-	}
-}
-
 func TestParseLaptopReport(t *testing.T) {
 	loc, _ := time.LoadLocation("Asia/Qyzylorda")
 	full := `{"date":"2026-12-10","totals":{"useful_seconds":3600,"remote_seconds":600,"rest_seconds":0,"inactive_screen_seconds":120,"unknown_seconds":0},
@@ -357,8 +290,8 @@ func TestLaptopSpanClassAndBusy(t *testing.T) {
 		{"unplanned", "call", ClassNeutral, true},
 		{"unplanned", "popular_science", ClassNeutral, true},
 		{"rest", "games", ClassDistraction, false},
-		{"inactive_screen", "", ClassNeutral, false},
-		{"unknown", "other", ClassUnknown, false},
+		{"inactive_screen", "", ClassAway, false},
+		{"unknown", "other", ClassNeutral, false},
 	}
 	for _, c := range cases {
 		if got := LaptopSpanClass(c.kind, c.category); got != c.class {

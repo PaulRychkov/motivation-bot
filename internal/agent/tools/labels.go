@@ -18,7 +18,6 @@ var actionLabels = map[string]string{
 	"pomodoro_plan":            "обновил план помидоров",
 	"update_profile":           "сохранил настройки профиля",
 	"save_note":                "запомнил",
-	"send_ping":                "отправил сообщение",
 	"set_intervention_outcome": "отметил реакцию",
 	"report_event":             "записал время события",
 	"mute_nudges":              "отключил напоминания о работе",
@@ -35,9 +34,21 @@ var actionLabels = map[string]string{
 	"save_goal":                "записал цель",
 	"delete_record":            "удалил запись",
 	"switch_section":           "переключил раздел приложения",
+	"revise_meal":              "пересчитал еду",
 }
 
 // ActionLabel says what a tool that changes something did, or "" for a read-only tool.
 func ActionLabel(name string) string {
 	return actionLabels[name]
 }
+
+var aside = map[string]bool{
+	"save_note":                true,
+	"edit_message":             true,
+	"delete_message":           true,
+	"show_dishes":              true,
+	"ask_choice":               true,
+	"set_intervention_outcome": true,
+}
+
+func Aside(name string) bool { return aside[name] }

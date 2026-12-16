@@ -68,12 +68,6 @@ func (c *Client) PendingInterventions(ctx context.Context, chatID int64) ([]mode
 	return res.Interventions, err
 }
 
-func (c *Client) CreateIntervention(ctx context.Context, in models.AgentInterventionRequest) (models.AgentInterventionResult, error) {
-	var res models.AgentInterventionResult
-	err := c.do(ctx, http.MethodPost, "/internal/v1/interventions", in, &res)
-	return res, err
-}
-
 func (c *Client) SetInterventionOutcome(ctx context.Context, id uuid.UUID, outcome string) error {
 	path := "/internal/v1/interventions/" + id.String() + "/outcome"
 	return c.do(ctx, http.MethodPost, path, map[string]any{"outcome": outcome}, nil)

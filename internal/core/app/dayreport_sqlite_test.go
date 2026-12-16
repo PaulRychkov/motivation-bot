@@ -18,7 +18,9 @@ import (
 	gormlogger "gorm.io/gorm/logger"
 
 	"github.com/PaulRychkov/motivation-bot/internal/config"
+	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
+	"github.com/PaulRychkov/motivation-bot/internal/kafkax"
 	"github.com/PaulRychkov/motivation-bot/internal/sqlitemigrate"
 	migrationssqlite "github.com/PaulRychkov/motivation-bot/migrations_sqlite"
 )
@@ -145,7 +147,7 @@ func TestDayReportToleratesMissingSources(t *testing.T) {
 	}
 	mu.Unlock()
 	r := view.Report
-	if r.From != "09:00" || r.To != "00:00" || r.DistractionMinutes != 30 || r.Pickups == nil || *r.Pickups != 1 {
+	if r.From != "10:00" || r.WakeSource != logic.WakeByActivity || r.To != "00:00" || r.DistractionMinutes != 30 || r.Pickups == nil || *r.Pickups != 1 {
 		t.Errorf("окно %s–%s, отвлечения %d, поднятия %v", r.From, r.To, r.DistractionMinutes, r.Pickups)
 	}
 	var missing []string
@@ -155,7 +157,7 @@ func TestDayReportToleratesMissingSources(t *testing.T) {
 	if strings.Join(missing, ",") != "задачи,помидоры,ноутбук,браузер,браслет" {
 		t.Errorf("недоступные источники: %v", missing)
 	}
-	if !strings.Contains(view.Message, "Нет данных:") || !strings.Contains(view.Message, "YouTube") {
+	if r.Score != nil || !strings.Contains(view.Message, "данных почти нет") || !strings.Contains(view.Message, "• телефон с 11:00 и сон за ночь") {
 		t.Errorf("детерминированный текст:\n%s", view.Message)
 	}
 }
@@ -186,8 +188,7 @@ func TestScheduledDayReportCreatedOncePerDay(t *testing.T) {
 	if len(ivs) != 1 {
 		t.Fatalf("отчёт о дне за день должен быть один, получено %d", len(ivs))
 	}
-	if !strings.HasPrefix(ivs[0].Body, "Итог дня, вт 08.12 (09:00–22:00):") || !strings.Contains(ivs[0].Body, "YouTube") ||
-		!strings.Contains(ivs[0].Body, "Хорошо: заметных плюсов по данным нет.") {
+	if !strings.HasPrefix(ivs[0].Body, "Итог дня, вт 08.12:") || !strings.Contains(ivs[0].Body, "Не видно") {
 		t.Errorf("тело интервенции — детерминированный отчёт:\n%s", ivs[0].Body)
 	}
 	if !ivs[0].WindowEndsAt.After(ivs[0].SentAt) {
@@ -195,7 +196,13 @@ func TestScheduledDayReportCreatedOncePerDay(t *testing.T) {
 	}
 	sender.mu.Lock()
 	defer sender.mu.Unlock()
-	if len(sender.topics) != 1 {
+	requests := 0
+	for _, topic := range sender.topics {
+		if topic == kafkax.TopicAgentRequests {
+			requests++
+		}
+	}
+	if requests != 1 {
 		t.Errorf("запрос агенту уходит один раз: %v", sender.topics)
 	}
 }
@@ -230,7 +237,7 @@ func TestDayReportFallsBackToPhoneSnapshot(t *testing.T) {
 	if r.PhoneSummaryAt != "23:30" || r.Pickups == nil || *r.Pickups != 47 || r.DistractionMinutes != 227 {
 		t.Errorf("берётся последняя сводка своего чата до конца окна: %s, %v, отвлечения %d", r.PhoneSummaryAt, r.Pickups, r.DistractionMinutes)
 	}
-	if !strings.Contains(view.Message, "по сводке на 23:30, по часам не разложено") || !strings.Contains(view.Message, "оценка предварительная: данных") {
+	if !strings.Contains(view.Message, "ноутбук не виден, оценки нет") || !strings.Contains(view.Message, "Отвлечения 3 ч 47 мин (YouTube 3 ч 20 мин, Brawl Stars 27 мин)") {
 		t.Errorf("текст отчёта:\n%s", view.Message)
 	}
 }
@@ -248,9 +255,6 @@ func TestDayReportCoversTheEveningAfterTheReportHour(t *testing.T) {
 	}
 	if view.Report.PhoneSummaryAt != "22:20" || view.Report.DistractionMinutes != 192 {
 		t.Errorf("summary at %s, distraction %d", view.Report.PhoneSummaryAt, view.Report.DistractionMinutes)
-	}
-	if !strings.Contains(view.Message, "по сводке на 22:20") {
-		t.Errorf("report text:\n%s", view.Message)
 	}
 }
 
@@ -292,7 +296,7 @@ func TestDayReportShowsBandSleepAndWorkouts(t *testing.T) {
 	if r.Pickups != nil && *r.Pickups != 0 {
 		t.Fatalf("band records are not phone pickups: %d", *r.Pickups)
 	}
-	for _, want := range []string{"Сон по браслету: 23:40–06:35", "Тренировки по браслету: 07:15–08:25 силовая (1 ч 10 мин)"} {
+	for _, want := range []string{"Сон 23:40–06:35", "Тренировка 07:15–08:25, 1 ч 10 мин"} {
 		if !strings.Contains(view.Message, want) {
 			t.Fatalf("report misses %q:\n%s", want, view.Message)
 		}
@@ -315,16 +319,12 @@ func TestDayReportSaysWhenNothingArrived(t *testing.T) {
 	}
 	msg := view.Message
 	for _, want := range []string{
-		"Данные за день не пришли ни из одного источника",
-		"отчёт активности ноутбука недоступен (отвечает 502)",
-		"события телефона за этот день не приходили (последние данные пришли ",
-		"сон и тренировки из Health Connect за сутки не приходили (от телефона не приходило ничего)",
+		"данных почти нет",
+		"• ноутбук — сервер помидоров не ответил (отвечает 502)",
+		"• телефон весь день и сон за ночь — данные ещё не дошли",
 	} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("нет %q в тексте:\n%s", want, msg)
 		}
-	}
-	if !strings.HasPrefix(view.Text.Facts, "⚠️") {
-		t.Errorf("предупреждение должно идти первым:\n%s", view.Text.Facts)
 	}
 }

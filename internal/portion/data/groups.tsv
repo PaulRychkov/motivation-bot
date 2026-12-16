@@ -1,0 +1,22 @@
+id	title_ru	title_en	families	kcal_g_low	kcal_g_high	hidden_carrier
+whole_grains	Цельные злаки	Whole grains	51,52,55,56,57	0.71	4.07	no
+refined_grains	Рафинированные злаки	Refined grains	51,52,55,56,57	0.71	4.07	no
+legumes	Бобовые	Legumes	41	0.58	3.83	no
+vegetables_leafy	Листовые овощи и зелень	Leafy vegetables	72	0.19	0.92	no
+vegetables_other	Овощи	Other vegetables	71,73,74,75	0.21	3.09	no
+fruit	Фрукты	Fruit	61,62,63	0.29	3.10	no
+berries	Ягоды	Berries	63	0.32	2.35	no
+nuts_seeds	Орехи и семена	Nuts and seeds	42,43,44	2.49	6.68	no
+red_meat	Красное мясо	Red meat	21,22,23	1.42	4.51	no
+processed_meat	Колбасы и мясные изделия	Processed meat	22,25	1.15	4.68	no
+poultry	Птица	Poultry	24	1.44	3.07	no
+fish	Рыба и морепродукты	Fish and seafood	26	0.89	2.65	no
+eggs	Яйца	Eggs	31,32,33	0.90	3.06	no
+dairy	Молочные продукты	Dairy	11,12,13	0.40	3.62	no
+cheese	Сыр	Cheese	14	0.82	3.93	no
+oils	Масла и жиры	Oils and fats	81,82	3.46	8.85	yes
+sweets	Сладости и десерты	Sweets and desserts	53,91,13	1.24	5.26	yes
+drinks	Напитки	Drinks	92,93,94,64,11	0.01	3.02	no
+sauces	Соусы	Sauces	83,744	0.26	4.77	yes
+ready_dishes	Готовые блюда	Ready dishes	27,28,58,59,77,75	0.35	2.97	no
+other	Прочее	Other		0.00	9.00	no

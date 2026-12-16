@@ -25,6 +25,8 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/logger"
 )
 
+const traceFlushTimeout = 15 * time.Second
+
 func main() {
 	cfg := config.Load()
 	log, err := logger.New("agent-service")
@@ -48,7 +50,7 @@ func main() {
 	defer prod.Close()
 
 	llm := openrouter.New(cfg.OpenRouterAPIKey, cfg.OpenRouterBaseURL)
-	llm.ReasoningEffort, llm.Fallback = cfg.LLMReasoningEffort, cfg.LLMFallbackModel
+	llm.ReasoningEffort, llm.Interchangeable = cfg.LLMReasoningEffort, cfg.DialogModels()
 	store := prompts.New(cfg.PromptDir, bot.PromptsFS, run.Fallbacks)
 	library, err := skills.Load(bot.SkillsFS)
 	if err != nil {
@@ -99,6 +101,11 @@ func main() {
 
 	if err := consumer.Run(ctx); err != nil {
 		log.Error("consumer", zap.Error(err))
+	}
+	flushed, cancel := context.WithTimeout(context.Background(), traceFlushTimeout)
+	defer cancel()
+	if err := svc.Close(flushed); err != nil {
+		log.Warn("трасса дописана не вся", zap.Error(err))
 	}
 	log.Info("остановка agent-service")
 }

@@ -14,6 +14,7 @@ type FormCard struct {
 	Status string    `json:"status"`
 	View   any       `json:"view"`
 	Text   string    `json:"text"`
+	Answer string    `json:"answer,omitempty"`
 }
 
 type FormOpening struct {
@@ -42,6 +43,7 @@ type WorkoutReport struct {
 }
 
 type MealReport struct {
+	Token  string     `json:"token,omitempty"`
 	Record string     `json:"record,omitempty"`
 	Kind   string     `json:"kind,omitempty"`
 	Title  string     `json:"title,omitempty"`
@@ -52,8 +54,16 @@ type MealReport struct {
 }
 
 type MealItem struct {
-	Name   string             `json:"name"`
-	Grams  float64            `json:"grams"`
-	Food   string             `json:"food,omitempty"`
-	Per100 map[string]float64 `json:"per_100,omitempty"`
+	Name      string             `json:"name"`
+	Amount    string             `json:"amount,omitempty"`
+	Grams     float64            `json:"grams,omitempty"`
+	Count     float64            `json:"count,omitempty"`
+	Group     string             `json:"group,omitempty"`
+	State     string             `json:"state,omitempty"`
+	Flags     []string           `json:"flags,omitempty"`
+	Guess     float64            `json:"guess,omitempty"`
+	GuessLow  float64            `json:"guess_low,omitempty"`
+	GuessHigh float64            `json:"guess_high,omitempty"`
+	Food      string             `json:"food,omitempty"`
+	Per100    map[string]float64 `json:"per_100,omitempty"`
 }

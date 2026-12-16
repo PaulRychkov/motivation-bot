@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,14 +24,22 @@ type Client struct {
 	ReasoningEffort string
 	// RetryDelays are the waits before repeating a request the gateway shed with 429 or 5xx.
 	RetryDelays []time.Duration
-	// Fallback answers while the model of a request is over the rate limit of the gateway.
-	Fallback string
+	Interchangeable []string
 
-	mu      sync.Mutex
-	limited map[string]time.Time
+	mu     sync.Mutex
+	closed map[string]time.Time
 }
 
-const longestWait = 90 * time.Second
+const (
+	longestWait    = 90 * time.Second
+	unavailableFor = 30 * time.Minute
+)
+
+var unavailableRe = regexp.MustCompile(`(?i)"type"\s*:\s*"model_|model[^"]{0,80}\bnot (?:available|found)`)
+
+func unavailable(status int, body []byte) bool {
+	return (status == http.StatusForbidden || status == http.StatusNotFound) && unavailableRe.Match(body)
+}
 
 func New(apiKey, baseURL string) *Client {
 	return &Client{
@@ -54,9 +63,10 @@ type Message struct {
 	// FinishReason is why the model stopped ("stop", "length", "tool_calls"). It is never sent back.
 	FinishReason string `json:"-"`
 
-	Images []string `json:"-"`
-	Usage  Usage    `json:"-"`
-	Model  string   `json:"-"`
+	Images   []string `json:"-"`
+	Usage    Usage    `json:"-"`
+	Model    string   `json:"-"`
+	Attempts int      `json:"-"`
 }
 
 type Usage struct {
@@ -205,30 +215,32 @@ func (c *Client) Chat(ctx context.Context, in ChatRequest) (Message, error) {
 		return msg, nil
 	}
 	again.Usage = again.Usage.Plus(msg.Usage)
+	again.Attempts += msg.Attempts
 	return again, nil
 }
 
 func (c *Client) once(ctx context.Context, in ChatRequest) (Message, error) {
-	model, status, raw, err := c.sendRetrying(ctx, in)
+	model, status, raw, attempts, err := c.sendRetrying(ctx, in)
+	failed := Message{Attempts: attempts}
 	if err != nil {
-		return Message{}, err
+		return failed, err
 	}
 	if status != http.StatusOK {
-		return Message{}, &HTTPError{Status: status, Body: truncate(string(raw), 500)}
+		return failed, &HTTPError{Status: status, Body: truncate(string(raw), 500)}
 	}
 	var cr chatResponse
 	if err := json.Unmarshal(raw, &cr); err != nil {
-		return Message{}, fmt.Errorf("parse openrouter response: %w (%s)", err, truncate(string(raw), 300))
+		return failed, fmt.Errorf("parse openrouter response: %w (%s)", err, truncate(string(raw), 300))
 	}
 	if cr.Error != nil {
-		return Message{}, fmt.Errorf("openrouter: %s", cr.Error.Message)
+		return failed, fmt.Errorf("openrouter: %s", cr.Error.Message)
 	}
 	if len(cr.Choices) == 0 {
-		return Message{}, fmt.Errorf("openrouter: пустой ответ")
+		return failed, fmt.Errorf("openrouter: пустой ответ")
 	}
 	msg := cr.Choices[0].Message
 	msg.FinishReason = cr.Choices[0].FinishReason
-	msg.Usage, msg.Model = cr.Usage.usage(), cr.Model
+	msg.Usage, msg.Model, msg.Attempts = cr.Usage.usage(), cr.Model, attempts
 	if msg.Model == "" {
 		msg.Model = model
 	}
@@ -243,59 +255,68 @@ func (c *Client) once(ctx context.Context, in ChatRequest) (Message, error) {
 	return msg, nil
 }
 
-func (c *Client) sendRetrying(ctx context.Context, in ChatRequest) (string, int, []byte, error) {
-	asked := in.Model
+func (c *Client) sendRetrying(ctx context.Context, in ChatRequest) (string, int, []byte, int, error) {
+	options := c.options(in)
 	for attempt := 0; ; attempt++ {
-		in.Model, _ = c.free(asked)
+		in.Model, _ = c.open(options)
 		body, err := json.Marshal(in)
 		if err != nil {
-			return in.Model, 0, nil, fmt.Errorf("marshal chat request: %w", err)
+			return in.Model, 0, nil, attempt, fmt.Errorf("marshal chat request: %w", err)
 		}
 		status, raw, retryAfter, err := c.send(ctx, body)
 		if err != nil {
-			return in.Model, 0, nil, err
+			return in.Model, 0, nil, attempt + 1, err
 		}
-		if (status != http.StatusTooManyRequests && status < 500) || attempt >= len(c.RetryDelays) {
-			return in.Model, status, raw, nil
+		gone := unavailable(status, raw)
+		if (status != http.StatusTooManyRequests && status < 500 && !gone) || attempt >= len(c.RetryDelays) {
+			return in.Model, status, raw, attempt + 1, nil
 		}
 		wait := max(c.RetryDelays[attempt], retryAfter)
-		if status == http.StatusTooManyRequests {
-			c.limit(in.Model, wait)
-			_, wait = c.free(asked)
+		if gone {
+			wait = unavailableFor
+		}
+		if gone || status == http.StatusTooManyRequests {
+			c.close(in.Model, wait)
+			_, wait = c.open(options)
 		}
 		if deadline, ok := ctx.Deadline(); wait > longestWait || (ok && time.Until(deadline) <= wait) {
-			return in.Model, status, raw, nil
+			return in.Model, status, raw, attempt + 1, nil
 		}
 		select {
 		case <-ctx.Done():
-			return in.Model, 0, nil, ctx.Err()
+			return in.Model, 0, nil, attempt + 1, ctx.Err()
 		case <-time.After(wait):
 		}
 	}
 }
 
-func (c *Client) limit(model string, wait time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.limited == nil {
-		c.limited = map[string]time.Time{}
+func (c *Client) options(in ChatRequest) []string {
+	withImages := slices.ContainsFunc(in.Messages, func(m Message) bool { return len(m.Images) > 0 })
+	if withImages || !slices.Contains(c.Interchangeable, in.Model) {
+		return []string{in.Model}
 	}
-	c.limited[model] = time.Now().Add(wait)
+	return append([]string{in.Model}, c.Interchangeable...)
 }
 
-func (c *Client) free(asked string) (string, time.Duration) {
+func (c *Client) close(model string, wait time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	wait := time.Until(c.limited[asked])
-	if wait <= 0 {
-		return asked, 0
+	if c.closed == nil {
+		c.closed = map[string]time.Time{}
 	}
-	if c.Fallback != "" {
-		if other := time.Until(c.limited[c.Fallback]); other < wait {
-			return c.Fallback, max(other, 0)
+	c.closed[model] = time.Now().Add(wait)
+}
+
+func (c *Client) open(options []string) (string, time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	best, shortest := options[0], max(0, time.Until(c.closed[options[0]]))
+	for _, model := range options[1:] {
+		if wait := max(0, time.Until(c.closed[model])); wait < shortest {
+			best, shortest = model, wait
 		}
 	}
-	return asked, wait
+	return best, shortest
 }
 
 func (c *Client) send(ctx context.Context, body []byte) (int, []byte, time.Duration, error) {

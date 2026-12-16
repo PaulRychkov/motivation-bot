@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 	"time"
@@ -15,11 +16,14 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 	"github.com/PaulRychkov/motivation-bot/internal/core/pomoclient"
+	"github.com/PaulRychkov/motivation-bot/internal/core/tasksclient"
 )
 
 const (
 	dayReportBuildTimeout  = 60 * time.Second
 	phoneSnapshotScanLimit = 400
+	reportHistoryDays      = 6
+	lastWorkoutLookback    = 30 * 24 * time.Hour
 )
 
 func (a *App) dayReportMinute(p models.ChatProfile) int {
@@ -43,8 +47,7 @@ func (a *App) DayReport(ctx context.Context, chatID int64, date string) (logic.D
 	if err != nil {
 		return logic.DayReportView{}, err
 	}
-	text := logic.RenderDayReport(report)
-	return logic.DayReportView{Report: report, Text: text, Message: text.Fallback()}, nil
+	return logic.DayReportView{Report: report, Message: logic.RenderDayReport(report)}, nil
 }
 
 func (a *App) createDayReport(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, localDate string) error {
@@ -56,18 +59,15 @@ func (a *App) createDayReport(ctx context.Context, p models.ChatProfile, loc *ti
 	iv, err := a.createIntervention(ctx, p, loc, now, createParams{
 		Kind:        models.KindDayReport,
 		TriggeredBy: models.TriggerSchedule,
-		Body:        text.Fallback(),
-		Context: map[string]any{
-			"kind_hint": "итог дня с объективной оценкой продуктивности",
-			"report":    dayReportContext(report, text),
-		},
+		Body:        text,
+		Context:     map[string]any{"text": text, "day_report": report},
 	})
 	if err != nil {
 		return err
 	}
 	if iv != nil {
 		a.Log.Info("отчёт о дне создан",
-			zap.Int64("chat_id", p.ChatID), zap.String("date", localDate), zap.Float64("score", report.Score),
+			zap.Int64("chat_id", p.ChatID), zap.String("date", localDate), zap.Float64p("score", report.Score),
 			zap.Int("productive_min", report.ProductiveMinutes), zap.Int("distraction_min", report.DistractionMinutes),
 			zap.Int("unknown_min", report.UnknownMinutes))
 	}
@@ -75,32 +75,92 @@ func (a *App) createDayReport(ctx context.Context, p models.ChatProfile, loc *ti
 }
 
 func (a *App) buildDayReport(ctx context.Context, p models.ChatProfile, loc *time.Location, date string, now time.Time) (logic.DayReport, error) {
-	reportMin := a.dayReportMinute(p)
-	from, err := logic.MinuteOfLocalDay(loc, date, logic.DayReportStartMinute(p.MorningPlanMin, reportMin))
+	ctx, cancel := context.WithTimeout(ctx, dayReportBuildTimeout)
+	defer cancel()
+	in, err := a.dayReportInput(ctx, p, loc, date, now)
 	if err != nil {
 		return logic.DayReport{}, err
 	}
+	in.History = a.daysBefore(ctx, p, loc, date, now)
+	report := logic.BuildDayReport(in)
+	if missing := report.Missing(); len(missing) > 0 {
+		a.Log.Warn("отчёт о дне: нет части данных", zap.Int64("chat_id", p.ChatID), zap.String("date", date), zap.Any("missing", missing))
+	}
+	return report, nil
+}
+
+func (a *App) daysBefore(ctx context.Context, p models.ChatProfile, loc *time.Location, date string, now time.Time) []logic.DayReport {
+	midnight, err := time.ParseInLocation("2006-01-02", date, loc)
+	if err != nil {
+		return nil
+	}
+	out := make([]logic.DayReport, 0, reportHistoryDays)
+	for back := 1; back <= reportHistoryDays; back++ {
+		in, err := a.dayReportInput(ctx, p, loc, midnight.AddDate(0, 0, -back).Format("2006-01-02"), now)
+		if err != nil {
+			a.Log.Warn("отчёт о дне: прошлый день недоступен", zap.String("date", date), zap.Int("back", back), zap.Error(err))
+			break
+		}
+		out = append(out, logic.BuildDayReport(in))
+	}
+	return out
+}
+
+func (a *App) dayReportInput(ctx context.Context, p models.ChatProfile, loc *time.Location, date string, now time.Time) (logic.DayReportInput, error) {
+	midnight, _, err := logic.LocalDayBoundsUTC(loc, date)
+	if err != nil {
+		return logic.DayReportInput{}, err
+	}
 	span, err := a.daySpan(ctx, p.ChatID, loc, date, now)
 	if err != nil {
-		return logic.DayReport{}, err
+		return logic.DayReportInput{}, err
 	}
 	to := span.To.UTC()
 	if now.Before(to) {
 		to = now
 	}
-	if !to.After(from) {
-		from = span.From.UTC()
-	}
-	ctx, cancel := context.WithTimeout(ctx, dayReportBuildTimeout)
-	defer cancel()
-
 	in := logic.DayReportInput{
 		Date:          date,
 		Location:      loc,
-		From:          from,
 		To:            to,
 		TargetMinutes: a.Cfg.DayReportTargetMin,
+		PlannedWake:   midnight.Add(time.Duration(logic.DayReportStartMinute(p.MorningPlanMin, a.dayReportMinute(p))) * time.Minute),
+		PlannedEnd:    midnight.Add(time.Duration(p.EveningReviewMin) * time.Minute),
 	}
+	if health, err := a.healthSessions(ctx, p.ChatID, midnight.Add(-lastWorkoutLookback), to); err == nil {
+		in.HealthOK = true
+		for _, s := range health {
+			if s.End.After(midnight.Add(-logic.HealthLookback)) {
+				in.Health = append(in.Health, s)
+			}
+		}
+		for _, w := range logic.Workouts(health, midnight.Add(-lastWorkoutLookback), midnight) {
+			if in.LastWorkout == nil || w.End.After(*in.LastWorkout) {
+				in.LastWorkout = &w.End
+			}
+		}
+	} else {
+		a.Log.Warn("отчёт о дне: сон и тренировки недоступны", zap.Error(err))
+	}
+	signs := a.awake(ctx, p.ChatID, midnight)
+	if raw, err := a.PomoReport.LaptopReport(ctx, date, loc.String()); err == nil {
+		if rep, perr := logic.ParseLaptopReport(raw, loc); perr == nil {
+			in.Laptop = &rep
+			signs = append(signs, rep.Signs()...)
+		} else {
+			in.LaptopErr = "отчёт не разобран"
+			a.Log.Warn("отчёт о дне: отчёт активности ноутбука не разобран", zap.Error(perr))
+		}
+	} else {
+		in.LaptopErr = serviceReason(err)
+		a.Log.Warn("отчёт о дне: активность ноутбука недоступна", zap.Error(err))
+	}
+	in.Wake = logic.WakeTime(midnight, in.PlannedWake, logic.NightSleep(in.Health, date, loc), signs)
+	in.From = in.Wake.At.UTC()
+	if !to.After(in.From) {
+		in.From = span.From.UTC()
+	}
+	from := in.From
 	if occs, err := a.Tasks.Occurrences(ctx, date, date, ""); err == nil {
 		in.Tasks = logic.BuildDayTasks(occs)
 		in.TasksOK = true
@@ -110,6 +170,9 @@ func (a *App) buildDayReport(ctx context.Context, p models.ChatProfile, loc *tim
 	} else {
 		in.TasksErr = serviceReason(err)
 		a.Log.Warn("отчёт о дне: задачи недоступны", zap.Error(err))
+	}
+	if food, err := a.Tasks.Nutrition(ctx, date, date); err == nil {
+		in.Food = foodLine(food, date)
 	}
 	if span.Has(now) {
 		in.Pomodoro = a.pomodoroSummary(ctx)
@@ -121,37 +184,32 @@ func (a *App) buildDayReport(ctx context.Context, p models.ChatProfile, loc *tim
 		in.SessionsErr = serviceReason(err)
 		a.Log.Warn("отчёт о дне: сессии помидора недоступны", zap.Error(err))
 	}
-	if raw, err := a.PomoReport.LaptopReport(ctx, date, loc.String()); err == nil {
-		if rep, perr := logic.ParseLaptopReport(raw, loc); perr == nil {
-			in.Laptop = &rep
-		} else {
-			a.Log.Warn("отчёт о дне: отчёт активности ноутбука не разобран", zap.Error(perr))
-		}
-	} else {
-		in.LaptopErr = serviceReason(err)
-		a.Log.Warn("отчёт о дне: активность ноутбука недоступна", zap.Error(err))
-	}
 	if timeline, err := a.phoneTimeline(ctx, p.ChatID, from, to, loc); err == nil {
 		in.Phone = &timeline
 	} else {
 		a.Log.Warn("отчёт о дне: таймлайн телефона недоступен", zap.Error(err))
 	}
 	in.PhoneSummary = a.phoneDaySummary(ctx, p.ChatID, date, to, loc)
-	if health, err := a.healthSessions(ctx, p.ChatID, from.Add(-logic.HealthLookback), to); err == nil {
-		in.Health = health
-		in.HealthOK = true
-	} else {
-		a.Log.Warn("отчёт о дне: сон и тренировки недоступны", zap.Error(err))
-	}
 	in.PhoneLastSeen = a.lastDeviceEvent(ctx, p.ChatID, nil)
 	in.BandLastSeen = a.lastDeviceEvent(ctx, p.ChatID, []string{logic.PhoneSleep, logic.PhoneWorkout})
 	in.PhoneApp = a.phoneAppState(ctx, p.ChatID)
 	in.PhoneAppSilent = a.phoneAppSilent()
-	report := logic.BuildDayReport(in)
-	if missing := report.Missing(); len(missing) > 0 {
-		a.Log.Warn("отчёт о дне: нет части данных", zap.Int64("chat_id", p.ChatID), zap.String("date", date), zap.Any("missing", missing))
+	return in, nil
+}
+
+func foodLine(n tasksclient.Nutrition, date string) *logic.FoodLine {
+	for _, day := range n.Days {
+		if day.Date != date || day.Meals == 0 {
+			continue
+		}
+		whole := func(v float64) int { return int(math.Round(v)) }
+		goals := n.Targets.Values
+		return &logic.FoodLine{
+			Meals: day.Meals, Kcal: whole(day.Total["kcal"]), KcalGoal: whole(goals["kcal"]),
+			Protein: whole(day.Total["protein"]), ProteinGoal: whole(goals["protein"]),
+		}
 	}
-	return report, nil
+	return nil
 }
 
 // lastDeviceEvent is when the phone last delivered an event of the kinds (any kind when nil) for
@@ -291,44 +349,4 @@ func focusSessions(sessions []pomoclient.Session, now time.Time) []logic.FocusSe
 		}
 	}
 	return out
-}
-
-func dayReportContext(r logic.DayReport, t logic.DayReportText) map[string]any {
-	youtube := r.YouTube
-	if len(youtube) > 8 {
-		youtube = youtube[:8]
-	}
-	return map[string]any{
-		"title":            t.Title,
-		"justification":    t.Justification,
-		"facts_text":       t.Facts,
-		"insights_text":    t.Insights,
-		"score":            r.Score,
-		"score_parts":      r.ScoreParts,
-		"missing":          r.Missing(),
-		"preliminary":      r.Preliminary,
-		"coverage_percent": r.CoveragePercent,
-		"metrics": map[string]any{
-			"window":                      r.From + "–" + r.To,
-			"window_minutes":              r.WindowMinutes,
-			"target_productive_minutes":   r.TargetMinutes,
-			"productive_minutes":          r.ProductiveMinutes,
-			"unplaced_productive_minutes": r.UnplacedProductive,
-			"unplaced_phone_minutes":      r.UnplacedPhone,
-			"phone_measured":              r.PhoneMeasured,
-			"phone_summary_at":            r.PhoneSummaryAt,
-			"laptop_by_hours":             r.LaptopByHours,
-			"distraction_minutes":         r.DistractionMinutes,
-			"sport_minutes":               r.SportMinutes,
-			"events":                      r.Events,
-			"neutral_minutes":             r.NeutralMinutes,
-			"unknown_minutes":             r.UnknownMinutes,
-			"longest_focus":               r.LongestFocus,
-			"pickups":                     r.Pickups,
-			"phone_screen_minutes":        r.PhoneScreenMinutes,
-			"plan":                        r.Plan,
-			"top_distractions":            r.TopDistractions,
-			"youtube":                     youtube,
-		},
-	}
 }

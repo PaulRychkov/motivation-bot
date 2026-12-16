@@ -13,6 +13,7 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 	"github.com/PaulRychkov/motivation-bot/internal/core/pomoclient"
+	"github.com/PaulRychkov/motivation-bot/internal/texts"
 )
 
 const (
@@ -29,22 +30,30 @@ func (a *App) syncOffline(ctx context.Context, p models.ChatProfile, loc *time.L
 	a.shareDayStarts(ctx, p, loc, now)
 	sent := a.offlineSent(ctx, p.ChatID)
 	kept := map[string]string{}
-	changed := false
+	changed, delivered := false, 0
 	for back := offlineSyncDays - 1; back >= 0; back-- {
 		date := logic.LocalDate(now.In(loc).AddDate(0, 0, -back), loc)
 		hash, err := a.sendOfflineDay(ctx, p, loc, date, now, sent[date])
 		if err != nil {
 			a.Log.Warn("активность вне ноутбука не отправлена в помидор", zap.String("date", date), zap.Error(err))
+			a.broke(ctx, p.ChatID, loc, models.ThreadData, kindOfflineSync, "Не отправил в помидор активность вне ноутбука", texts.DateRuISO(date)+": "+err.Error())
 			hash = sent[date]
 		}
 		if hash != "" {
 			kept[date] = hash
 		}
-		changed = changed || hash != sent[date]
+		if hash != sent[date] {
+			changed = true
+			delivered++
+		}
 	}
 	if !changed {
 		return
 	}
+	a.decide(ctx, decision{
+		ChatID: p.ChatID, Thread: models.ThreadData, Kind: kindOfflineSync, Title: "Отправил в помидор активность вне ноутбука",
+		Status: models.RunDone, Tally: []tally{{Label: "дней", Count: delivered}}, Loc: loc,
+	})
 	value, err := json.Marshal(kept)
 	if err != nil {
 		return

@@ -1,0 +1,17 @@
+ALTER TABLE agent_runs ADD COLUMN reasoning_tokens integer NOT NULL DEFAULT 0;
+ALTER TABLE agent_runs ADD COLUMN repeats integer NOT NULL DEFAULT 1;
+ALTER TABLE agent_runs ADD COLUMN last_at datetime NOT NULL DEFAULT '1970-01-01 00:00:00';
+ALTER TABLE agent_runs ADD COLUMN data text;
+UPDATE agent_runs SET last_at = COALESCE(finished_at, started_at);
+CREATE INDEX agent_runs_kind_idx ON agent_runs (chat_id, kind, started_at DESC);
+CREATE INDEX agent_runs_change_idx ON agent_runs (chat_id, thread, last_at DESC);
+ALTER TABLE agent_steps ADD COLUMN title text NOT NULL DEFAULT '';
+ALTER TABLE agent_steps ADD COLUMN summary text NOT NULL DEFAULT '';
+ALTER TABLE agent_steps ADD COLUMN model text NOT NULL DEFAULT '';
+ALTER TABLE agent_steps ADD COLUMN reasoning_tokens integer NOT NULL DEFAULT 0;
+ALTER TABLE agent_steps ADD COLUMN attempts integer NOT NULL DEFAULT 0;
+ALTER TABLE agent_steps ADD COLUMN side_effect boolean NOT NULL DEFAULT 0;
+ALTER TABLE agent_steps ADD COLUMN request text;
+ALTER TABLE agent_steps ADD COLUMN response text;
+ALTER TABLE agent_steps ADD COLUMN raw_error text NOT NULL DEFAULT '';
+ALTER TABLE agent_steps ADD COLUMN truncated boolean NOT NULL DEFAULT 0;

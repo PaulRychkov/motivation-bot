@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
+	"github.com/PaulRychkov/motivation-bot/internal/agent/worklog"
 )
 
 type mockLLM struct {
@@ -356,6 +358,53 @@ func TestRunToolErrorFedBack(t *testing.T) {
 	}
 }
 
+type flakyTools struct {
+	mockTools
+	failures int
+}
+
+func (f *flakyTools) Execute(ctx context.Context, name string, args json.RawMessage) (string, bool, error) {
+	if len(f.executed) < f.failures {
+		f.executed = append(f.executed, name)
+		return "", true, context.DeadlineExceeded
+	}
+	return f.mockTools.Execute(ctx, name, args)
+}
+
+func TestAFailedCallIsTriedAgainAndASuccessfulOneIsNot(t *testing.T) {
+	same := toolCallMsg("call", "get_profile", `{}`)
+	llm := &mockLLM{responses: []openrouter.Message{same, same, same, {Role: "assistant", Content: "записал"}}}
+	src := &flakyTools{mockTools: mockTools{defs: []openrouter.Tool{profileTool()}, result: "готово"}, failures: 1}
+	e := &Engine{LLM: llm, Model: "m", MaxIterations: 6, StepTimeout: time.Second}
+	got, err := e.Run(context.Background(), src, []openrouter.Message{{Role: "user", Content: "запиши"}}, nil)
+	if err != nil || got == "" {
+		t.Fatalf("%q, %v", got, err)
+	}
+	if len(src.executed) != 2 {
+		t.Fatalf("the tool ran %d times, want the failed call and one more", len(src.executed))
+	}
+	var results []string
+	for _, m := range llm.requests[len(llm.requests)-1].Messages {
+		if m.Role == "tool" {
+			results = append(results, m.Content)
+		}
+	}
+	if len(results) < 2 || !strings.Contains(results[0], "не ответил вовремя") || results[1] != "готово" {
+		t.Fatalf("results %q", results)
+	}
+}
+
+func TestACallThatKeepsFailingIsGivenUp(t *testing.T) {
+	same := toolCallMsg("call", "get_profile", `{}`)
+	llm := &mockLLM{responses: []openrouter.Message{same}}
+	src := &flakyTools{mockTools: mockTools{defs: []openrouter.Tool{profileTool()}}, failures: 100}
+	e := &Engine{LLM: llm, Model: "m", MaxIterations: 10, StepTimeout: time.Second}
+	_, _ = e.Run(context.Background(), src, []openrouter.Message{{Role: "user", Content: "запиши"}}, nil)
+	if len(src.executed) != toolTries {
+		t.Fatalf("the tool ran %d times, want %d", len(src.executed), toolTries)
+	}
+}
+
 func TestRunPassesToolDefinitions(t *testing.T) {
 	llm := &mockLLM{responses: []openrouter.Message{{Role: "assistant", Content: "ок"}}}
 	tls := &mockTools{defs: []openrouter.Tool{profileTool()}}
@@ -413,5 +462,97 @@ func TestRunToolCallInReasoning(t *testing.T) {
 	}
 	if got != "часовой пояс Europe/Moscow." {
 		t.Errorf("ответ = %q", got)
+	}
+}
+
+func stepsOf(into *[]Step) Hooks {
+	return Hooks{Step: func(s Step) { *into = append(*into, s) }}
+}
+
+func stepWith(steps []Step, title string) (Step, bool) {
+	for _, s := range steps {
+		if s.Title == title {
+			return s, true
+		}
+	}
+	return Step{}, false
+}
+
+func TestARepeatedCallAndTheClosingAnswerLeaveTheirOwnSteps(t *testing.T) {
+	llm := &mockLLM{responses: []openrouter.Message{
+		toolCallMsg("call_x", "get_profile", `{}`),
+		toolCallMsg("call_y", "get_profile", `{}`),
+		{Role: "assistant", Content: "таймзона Москва", Model: "vendor/model-b", Attempts: 2},
+	}}
+	tls := &mockTools{defs: []openrouter.Tool{profileTool()}, result: "{}"}
+	e := &Engine{LLM: llm, Model: "m", MaxIterations: 5, StepTimeout: time.Second}
+	var steps []Step
+	hooks := stepsOf(&steps)
+	if _, err := e.RunHooked(context.Background(), tls, []openrouter.Message{{Role: "system", Content: "Ты бот."}, {Role: "user", Content: "зациклись"}}, hooks); err != nil {
+		t.Fatal(err)
+	}
+	repeat, ok := stepWith(steps, repeatTitle)
+	if !ok || repeat.Kind != StepLog || repeat.Output != repeatedCallNote || repeat.Summary != worklog.Tool("get_profile", "{}", "", "").Title {
+		t.Errorf("the repeated call: %+v", repeat)
+	}
+	closing, ok := stepWith(steps, finalTitle)
+	if !ok || closing.Summary != reasonRepeats {
+		t.Errorf("the closing request: %+v", closing)
+	}
+	answer := steps[len(steps)-1]
+	if answer.Kind != StepModel || answer.Model != "vendor/model-b" || answer.Attempts != 2 || answer.Output != "таймзона Москва" {
+		t.Errorf("the answering model: %+v", answer)
+	}
+	for _, want := range []string{"Системная инструкция: 7 знаков", "Пользователь:\nзациклись", "Вызывает: " + repeat.Summary} {
+		if !strings.Contains(answer.Input, want) {
+			t.Errorf("the request lacks %q: %s", want, answer.Input)
+		}
+	}
+}
+
+func TestAnAnswerAssembledByCodeIsAStepOfItsOwn(t *testing.T) {
+	failing := func(openrouter.ChatRequest) (openrouter.Message, error) {
+		return openrouter.Message{}, fmt.Errorf("502")
+	}
+	llm := &scriptLLM{steps: []func(openrouter.ChatRequest) (openrouter.Message, error){
+		func(openrouter.ChatRequest) (openrouter.Message, error) {
+			return toolCallMsg("c1", "tasks_create_task", `{"title":"зал"}`), nil
+		},
+		failing, failing, failing,
+	}}
+	tls := &mockTools{defs: []openrouter.Tool{namedTool("tasks_create_task")}, result: `{"status":"создана"}`}
+	e := &Engine{LLM: llm, Model: "m", MaxIterations: 5, StepTimeout: time.Second}
+	var steps []Step
+	got, err := e.RunHooked(context.Background(), tls, []openrouter.Message{{Role: "user", Content: "добавь зал"}}, stepsOf(&steps))
+	if err != nil || got != "Готово: создал задачу." {
+		t.Fatalf("%q, %v", got, err)
+	}
+	assembled, ok := stepWith(steps, summaryTitle)
+	if !ok || assembled.Kind != StepLog || assembled.Output != got {
+		t.Errorf("the code answer: %+v", assembled)
+	}
+	failed := 0
+	for _, s := range steps {
+		if s.Kind == StepModel && s.Error == "502" {
+			failed++
+		}
+	}
+	if failed != 3 {
+		t.Errorf("%d model steps carry the error, want 3", failed)
+	}
+}
+
+func TestAHugeRequestIsCutAndMarked(t *testing.T) {
+	req := openrouter.ChatRequest{Messages: []openrouter.Message{{Role: "system", Content: "Ты бот."}, {Role: "user", Content: "что со сном?"}}}
+	for range 6 {
+		req.Messages = append(req.Messages, openrouter.Message{Role: "tool", Content: strings.Repeat("я", 5000)})
+	}
+	step := ModelStep(req, openrouter.Message{Content: "ответ"}, nil, time.Now())
+	if !step.Truncated || !strings.HasSuffix(step.Input, "…") || len([]rune(step.Input)) > inputLimit+messageLimit {
+		t.Errorf("truncated %v, %d runes", step.Truncated, len([]rune(step.Input)))
+	}
+	small := ModelStep(openrouter.ChatRequest{Messages: []openrouter.Message{{Role: "user", Content: "привет"}}}, openrouter.Message{}, errors.New("502"), time.Now())
+	if small.Truncated || small.Input != "Пользователь:\nпривет" || small.Error != "502" {
+		t.Errorf("a small request: %+v", small)
 	}
 }

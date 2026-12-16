@@ -144,7 +144,7 @@ func TestPhoneAppInDayReportSources(t *testing.T) {
 	if !strings.HasSuffix(notes["браслет"], ", в приложении нет разрешения: Health Connect: сон") {
 		t.Errorf("браслет: %q", notes["браслет"])
 	}
-	if text := RenderDayReport(r).Fallback(); !strings.Contains(text, "Приложение на телефоне: не на связи с 19:00") {
+	if text := RenderDayReport(r); !strings.Contains(text, "• телефон весь день и сон за ночь — в приложении нет разрешения: Доступ к истории использования") {
 		t.Errorf("нет строки о приложении в тексте:\n%s", text)
 	}
 	if PhoneAppIssue(heartbeatState(to.Add(-10*time.Minute), true), to, time.Hour, loc) != "" {

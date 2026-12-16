@@ -51,6 +51,10 @@ func (a *App) storeActivityEvents(ctx context.Context, env cloudevents.Envelope)
 		a.bodyCurrent.Store(false)
 	}
 	a.notePhoneCoverage(ctx, batch)
+	a.decide(ctx, decision{
+		ChatID: batch.ChatID, Thread: models.ThreadData, Kind: kindPhoneEvents, Title: "Телефон прислал события", Status: models.RunDone,
+		Tally: []tally{{Label: "принято", Count: result.Stored}, {Label: "повторов", Count: result.Duplicates}, {Label: "пропущено", Count: result.Skipped}},
+	})
 	a.Log.Info("события телефона сохранены",
 		zap.Int64("chat_id", batch.ChatID), zap.String("device_id", batch.DeviceID),
 		zap.Int("received", result.Received), zap.Int("stored", result.Stored),

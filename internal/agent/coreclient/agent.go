@@ -139,3 +139,18 @@ func (c *Client) Attachment(ctx context.Context, id string) (string, []byte, err
 	}
 	return resp.Header.Get("Content-Type"), body, nil
 }
+
+func (c *Client) ReviseMeal(ctx context.Context, chatID int64, in models.MealRevise) (models.MealRevision, error) {
+	var out models.MealRevision
+	err := c.do(ctx, http.MethodPost, fmt.Sprintf("/internal/v1/meals/%d/revise", chatID), in, &out)
+	return out, err
+}
+
+func (c *Client) OpenEstimate(ctx context.Context, chatID int64) (models.OpenEstimate, bool, error) {
+	var out struct {
+		Found    bool                `json:"found"`
+		Estimate models.OpenEstimate `json:"estimate"`
+	}
+	err := c.do(ctx, http.MethodGet, fmt.Sprintf("/internal/v1/estimates/%d/open", chatID), nil, &out)
+	return out.Estimate, out.Found, err
+}

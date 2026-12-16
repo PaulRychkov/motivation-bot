@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"go.uber.org/zap"
@@ -48,6 +49,10 @@ func (a *App) relayTick(ctx context.Context) {
 				a.Log.Error("отметка ошибки outbox", zap.Error(uerr))
 			}
 			a.Log.Warn("публикация outbox не удалась", zap.Error(err))
+			a.everyChat(ctx, decision{
+				Thread: models.ThreadData, Kind: kindOutbox, Title: "Не смог передать событие бота другим сервисам", Status: models.RunFailed,
+				Detail: fmt.Sprintf("Попытка %d, причина: %s", ev.Attempts+1, err.Error()),
+			})
 			return
 		}
 		now := time.Now().UTC()

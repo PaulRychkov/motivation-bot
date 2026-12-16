@@ -1,0 +1,144 @@
+package portion
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"unicode"
+)
+
+const (
+	stemCut       = 2
+	stemLeast     = 3
+	wholeWord     = 1.0
+	sameStem      = 0.85
+	stemLengthGap = 1
+	queryShare    = 0.5
+)
+
+type record map[string]string
+
+func parseTable(text string) ([]record, error) {
+	var header []string
+	var out []record
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimRight(line, "\r")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		cells := strings.Split(line, "\t")
+		if header == nil {
+			header = cells
+			continue
+		}
+		if len(cells) != len(header) {
+			return nil, fmt.Errorf("строка %q: %d колонок вместо %d", line, len(cells), len(header))
+		}
+		row := make(record, len(header))
+		for i, name := range header {
+			row[name] = cells[i]
+		}
+		out = append(out, row)
+	}
+	return out, nil
+}
+
+func (r record) number(name string) (float64, error) {
+	v, err := strconv.ParseFloat(r[name], 64)
+	if err != nil {
+		return 0, fmt.Errorf("колонка %s: %w", name, err)
+	}
+	return v, nil
+}
+
+func (r record) phrases() [][]string {
+	out := [][]string{contentWords(r["name_ru"]), contentWords(r["name_en"])}
+	for _, alias := range strings.Split(r["aliases"], ",") {
+		if w := contentWords(alias); len(w) > 0 {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+func words(text string) []string {
+	text = strings.ReplaceAll(strings.ToLower(text), "ё", "е")
+	return strings.FieldsFunc(text, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+}
+
+var stopWords = map[string]bool{
+	"с": true, "со": true, "на": true, "в": true, "во": true, "из": true, "по": true, "под": true, "и": true, "у": true,
+	"к": true, "от": true, "для": true, "над": true, "за": true, "при": true, "или": true, "без": true, "of": true, "and": true,
+	"with": true, "in": true, "the": true,
+}
+
+func dropStop(tokens []string) []string {
+	out := make([]string, 0, len(tokens))
+	for _, t := range tokens {
+		if !stopWords[t] {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func contentWords(text string) []string { return dropStop(words(text)) }
+
+func stem(word string) string {
+	r := []rune(word)
+	if len(r) <= stemLeast || unicode.IsDigit(r[0]) {
+		return word
+	}
+	return string(r[:max(stemLeast, len(r)-stemCut)])
+}
+
+func closeness(a, b string) float64 {
+	if a == b {
+		return wholeWord
+	}
+	sa, sb := stem(a), stem(b)
+	if len([]rune(sa)) > len([]rune(sb)) {
+		sa, sb = sb, sa
+	}
+	if strings.HasPrefix(sb, sa) && len([]rune(sb))-len([]rune(sa)) <= stemLengthGap {
+		return sameStem
+	}
+	return 0
+}
+
+func coverage(query, phrase []string) float64 {
+	if len(query) == 0 || len(phrase) == 0 {
+		return 0
+	}
+	total := 0.0
+	for _, p := range phrase {
+		best := 0.0
+		for _, q := range query {
+			best = max(best, closeness(q, p))
+		}
+		total += best
+	}
+	return total / float64(len(phrase))
+}
+
+func nameScore(query []string, phrases [][]string) float64 {
+	best := 0.0
+	for _, phrase := range phrases {
+		own := coverage(query, phrase)
+		if own == 0 {
+			continue
+		}
+		queryCovered := coverage(phrase, query)
+		best = max(best, own*(1-queryShare+queryShare*queryCovered))
+	}
+	return best
+}
+
+func containsAny(text string, needles ...string) bool {
+	for _, n := range needles {
+		if strings.Contains(text, n) {
+			return true
+		}
+	}
+	return false
+}

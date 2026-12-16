@@ -54,8 +54,10 @@ func TestPhoneAppHeartbeatWarnsOnceOnSQLite(t *testing.T) {
 	if st == nil || st.Heartbeat.AppVersion != "1.0.12" || st.Heartbeat.DeviceID != "PKX110" {
 		t.Fatalf("сигнал не сохранён: %+v", st)
 	}
-	if len(sender.topics) != 0 {
-		t.Errorf("сигнал не должен уходить в kafka: %v", sender.topics)
+	for _, topic := range sender.topics {
+		if topic != kafkax.TopicChatEvents {
+			t.Errorf("сигнал не должен уходить в kafka: %v", sender.topics)
+		}
 	}
 
 	profiles := func() []models.ChatProfile {
@@ -134,8 +136,7 @@ func TestPhoneAppWarningWaitsForQuietHoursOnSQLite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(view.Message, "Приложение на телефоне: нет разрешений: Доступ к истории использования") ||
-		!strings.Contains(view.Message, "в приложении нет разрешения: Доступ к истории использования") {
+	if !strings.Contains(view.Message, "в приложении нет разрешения: Доступ к истории использования") {
 		t.Errorf("отчёт о дне не называет причину:\n%s", view.Message)
 	}
 }

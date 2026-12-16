@@ -19,6 +19,7 @@ const (
 	laptopKindRest      = "rest"
 	laptopKindIdle      = "idle"
 	laptopKindInactive  = "inactive_screen"
+	laptopKindUnknown   = "unknown"
 
 	laptopUnknownActivity = "не определено"
 	LaptopUnknownName     = "ноутбук: не определено"
@@ -273,8 +274,10 @@ func LaptopSpanClass(kind, category string) DayClass {
 	switch kind {
 	case laptopKindUseful, laptopKindRemote:
 		return ClassProductive
-	case laptopKindUnplanned, laptopKindInactive, laptopKindIdle:
+	case laptopKindUnplanned, laptopKindUnknown:
 		return ClassNeutral
+	case laptopKindInactive, laptopKindIdle:
+		return ClassAway
 	case laptopKindRest:
 		if laptopDistractingCategories[category] {
 			return ClassDistraction

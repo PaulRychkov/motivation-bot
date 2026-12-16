@@ -2,9 +2,15 @@ package logic
 
 import (
 	"fmt"
-	"strings"
 	"time"
 )
+
+var eventSourceTexts = map[string]string{
+	EventByPlan:      "по плану",
+	EventByConfirmed: "старт подтверждён",
+	EventByWorkout:   "по браслету",
+	EventByChain:     "сдвинуто за фактом",
+}
 
 type DataStatusInput struct {
 	Date           string
@@ -21,14 +27,14 @@ type DataStatusInput struct {
 func DayFacts(d EventDay, health []HealthSession, date string, loc *time.Location) []string {
 	var out []string
 	if s := NightSleep(health, date, loc); s != nil {
-		out = append(out, strings.TrimSuffix(sleepText(sleepLine(*s, loc)), "."))
+		out = append(out, nightText(*sleepLine(*s, loc)))
 	}
 	workouts := make([]WorkoutLine, 0, len(d.Workouts))
 	for _, w := range d.Workouts {
 		workouts = append(workouts, workoutLine(w, loc))
 	}
 	if line := workoutsText(workouts); line != "" {
-		out = append(out, strings.TrimSuffix(line, "."))
+		out = append(out, line)
 	}
 	for _, p := range d.Phases {
 		if !d.offline(p.TaskID) {

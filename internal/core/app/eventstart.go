@@ -214,26 +214,29 @@ func (a *App) askEventStart(ctx context.Context, p models.ChatProfile, now time.
 		{Text: "Да, начал", Data: logic.QuestionCallback(q.ID.String(), models.AnswerYes)},
 		{Text: "Ещё нет", Data: logic.QuestionCallback(q.ID.String(), models.AnswerNo)},
 	}
-	a.sendBotMessage(ctx, p, correlationQuestion+q.ID.String(), q.Body, nil, buttons, nil)
+	runID := uuid.New()
+	a.sendBotMessage(ctx, p, correlationQuestion+q.ID.String(), q.Body, nil, buttons, nil, &runID)
+	a.recordRun(ctx, models.AgentRun{ID: runID, ChatID: p.ChatID, Thread: models.ThreadWatch, Kind: kindEventStart, Title: "Спросил, начал ли ты собираться на «" + e.Title + "»"},
+		models.RunFinish{Status: models.RunDone, Result: q.Body})
 	a.Log.Info("вопрос о старте события", zap.String("task", e.Title), zap.Int("повтор", asked))
 }
 
 // sendBotMessage sends a message that core writes itself (no agent text) and keeps it in the dialog.
-func (a *App) sendBotMessage(ctx context.Context, p models.ChatProfile, correlationID, text string, replyTo *int64, buttons []contracts.TgButton, interventionID *uuid.UUID) {
+func (a *App) sendBotMessage(ctx context.Context, p models.ChatProfile, correlationID, text string, replyTo *int64, buttons []contracts.TgButton, interventionID, runID *uuid.UUID) {
 	if a.Prod == nil {
 		return
 	}
-	if err := a.deliverBotMessage(ctx, p, correlationID, text, replyTo, buttons, interventionID); err != nil {
+	if err := a.deliverBotMessage(ctx, p, correlationID, text, replyTo, buttons, interventionID, runID); err != nil {
 		a.Log.Error("отправка сообщения бота", zap.Error(err))
 	}
 }
 
 // deliverBotMessage is sendBotMessage that tells the caller whether the message went out.
-func (a *App) deliverBotMessage(ctx context.Context, p models.ChatProfile, correlationID, text string, replyTo *int64, buttons []contracts.TgButton, interventionID *uuid.UUID) error {
+func (a *App) deliverBotMessage(ctx context.Context, p models.ChatProfile, correlationID, text string, replyTo *int64, buttons []contracts.TgButton, interventionID, runID *uuid.UUID) error {
 	if a.Prod == nil {
 		return fmt.Errorf("нет продюсера сообщений")
 	}
-	_, err := a.post(ctx, p, post{Correlation: correlationID, Text: text, ReplyTo: replyTo, Buttons: buttons, InterventionID: interventionID})
+	_, err := a.post(ctx, p, post{Correlation: correlationID, Text: text, ReplyTo: replyTo, Buttons: buttons, InterventionID: interventionID, RunID: runID})
 	return err
 }
 
@@ -302,7 +305,7 @@ func (a *App) HandleTgUpdate(ctx context.Context, value []byte) error {
 		if msgID != 0 {
 			replyTo = &msgID
 		}
-		a.sendBotMessage(ctx, p, correlationNotice+uuid.NewString(), reply, replyTo, nil, nil)
+		a.sendBotMessage(ctx, p, correlationNotice+uuid.NewString(), reply, replyTo, nil, nil, nil)
 	}
 	return nil
 }

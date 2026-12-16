@@ -33,7 +33,7 @@ type TurnSpec struct {
 // exact tool calls, so the same scenarios judge the real model.
 func Scenarios() []Scenario {
 	ago := halfAnHourAgo()
-	return append(bodyScenarios(), []Scenario{
+	return append(append(bodyScenarios(), mealScenarios()...), []Scenario{
 		{Name: "приветствие", Turns: []TurnSpec{{
 			Say: "Привет! Как дела?",
 			IdealAnswer: func(string, []string) string {
@@ -229,6 +229,14 @@ func Scenarios() []Scenario {
 			Say:   "Пусть день помидоров заканчивается в 21:00",
 			Ideal: [][]IdealCall{C("pomodoro_update_settings", `{"day_end":"21:00"}`)},
 			Check: settingsCheck(func(st Obj) error { return eq("конец дня", st["day_end_minutes"], 1260.0) }),
+		}}},
+		{Name: "оверлей на шаг больше", Turns: []TurnSpec{{
+			Say:   "Поменяй текущий размер оверлея помидора на один шаг больше текущего",
+			Ideal: [][]IdealCall{C("pomodoro_get_settings", `{}`), C("pomodoro_update_settings", `{"overlay_size":190}`)},
+			Check: settingsCheck(func(st Obj) error {
+				overlay, _ := st["overlay"].(map[string]any)
+				return all(eq("круг", overlay["size"], 190.0), eq("цифры", overlay["digits_size"], 32.0))
+			}),
 		}}},
 		{Name: "время утреннего плана", Turns: []TurnSpec{{
 			Say:   "Присылай утренний план в 8:30",

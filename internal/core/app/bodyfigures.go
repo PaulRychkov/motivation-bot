@@ -20,6 +20,7 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 	"github.com/PaulRychkov/motivation-bot/internal/core/tasksclient"
+	"github.com/PaulRychkov/motivation-bot/internal/texts"
 )
 
 const bodyMoment = time.Minute
@@ -136,12 +137,14 @@ func (a *App) copyBody(ctx context.Context, p models.ChatProfile, loc *time.Loca
 		return err
 	}
 	var lines []string
+	rejected := 0
 	for _, w := range weighings(p.ChatID, around, fresh) {
 		_, err := a.Tasks.SaveRecord(ctx, tasksclient.RecordBody, w.id.String(), tasksclient.RecordInput{Date: logic.LocalDate(w.at, loc), At: &w.at, Data: w.data()})
 		line := fmt.Sprintf("%s, %s: %s", w.at.In(loc).Format("02.01.2006 15:04"), w.source, w.words())
 		switch {
 		case errors.Is(err, tasksclient.ErrRejected):
 			line += " — не принято: " + err.Error()
+			rejected++
 		case err != nil:
 			return err
 		}
@@ -155,7 +158,11 @@ func (a *App) copyBody(ctx context.Context, p models.ChatProfile, loc *time.Loca
 		return err
 	}
 	if len(lines) > 0 {
-		a.record(ctx, p.ChatID, models.ThreadBody, "body", fmt.Sprintf("Показатели тела с телефона: %d", len(lines)), models.RunDone, strings.Join(lines, "\n"))
+		status := models.RunDone
+		if rejected > 0 {
+			status = models.RunFailed
+		}
+		a.record(ctx, p.ChatID, models.ThreadBody, kindBodyFigures, "Показатели тела с телефона: "+texts.Count(len(lines), "запись", "записи", "записей"), status, strings.Join(lines, "\n"))
 	}
 	return nil
 }

@@ -131,6 +131,8 @@ type FoodItem struct {
 	Grams     float64            `json:"grams"`
 	FoodID    string             `json:"food_id,omitempty"`
 	Basis     string             `json:"basis,omitempty"`
+	Estimated bool               `json:"estimated,omitempty"`
+	Approx    bool               `json:"approx,omitempty"`
 	Nutrients map[string]float64 `json:"nutrients"`
 }
 
@@ -142,6 +144,13 @@ type Meal struct {
 	Photo  string             `json:"photo,omitempty"`
 	Source string             `json:"source,omitempty"`
 	Note   string             `json:"note,omitempty"`
+
+	Verdict *PortionVerdict `json:"verdict,omitempty"`
+}
+
+type PortionVerdict struct {
+	Value string    `json:"value"`
+	At    time.Time `json:"at"`
 }
 
 type Body struct {
@@ -181,11 +190,18 @@ type Dish struct {
 	Photo string             `json:"photo"`
 }
 
+type FoodPortion struct {
+	Name  string  `json:"name"`
+	Grams float64 `json:"grams"`
+}
+
 type Food struct {
-	ID     string             `json:"id"`
-	Name   string             `json:"name"`
-	Match  float64            `json:"match"`
-	Per100 map[string]float64 `json:"per_100"`
+	ID       string             `json:"id"`
+	Name     string             `json:"name"`
+	English  string             `json:"english,omitempty"`
+	Match    float64            `json:"match"`
+	Per100   map[string]float64 `json:"per_100"`
+	Portions []FoodPortion      `json:"portions,omitempty"`
 }
 
 type MeasuredWorkout struct {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
+	"github.com/PaulRychkov/motivation-bot/internal/texts"
 )
 
 func (a *App) RunScheduler(ctx context.Context) {
@@ -38,16 +39,12 @@ func (a *App) schedulerTick(ctx context.Context) {
 			continue
 		}
 		a.requestSelfReview(ctx, p, now)
+		a.requestDueOrders(ctx, p, now)
 		localMin := logic.LocalMinutes(now, loc)
 		localDate := logic.LocalDate(now, loc)
-		if logic.IsPaused(p.PausedUntil, localDate) {
-			continue
-		}
-		if logic.InQuietHours(p.QuietStartMin, p.QuietEndMin, localMin) {
-			continue
-		}
 		due := logic.DueScheduled(p.MorningPlanMin, p.EveningReviewMin, localMin, localDate)
 		if a.Cfg.DayReportEnabled {
+			due = logic.WithoutKind(due, models.KindEveningReview)
 			due = append(due, logic.DueDayReport(a.dayReportMinute(p), localMin, localDate)...)
 		}
 		missing := logic.MissingScheduled(due, func(kind, ld string) bool {
@@ -57,6 +54,12 @@ func (a *App) schedulerTick(ctx context.Context) {
 				Count(&cnt)
 			return cnt > 0
 		})
+		if reason := silenceReason(p, localDate, localMin); reason != "" {
+			for _, d := range missing {
+				a.skipped(ctx, p.ChatID, loc, models.ThreadPlan, kindSchedule, "Не отправил «"+texts.KindTitle(d.Kind)+"»: "+reason)
+			}
+			continue
+		}
 		for _, d := range missing {
 			if d.Kind == models.KindDayReport {
 				if err := a.createDayReport(ctx, p, loc, now, d.LocalDate); err != nil {

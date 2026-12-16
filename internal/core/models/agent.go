@@ -1,6 +1,7 @@
 package models
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -53,6 +54,24 @@ var Threads = []Thread{
 	{ID: ThreadData, Title: "Данные", About: "Обмен с телефоном, браслетом, помидором и задачами"},
 }
 
+func KindThread(kind string) string {
+	switch kind {
+	case KindMorningPlan, KindEveningReview, KindDayReport, KindDeadlineReminder, KindPraise:
+		return ThreadPlan
+	case KindOrder:
+		return ThreadDialog
+	}
+	return ThreadWatch
+}
+
+func KnownOrigin(origin string) bool {
+	switch origin {
+	case OriginDialog, OriginBackground, OriginButton, OriginForm:
+		return true
+	}
+	return false
+}
+
 func KnownThread(id string) bool {
 	for _, t := range Threads {
 		if t.ID == id {
@@ -66,6 +85,7 @@ type Tokens struct {
 	PromptTokens     int     `gorm:"not null" json:"prompt_tokens"`
 	CompletionTokens int     `gorm:"not null" json:"completion_tokens"`
 	CachedTokens     int     `gorm:"not null" json:"cached_tokens"`
+	ReasoningTokens  int     `gorm:"not null" json:"reasoning_tokens"`
 	CostUSD          float64 `gorm:"column:cost_usd;not null" json:"cost_usd"`
 }
 
@@ -79,12 +99,20 @@ type AgentRun struct {
 	Result     string    `gorm:"not null" json:"result"`
 	Model      string    `gorm:"not null" json:"model"`
 	Tokens     `gorm:"embedded"`
-	ModelCalls int         `gorm:"not null" json:"model_calls"`
-	ToolCalls  int         `gorm:"not null" json:"tool_calls"`
-	StartedAt  time.Time   `gorm:"not null" json:"started_at"`
-	FinishedAt *time.Time  `json:"finished_at"`
-	CreatedAt  time.Time   `json:"-"`
-	Steps      []AgentStep `gorm:"foreignKey:RunID" json:"steps,omitempty"`
+	ModelCalls int            `gorm:"not null" json:"model_calls"`
+	ToolCalls  int            `gorm:"not null" json:"tool_calls"`
+	StartedAt  time.Time      `gorm:"not null" json:"started_at"`
+	FinishedAt *time.Time     `json:"finished_at"`
+	Repeats    int            `gorm:"not null" json:"repeats"`
+	LastAt     time.Time      `gorm:"not null" json:"last_at"`
+	Data       datatypes.JSON `json:"data"`
+	CreatedAt  time.Time      `json:"-"`
+	Steps      []AgentStep    `gorm:"foreignKey:RunID" json:"steps,omitempty"`
+}
+
+type Field struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
 }
 
 type AgentStep struct {
@@ -93,13 +121,64 @@ type AgentStep struct {
 	Seq        int       `gorm:"not null" json:"seq"`
 	Kind       string    `gorm:"not null" json:"kind"`
 	Name       string    `gorm:"not null" json:"name"`
-	Input      string    `gorm:"not null" json:"input"`
-	Output     string    `gorm:"not null" json:"output"`
-	Thinking   string    `gorm:"not null" json:"thinking"`
+	Title      string    `gorm:"not null" json:"title"`
+	Summary    string    `gorm:"not null" json:"summary"`
+	Model      string    `gorm:"not null" json:"model"`
+	Attempts   int       `gorm:"not null" json:"attempts"`
+	SideEffect bool      `gorm:"not null" json:"side_effect"`
 	Error      string    `gorm:"not null" json:"error"`
 	Tokens     `gorm:"embedded"`
-	StartedAt  time.Time `gorm:"not null" json:"started_at"`
-	DurationMs int       `gorm:"column:duration_ms;not null" json:"duration_ms"`
+	StartedAt  time.Time      `gorm:"not null" json:"started_at"`
+	DurationMs int            `gorm:"column:duration_ms;not null" json:"duration_ms"`
+	Details    bool           `gorm:"->" json:"details"`
+	Request    datatypes.JSON `json:"request,omitempty"`
+	Response   datatypes.JSON `json:"response,omitempty"`
+	Input      string         `gorm:"not null" json:"input,omitempty"`
+	Output     string         `gorm:"not null" json:"output,omitempty"`
+	Thinking   string         `gorm:"not null" json:"thinking,omitempty"`
+	RawError   string         `gorm:"not null" json:"raw_error,omitempty"`
+	Truncated  bool           `gorm:"not null" json:"truncated,omitempty"`
+}
+
+const StepDetailsExpr = "(input <> '' OR output <> '' OR thinking <> '' OR raw_error <> '' OR request IS NOT NULL OR response IS NOT NULL) AS details"
+
+var StepLightColumns = []string{
+	"id", "run_id", "seq", "kind", "name", "title", "summary", "model", "attempts", "side_effect", "error",
+	"prompt_tokens", "completion_tokens", "cached_tokens", "reasoning_tokens", "cost_usd", "started_at", "duration_ms",
+	StepDetailsExpr,
+}
+
+func (s AgentStep) HasDetails() bool {
+	return s.Input != "" || s.Output != "" || s.Thinking != "" || s.RawError != "" || len(s.Request) > 0 || len(s.Response) > 0
+}
+
+func (s AgentStep) Light() AgentStep {
+	s.Details = s.Details || s.HasDetails()
+	s.Input, s.Output, s.Thinking, s.RawError, s.Truncated = "", "", "", "", false
+	s.Request, s.Response = nil, nil
+	return s
+}
+
+func PackFields(fields []Field) datatypes.JSON {
+	if len(fields) == 0 {
+		return nil
+	}
+	b, err := json.Marshal(fields)
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+func UnpackFields(raw datatypes.JSON) []Field {
+	if len(raw) == 0 {
+		return nil
+	}
+	var fields []Field
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil
+	}
+	return fields
 }
 
 type Form struct {
@@ -138,14 +217,25 @@ func (Form) TableName() string       { return "forms" }
 func (Attachment) TableName() string { return "attachments" }
 func (DayStart) TableName() string   { return "day_starts" }
 
-func (m *AgentRun) BeforeCreate(*gorm.DB) error   { ensureUUID(&m.ID); return nil }
+func (m *AgentRun) BeforeCreate(*gorm.DB) error {
+	ensureUUID(&m.ID)
+	if m.Repeats == 0 {
+		m.Repeats = 1
+	}
+	if m.LastAt.IsZero() {
+		m.LastAt = m.StartedAt
+	}
+	return nil
+}
+
 func (m *AgentStep) BeforeCreate(*gorm.DB) error  { ensureUUID(&m.ID); return nil }
 func (m *Form) BeforeCreate(*gorm.DB) error       { ensureUUID(&m.ID); return nil }
 func (m *Attachment) BeforeCreate(*gorm.DB) error { ensureUUID(&m.ID); return nil }
 
 type RunFinish struct {
-	Status string `json:"status"`
-	Result string `json:"result"`
+	Status string         `json:"status"`
+	Result string         `json:"result"`
+	Data   datatypes.JSON `json:"data,omitempty"`
 }
 
 type RunQuery struct {
@@ -157,8 +247,11 @@ type RunQuery struct {
 
 type ThreadSummary struct {
 	Thread
-	LastAt *time.Time `json:"last_at"`
-	Runs   int        `json:"runs"`
+	LastAt     *time.Time `json:"last_at"`
+	LastTitle  string     `json:"last_title"`
+	LastStatus string     `json:"last_status"`
+	Running    bool       `json:"running"`
+	Runs       int        `json:"runs"`
 	Tokens
 }
 
@@ -221,6 +314,7 @@ type OutgoingMessage struct {
 	ReplyTo     *int64      `json:"reply_to,omitempty"`
 	Origin      string      `json:"origin,omitempty"`
 	Attachments []uuid.UUID `json:"attachments,omitempty"`
+	Permit      *Permit     `json:"permit,omitempty"`
 }
 
 type ChatEvent struct {

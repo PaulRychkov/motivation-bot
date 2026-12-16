@@ -1,6 +1,6 @@
 # motivation-bot — Telegram motivation bot with a ReAct agent
 
-A Telegram bot that helps finish tasks: a morning plan, an evening review, deadline reminders, praise for done work, free pings within a daily budget and a nightly day report with an objective productivity score. It is part of the activization ecosystem (tasks + pomodoro + bot); services talk over Kafka with CloudEvents 1.0.
+A Telegram bot that helps finish tasks: a morning plan, deadline reminders, praise for done work, free pings within a daily budget and a nightly day report that says what decided the day. It is part of the activization ecosystem (tasks + pomodoro + bot); services talk over Kafka with CloudEvents 1.0.
 
 The "hybrid" concept: core-service creates the guaranteed touch points (schedule, deadlines, day report facts), while a ReAct agent writes the content and tone of every message (LLM through an OpenAI-compatible gateway, Vercel AI Gateway by default; the model is set by `BOT_LLM_MODEL`, default and production — thinkingmachines/inkling-2-small).
 
@@ -19,7 +19,7 @@ core-service (8083, PG 5435) <—> agent-service (ReAct, LLM gateway, MCP)
 
 - **cmd/telegram-service** — Telegram ⇄ Kafka bridge (long polling via github.com/go-telegram/bot).
 - **cmd/core-service** — the only owner of the bot database (PostgreSQL 5435): profiles, interventions, event inbox, dialog, agent memory, outbox, phone device events; scheduler, activation matcher, workers, day report.
-- **cmd/agent-service** — the ReAct agent: dialog with the user, intervention texts and the review of its own messages; tools are internal (core REST, sport, nutrition, body, goals, knowledge) plus MCP clients for tasks/pomodoro.
+- **cmd/agent-service** — the ReAct agent: dialog with the user behind an order gate (see [Order gate](#order-gate)), intervention texts and the review of its own messages; tools are internal (core REST, sport, nutrition, body, goals, knowledge) plus MCP clients for tasks/pomodoro.
 - **cmd/chat-service** (8084) — the bot's own chat next to Telegram: one dialog for both, plus read-only threads that show the background work live, with every model call, tool, skill, token and cost. Serves the web UI from `chat-desktop/frontend`.
 - **chat-desktop/** — the same chat as a Windows app (Wails, separate go.mod); **android/** — the same chat as an Android app.
 
@@ -34,9 +34,10 @@ motivation-bot/
 │   ├── agent-service/     main + Dockerfile + README
 │   ├── telegram-service/  main + Dockerfile + README
 │   ├── chat-service/      main + Dockerfile
-│   └── agent-scenarios/   dialog scenarios with the real model
+│   ├── agent-scenarios/   dialog scenarios with the real model
+│   └── food-bench/        photo estimates against dishes with a known weight
 ├── internal/
-│   ├── agent/             openrouter, prompts, skills, react, verify, trace, tools (core+MCP), coreclient, run, scenario
+│   ├── agent/             openrouter, prompts, skills, react, gate, verify, talk, worklog, trace, tools (core+MCP), coreclient, run, scenario
 │   ├── core/              models, logic (pure business logic), forms, app, handler, tasksclient, pomoclient
 │   ├── chat/              HTTP API, live events and pages of the chat
 │   ├── bootstrap/         retrying connections to Kafka/PG
@@ -45,6 +46,7 @@ motivation-bot/
 │   ├── contracts/         internal topic messages
 │   ├── kafkax/            producer/consumer (IBM/sarama) + topic names
 │   ├── logger/            zap
+│   ├── portion/           food portions: evidence, tables, corrections, photo readings
 │   └── texts/             shared fallback texts for core and agent
 ├── migrations/            SQL migrations of the bot database (golang-migrate)
 ├── migrations_sqlite/     the same schema on SQLite for tests and dialog scenarios
@@ -100,7 +102,7 @@ Pure logic (activation matcher, schedule, phone timeline, day report metrics and
 
 ### Dialog scenarios
 
-`internal/agent/scenario` holds 46 Russian conversations (add, move, delete and mark tasks, what's on today,
+`internal/agent/scenario` holds 48 Russian conversations (add, move, delete and mark tasks, what's on today, food and complaints about it,
 pomodoro start, pause and settings, day report, a service being down) that drive the real agent loop against
 throwaway copies of the tasks backend and the pomodoro uitest-server, then check the tool calls, the resulting
 state and the reply. Nothing real is touched: both services get temporary SQLite databases.
@@ -145,7 +147,8 @@ foreground).
 | BOT_DEFAULT_TIMEZONE | Europe/Moscow | timezone of new profiles |
 | BOT_LLM_TIMEOUT_SECONDS | 90 | timeout of one LLM call |
 | BOT_LLM_VISION_MODEL | meta/muse-ember | model that reads photos |
-| BOT_LLM_FALLBACK_MODEL | meta/muse-ember | answers while `BOT_LLM_MODEL` is over the rate limit of the gateway |
+| BOT_LLM_FALLBACK_MODEL | meta/muse-ember | takes turns with `BOT_LLM_MODEL`: either one answers while the other is over the rate limit or closed for the region |
+| BOT_LLM_CHECK_MODEL | = BOT_LLM_MODEL | model that reads the user's message as an order and judges the answer before it is sent |
 | BOT_LLM_MAX_TOKENS | 8192 | answer cap per LLM call; without it a gateway may reserve the model maximum against the key limit and answer 402 |
 | BOT_LLM_REASONING_EFFORT | low | sent as the gateway's `reasoning.effort`. An answer returned only as `reasoning` with an empty `content` is still used, but thoughts cut off by the token limit never are: the request is repeated with less thinking |
 | BOT_REACT_MAX_ITERATIONS | 8 | ReAct loop iteration limit |
@@ -176,9 +179,9 @@ foreground).
 `cmd/chat-service` shows the bot from the inside. The dialog is shared with Telegram: a message written here goes the same way through Kafka and its answer stays in the chat without a Telegram notification, while everything the bot writes on its own comes to both.
 
 - **Threads.** "Chat" is the dialog. "Day plan", "Observation", "Sport and nutrition" and "Data" show the background pipelines, one thread per pipeline, read-only.
-- **Runs.** Every run of the agent is a card with its duration, calls, tokens and cost. It unfolds into steps: the opened skill, the model call, the tool with its arguments, the check before sending. Each step unfolds into its input, thinking, output and error. Steps appear live.
+- **Runs.** Every run of the agent is a card with its duration, calls, tokens and cost. It unfolds into steps: the opened skill, the model call, the tool with its arguments, the ruling of the order gate. A run whose answer was not let through says why and when the next attempt is. Each step unfolds into its input, thinking, output and error. Steps appear live.
 - **Forms** are the same as in Telegram: checkboxes and buttons, tables for meals.
-- **Photos.** The camera button opens the camera inside the app, the shutter puts the shot into the message; a cross removes it. Pictures can also be pasted, dropped or picked.
+- **Photos.** The camera button opens the camera inside the app. It stays open: every shot joins the strip under the viewfinder with its number, a tap removes one, "Done" puts all of them into the message. Pictures can also be pasted, dropped or picked.
 - **History of mistakes.** A message the bot corrected shows the original, a deleted one stays struck through.
 - **Spending** for today and for the month, by model.
 
@@ -208,11 +211,19 @@ The data lives in [task-planner](https://github.com/PaulRychkov/task-planner) (s
 
 - **After a workout measured by the band** the bot sends one form: which muscle groups were done and in what order, then exercises, sets and working weights, all with buttons in a single message. The same form can be opened from the chat, and a workout told in words is recorded at once and shown filled.
 - **Meals** are told in words, sent as a photo or picked from frequent dishes. Every item is looked up in a table of USDA compositions (RU and EN names), the answer is a table with calories, protein, fat, carbohydrates and fiber per item and for the day; vitamins, minerals, salt, flavonoids and the rest are counted too.
+- **Portions are counted by code, not by the model** (`internal/portion`). The model only reads the words ("a glass", "3", "a small piece", "the same as yesterday"); the engine turns them into grams by the strongest evidence it has: a stated weight, a counted piece, a confirmed earlier portion of the same dish, the usual portion, a guess limited by the food group. Every item keeps a range, not only a number, and its energy must fit the bounds of its group. The tables are data files with sources in `internal/portion/data`.
+- **The estimate learns from three words.** "Less", "more" and "right", a total in kcal or the weight of one product recount the meal at once: products with a known weight stay, the rest move inside their ranges, and an answer never goes back past an earlier one. The corrections become personal factors for the dish, the food group and everything, they fade with a half-life of 60 days, and deleting a meal takes its lessons back. The same three buttons in the [task planner](https://github.com/PaulRychkov/task-planner) arrive as the event `meal.verdict`.
 - **Goals** are kept with their history, like a memory file: the agent writes down what was decided and changed, the user sees it in the app.
 - **Advice** is based on `knowledge/` (summaries of position stands and meta-analyses with links) and, when that is not enough, on a PubMed search; nothing else on the web is used.
 - **Questions with buttons** (`ask_choice`, several answers possible) are asked only when the data holds no answer.
 
 Before an answer goes out it is checked once: whether the task is done, every time and number is backed by data and the question is really needed. `internal/agent/verify` makes the list of doubts deterministically.
+
+Three more things are decided by code, not by the model:
+
+- **What has been said is not said again** (`internal/agent/talk`). Sentences the bot already wrote in the last two hours, in any word forms and with the same numbers, are cut unless the user asked a question. After "stop asking questions" the questions are cut for a day and the button questions are not offered. Words about tools and inner failures are cut always. When a meal was recorded or corrected, the answer is its one line of figures.
+- **A form needs a reason** (`spoken:` in the header of a skill). The workout form opens only when the user spoke about a workout within the last 45 minutes; a stray number does not open it. The subject of a short "less" or "again" is found the same way.
+- **A failed call may be repeated** up to three times with the same arguments; a successful one is never run twice.
 
 ## Kafka topics
 
@@ -254,7 +265,7 @@ Before an answer goes out it is checked once: whether the task is done, every ti
 - an app too old to send heartbeats is judged by its data: the last phone event or covered moment stands in for the heartbeat;
 - nothing before the first contact or after the user turned collection off in the app.
 
-The messages are written by core itself, without the agent. Quiet hours and the profile pause hold them back; what was already said is kept in `phone_app_alerts:<chat_id>` only after a message went out. The day report adds a line about the phone app when the app was silent at the end of the window, collection was off or permissions are missing, and the missing phone or band source names the lost permission as the cause.
+The messages are written by core itself, without the agent. Quiet hours and the profile pause hold them back; what was already said is kept in `phone_app_alerts:<chat_id>` only after a message went out. The day report names the phone app as the reason when the phone or the night sleep is missing from the day.
 
 ## Phone timeline
 
@@ -269,38 +280,51 @@ An interval without a closing event ends at the last event + `BOT_PHONE_OPEN_INT
 
 ## Day report
 
-At `day_report_min` of the profile (default `BOT_DAY_REPORT_MINUTES` = 22:00) the bot sends a readable report of the day with an objective score. The 20:00 evening review stays as is.
+At `day_report_min` of the profile (default `BOT_DAY_REPORT_MINUTES` = 22:00) the bot sends one report of the day: what decided it, the facts, what went well and badly, one step for tomorrow and what the bot could not see. With the report enabled the separate evening review is not sent.
 
-**Trigger.** The core scheduler ticks every `BOT_SCHEDULER_SECONDS`. When the local time of a profile is past the report minute and there is no `day_report` intervention for that local date yet, core builds the report and creates the intervention. A pre-check plus the partial unique index `(chat_profile_id, kind, local_date)` keep it to one report per day; if core was down at 22:00 the report goes out on the first tick before midnight. Quiet hours and the profile pause apply as for every intervention, so a quiet window covering the report time suppresses it.
+**Trigger.** The core scheduler ticks every `BOT_SCHEDULER_SECONDS`. When the local time of a profile is past the report minute and there is no `day_report` intervention for that local date yet, core builds the report and creates the intervention. A pre-check plus the partial unique index `(chat_profile_id, kind, local_date)` keep it to one report per day. Once the next night arrives from the band, the day has a real end: the report is rebuilt and the sent message is edited.
 
-**Window and sources.** The day window runs from the profile `morning_plan_min` to the report minute (capped at the current time). Each source is optional; a failing source becomes one line in the missing-sources block and the report is built from the rest.
+**Window.** The day starts when the user woke up (`logic.WakeTime`): the end of the night sleep recorded by the band, or the first sign of activity after the longest quiet stretch of the night, or the planned wake-up time when nothing is known. It ends with the start of the next sleep or at the current moment.
 
-- tasks: the day's occurrences; fixed-time events (`requires_pomodoro=false`) count as neutral time, or as sport when the title names a workout (gym, training, run, yoga, swim…; commute and preparation titles are excluded) or the event is measured by a band workout. Events are placed by what actually happened: a chain of back-to-back events with a confirmed start (`event_runs`, from the "have you started getting ready?" buttons, a typed yes or the agent) or a matched band workout takes its realized times, so a late start moves the whole chain; an event whose start question got "no" and never "yes" is left out; the rest stay on the plan. When any event moved, the facts get an "actual events" line with each event's times and where they come from (confirmed start, band, shifted after the fact, plan), and the activities list such events at their actual time;
-- pomodoro: focus sessions (productive time placed on the clock) and today's plan credit;
-- laptop: `GET {BOT_POMODORO_REPORT_URL}/api/v1/activity/report?date=YYYY-MM-DD&tz=<profile timezone>&source=laptop` with `Authorization: Bearer <BOT_POMODORO_REPORT_TOKEN>`; activity totals, the optional `timeline` array (`start`, `end`, `kind` = useful, remote, rest, inactive_screen or unknown, `activity`, `app`, `title`, `session_id`) and the optional `browser` section (visits, cleaned YouTube titles, time by domain). Missing fields, errors and timeouts are tolerated;
-- band: the night sleep (the longest sleep record ending on the report date before 15:00) and the workouts from local midnight to the end of the window, read from the `sleep` and `workout` phone events starting 24 hours before the window;
-- phone: the timeline above; when it is missing for the day, or covers less than half of the app time of the last `phone.usage.snapshot` of that local day (taken before the end of the window), the snapshot's `today` totals fill the gap — app time beyond the timeline, unlocks and app time as screen time. Snapshot totals count from local midnight and carry no times, so the report says that phone time is not placed by hour.
+**Sources.** Each one is optional; a failing source is named in the "not seen" block and the report is built from the rest.
 
-**Minute classification.** The window is split into minutes and every source paints its spans: focus sessions as productive only outside the time the laptop `timeline` covers (inside it the timeline is the minute-accurate record, and a session drawn from its start would paint its pauses as work), phone apps of distracting categories as distraction and other apps as neutral, task events as neutral or sport, band sleep as neutral and band workouts as sport. Laptop `timeline` spans are painted too: useful and remote as productive, unplanned (useful work outside the plan) and inactive_screen as neutral, rest as distraction when its activity category is entertainment video, games, social, news or shopping and as neutral otherwise; unknown spans are skipped. A minute takes the highest-priority class that covers at least 30 s of it (distraction > productive > sport > neutral); if none does but the minute is covered for 30 s in total, it takes the dominant class; otherwise it stays "no data".
+- tasks: the day's occurrences. Effort tasks count the larger of their own progress and the laptop time of the activity with the same name;
+- pomodoro: focus sessions and today's plan credit;
+- laptop: `GET {BOT_POMODORO_REPORT_URL}/api/v1/activity/report?date=YYYY-MM-DD&tz=<profile timezone>&source=laptop` with `Authorization: Bearer <BOT_POMODORO_REPORT_TOKEN>`: activity totals, the `timeline` and the optional `browser` section;
+- band: night sleep and workouts, read from the `sleep` and `workout` phone events;
+- phone: the timeline above, or the last `phone.usage.snapshot` of the day when the timeline covers less than half of its app time;
+- nutrition: the day total and targets of the planner;
+- the six previous days, rebuilt by the same code, for comparisons and "N days in a row".
 
-Totals without times are then moved into the remaining minutes, so the classes always add up to the window. Phone snapshot distraction (video, games, social) goes first and takes "no data" minutes, then neutral ones. Without a laptop timeline the laptop day totals follow: useful and remote work beyond the minutes already placed as productive becomes productive, rest activities in the distracting categories become distraction, the remaining rest becomes neutral. Neutral phone snapshot time comes last. Moved minutes are reported as an "of which … from the phone summary / on the laptop" note and do not appear in the hourly timeline. The longest focus is the longest run of productive minutes where gaps of up to 2 minutes are bridged and any distraction breaks the run.
+**Events need evidence.** A planned event is never shown as time spent just because it was planned. It happened when its start was confirmed (`event_runs`), the band recorded the workout or it was ticked off. It was missed when the user slept through it, worked at the laptop during it, answered "no", or the band brought no workout although the phone has synced past it. Otherwise its outcome stays unknown and the report does not mention it.
 
-**Score from 0 to 10.**
+**Minute classification.** Every minute of the window gets one class, by priority: distraction, useful, sport, other, away, no data. The laptop timeline is the minute-accurate record; pomodoro sessions fill only the time it does not cover. "Away" means that both the phone and the laptop are known to have been idle. An idle laptop while the phone is not seen is "no data", never "away" or "neutral". Totals without times (a phone snapshot, a laptop report without a timeline) are moved into the remaining minutes, so the classes always add up to the window.
 
-- volume, up to 4.5: `4.5 × min(productive / BOT_DAY_REPORT_TARGET_MINUTES, 1)`;
+**Score from 0 to 10.** It is given only when the laptop and the phone were both seen and at least 60% of the window is known; otherwise there is no score and the report says what was missing.
+
+- volume, up to 4.5: `4.5 × min(useful / BOT_DAY_REPORT_TARGET_MINUTES, 1)`;
 - focus, up to 1.5: `1.5 × min(longest focus / 90 min, 1)`;
-- balance, up to 2: `2 × productive / (productive + distraction) × coverage`, where coverage is the share of the window with data; zero when both are zero, and zero when there is no phone data at all, because distraction is then not measured and the report says so instead of showing 0;
-- sport, up to 1: `min(sport / 60 min, 1)`; a band workout before the window start still counts;
-- plan, up to 1: the average of today's pomodoro credit / planned pomodoros and the completion of effort tasks;
-- phone penalty, down to −0.5: `−0.5 × min((pickups − 50) / 100, 1)` when there are more than 50 pickups.
+- balance, up to 2: `2 × useful / (useful + distraction) × coverage`;
+- sport, up to 1: `min(sport / 60 min, 1)`;
+- plan, up to 1: the average of pomodoro credit / planned pomodoros and the completion of effort tasks;
+- phone penalty, down to −0.5: `−0.5 × min((pickups − 50) / 100, 1)` above 50 pickups.
 
-The sum is clamped to 0–10 and rounded to 0.1. Plan completion is worth at most one point, so a day that only ticks the plan without measured work scores below 2, while missing data counts as zero rather than as work and is shown as "no data" time. The report text lists every part in the score breakdown line.
+**Conclusions.** `logic.reviewDay` looks for findings: a late rise and the workout it cost, short sleep, distractions and their longest stretch, a long break in the middle of work, stopping early, a slow start, tasks without movement and for how many days, a missed workout, food against the targets, the day against the usual one, a long focus, a finished goal. Each finding is weighed roughly by the minutes it cost or gave. The heaviest becomes the headline, the next ones fill "good" and "bad", and the step for tomorrow comes from the heaviest problem. Everything is computed from the data, no model is involved, so the report cannot contain an invented figure.
 
-**Preliminary score.** The score is marked "preliminary score: N% data" in the title when more than 25% of the window has no data, or when the phone or the laptop source is missing; N is the share of the window classified from measured data. Missing time is never counted as work or as rest.
+**Preview.** `GET /internal/v1/day-report/{chat_id}?date=YYYY-MM-DD` builds the same report without creating an intervention and returns `{"report": {...metrics..., "review": {...}, "blind": [...]}, "message": "..."}`.
 
-**Text.** Core renders the facts deterministically: the title with the score, time by class, focus and phone lines, the band sleep (times, length, deep, REM and awake minutes) and workouts, the plan line, activities by time (descending, entries with the same normalized name and class merged; unclassified laptop time is shown as "laptop: unclassified"), an hour-by-hour timeline, YouTube, games and social titles, the score breakdown and missing sources, then deterministic "Good / Bad / Tomorrow" lines. That text is the intervention body. agent-service with `prompts/day_report.md` (model `BOT_LLM_MODEL`) writes only a one-line justification of the score and the "Good / Bad / Tomorrow" lines from the given numbers; the facts block is always inserted by code, never written by the LLM. If the LLM fails or answers nothing, the deterministic text goes out; if the agent does not answer at all, the resend worker delivers the stored body. The message is kept under Telegram's 4096-character limit by trimming the facts, never the conclusions.
+## Order gate
 
-**Preview.** `GET /internal/v1/day-report/{chat_id}?date=YYYY-MM-DD` builds the same report without creating an intervention and returns `{"report": {...metrics...}, "text": {"title","justification","facts_text","insights_text"}, "message": "..."}`.
+An answer that does not do what the user asked cannot be sent. This is enforced by code in two services, not by a line in the prompt.
+
+1. **Order.** Every message of the user is saved in `dialog_orders` before any model call. `gate.Reader` turns it into an order: the task, what has to be done (`needs`: a change made by a tool, or a result in the text), the format the user asked for, and whether it is a complaint about the previous answer.
+2. **Ruling.** Every draft goes to `gate.Keeper`. Code checks come first: a required change without a successful call of a writing tool, a broken format, a question or an excuse instead of a result, figures the user has already rejected, figures that are in no source. Then a judge model has to prove every need with a quote or a tool call, and code checks that the quotes are really there. No proof, no pass; an error of the judge is a refusal too.
+3. **Permit.** A passed draft gets a permit: the order id, the digest of the exact text and the proofs. `core-service` rejects a dialog message without a permit that matches an open order and this text, so there is no way around the gate for a fallback, a cut-off answer or a new code path.
+4. **Refused drafts** go back to the agent with the reasons, and it works on: up to 14 steps per attempt. If that is not enough, the order stays open and is tried again after 1, 3, 10 and 30 minutes, every second time with `BOT_LLM_FALLBACK_MODEL`. An outage of the gateway is waited out for up to a day. Orders survive a restart.
+5. **Questions** (a form, buttons or plain text) pass only when the gate confirms that the order cannot be done without the user's answer; the order then stays open and the next message continues it.
+6. **A new message during the work** stops the current attempt, and both messages are answered together.
+
+While an answer is held back, Telegram shows ✍ on the message (🤷 after the last attempt), and the chat app shows the reasons and the time of the next attempt.
 
 ## Key rules (docs/data-model.md §4)
 
@@ -308,7 +332,7 @@ The sum is clamped to 0–10 and rounded to 0.1. Plan completion is worth at mos
 - `plan.committed` activates morning_plan when `committed_by=app` or when the commit follows an explicit user reply: a Telegram reply to the intervention message links the reply to it (`dialog_messages.intervention_id`).
 - The inbox is at-least-once: on a processing error the event stays open and goes to a delayed retry (attempts / last_error / next_attempt_at); the external event consumer does not commit the offset when the insert fails.
 - Scheduler anti-duplication — partial UNIQUE (chat_profile_id, kind, local_date) for morning_plan, evening_review and day_report plus a pre-check.
-- The free_ping budget is a count() of interventions over the profile's local day; praise and question are outside the budget; free_ping/question are started by the agent with the send_ping tool (POST /internal/v1/interventions).
+- The free_ping budget is a count() of interventions over the profile's local day; praise and question are outside the budget; POST /internal/v1/interventions creates a free_ping or a question.
 - Quiet hours support an interval across midnight; paused_until stops every touch.
 - Windows: pending → ignored with empty evidence (worker every ~5 min); refused/rescheduled are set only by the agent.
 - A message Telegram does not take because of the network, the proxy, a 5xx or a 429 is sent again for up to 15 minutes, and an interrupted one is picked up after a restart; a refusal (blocked bot, bad request) is logged and dropped.

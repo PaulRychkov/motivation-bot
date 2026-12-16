@@ -18,26 +18,26 @@ func Nudge(context map[string]any) string {
 		if minutes <= 0 {
 			return ""
 		}
-		return fmt.Sprintf("Уже %s отдыха за ноутбуком%s. %sПора поработать — запусти помидор.", minutesText(minutes), restWhat(context), plan)
+		return fmt.Sprintf("Уже %s отдыха за ноутбуком%s. %sПора поработать — запусти помидор.", Minutes(minutes), restWhat(context), plan)
 	case "work_nudge":
 		minutes := intValue(context["distracting_minutes"])
 		if minutes <= 0 {
 			return ""
 		}
-		return fmt.Sprintf("За последний час %s в телефоне%s, а помидоров давно не было. %sПора поработать — запусти помидор.", minutesText(minutes), apps, plan)
+		return fmt.Sprintf("За последний час %s в телефоне%s, а помидоров давно не было. %sПора поработать — запусти помидор.", Minutes(minutes), apps, plan)
 	case "stall_nudge":
 		minutes := intValue(context["stall_minutes"])
 		if minutes <= 0 {
 			return ""
 		}
-		return fmt.Sprintf("Уже %s без помидоров. %sНачни с одного помидора.", minutesText(minutes), plan)
+		return fmt.Sprintf("Уже %s без помидоров. %sНачни с одного помидора.", Minutes(minutes), plan)
 	case "activity_recent":
 		minutes := intValue(context["recent_minutes"])
 		window := intValue(context["window_minutes"])
 		if minutes <= 0 || window <= 0 {
 			return ""
 		}
-		return fmt.Sprintf("За последние %s — %s в телефоне%s. Отложи его и вернись к делу.", minutesText(window), minutesText(minutes), apps)
+		return fmt.Sprintf("За последние %s — %s в телефоне%s. Отложи его и вернись к делу.", Minutes(window), Minutes(minutes), apps)
 	}
 	return ""
 }
@@ -52,7 +52,7 @@ func restWhat(context map[string]any) string {
 	} else if app = strings.TrimSpace(app); app != "" {
 		parts = append(parts, app)
 	}
-	if title = shorten(strings.TrimSpace(title), nudgeTitleRunes); title != "" {
+	if title = Shorten(strings.TrimSpace(title), nudgeTitleRunes); title != "" {
 		parts = append(parts, "«"+title+"»")
 	}
 	if len(parts) == 0 {
@@ -69,7 +69,7 @@ func planLine(v any) string {
 	quoted := make([]string, 0, 3)
 	for _, t := range titles {
 		if t = strings.TrimSpace(t); t != "" && len(quoted) < 3 {
-			quoted = append(quoted, "«"+shorten(t, nudgeTitleRunes)+"»")
+			quoted = append(quoted, "«"+Shorten(t, nudgeTitleRunes)+"»")
 		}
 	}
 	if len(quoted) == 0 {
@@ -89,7 +89,7 @@ func appsLine(v any) string {
 	parts := make([]string, 0, 3)
 	for _, a := range apps {
 		if label := strings.TrimSpace(a.Label); label != "" && a.Minutes > 0 && len(parts) < 3 {
-			parts = append(parts, fmt.Sprintf("%s %s", label, minutesText(a.Minutes)))
+			parts = append(parts, fmt.Sprintf("%s %s", label, Minutes(a.Minutes)))
 		}
 	}
 	if len(parts) == 0 {
@@ -109,7 +109,7 @@ func decodeInto(v any, out any) bool {
 	return json.Unmarshal(raw, out) == nil
 }
 
-func shorten(s string, limit int) string {
+func Shorten(s string, limit int) string {
 	r := []rune(s)
 	if len(r) <= limit {
 		return s

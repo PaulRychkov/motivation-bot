@@ -8,6 +8,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
+	"github.com/PaulRychkov/motivation-bot/internal/texts"
 )
 
 const resendAfter = 3 * time.Minute
@@ -78,10 +79,22 @@ func (a *App) resendStale(ctx context.Context) {
 		}
 		a.lastPush[iv.ID] = now
 		a.pushMu.Unlock()
+		title := "Повторно отправил «" + texts.KindTitle(iv.Kind) + "»"
 		if err := a.sendIntervention(ctx, iv, nil); err != nil {
 			a.Log.Warn("повторная отправка интервенции", zap.Error(err))
+			a.resendNote(ctx, iv, models.RunFailed, "Не смог "+texts.Uncapitalize(title), err.Error())
+			continue
 		}
+		a.resendNote(ctx, iv, models.RunDone, title, "Первая отправка не дошла")
 	}
+}
+
+func (a *App) resendNote(ctx context.Context, iv models.Intervention, status, title, detail string) {
+	var p models.ChatProfile
+	if a.DB.WithContext(ctx).Where("id = ?", iv.ChatProfileID).First(&p).Error != nil {
+		return
+	}
+	a.decide(ctx, decision{ChatID: p.ChatID, Thread: models.KindThread(iv.Kind), Kind: kindResend, Title: title, Status: status, Detail: detail})
 }
 
 func (a *App) RunRetention(ctx context.Context) {
@@ -98,6 +111,7 @@ func (a *App) RunRetention(ctx context.Context) {
 }
 
 func (a *App) retentionTick(ctx context.Context) {
+	var cleared []tally
 	res := a.DB.WithContext(ctx).Exec(`
 		DELETE FROM dialog_messages WHERE id IN (
 			SELECT id FROM (
@@ -111,6 +125,7 @@ func (a *App) retentionTick(ctx context.Context) {
 		a.Log.Error("retention диалога", zap.Error(res.Error))
 	} else if res.RowsAffected > 0 {
 		a.Log.Info("диалог обрезан", zap.Int64("rows", res.RowsAffected))
+		cleared = append(cleared, tally{Label: "сообщений диалога", Count: int(res.RowsAffected)})
 	}
 	res = a.DB.WithContext(ctx).Exec(
 		`DELETE FROM inbox_events WHERE processed_at IS NOT NULL AND processed_at < now() - interval '90 days'`)
@@ -118,6 +133,7 @@ func (a *App) retentionTick(ctx context.Context) {
 		a.Log.Error("retention инбокса", zap.Error(res.Error))
 	} else if res.RowsAffected > 0 {
 		a.Log.Info("инбокс очищен", zap.Int64("rows", res.RowsAffected))
+		cleared = append(cleared, tally{Label: "событий инбокса", Count: int(res.RowsAffected)})
 	}
 	if days := a.Cfg.DeviceEventsRetentionDays; days > 0 {
 		cutoff := time.Now().UTC().AddDate(0, 0, -days)
@@ -126,6 +142,10 @@ func (a *App) retentionTick(ctx context.Context) {
 			a.Log.Error("retention событий телефона", zap.Error(res.Error))
 		} else if res.RowsAffected > 0 {
 			a.Log.Info("события телефона очищены", zap.Int64("rows", res.RowsAffected))
+			cleared = append(cleared, tally{Label: "событий телефона", Count: int(res.RowsAffected)})
 		}
+	}
+	if len(cleared) > 0 {
+		a.everyChat(ctx, decision{Thread: models.ThreadData, Kind: kindRetention, Title: "Убрал устаревшие записи", Status: models.RunDone, Tally: cleared})
 	}
 }

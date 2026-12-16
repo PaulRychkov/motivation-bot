@@ -87,6 +87,13 @@ func (f *fakeTasks) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		reply(list)
+	case r.Method == http.MethodGet && id != "":
+		kept, known := f.records[id]
+		if !known || kept.Kind != kind {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		reply(kept)
 	case r.Method == http.MethodPut && f.broken:
 		w.WriteHeader(http.StatusInternalServerError)
 	case r.Method == http.MethodPut:
@@ -258,25 +265,31 @@ func TestWorkoutToldInWordsIsShownFilled(t *testing.T) {
 	}
 }
 
-func TestMealIsCountedFromTheTable(t *testing.T) {
+func TestMealIsCountedByTheEngine(t *testing.T) {
 	a, _, tasks := formsApp(t)
 	ctx := context.Background()
 	open := func(items ...models.MealItem) (models.FormCard, error) {
 		return a.OpenForm(ctx, testChatID, contracts.ChannelTelegram, models.FormOpening{Kind: forms.KindMeal, Meal: &models.MealReport{Items: items}})
 	}
-	if _, err := open(models.MealItem{Name: "Гречка", Grams: 200}, models.MealItem{Name: "Бабушкин пирог", Grams: 100}); err == nil || !strings.Contains(err.Error(), "Бабушкин пирог") {
-		t.Fatalf("an unknown dish without numbers: %v", err)
+	if _, err := open(models.MealItem{Name: " ", Grams: 100}); err == nil {
+		t.Fatal("a product without a name was taken")
 	}
-	card, err := open(models.MealItem{Name: "Гречка", Grams: 200}, models.MealItem{Name: "Бабушкин пирог", Grams: 100, Per100: map[string]float64{"kcal": 300, "protein": 6}})
+	card, err := open(models.MealItem{Name: "Гречка", Grams: 200}, models.MealItem{Name: "Бабушкин пирог", Grams: 100, Per100: map[string]float64{"kcal": 300, "protein": 6, "fat": 12, "carbs": 40}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var m tasksclient.Meal
 	rec := tasks.only(t, tasksclient.RecordMeal, &m)
-	if m.Items[0].FoodID != "1" || m.Items[0].Nutrients["kcal"] != 184 || m.Items[0].Nutrients["iron"] != 1.6 || m.Items[1].FoodID != "" || m.Items[1].Basis != basisEstimate {
-		t.Errorf("items %+v", m.Items)
+	if m.Items[0].FoodID != "1" || m.Items[0].Nutrients["kcal"] != 184 || m.Items[0].Nutrients["iron"] != 1.6 || m.Items[0].Estimated {
+		t.Errorf("the weighed item %+v", m.Items[0])
 	}
-	act(t, a, card.ID, "x0.5")
+	if m.Items[1].FoodID != "" || m.Items[1].Nutrients["kcal"] != 300 || m.Items[1].Estimated {
+		t.Errorf("the item with its own numbers %+v", m.Items[1])
+	}
+	if card.Answer == "" {
+		t.Errorf("the card has no one-line answer: %+v", card)
+	}
+	act(t, a, card.ID, "edit", "x0.5")
 	tasks.only(t, tasksclient.RecordMeal, &m)
 	if m.Items[0].Grams != 100 {
 		t.Errorf("half a portion was not saved: %+v", m.Items[0])
@@ -293,6 +306,55 @@ func TestMealIsCountedFromTheTable(t *testing.T) {
 	tasks.mu.Unlock()
 	if gone := act(t, a, card.ID, "del"); gone.Status != models.FormCancelled || len(tasks.records) != 0 {
 		t.Errorf("the meal %s is still there", rec.ID)
+	}
+	var runs []models.AgentRun
+	if err := a.DB.Where("thread = ? AND kind = ?", models.ThreadBody, kindMeal).Find(&runs).Error; err != nil {
+		t.Fatal(err)
+	}
+	statuses := map[string]string{}
+	for _, r := range runs {
+		statuses[r.Title] = r.Status
+	}
+	for title, status := range map[string]string{"Записана еда": models.RunDone, "Не записал еду": models.RunFailed, "Удалена запись о еде": models.RunDone} {
+		title += ": Гречка, Бабушкин пирог"
+		if statuses[title] != status {
+			t.Errorf("the body thread has no %q with status %s: %v", title, status, statuses)
+		}
+	}
+}
+
+func TestAVerdictFromTheTasksAppMovesThePortions(t *testing.T) {
+	a, _, tasks := formsApp(t)
+	ctx := context.Background()
+	_, err := a.OpenForm(ctx, testChatID, contracts.ChannelTelegram, models.FormOpening{Kind: forms.KindMeal, Meal: &models.MealReport{
+		Title: "Обед", Items: []models.MealItem{{Name: "Гречка", Amount: "тарелка"}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var first, second, third tasksclient.Meal
+	rec := tasks.only(t, tasksclient.RecordMeal, &first)
+	judge := func(meal, verdict string) {
+		t.Helper()
+		if err := a.mealJudgedInTasks(ctx, map[string]any{"meal_id": meal, "verdict": verdict}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	judge(rec.ID, forms.VerdictLower)
+	tasks.only(t, tasksclient.RecordMeal, &second)
+	if second.Items[0].Grams >= first.Items[0].Grams || second.Verdict != nil {
+		t.Errorf("the portion went from %v to %v, verdict %+v", first.Items[0].Grams, second.Items[0].Grams, second.Verdict)
+	}
+	judge(rec.ID, forms.VerdictRight)
+	tasks.only(t, tasksclient.RecordMeal, &third)
+	if third.Items[0].Grams != second.Items[0].Grams || third.Verdict == nil || third.Verdict.Value != forms.VerdictRight {
+		t.Errorf("a confirmed portion became %v, verdict %+v", third.Items[0].Grams, third.Verdict)
+	}
+	judge("00000000-0000-0000-0000-000000000001", forms.VerdictLower)
+	judge(rec.ID, "unknown")
+	tasks.only(t, tasksclient.RecordMeal, &second)
+	if second.Items[0].Grams != third.Items[0].Grams {
+		t.Errorf("an unknown meal or word changed the portion to %v", second.Items[0].Grams)
 	}
 }
 

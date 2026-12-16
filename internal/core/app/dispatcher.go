@@ -45,10 +45,12 @@ func (a *App) ingestExternalEvent(ctx context.Context, value []byte) error {
 	var env cloudevents.Envelope
 	if err := json.Unmarshal(value, &env); err != nil {
 		a.Log.Warn("невалидный CloudEvent, пропущен", zap.Error(err))
+		a.everyChat(ctx, decision{Thread: models.ThreadData, Kind: kindEvents, Title: "Событие отброшено: это не CloudEvent", Status: models.RunFailed, Detail: err.Error()})
 		return nil
 	}
 	if env.ID == "" || env.Source == "" || env.Type == "" {
 		a.Log.Warn("CloudEvent без обязательных полей, пропущен", zap.String("id", env.ID))
+		a.everyChat(ctx, decision{Thread: models.ThreadData, Kind: kindEvents, Title: "Событие отброшено: нет id, источника или типа", Status: models.RunFailed})
 		return nil
 	}
 	occurredAt := env.Time
@@ -69,13 +71,31 @@ func (a *App) ingestExternalEvent(ctx context.Context, value []byte) error {
 	if env.Subject != "" {
 		ev.Subject = &env.Subject
 	}
-	if err := a.DB.WithContext(ctx).Clauses(clause.OnConflict{
+	res := a.DB.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "source"}, {Name: "event_id"}},
 		DoNothing: true,
-	}).Create(&ev).Error; err != nil {
-		return fmt.Errorf("insert inbox event: %w", err)
+	}).Create(&ev)
+	if res.Error != nil {
+		return fmt.Errorf("insert inbox event: %w", res.Error)
 	}
+	accepted := int(res.RowsAffected)
+	a.everyChat(ctx, decision{
+		Thread: models.ThreadData, Kind: kindEvents, Title: "Пришли события " + sourceFrom(env.Source), Status: models.RunDone,
+		Tally: []tally{{Label: "принято", Count: accepted}, {Label: "повторов", Count: 1 - accepted}},
+	})
 	return nil
+}
+
+func sourceFrom(source string) string {
+	switch source {
+	case models.SourceTasks:
+		return "от задач"
+	case models.SourcePomodoro:
+		return "от помидора"
+	case models.SourcePhone:
+		return "от телефона"
+	}
+	return "от «" + source + "»"
 }
 
 func (a *App) RunDispatcher(ctx context.Context) {
@@ -129,13 +149,18 @@ func (a *App) ProcessInbox(ctx context.Context) {
 
 func (a *App) deferInboxEvent(ctx context.Context, ev models.InboxEvent, cause error) error {
 	attempts := ev.Attempts + 1
-	retryAt := time.Now().UTC().Add(time.Duration(attempts) * inboxRetryStep)
-	return a.DB.WithContext(ctx).Model(&models.InboxEvent{}).Where("id = ?", ev.ID).
+	wait := time.Duration(attempts) * inboxRetryStep
+	err := a.DB.WithContext(ctx).Model(&models.InboxEvent{}).Where("id = ?", ev.ID).
 		Updates(map[string]any{
 			"attempts":        attempts,
 			"last_error":      cause.Error(),
-			"next_attempt_at": retryAt,
+			"next_attempt_at": time.Now().UTC().Add(wait),
 		}).Error
+	a.everyChat(ctx, decision{
+		Thread: models.ThreadData, Kind: kindInboxDefer, Title: "Отложил событие " + sourceFrom(ev.Source), Status: models.RunFailed,
+		Detail: fmt.Sprintf("Событие «%s», попытка %d, повтор через %s. Причина: %s", ev.Type, attempts, texts.Minutes(int(wait.Minutes())), cause.Error()),
+	})
+	return err
 }
 
 func (a *App) processInboxEvent(ctx context.Context, ev models.InboxEvent) error {
@@ -144,6 +169,9 @@ func (a *App) processInboxEvent(ctx context.Context, ev models.InboxEvent) error
 		a.Log.Warn("невалидный payload события", zap.String("event_id", ev.EventID), zap.Error(err))
 		return nil
 	}
+	if ev.Source == models.SourceTasks && ev.Type == eventMealVerdict {
+		return a.mealJudgedInTasks(ctx, payload)
+	}
 	evt := logic.Event{
 		Source:     ev.Source,
 		EventID:    ev.EventID,
@@ -151,7 +179,9 @@ func (a *App) processInboxEvent(ctx context.Context, ev models.InboxEvent) error
 		OccurredAt: ev.OccurredAt,
 		Payload:    payload,
 	}
-	return a.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	var outcomes []outcomeChange
+	err := a.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		outcomes = outcomes[:0]
 		now := time.Now().UTC()
 		var open []models.Intervention
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -216,6 +246,7 @@ func (a *App) processInboxEvent(ctx context.Context, ev models.InboxEvent) error
 			}
 			if newOutcome != iv.Outcome {
 				updates["outcome_at"] = now
+				outcomes = append(outcomes, outcomeChange{iv: iv, outcome: newOutcome})
 			}
 			if err := tx.Model(&models.Intervention{}).Where("id = ?", iv.ID).Updates(updates).Error; err != nil {
 				return fmt.Errorf("apply outcome: %w", err)
@@ -234,6 +265,34 @@ func (a *App) processInboxEvent(ctx context.Context, ev models.InboxEvent) error
 		}
 		return nil
 	})
+	if err == nil {
+		for _, o := range outcomes {
+			a.noteOutcome(ctx, o)
+		}
+	}
+	return err
+}
+
+type outcomeChange struct {
+	iv      models.Intervention
+	outcome string
+}
+
+var outcomeWords = map[string]string{
+	models.OutcomeActivated:   "подействовало",
+	models.OutcomePartial:     "подействовало частично",
+	models.OutcomeIgnored:     "осталось без отклика",
+	models.OutcomeRefused:     "ты отказался",
+	models.OutcomeRescheduled: "ты перенёс дело",
+}
+
+func (a *App) noteOutcome(ctx context.Context, o outcomeChange) {
+	word := outcomeWords[o.outcome]
+	var p models.ChatProfile
+	if word == "" || a.DB.WithContext(ctx).Where("id = ?", o.iv.ChatProfileID).First(&p).Error != nil {
+		return
+	}
+	a.happened(ctx, p.ChatID, nil, models.KindThread(o.iv.Kind), kindReminder, "Сообщение «"+texts.KindTitle(o.iv.Kind)+"»: "+word, "")
 }
 
 func (a *App) planTaskIDsForDate(tx *gorm.DB, date string) map[string]bool {

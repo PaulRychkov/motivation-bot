@@ -17,6 +17,7 @@ const (
 	ClassSport       DayClass = "sport"
 	ClassDistraction DayClass = "distraction"
 	ClassNeutral     DayClass = "neutral"
+	ClassAway        DayClass = "away"
 	ClassUnknown     DayClass = "unknown"
 )
 
@@ -31,7 +32,7 @@ const (
 	fullSportMinutes     = 60
 	freePickups          = 50
 	pickupsToFullPenalty = 100
-	preliminaryUnknown   = 0.25
+	scoreCoverage        = 60
 
 	weightVolume  = 4.5
 	weightFocus   = 1.5
@@ -43,29 +44,27 @@ const (
 	sourcePhone    = "телефон"
 	sourceLaptop   = "ноутбук"
 	sourcePomodoro = "помидоры"
-	sourceSchedule = "по расписанию"
 	sourceFact     = "по факту"
-	// sourceUnmarked is a sport event that stayed on the plan: nobody marked it done and the band
-	// recorded nothing, so the report shows it but does not count it as sport.
-	sourceUnmarked = "по расписанию без отметки"
 )
 
-var dayClasses = []DayClass{ClassProductive, ClassSport, ClassDistraction, ClassNeutral, ClassUnknown}
+var dayClasses = []DayClass{ClassProductive, ClassSport, ClassDistraction, ClassNeutral, ClassAway, ClassUnknown}
 
 var classTitles = map[DayClass]string{
-	ClassProductive:  "продуктивно",
+	ClassProductive:  "полезное время",
 	ClassSport:       "спорт",
 	ClassDistraction: "отвлечения",
-	ClassNeutral:     "нейтрально",
+	ClassNeutral:     "прочее",
+	ClassAway:        "не за экраном",
 	ClassUnknown:     "без данных",
 }
 
 var classPriority = map[DayClass]int{
 	ClassUnknown:     0,
-	ClassNeutral:     1,
-	ClassSport:       2,
-	ClassProductive:  3,
-	ClassDistraction: 4,
+	ClassAway:        1,
+	ClassNeutral:     2,
+	ClassSport:       3,
+	ClassProductive:  4,
+	ClassDistraction: 5,
 }
 
 var sportWords = []string{
@@ -76,6 +75,8 @@ var sportWords = []string{
 var logisticsWords = []string{"сбор", "дорог", "путь", "поездк", "доехать", "обратно", "commute", "travel"}
 
 var skippedStatuses = map[string]bool{"skipped": true, "missed": true, "rescheduled": true}
+
+var droppedStatuses = map[string]bool{"skipped": true, "rescheduled": true}
 
 var weekdayShort = map[time.Weekday]string{
 	time.Monday: "пн", time.Tuesday: "вт", time.Wednesday: "ср", time.Thursday: "чт",
@@ -168,6 +169,21 @@ type DayReportInput struct {
 	// permission or a silent app; PhoneAppSilent is how long without a heartbeat counts as silent.
 	PhoneApp       *PhoneAppState
 	PhoneAppSilent time.Duration
+
+	Wake        DayWake
+	PlannedWake time.Time
+	PlannedEnd  time.Time
+	LastWorkout *time.Time
+	Food        *FoodLine
+	History     []DayReport
+}
+
+type FoodLine struct {
+	Meals       int `json:"meals"`
+	Kcal        int `json:"kcal"`
+	KcalGoal    int `json:"kcal_goal,omitempty"`
+	Protein     int `json:"protein"`
+	ProteinGoal int `json:"protein_goal,omitempty"`
 }
 
 type PhoneDaySummary struct {
@@ -266,6 +282,7 @@ type DayReport struct {
 	SportMinutes        int            `json:"sport_minutes"`
 	DistractionMinutes  int            `json:"distraction_minutes"`
 	NeutralMinutes      int            `json:"neutral_minutes"`
+	AwayMinutes         int            `json:"away_minutes"`
 	UnknownMinutes      int            `json:"unknown_minutes"`
 	UnplacedProductive  int            `json:"unplaced_productive_minutes"`
 	UnplacedDistraction int            `json:"unplaced_distraction_minutes"`
@@ -283,7 +300,13 @@ type DayReport struct {
 	PhoneScreenMinutes  *int           `json:"phone_screen_minutes"`
 	PhoneDataUntil      string         `json:"phone_data_until,omitempty"`
 	Plan                PlanStats      `json:"plan"`
-	Score               float64        `json:"score"`
+	Efforts             []EffortLine   `json:"efforts"`
+	WorkFrom            string         `json:"work_from,omitempty"`
+	WorkTo              string         `json:"work_to,omitempty"`
+	Wake                string         `json:"wake,omitempty"`
+	WakeSource          string         `json:"wake_source,omitempty"`
+	Food                *FoodLine      `json:"food,omitempty"`
+	Score               *float64       `json:"score,omitempty"`
 	ScoreParts          []ScorePart    `json:"score_parts"`
 	Activities          []ActivityLine `json:"activities"`
 	TopDistractions     []NamedMinutes `json:"top_distractions"`
@@ -296,7 +319,12 @@ type DayReport struct {
 	Events              []EventLine    `json:"events"`
 	Sources             []SourceStatus `json:"sources"`
 	// PhoneApp names problems of the phone app itself (lost permissions, silent, turned off).
-	PhoneApp string `json:"phone_app,omitempty"`
+	PhoneApp string      `json:"phone_app,omitempty"`
+	Blind    []BlindLine `json:"blind"`
+	Review   DayReview   `json:"review"`
+
+	wakeLate time.Duration
+	measured bool
 }
 
 func (r DayReport) Missing() []SourceStatus {
@@ -315,16 +343,10 @@ type plannedEvent struct {
 	End    time.Time
 	Sport  bool
 	Source string
-	// Done is set when the event happened: the occurrence was marked completed, or the event was
-	// placed by what actually happened (a confirmed start, its chain or a band workout).
-	Done bool
 }
 
-// class is how the report counts the time of an event. A sport event counts as sport only once
-// it is done: a plan alone says nothing about whether the workout happened, and a band workout
-// is counted from the band at its real time.
 func (ev plannedEvent) class() DayClass {
-	if ev.Sport && ev.Done {
+	if ev.Sport {
 		return ClassSport
 	}
 	return ClassNeutral
@@ -394,13 +416,15 @@ func BuildDayReport(in DayReportInput) DayReport {
 		grid.add(w.Start, w.End, ClassSport, "Тренировка: "+ExerciseTitle(w.Exercise))
 	}
 	workoutOutsideSeconds := workoutSecondsBefore(workouts, in.From)
-	events, eventLines := reportEvents(in, loc)
+	cover := coverageOf(in, laptopRecorded)
+	events, eventLines := reportEvents(in, cover, loc)
 	r.Events = eventLines
 	for _, ev := range events {
 		grid.add(ev.Start, ev.End, ev.class(), ev.Title)
 	}
 
 	classes := grid.resolve()
+	cover.settle(classes, in.From)
 	counts := map[DayClass]int{}
 	for _, c := range classes {
 		counts[c]++
@@ -408,30 +432,32 @@ func BuildDayReport(in DayReportInput) DayReport {
 	useSummary := phoneSummaryUsable(in)
 	phoneExtra := phoneSummaryExtra(in, useSummary)
 	extraDistraction, extraNeutral := splitPhoneSeconds(phoneExtra)
-	r.UnplacedPhoneDistr = moveMinutes(counts, ClassDistraction, roundMinutes(extraDistraction), ClassUnknown, ClassNeutral)
+	r.UnplacedPhoneDistr = moveMinutes(counts, ClassDistraction, roundMinutes(extraDistraction), ClassUnknown, ClassAway, ClassNeutral)
 	if laptopRecorded {
 		r.LaptopUsefulMinutes = in.Laptop.UsefulSeconds() / 60
 		if !r.LaptopByHours {
-			r.UnplacedProductive = moveMinutes(counts, ClassProductive, r.LaptopUsefulMinutes-counts[ClassProductive], ClassUnknown)
+			r.UnplacedProductive = moveMinutes(counts, ClassProductive, r.LaptopUsefulMinutes-counts[ClassProductive], ClassUnknown, ClassAway)
 			distraction, neutral := laptopClassMinutes(*in.Laptop)
-			r.UnplacedDistraction = moveMinutes(counts, ClassDistraction, distraction, ClassUnknown, ClassNeutral)
-			moveMinutes(counts, ClassNeutral, neutral, ClassUnknown)
+			r.UnplacedDistraction = moveMinutes(counts, ClassDistraction, distraction, ClassUnknown, ClassAway, ClassNeutral)
+			moveMinutes(counts, ClassNeutral, neutral, ClassUnknown, ClassAway)
 		}
 	}
-	r.UnplacedPhone = r.UnplacedPhoneDistr + moveMinutes(counts, ClassNeutral, roundMinutes(extraNeutral), ClassUnknown)
+	r.UnplacedPhone = r.UnplacedPhoneDistr + moveMinutes(counts, ClassNeutral, roundMinutes(extraNeutral), ClassUnknown, ClassAway)
 	r.ProductiveMinutes = counts[ClassProductive]
 	r.SportMinutes = counts[ClassSport] + workoutOutsideSeconds/60
 	r.DistractionMinutes = counts[ClassDistraction]
 	r.NeutralMinutes = counts[ClassNeutral]
+	r.AwayMinutes = counts[ClassAway]
 	r.UnknownMinutes = counts[ClassUnknown]
 	for _, c := range dayClasses {
 		r.Classes = append(r.Classes, ClassTotal{Class: c, Title: classTitles[c], Minutes: counts[c], Percent: percentOf(counts[c], window)})
 	}
 
 	r.LongestFocus = longestFocus(classes, in.From, loc)
+	r.WorkFrom, r.WorkTo = workEdges(classes, in.From, loc)
 	phoneTimeline := in.Phone != nil && in.Phone.Events > 0
-	r.PhoneMeasured = phoneTimeline || useSummary
-	if r.PhoneMeasured {
+	r.PhoneMeasured = useSummary || (phoneTimeline && float64(cover.phoneMinutes(in.From, window)) >= phoneMeasuredShare*float64(window))
+	if phoneTimeline || useSummary {
 		pickups, screen := 0, 0
 		if phoneTimeline {
 			pickups = in.Phone.Pickups()
@@ -451,9 +477,21 @@ func BuildDayReport(in DayReportInput) DayReport {
 	if window > 0 {
 		r.CoveragePercent = percentOf(window-r.UnknownMinutes, window)
 	}
-	r.Preliminary = float64(r.UnknownMinutes) > preliminaryUnknown*float64(window) || !r.PhoneMeasured || !laptopRecorded
-	r.Plan = planStats(in.Tasks, in.Pomodoro)
-	r.ScoreParts, r.Score = scoreDay(r)
+	r.measured = laptopRecorded
+	r.Preliminary = window == 0 || !laptopRecorded || !r.PhoneMeasured || r.CoveragePercent < scoreCoverage
+	r.Efforts = effortLines(in.Tasks, in.Laptop)
+	r.Plan = planStats(r.Efforts, in.Pomodoro)
+	if !r.Preliminary {
+		parts, score := scoreDay(r)
+		r.ScoreParts, r.Score = parts, &score
+	}
+	r.Food = in.Food
+	if !in.Wake.At.IsZero() && in.Wake.Source != WakeByPlan {
+		r.Wake, r.WakeSource = in.Wake.At.In(loc).Format("15:04"), in.Wake.Source
+		if !in.PlannedWake.IsZero() && (in.Wake.Source == WakeBySleep || cover.phoneSees(in.Wake.At)) {
+			r.wakeLate = in.Wake.At.Sub(in.PlannedWake)
+		}
+	}
 	phoneApps := mergedPhoneApps(in, phoneExtra)
 	r.Activities = activityLines(in, events, phoneApps)
 	r.TopDistractions = topDistractions(in, phoneApps)
@@ -463,7 +501,35 @@ func BuildDayReport(in DayReportInput) DayReport {
 	r.Social = categoryLines(in, phoneApps, "social", "social")
 	r.Sources = reportSources(in, loc, useSummary)
 	r.PhoneApp = PhoneAppIssue(in.PhoneApp, in.To, in.PhoneAppSilent, loc)
+	r.Blind = blindLines(in, r, cover, loc)
+	r.Review = reviewDay(in, r, classes, loc)
 	return r
+}
+
+func workEdges(classes []DayClass, from time.Time, loc *time.Location) (string, string) {
+	first, last := productiveEdges(classes)
+	if first < 0 {
+		return "", ""
+	}
+	return minuteClock(from, first, loc), minuteClock(from, last+1, loc)
+}
+
+func productiveEdges(classes []DayClass) (int, int) {
+	first, last := -1, -1
+	for i, c := range classes {
+		if c != ClassProductive {
+			continue
+		}
+		if first < 0 {
+			first = i
+		}
+		last = i
+	}
+	return first, last
+}
+
+func minuteClock(from time.Time, minute int, loc *time.Location) string {
+	return from.Add(time.Duration(minute) * time.Minute).In(loc).Format("15:04")
 }
 
 func laptopCoverage(spans []LaptopSpan) []LaptopSpan {
@@ -687,7 +753,7 @@ func plannedEvents(tasks []models.DayTask, date string, loc *time.Location, unti
 		if end.After(until) {
 			end = until
 		}
-		out = append(out, plannedEvent{Title: t.Title, Start: start, End: end, Sport: IsSportTitle(t.Title), Source: EventByPlan, Done: t.Status == "completed"})
+		out = append(out, plannedEvent{Title: t.Title, Start: start, End: end, Sport: IsSportTitle(t.Title), Source: EventByPlan})
 	}
 	return out
 }
@@ -837,7 +903,7 @@ func (g *minuteGrid) hours(classes []DayClass) []HourLine {
 				continue
 			}
 			part := HourPart{Class: c, Minutes: m}
-			if c != ClassUnknown {
+			if c != ClassUnknown && c != ClassAway {
 				part.Top = topLabel(g.labels[key][c])
 			}
 			line.Parts = append(line.Parts, part)
@@ -885,41 +951,28 @@ func longestFocus(classes []DayClass, from time.Time, loc *time.Location) FocusS
 	}
 }
 
-func planStats(tasks []models.DayTask, pomo *models.PomodoroSummary) PlanStats {
-	var stats PlanStats
+func planStats(efforts []EffortLine, pomo *models.PomodoroSummary) PlanStats {
+	stats := PlanStats{EffortTotal: len(efforts)}
 	var fractions []float64
 	if pomo != nil && pomo.Total > 0 {
 		stats.PomodoroCredit = pomo.Credit
 		stats.PomodoroTotal = pomo.Total
 		fractions = append(fractions, math.Min(pomo.Credit/float64(pomo.Total), 1))
 	}
-	var effortSum float64
-	largestLeft := 0
-	for _, t := range tasks {
-		if t.Kind != models.DayTaskEffort {
+	effortSum, largestLeft := 0.0, 0
+	for _, e := range efforts {
+		effortSum += e.share()
+		if e.Closed {
+			stats.EffortDone++
 			continue
 		}
-		stats.EffortTotal++
-		frac := 0.0
-		switch {
-		case t.Status == "completed":
-			frac = 1
-		case skippedStatuses[t.Status]:
-			frac = 0
-		case t.EffortMinutes > 0:
-			frac = math.Min(float64(t.ProgressMinutes)/float64(t.EffortMinutes), 1)
-		}
-		if frac >= 1 {
-			stats.EffortDone++
-		}
-		if left := t.EffortMinutes - t.ProgressMinutes; t.Status != "completed" && !skippedStatuses[t.Status] && left > largestLeft {
+		if left := e.Goal - e.Done; left > largestLeft {
 			largestLeft = left
-			stats.LargestLeftover = t.Title
+			stats.LargestLeftover = e.Title
 		}
-		effortSum += frac
 	}
-	if stats.EffortTotal > 0 {
-		fractions = append(fractions, effortSum/float64(stats.EffortTotal))
+	if len(efforts) > 0 {
+		fractions = append(fractions, effortSum/float64(len(efforts)))
 	}
 	if len(fractions) > 0 {
 		sum := 0.0
@@ -951,7 +1004,7 @@ func scoreDay(r DayReport) ([]ScorePart, float64) {
 		if p+d > 0 {
 			balance = weightBalance * p / (p + d) * coverage
 		}
-		balanceDetail = "продуктивно " + DurationText(r.ProductiveMinutes) + " против отвлечений " + DurationText(r.DistractionMinutes) + ", данных " + strconv.Itoa(r.CoveragePercent) + "%"
+		balanceDetail = "полезное время " + DurationText(r.ProductiveMinutes) + " против отвлечений " + DurationText(r.DistractionMinutes) + ", данных " + strconv.Itoa(r.CoveragePercent) + "%"
 	}
 	sport := weightSport * math.Min(float64(r.SportMinutes)/fullSportMinutes, 1)
 	plan := 0.0
@@ -969,7 +1022,7 @@ func scoreDay(r DayReport) ([]ScorePart, float64) {
 		pickupDetail = "разблокировок " + strconv.Itoa(*r.Pickups)
 	}
 	parts := []ScorePart{
-		{Key: "volume", Title: "объём", Points: round2(volume), Max: weightVolume, Detail: "продуктивно " + DurationText(r.ProductiveMinutes) + " из цели " + DurationText(r.TargetMinutes)},
+		{Key: "volume", Title: "объём", Points: round2(volume), Max: weightVolume, Detail: "полезное время " + DurationText(r.ProductiveMinutes) + " из цели " + DurationText(r.TargetMinutes)},
 		{Key: "focus", Title: "фокус", Points: round2(focus), Max: weightFocus, Detail: "самый длинный фокус " + DurationText(r.LongestFocus.Minutes)},
 		{Key: "balance", Title: "баланс", Points: round2(balance), Max: weightBalance, Detail: balanceDetail},
 		{Key: "sport", Title: "спорт", Points: round2(sport), Max: weightSport, Detail: "спорт " + DurationText(r.SportMinutes)},
@@ -1026,14 +1079,7 @@ func activityLines(in DayReportInput, events []plannedEvent, phoneApps []PhoneAp
 		if !end.After(start) {
 			continue
 		}
-		source := sourceSchedule
-		switch {
-		case ev.Source != EventByPlan:
-			source = sourceFact
-		case ev.Sport && !ev.Done:
-			source = sourceUnmarked
-		}
-		lines = append(lines, ActivityLine{Name: ev.Title, Source: source, Class: ev.class(), Minutes: int(end.Sub(start) / time.Minute)})
+		lines = append(lines, ActivityLine{Name: ev.Title, Source: sourceFact, Class: ev.class(), Minutes: int(end.Sub(start) / time.Minute)})
 	}
 	lines = mergeActivities(lines)
 	sort.SliceStable(lines, func(i, j int) bool {
@@ -1265,30 +1311,4 @@ func lastSeenText(at *time.Time, loc *time.Location) string {
 		return " (от телефона не приходило ничего)"
 	}
 	return " (последние данные пришли " + at.In(loc).Format("02.01 15:04") + ")"
-}
-
-// reportedSources are the sources that carry the day's own data; the browser is part of the laptop.
-var reportedSources = map[string]bool{"помидоры": true, "ноутбук": true, "телефон": true, "браслет": true}
-
-// DataGap is a line for the top of the report when most of the day's sources sent nothing, so a
-// report of zeros is never mistaken for a real empty day.
-func (r DayReport) DataGap() string {
-	var names []string
-	total := 0
-	for _, s := range r.Sources {
-		if !reportedSources[s.Name] {
-			continue
-		}
-		total++
-		if !s.OK {
-			names = append(names, s.Name)
-		}
-	}
-	if total == 0 || len(names)*2 < total {
-		return ""
-	}
-	if len(names) == total {
-		return "⚠️ Данные за день не пришли ни из одного источника (" + strings.Join(names, ", ") + "), поэтому цифры ниже пустые и оценка ничего не значит. Причины — в строке «Нет данных» внизу."
-	}
-	return "⚠️ Не пришли данные: " + strings.Join(names, ", ") + ". Отчёт неполный, оценка занижена. Причины — в строке «Нет данных» внизу."
 }

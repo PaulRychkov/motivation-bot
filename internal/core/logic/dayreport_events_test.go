@@ -1,7 +1,6 @@
 package logic
 
 import (
-	"strings"
 	"testing"
 	"time"
 )
@@ -99,8 +98,8 @@ func TestDayReportPlacesEventsByRealizedTimes(t *testing.T) {
 	if r.SportMinutes != 70 {
 		t.Fatalf("sport is the band workout, got %d", r.SportMinutes)
 	}
-	if r.NeutralMinutes != 35+30+60 {
-		t.Fatalf("neutral: preparation 35 + road 30 + lunch 60, got %d", r.NeutralMinutes)
+	if r.NeutralMinutes != 35+30 {
+		t.Fatalf("neutral: preparation 35 + road 30, the lunch nobody saw is not time spent, got %d", r.NeutralMinutes)
 	}
 	if n := hourMinutes(r, "06:00", ClassNeutral); n != 0 {
 		t.Fatalf("the planned 06:40 preparation did not happen then: %d neutral minutes at 06:00", n)
@@ -109,10 +108,6 @@ func TestDayReportPlacesEventsByRealizedTimes(t *testing.T) {
 		t.Fatalf("the road runs till 09:15 by fact: %d neutral minutes at 09:00", n)
 	}
 
-	facts := RenderDayReport(r).Facts
-	if !strings.Contains(facts, "События по факту: 07:00–07:35 Сборы в зал (старт подтверждён); 07:35–08:45 Зал (по браслету); 08:45–09:15 Дорога из зала (сдвинуто за фактом); 14:00–15:00 Обед (по плану).") {
-		t.Fatalf("events line in facts:\n%s", facts)
-	}
 	found := false
 	for _, a := range r.Activities {
 		if a.Name == "Дорога из зала" {
@@ -134,27 +129,21 @@ func TestDayReportLeavesOutDeclinedEvents(t *testing.T) {
 	if n := hourMinutes(r, "14:00", ClassNeutral); n != 0 {
 		t.Fatalf("declined lunch is not painted as neutral time: %d", n)
 	}
-	if r.NeutralMinutes != 30+70+30 || r.SportMinutes != 0 {
-		t.Fatalf("the unstarted gym chain stays on the plan and is not sport: neutral %d, sport %d", r.NeutralMinutes, r.SportMinutes)
-	}
-	if !strings.Contains(RenderDayReport(r).Facts, "Обед — старт не подтверждён") {
-		t.Fatal("the facts say the lunch start was not confirmed")
+	if r.NeutralMinutes != 0 || r.SportMinutes != 0 || len(r.Activities) != 0 {
+		t.Fatalf("a plan nobody saw is neither time nor an activity: neutral %d, sport %d, %+v", r.NeutralMinutes, r.SportMinutes, r.Activities)
 	}
 }
 
-func TestDayReportPlanOnlyEventsAddNoLine(t *testing.T) {
+func TestDayReportPlanOnlyEventsStayUnknown(t *testing.T) {
 	day := realizedDay(nil, nil, nil)
 	r := BuildDayReport(eventReportInput(day, nil))
 	if len(r.Events) != 4 {
 		t.Fatalf("four offline events by plan: %+v", r.Events)
 	}
 	for _, l := range r.Events {
-		if l.Source != EventByPlan {
-			t.Fatalf("nothing started, everything by plan: %+v", l)
+		if l.Source != EventByPlan || l.Outcome != OutcomeUnknown {
+			t.Fatalf("nothing is known about a plan nobody confirmed: %+v", l)
 		}
-	}
-	if strings.Contains(RenderDayReport(r).Facts, "События по факту") {
-		t.Fatal("a plan-only day gets no events line")
 	}
 }
 
@@ -176,9 +165,6 @@ func TestDayReportWaitsForTheBandAfterAConfirmedStart(t *testing.T) {
 			t.Fatalf("the road has not come yet: %+v", l)
 		}
 	}
-	if !strings.Contains(RenderDayReport(r).Facts, "07:20–сейчас Зал (сдвинуто за фактом)") {
-		t.Fatalf("open gym in facts:\n%s", RenderDayReport(r).Facts)
-	}
 }
 
 func TestDayReportRoadAfterAnUnsyncedGymIsUnknown(t *testing.T) {
@@ -191,8 +177,5 @@ func TestDayReportRoadAfterAnUnsyncedGymIsUnknown(t *testing.T) {
 	road := eventLineByTitle(t, r.Events, "Дорога из зала")
 	if road.Source != EventByPending || road.Minutes != 0 {
 		t.Fatalf("the road time is unknown until the gym end is known: %+v", road)
-	}
-	if !strings.Contains(RenderDayReport(r).Facts, "Дорога из зала — время пока не известно") {
-		t.Fatalf("facts:\n%s", RenderDayReport(r).Facts)
 	}
 }

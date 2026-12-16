@@ -19,6 +19,16 @@ func DueScheduled(morningMin, eveningMin, localMin int, localDate string) []Sche
 	return out
 }
 
+func WithoutKind(due []ScheduledDue, kind string) []ScheduledDue {
+	out := make([]ScheduledDue, 0, len(due))
+	for _, d := range due {
+		if d.Kind != kind {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
 func DayReportMinute(profileMin *int, defaultMin int) int {
 	if profileMin != nil && *profileMin >= 0 && *profileMin <= 1439 {
 		return *profileMin

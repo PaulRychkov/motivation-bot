@@ -35,10 +35,8 @@ type createParams struct {
 func (a *App) createIntervention(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, params createParams) (*models.Intervention, error) {
 	localDate := logic.LocalDate(now, loc)
 	localMin := logic.LocalMinutes(now, loc)
-	if logic.IsPaused(p.PausedUntil, localDate) {
-		return nil, nil
-	}
-	if logic.InQuietHours(p.QuietStartMin, p.QuietEndMin, localMin) {
+	if reason := silenceReason(p, localDate, localMin); reason != "" {
+		a.heldBack(ctx, p, loc, params, reason)
 		return nil, nil
 	}
 	if params.Kind == models.KindFreePing {
@@ -48,6 +46,7 @@ func (a *App) createIntervention(ctx context.Context, p models.ChatProfile, loc 
 		}
 		if !logic.FreePingAllowed(used, p.FreePingDailyBudget) {
 			a.Log.Info("бюджет free_ping исчерпан", zap.Int64("chat_id", p.ChatID))
+			a.heldBack(ctx, p, loc, params, "дневной лимит пингов исчерпан")
 			return nil, nil
 		}
 	}
@@ -56,6 +55,7 @@ func (a *App) createIntervention(ctx context.Context, p models.ChatProfile, loc 
 		a.isSuppressed(ctx, *params.TaskExternalID, *params.TargetDate) {
 		a.Log.Info("пинг подавлен: задача осознанно пропущена на эту дату",
 			zap.String("task_id", *params.TaskExternalID), zap.String("date", *params.TargetDate))
+		a.heldBack(ctx, p, loc, params, "задача осознанно пропущена на эту дату")
 		return nil, nil
 	}
 
@@ -91,6 +91,7 @@ func (a *App) createIntervention(ctx context.Context, p models.ChatProfile, loc 
 	}
 	if err := a.DB.WithContext(ctx).Create(&iv).Error; err != nil {
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
+			a.heldBack(ctx, p, loc, params, "уже отправлял")
 			return nil, nil
 		}
 		return nil, fmt.Errorf("create intervention: %w", err)
@@ -108,6 +109,13 @@ func (a *App) createIntervention(ctx context.Context, p models.ChatProfile, loc 
 	}
 	a.requestAgentText(iv, reqCtx)
 	return &iv, nil
+}
+
+func (a *App) heldBack(ctx context.Context, p models.ChatProfile, loc *time.Location, params createParams, reason string) {
+	why, _ := params.Context["reason"].(string)
+	task, _ := params.Context["task_title"].(string)
+	title := "Не отправил «" + texts.MessageTitle(params.Kind, why, task) + "»: " + reason
+	a.skipped(ctx, p.ChatID, loc, models.KindThread(params.Kind), kindHeld, title)
 }
 
 func (a *App) CreateAgentIntervention(ctx context.Context, in models.AgentInterventionRequest) (*models.Intervention, error) {
@@ -172,7 +180,7 @@ func (a *App) HandleAgentResponse(ctx context.Context, value []byte) error {
 		return nil
 	}
 	if reason := strings.TrimSpace(resp.Withheld); reason != "" {
-		return a.withhold(ctx, iv, reason)
+		return a.withhold(ctx, iv, reason, resp.RunID)
 	}
 	updates := map[string]any{"updated_at": time.Now().UTC()}
 	if text := strings.TrimSpace(resp.Text); text != "" {
@@ -193,8 +201,14 @@ func (a *App) HandleAgentResponse(ctx context.Context, value []byte) error {
 	return a.sendIntervention(ctx, iv, runID)
 }
 
-func (a *App) withhold(ctx context.Context, iv models.Intervention, reason string) error {
+func (a *App) withhold(ctx context.Context, iv models.Intervention, reason, runID string) error {
 	now := time.Now().UTC()
+	if _, err := uuid.Parse(runID); err != nil {
+		var p models.ChatProfile
+		if a.DB.WithContext(ctx).Where("id = ?", iv.ChatProfileID).First(&p).Error == nil {
+			a.skipped(ctx, p.ChatID, nil, models.KindThread(iv.Kind), kindWithheld, "Не написал «"+texts.KindTitle(iv.Kind)+"»: "+reason)
+		}
+	}
 	evidence, err := appendEvidence(iv.Evidence, map[string]any{"type": "withheld", "reason": reason, "at": now.Format(time.RFC3339)})
 	if err != nil {
 		return err

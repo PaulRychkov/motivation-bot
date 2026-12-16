@@ -6,6 +6,21 @@ var categoryByPrefix = []struct {
 	prefix   string
 	category string
 }{
+	{"com.android.chrome", "browser"},
+	{"com.chrome.", "browser"},
+	{"org.mozilla.", "browser"},
+	{"com.yandex.browser", "browser"},
+	{"ru.yandex.searchplugin", "browser"},
+	{"com.opera.", "browser"},
+	{"com.microsoft.emmx", "browser"},
+	{"com.brave.", "browser"},
+	{"com.sec.android.app.sbrowser", "browser"},
+	{"org.telegram.", "communication"},
+	{"org.thunderdog.", "communication"},
+	{"com.whatsapp", "communication"},
+	{"com.viber.", "communication"},
+	{"com.discord", "communication"},
+	{"com.microsoft.teams", "communication"},
 	{"com.supercell.", "games"},
 	{"com.king.", "games"},
 	{"com.mojang.", "games"},
@@ -36,14 +51,14 @@ var categoryByPrefix = []struct {
 var gameKeywords = []string{"game", "clash", "royale", "pubg", "minecraft"}
 
 func NormalizeCategory(pkg, phoneCategory string) string {
-	if Distracting(phoneCategory) || phoneCategory == "communication" {
-		return phoneCategory
-	}
 	p := strings.ToLower(pkg)
 	for _, m := range categoryByPrefix {
 		if strings.HasPrefix(p, strings.ToLower(m.prefix)) {
 			return m.category
 		}
+	}
+	if Distracting(phoneCategory) || phoneCategory == "communication" {
+		return phoneCategory
 	}
 	for _, kw := range gameKeywords {
 		if strings.Contains(p, kw) {

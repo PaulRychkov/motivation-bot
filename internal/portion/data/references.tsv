@@ -1,0 +1,14 @@
+kind	name_ru	name_en	aliases	dimension	typical_mm	min_mm	max_mm	source
+card	Банковская карта, длинная сторона	Bank card, long side	карта,банковская карта,bank card,credit card	length	85.6	85.6	85.6	ISO/IEC 7810 ID-1: 85.60 x 53.98 mm, https://www.iso.org/standard/31432.html
+card	Банковская карта, короткая сторона	Bank card, short side	карта,банковская карта,bank card,credit card	width	53.98	53.98	53.98	ISO/IEC 7810 ID-1: 85.60 x 53.98 mm, https://www.iso.org/standard/31432.html
+coin	Монета 1 рубль	1 rouble coin	монета 1 рубль,1 руб,1 rouble	diameter	20.5	20.5	20.5	Bank of Russia circulation coin specification, 20.5 mm
+coin	Монета 2 рубля	2 rouble coin	монета 2 рубля,2 руб,2 roubles	diameter	23	23	23	Bank of Russia circulation coin specification, 23.0 mm
+coin	Монета 5 рублей	5 rouble coin	монета 5 рублей,5 руб,5 roubles	diameter	25	25	25	Bank of Russia circulation coin specification, 25.0 mm
+coin	Монета 10 рублей	10 rouble coin	монета 10 рублей,10 руб,10 roubles	diameter	22	22	22	Bank of Russia circulation coin specification, 22.0 mm
+sheet	Лист A4, длинная сторона	A4 sheet, long side	лист а4,а4,a4	length	297	297	297	ISO 216: 210 x 297 mm
+sheet	Лист A4, короткая сторона	A4 sheet, short side	лист а4,а4,a4	width	210	210	210	ISO 216: 210 x 297 mm
+can	Банка напитка 12 fl oz, диаметр	Beverage can 12 fl oz, diameter	банка,банка напитка,can	diameter	66.2	66.2	66.2	standard 12 fl oz beverage can, https://dimensions.com/element/beverage-can-12-oz
+can	Банка напитка 12 fl oz, высота	Beverage can 12 fl oz, height	банка,банка напитка,can	height	122	122	122	standard 12 fl oz beverage can, https://dimensions.com/element/beverage-can-12-oz
+plate	Тарелка обеденная, диаметр	Dinner plate, diameter	обеденная тарелка,тарелка,plate,dinner plate	diameter	260	230	270	typical range of retail dinner plate sets (230 to 270 mm); no standard exists, the owner's own plate replaces it
+plate	Тарелка средняя, диаметр	Mid-size plate, diameter	средняя тарелка,салатная тарелка,salad plate	diameter	210	200	230	typical range of retail salad and mid-size plates; no standard exists
+plate	Тарелка десертная, диаметр	Dessert plate, diameter	десертная тарелка,блюдце,dessert plate,saucer	diameter	190	150	200	typical range of retail dessert plates (150 to 200 mm); no standard exists

@@ -386,6 +386,13 @@ func TestTheSameListToldTwiceIsOneRecord(t *testing.T) {
 	tell(first, "b", "плов узбекский", "чай чёрный")
 	var m tasksclient.Meal
 	tasks.only(t, tasksclient.RecordMeal, &m)
+	var messages []models.DialogMessage
+	if err := a.DB.Where("form_id IS NOT NULL").Order("created_at").Find(&messages).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 2 || messages[0].DeletedAt == nil || messages[1].DeletedAt != nil || !strings.Contains(messages[1].Text(), "узбекский") {
+		t.Errorf("only the new card stays in the chat: %+v", messages)
+	}
 	if len(m.Items) != 2 || m.Items[0].Name != "плов узбекский" {
 		t.Errorf("the repeated call of one run %+v", m.Items)
 	}

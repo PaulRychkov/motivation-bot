@@ -41,7 +41,10 @@ func (a *App) openForm(ctx context.Context, p models.ChatProfile, in formRequest
 	if err != nil {
 		return models.FormCard{}, err
 	}
-	shown := row.DialogMessageID
+	shown := ""
+	if row.DialogMessageID != nil {
+		shown = row.DialogMessageID.String()
+	}
 	row.ChatID, row.Kind, row.Subject = p.ChatID, in.Kind, in.Subject
 	row.Title, row.State, row.Status = view.Title, datatypes.JSON(state), statusOf(in.Form)
 	if err := a.DB.WithContext(ctx).Save(&row).Error; err != nil {
@@ -60,8 +63,8 @@ func (a *App) openForm(ctx context.Context, p models.ChatProfile, in formRequest
 	if err := a.DB.WithContext(ctx).Model(&row).Update("dialog_message_id", msg.ID).Error; err != nil {
 		return models.FormCard{}, fmt.Errorf("сообщение формы: %w", err)
 	}
-	if shown != nil {
-		if _, err := a.DeleteMessage(ctx, p.ChatID, shown.String()); err != nil && !errors.Is(err, models.ErrInvalid) && !errors.Is(err, ErrNotFound) {
+	if shown != "" {
+		if _, err := a.DeleteMessage(ctx, p.ChatID, shown); err != nil && !errors.Is(err, models.ErrInvalid) && !errors.Is(err, ErrNotFound) {
 			a.Log.Warn("прежнее сообщение формы", zap.Error(err))
 		}
 	}

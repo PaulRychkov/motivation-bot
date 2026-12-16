@@ -61,6 +61,7 @@ type ProductLabel struct {
 	Piece  float64 `json:"piece,omitempty"`
 	Pieces float64 `json:"pieces,omitempty"`
 	Source string  `json:"source,omitempty"`
+	Sized  bool    `json:"sized,omitempty"`
 }
 
 type MealItem struct {

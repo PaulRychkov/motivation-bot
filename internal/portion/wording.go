@@ -126,6 +126,18 @@ func adjective(word string) bool {
 	return slices.ContainsFunc(adjectiveEndings, func(ending string) bool { return strings.HasSuffix(word, ending) })
 }
 
+func (t *Tables) SizeNames(text string) []string {
+	var out []string
+	for _, found := range t.ReadSizes(words(text)).Found {
+		for _, word := range strings.Fields(found) {
+			if adjective(word) {
+				out = append(out, word)
+			}
+		}
+	}
+	return out
+}
+
 func mentions(name, ignored string) bool {
 	skip := words(ignored)
 	return slices.ContainsFunc(words(name), func(token string) bool {

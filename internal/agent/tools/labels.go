@@ -1,5 +1,7 @@
 package tools
 
+import "time"
+
 // actionLabels name, in the user's words, what a tool that changes something did. The engine uses them to
 // tell the user what was done when the model fails to write its own answer. Read-only tools are not listed.
 var actionLabels = map[string]string{
@@ -41,6 +43,10 @@ var actionLabels = map[string]string{
 func ActionLabel(name string) string {
 	return actionLabels[name]
 }
+
+var patience = map[string]time.Duration{"log_meal": 4 * time.Minute}
+
+func Patience(name string) time.Duration { return patience[name] }
 
 var aside = map[string]bool{
 	"save_note":                true,

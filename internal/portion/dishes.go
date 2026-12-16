@@ -149,14 +149,20 @@ type vocabulary map[string][]string
 
 func (v vocabulary) has(word string) bool {
 	for _, known := range v[stemKey(word)] {
-		if closeness(word, known) > 0 || inflected(word, known) {
+		if word == known || latin(word) && closeness(word, known) > 0 || inflected(word, known) {
 			return true
 		}
 	}
 	return false
 }
 
-var wordEndings = strings.Fields("а я о е ы и у ю й ь ой ей ью ом ем ам ям ах ях ов ев ек ок ка ки ку ке ами ями ый ий ая яя ое ее ые ие ого его ому ему ым им ых их ую юю ими ыми")
+const (
+	shortWord    = 6
+	endingShared = 2
+)
+
+var wordEndings = strings.Fields("а я о е ы и у ю й ь ой ей ью ом ем ам ям ах ях ов ев ами ями ый ий ая яя ое ее ые ие ого его ому ему ым им ых их ую юю ими ыми " +
+	"ек ок ка ки ку ке ко кой ком ков кам ками ках ец ца цы цу це цом цем цов цев цам цами цах ень ня ни ню не ней нем нями нях")
 
 func inflected(a, b string) bool {
 	ra, rb := []rune(a), []rune(b)
@@ -165,7 +171,16 @@ func inflected(a, b string) bool {
 		common++
 	}
 	ending := func(tail []rune) bool { return len(tail) == 0 || slices.Contains(wordEndings, string(tail)) }
-	return common > stemLeast && ending(ra[common:]) && ending(rb[common:])
+	least := stemLeast
+	if max(len(ra), len(rb)) > shortWord {
+		least++
+	}
+	for cut := common; cut >= max(least, common-endingShared); cut-- {
+		if ending(ra[cut:]) && ending(rb[cut:]) {
+			return true
+		}
+	}
+	return false
 }
 
 func stemKey(word string) string {

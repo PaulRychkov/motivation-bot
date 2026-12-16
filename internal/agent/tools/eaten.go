@@ -77,8 +77,10 @@ func (s FormScope) eaten(ctx context.Context, items []mealItemArgs) ([]models.Me
 			Name: strings.TrimSpace(it.Name), English: it.English, Brand: strings.TrimSpace(it.Brand + " " + it.BrandSaid), Amount: it.Amount, Addition: it.Addition, Group: it.Group, State: it.State, Flags: it.Flags,
 		})
 		if s.Brands != nil && strings.TrimSpace(it.Brand) != "" && strings.TrimSpace(it.BrandSaid) != "" {
-			queries = append(queries, brand.Query{Brand: it.Brand, Said: it.BrandSaid, Product: it.Name, Message: s.Said})
+			size := tables.SizeNames(it.Amount)
+			queries = append(queries, brand.Query{Brand: it.Brand, Said: it.BrandSaid, Product: strings.Join(append([]string{it.Name}, size...), " "), Message: s.Said})
 			branded = append(branded, i)
+			out[i].Label.Sized = len(size) > 0 || len(tables.SizeNames(it.Name)) > 0
 		}
 	}
 	if s.Brands != nil && len(unclear) > 0 && s.Desk.first(unclearWords) {
@@ -101,7 +103,7 @@ func (s FormScope) eaten(ctx context.Context, items []mealItemArgs) ([]models.Me
 		}
 		it.Label = models.ProductLabel{
 			Title: found.Food.Title, Pack: math.Max(0, found.Food.PackGrams), Piece: math.Max(0, found.Food.PieceGrams),
-			Pieces: math.Max(0, float64(found.Food.Pieces)), Source: found.Food.Source,
+			Pieces: math.Max(0, float64(found.Food.Pieces)), Source: found.Food.Source, Sized: it.Label.Sized,
 		}
 	}
 	return out, nil

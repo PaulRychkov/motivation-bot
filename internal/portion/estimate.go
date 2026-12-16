@@ -65,6 +65,7 @@ type Label struct {
 	Piece  float64 `json:"piece,omitempty"`
 	Pieces float64 `json:"pieces,omitempty"`
 	Source string  `json:"source,omitempty"`
+	Sized  bool    `json:"sized,omitempty"`
 }
 
 func (l Label) Known() bool { return l.Source != "" }
@@ -232,7 +233,10 @@ func (e *Estimator) read(line Line, found []Food, history History) (reading, Ite
 	}
 	r := reading{
 		line: line, amount: amount, forms: forms, mods: distinct(append(nameMods, mods...)), found: found,
-		scale: amount.Sizing.Scale * nameSizing.Scale, share: amount.Share * nameSizing.Share, same: amount.Sizing.Same || nameSizing.Same,
+		scale: amount.Sizing.Scale, share: amount.Share, same: amount.Sizing.Same || nameSizing.Same,
+	}
+	if !nameSizing.repeats(amount.Sizing) {
+		r.scale, r.share = r.scale*nameSizing.Scale, r.share*nameSizing.Share
 	}
 	item := Item{
 		Name: strings.TrimSpace(line.Name), Dish: DishKey(t, line.Name), Group: t.ParseGroup(line.Group), State: ParseState(line.State),
@@ -256,6 +260,12 @@ func (e *Estimator) read(line Line, found []Food, history History) (reading, Ite
 	}
 	r.last, r.known = lastOf(history, item.Dish, r.same)
 	return r, item
+}
+
+func (s Sizing) repeats(other Sizing) bool {
+	return slices.ContainsFunc(s.Found, func(word string) bool {
+		return slices.ContainsFunc(other.Found, func(w string) bool { return closeness(word, w) > 0 })
+	})
 }
 
 func distinct(mods []ModifierRow) []ModifierRow {
@@ -401,9 +411,12 @@ func (e *Estimator) labelled(item *Item, r reading, count float64) (float64, str
 	if !label.Known() || count > 0 && amount.Unit.Volumetric() {
 		return 0, ""
 	}
-	piece := label.piece(amount.Parts)
+	piece, scale := label.piece(amount.Parts), r.scale
+	if label.Sized {
+		scale = whole
+	}
 	tell := func(times, each float64, what string) (float64, string) {
-		return times * each * r.scale, fmt.Sprintf("%s %s по %s г", number(times), what, number(each))
+		return times * each * scale, fmt.Sprintf("%s %s по %s г", number(times), what, number(each))
 	}
 	switch {
 	case amount.Parts > 1 && piece > 0:

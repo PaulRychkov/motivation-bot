@@ -74,6 +74,16 @@ func TestOrdinaryWordsAreKnownInAnyForm(t *testing.T) {
 			t.Errorf("%s: unknown %q", name, got)
 		}
 	}
+	for _, name := range []string{"рис с яйцами", "солёные огурцы", "два яйца", "стакан сока", "курицей", "пирожками", "тыквенными семечками", "острых перцев"} {
+		if got := tables.Unknown(name); len(got) != 0 {
+			t.Errorf("%s: unknown %q", name, got)
+		}
+	}
+	for _, name := range []string{"булмакс", "гречмания", "сокдей", "Супрема"} {
+		if tables.Generic(name) {
+			t.Errorf("%s is taken for an ordinary word", name)
+		}
+	}
 	if got := tables.Unknown("Гурмелло вишнёвое и печенье Krokko"); !slices.Equal(got, []string{"гурмелло", "krokko"}) {
 		t.Errorf("brands %q", got)
 	}
@@ -120,5 +130,16 @@ func TestAFamilyPackIsNotOneServing(t *testing.T) {
 	line.Amount, line.Label.Pack = "1", 45
 	if got := e.Estimate(context.Background(), []Line{line}).Items[0]; got.Grams.Mid != 45 {
 		t.Errorf("a bar weighs %v", got.Grams.Mid)
+	}
+}
+
+func TestASizeSaidTwiceCountsOnce(t *testing.T) {
+	e := &Estimator{Tables: loaded(t)}
+	items := e.Estimate(context.Background(), []Line{
+		{Name: "пельмени", Amount: "маленькая порция", Group: "ready_dishes"},
+		{Name: "маленькая порция пельменей", Amount: "маленькая", Group: "ready_dishes"},
+	}).Items
+	if items[0].Grams.Mid != items[1].Grams.Mid {
+		t.Errorf("%v g and %v g", items[0].Grams.Mid, items[1].Grams.Mid)
 	}
 }

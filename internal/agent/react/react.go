@@ -542,6 +542,7 @@ func (e *Engine) execute(ctx context.Context, src tools.Source, tc openrouter.To
 	if timeout <= 0 {
 		timeout = 25 * time.Second
 	}
+	timeout = max(timeout, tools.Patience(tc.Function.Name))
 	toolCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	res, handled, err := src.Execute(toolCtx, tc.Function.Name, json.RawMessage(args))

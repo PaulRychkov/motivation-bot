@@ -439,13 +439,20 @@ func (a *App) openedMeal(ctx context.Context, chatID int64, token string) (model
 	if token == "" {
 		return models.FormCard{}, false, nil
 	}
-	row, known, err := a.formBySubject(ctx, chatID, forms.KindMeal, mealSubject(newRecordID(chatID, token)))
-	if err != nil || !known {
-		return models.FormCard{}, false, err
-	}
-	card, err := a.FormByID(ctx, chatID, row.ID)
+	told, err := a.mealForms(ctx, chatID)
 	if err != nil {
 		return models.FormCard{}, false, err
 	}
-	return card, true, nil
+	for _, meal := range told {
+		if meal.Token != token {
+			continue
+		}
+		card, err := a.FormByID(ctx, chatID, meal.id)
+		if err != nil {
+			return models.FormCard{}, false, err
+		}
+		card.Answer = meal.Answer()
+		return card, true, nil
+	}
+	return models.FormCard{}, false, nil
 }

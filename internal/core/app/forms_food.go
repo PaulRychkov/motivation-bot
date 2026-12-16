@@ -87,7 +87,7 @@ func (a *App) reportedMeal(ctx context.Context, p models.ChatProfile, in models.
 			return nil, fmt.Errorf("%w: у каждого продукта нужен name", models.ErrInvalid)
 		}
 	}
-	f := &forms.Meal{Record: in.Record, Kind: in.Kind, Title: strings.TrimSpace(in.Title), Note: strings.TrimSpace(in.Note), Source: sourceBot}
+	f := &forms.Meal{Record: in.Record, Token: in.Token, Kind: in.Kind, Title: strings.TrimSpace(in.Title), Note: strings.TrimSpace(in.Note), Source: sourceBot}
 	if run != nil {
 		f.Run = run.String()
 	}
@@ -182,22 +182,16 @@ func (a *App) toldBefore(ctx context.Context, chatID int64, run, date string, it
 	if err != nil {
 		return "", fmt.Errorf("таблицы порций: %w", err)
 	}
-	var rows []models.Form
-	if err := a.DB.WithContext(ctx).Where("chat_id = ? AND kind = ? AND status <> ?", chatID, forms.KindMeal, models.FormCancelled).
-		Order("updated_at DESC").Limit(mealFormsShown).Find(&rows).Error; err != nil {
-		return "", fmt.Errorf("записи о еде: %w", err)
+	told, err := a.mealForms(ctx, chatID)
+	if err != nil {
+		return "", err
 	}
 	var said []string
 	for _, line := range tables.SplitAll(linesOf(items)) {
 		said = append(said, portion.DishKey(tables, line.Name))
 	}
-	for _, row := range rows {
-		form, err := forms.Load(row.Kind, row.State)
-		if err != nil {
-			continue
-		}
-		meal, ok := form.(*forms.Meal)
-		if !ok || meal.Date != date || meal.Record == "" || len(meal.Items) == 0 {
+	for _, meal := range told {
+		if meal.Date != date || meal.Record == "" || len(meal.Items) == 0 {
 			continue
 		}
 		known := make([]string, len(meal.Items))
@@ -210,6 +204,31 @@ func (a *App) toldBefore(ctx context.Context, chatID int64, run, date string, it
 		}
 	}
 	return "", nil
+}
+
+type mealForm struct {
+	*forms.Meal
+	id uuid.UUID
+}
+
+func (a *App) mealForms(ctx context.Context, chatID int64) ([]mealForm, error) {
+	var rows []models.Form
+	if err := a.DB.WithContext(ctx).Where("chat_id = ? AND kind = ? AND status <> ?", chatID, forms.KindMeal, models.FormCancelled).
+		Order("updated_at DESC").Limit(mealFormsShown).Find(&rows).Error; err != nil {
+		return nil, fmt.Errorf("записи о еде: %w", err)
+	}
+	out := make([]mealForm, 0, len(rows))
+	for _, row := range rows {
+		form, err := forms.Load(row.Kind, row.State)
+		if err != nil {
+			a.Log.Warn("форма еды не читается", zap.Error(err))
+			continue
+		}
+		if meal, ok := form.(*forms.Meal); ok {
+			out = append(out, mealForm{Meal: meal, id: row.ID})
+		}
+	}
+	return out, nil
 }
 
 func sharedNames(a, b []string) float64 {

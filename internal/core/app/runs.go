@@ -25,6 +25,11 @@ const (
 	abandonedAfter = 15 * time.Minute
 )
 
+const (
+	chatEventsQueued = 1024
+	stepAttempts     = 3
+)
+
 func (a *App) publish(ev models.ChatEvent) {
 	if a.Prod == nil {
 		return
@@ -34,9 +39,41 @@ func (a *App) publish(ev models.ChatEvent) {
 		a.Log.Warn("marshal chat event", zap.Error(err))
 		return
 	}
-	if err := a.Prod.Send(kafkax.TopicChatEvents, fmt.Sprint(ev.ChatID), b); err != nil {
+	out := chatEvent{key: fmt.Sprint(ev.ChatID), body: b}
+	if a.chatEvents == nil {
+		a.sendChatEvent(out)
+		return
+	}
+	select {
+	case a.chatEvents <- out:
+	default:
+		a.Log.Warn("очередь событий чата полна, событие пропущено", zap.String("type", ev.Type))
+	}
+}
+
+type chatEvent struct {
+	key  string
+	body []byte
+}
+
+func (a *App) sendChatEvent(ev chatEvent) {
+	if err := a.Prod.Send(kafkax.TopicChatEvents, ev.key, ev.body); err != nil {
 		a.Log.Warn("событие чата не опубликовано", zap.Error(err))
 	}
+}
+
+func (a *App) StartChatEvents(ctx context.Context) {
+	a.chatEvents = make(chan chatEvent, chatEventsQueued)
+	go func() {
+		for {
+			select {
+			case ev := <-a.chatEvents:
+				a.sendChatEvent(ev)
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
 }
 
 func (a *App) StartRun(ctx context.Context, run models.AgentRun) (models.AgentRun, error) {
@@ -92,6 +129,15 @@ func (a *App) AddStep(ctx context.Context, runID uuid.UUID, step models.AgentSte
 	if step.ID == uuid.Nil {
 		step.ID = uuid.New()
 	}
+	for attempt := 1; ; attempt++ {
+		added, err := a.addStep(ctx, runID, step)
+		if !errors.Is(err, gorm.ErrDuplicatedKey) || attempt == stepAttempts {
+			return added, err
+		}
+	}
+}
+
+func (a *App) addStep(ctx context.Context, runID uuid.UUID, step models.AgentStep) (models.AgentStep, error) {
 	step.RunID = runID
 	clipStep(&step)
 	if step.StartedAt.IsZero() {

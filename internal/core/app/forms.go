@@ -303,7 +303,13 @@ func (a *App) pressFromTelegram(ctx context.Context, upd contracts.TgUpdate) (bo
 	return true, err
 }
 
+const formOpeningTime = 2 * time.Minute
+
 func (a *App) OpenForm(ctx context.Context, chatID int64, channel string, in models.FormOpening) (models.FormCard, error) {
+	a.openingMu.Lock()
+	defer a.openingMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), formOpeningTime)
+	defer cancel()
 	p, err := a.ProfileByChatID(ctx, chatID)
 	if err != nil {
 		return models.FormCard{}, err

@@ -373,6 +373,16 @@ func TestTheSameListToldTwiceIsOneRecord(t *testing.T) {
 		}
 	}
 	tell(first, "a", "плов", "чай чёрный")
+	shown := func() int {
+		var n int64
+		a.DB.Model(&models.DialogMessage{}).Where("form_id IS NOT NULL").Count(&n)
+		return int(n)
+	}
+	cards := shown()
+	tell(first, "a", "плов", "чай чёрный")
+	if shown() != cards {
+		t.Errorf("the same call showed the card again: %d messages, were %d", shown(), cards)
+	}
 	tell(first, "b", "плов узбекский", "чай чёрный")
 	var m tasksclient.Meal
 	tasks.only(t, tasksclient.RecordMeal, &m)
@@ -473,4 +483,21 @@ func TestChoiceGoesBackToTheAgentAndAClosedOneIsSilent(t *testing.T) {
 	if got, _ := a.FormByID(ctx, testChatID, next.ID); got.Status != models.FormCancelled {
 		t.Errorf("an answer in words left the buttons: %+v", got)
 	}
+}
+
+func TestACallerThatGaveUpDoesNotBreakTheForm(t *testing.T) {
+	a, _, tasks := formsApp(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	in := models.FormOpening{Kind: forms.KindMeal, Meal: &models.MealReport{Token: "gone", Items: []models.MealItem{{Name: "Плов", Amount: "порция"}}}}
+	if _, err := a.OpenForm(ctx, testChatID, contracts.ChannelTelegram, in); err != nil {
+		t.Fatal(err)
+	}
+	var m tasksclient.Meal
+	tasks.only(t, tasksclient.RecordMeal, &m)
+	card, err := a.OpenForm(context.Background(), testChatID, contracts.ChannelTelegram, in)
+	if err != nil || card.Answer == "" {
+		t.Errorf("the repeated call: %+v, %v", card, err)
+	}
+	tasks.only(t, tasksclient.RecordMeal, &m)
 }

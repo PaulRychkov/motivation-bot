@@ -81,7 +81,8 @@ name_ru	name_en	aliases	group	state	kind	g_per_ml	source
 Лук репчатый нарезанный	Onion, raw, chopped	лук,onion,onions	vegetables_other	raw	bulk	0.68	USDA FNDDS 2017-2018 75117020 'Onions, raw', portion '1 cup' = 160 g per 236.6 ml
 Перец сладкий нарезанный	Sweet pepper, raw, chopped	болгарский перец,перец,bell pepper,pepper	vegetables_other	raw	bulk	0.63	USDA FNDDS 2017-2018 75122200 'Pepper, sweet, red, raw', portion '1 cup' = 150 g per 236.6 ml
 Свёкла сырая	Beet, raw	свёкла,beet,beets,beetroot	vegetables_other	raw	bulk	0.57	USDA FNDDS 2017-2018 75102500 'Beets, raw', portion '1 cup' = 135 g per 236.6 ml
-Салат листовой	Lettuce, raw, shredded	латук,салат,зелень,lettuce,mixed greens,salad greens,greens	vegetables_leafy	raw	bulk	0.15	USDA FNDDS 2017-2018 75113000 'Lettuce, raw', portion '1 cup' = 35 g per 236.6 ml
+Салат из свежих овощей	Tomato and cucumber salad	салат,овощной салат,салат овощной,салат из помидоров и огурцов,салат помидор огурец,vegetable salad,salad	vegetables_other	raw	bulk	0.67	USDA FNDDS 2017-2018 74506000 'Tomato and cucumber salad made with tomato, cucumber, oil, and vinegar', portion '1 cup' = 159 g per 236.6 ml
+Салат листовой	Lettuce, raw, shredded	латук,листья салата,салатные листья,зелень,lettuce,mixed greens,salad greens,greens	vegetables_leafy	raw	bulk	0.15	USDA FNDDS 2017-2018 75113000 'Lettuce, raw', portion '1 cup' = 35 g per 236.6 ml
 Руккола	Arugula, raw	arugula,rocket	vegetables_leafy	raw	bulk	0.08	USDA FNDDS 2017-2018 75113080 'Lettuce, arugula, raw', portion '1 cup' = 20 g per 236.6 ml
 Шпинат сырой	Spinach, raw	шпинат,spinach	vegetables_leafy	raw	bulk	0.11	USDA FNDDS 2017-2018 72125100 'Spinach, raw', portion '1 cup' = 25 g per 236.6 ml
 Шпинат варёный	Spinach, cooked	варёный шпинат,cooked spinach	vegetables_leafy	boiled	bulk	0.76	USDA FNDDS 2017-2018 72125211 'Spinach, fresh, cooked, no added fat', portion '1 cup' = 180 g per 236.6 ml

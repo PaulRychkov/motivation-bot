@@ -96,7 +96,7 @@ func (c *Client) Journal(ctx context.Context, chatID int64, in models.JournalQue
 
 func (c *Client) OpenForm(ctx context.Context, chatID int64, channel string, in models.FormOpening) (models.FormCard, error) {
 	var out models.FormCard
-	err := c.do(ctx, http.MethodPost, fmt.Sprintf("/internal/v1/forms/%d?channel=%s", chatID, url.QueryEscape(channel)), in, &out)
+	err := c.ask(ctx, c.patient, http.MethodPost, fmt.Sprintf("/internal/v1/forms/%d?channel=%s", chatID, url.QueryEscape(channel)), in, &out)
 	return out, err
 }
 
@@ -114,7 +114,7 @@ func (c *Client) SaveAttachment(ctx context.Context, chatID int64, mime string, 
 	}
 	req.Header.Set("Content-Type", mime)
 	var saved models.Attachment
-	if err := c.send(req, &saved); err != nil {
+	if err := c.send(c.http, req, &saved); err != nil {
 		return "", err
 	}
 	return saved.ID.String(), nil
@@ -142,7 +142,7 @@ func (c *Client) Attachment(ctx context.Context, id string) (string, []byte, err
 
 func (c *Client) ReviseMeal(ctx context.Context, chatID int64, in models.MealRevise) (models.MealRevision, error) {
 	var out models.MealRevision
-	err := c.do(ctx, http.MethodPost, fmt.Sprintf("/internal/v1/meals/%d/revise", chatID), in, &out)
+	err := c.ask(ctx, c.patient, http.MethodPost, fmt.Sprintf("/internal/v1/meals/%d/revise", chatID), in, &out)
 	return out, err
 }
 

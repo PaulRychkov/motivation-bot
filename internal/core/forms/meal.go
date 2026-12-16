@@ -63,6 +63,7 @@ type Dish struct {
 type Meal struct {
 	Record string  `json:"record,omitempty"`
 	Run    string  `json:"run,omitempty"`
+	Token  string  `json:"token,omitempty"`
 	Date   string  `json:"date"`
 	At     string  `json:"at,omitempty"`
 	Clock  string  `json:"clock,omitempty"`

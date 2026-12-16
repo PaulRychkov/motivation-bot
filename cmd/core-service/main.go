@@ -60,6 +60,7 @@ func main() {
 	defer prod.Close()
 
 	a := app.New(db, prod, cfg, log)
+	a.StartChatEvents(ctx)
 
 	topics := []string{
 		kafkax.TopicTasksEvents,

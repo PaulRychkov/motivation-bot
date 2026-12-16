@@ -17,12 +17,18 @@ import (
 )
 
 type Client struct {
-	base string
-	http *http.Client
+	base    string
+	http    *http.Client
+	patient *http.Client
 }
 
+const (
+	answerTimeout  = 15 * time.Second
+	openingTimeout = 2 * time.Minute
+)
+
 func New(baseURL string) *Client {
-	return &Client{base: baseURL, http: &http.Client{Timeout: 15 * time.Second}}
+	return &Client{base: baseURL, http: &http.Client{Timeout: answerTimeout}, patient: &http.Client{Timeout: openingTimeout}}
 }
 
 func (c *Client) EnsureProfile(ctx context.Context, chatID int64) (models.ChatProfile, bool, error) {
@@ -138,6 +144,10 @@ func (c *Client) Interventions(ctx context.Context, chatID int64, limit int) ([]
 }
 
 func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
+	return c.ask(ctx, c.http, method, path, body, out)
+}
+
+func (c *Client) ask(ctx context.Context, by *http.Client, method, path string, body, out any) error {
 	var reader io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -153,11 +163,11 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	return c.send(req, out)
+	return c.send(by, req, out)
 }
 
-func (c *Client) send(req *http.Request, out any) error {
-	resp, err := c.http.Do(req)
+func (c *Client) send(by *http.Client, req *http.Request, out any) error {
+	resp, err := by.Do(req)
 	if err != nil {
 		return fmt.Errorf("core request %s %s: %w", req.Method, req.URL.Path, err)
 	}

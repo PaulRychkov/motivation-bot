@@ -51,6 +51,9 @@ type App struct {
 	measured   map[uuid.UUID]measuredWorkout
 
 	bodyCurrent atomic.Bool
+
+	chatEvents chan chatEvent
+	openingMu  sync.Mutex
 }
 
 func New(db *gorm.DB, prod kafkax.Sender, cfg config.Config, log *zap.Logger) *App {

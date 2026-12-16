@@ -20,6 +20,8 @@ const (
 	saidWordsAtMost    = 5
 	stemRunesAtLeast   = 3
 	endingRunesAtMost  = 2
+	typoRunesAtLeast   = 6
+	typosAtMost        = 2
 	genericNotProvided = "не задан словарь обычной еды"
 )
 
@@ -38,16 +40,19 @@ func (f *Finder) Allowed(q Query) error {
 		return refusal("название бренда слишком длинное")
 	}
 	message := wordsOf(q.Message)
+	var written []string
 	for _, word := range said {
-		if !mentioned(message, word) {
+		found := mentioned(message, word)
+		if found == "" {
 			return refusal(fmt.Sprintf("слова «%s» нет в сообщении пользователя", word))
 		}
+		written = append(written, found)
 	}
 	named := withLetters(said)
 	switch {
 	case len(named) == 0:
 		return refusal("название состоит только из чисел")
-	case f.onlyGeneric(named):
+	case f.onlyGeneric(named), f.onlyGeneric(withLetters(written)):
 		return refusal("название состоит из обычных слов о еде")
 	}
 	return nil
@@ -90,13 +95,20 @@ func withLetters(words []string) []string {
 	return out
 }
 
-func mentioned(message []string, word string) bool {
-	for _, other := range message {
-		if sameWord(word, other) {
-			return true
+func mentioned(message []string, word string) string {
+	for _, same := range []func(a, b string) bool{sameWord, misspelled} {
+		for _, other := range message {
+			if same(word, other) {
+				return other
+			}
 		}
 	}
-	return false
+	return ""
+}
+
+func misspelled(a, b string) bool {
+	left, right := []rune(fold(a)), []rune(fold(b))
+	return min(len(left), len(right)) >= typoRunesAtLeast && left[0] == right[0] && edits(left, right) <= typosAtMost
 }
 
 func sameWord(a, b string) bool {
@@ -110,6 +122,26 @@ func sameWord(a, b string) bool {
 	left, right := []rune(a), []rune(b)
 	common := commonPrefix(left, right)
 	return common >= stemRunesAtLeast && len(left)-common <= endingRunesAtMost && len(right)-common <= endingRunesAtMost
+}
+
+func edits(a, b []rune) int {
+	row := make([]int, len(b)+1)
+	for j := range row {
+		row[j] = j
+	}
+	for i := range a {
+		diagonal := row[0]
+		row[0] = i + 1
+		for j := range b {
+			cost := diagonal
+			if a[i] != b[j] {
+				cost++
+			}
+			diagonal = row[j+1]
+			row[j+1] = min(cost, row[j]+1, row[j+1]+1)
+		}
+	}
+	return row[len(b)]
 }
 
 func commonPrefix(a, b []rune) int {

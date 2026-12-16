@@ -25,6 +25,8 @@ func TestGateRefusesAndAcceptsByTheWordsTheUserWrote(t *testing.T) {
 		{"case is ignored", gateQuery("Zorvex", "ЗОРВЕКС", "Съел Зорвекс"), true},
 		{"brand with a number", gateQuery("7Days", "7 дейз", "круассан 7 дейз"), true},
 		{"generic word next to a brand", gateQuery("Dobriy", "сок добрый", "выпил сок добрый"), true},
+		{"the dialog model spells the brand its own way", gateQuery("Zorvex", "зорвикс", "съел сухарики зорвекс"), true},
+		{"an ordinary word is not a brand with a typo", gateQuery("Kurinara", "куринара", "съел куриная котлета"), false},
 		{"punctuation is ignored", gateQuery("Zorvex", "зорвекс", "съел: зорвекс, лосось!"), true},
 
 		{"ordinary food", gateQuery("Курица", "куриная ножка", "съел куриная ножка"), false},

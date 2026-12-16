@@ -1,52 +1,12 @@
 import { Check, Square, SquareCheck } from 'lucide-react'
 import { useState } from 'react'
-import type { FormButton, FormCard as Card, FormTable } from '../types'
-
-function Table({ table }: { table: FormTable }) {
-  const cell = (index: number) => (index === 0 ? 'text-left' : 'text-right tabular-nums whitespace-nowrap')
-  return (
-    <div className="overflow-x-auto rounded-xl border border-slate-200">
-      <table className="w-full text-sm">
-        <thead className="bg-slate-50 text-xs text-muted">
-          <tr>
-            {table.head.map((title, i) => (
-              <th key={i} className={`px-2.5 py-1.5 font-medium ${cell(i)}`}>
-                {title}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {table.rows.map((row, r) => (
-            <tr key={r} className="border-t border-slate-100">
-              {row.map((value, i) => (
-                <td key={i} className={`px-2.5 py-1.5 ${cell(i)}`}>
-                  {value}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-        {table.total && (
-          <tfoot className="border-t border-slate-200 bg-slate-50 font-medium">
-            <tr>
-              {table.total.map((value, i) => (
-                <td key={i} className={`px-2.5 py-1.5 ${cell(i)}`}>
-                  {value}
-                </td>
-              ))}
-            </tr>
-          </tfoot>
-        )}
-      </table>
-    </div>
-  )
-}
+import type { FormButton, FormCard as Card } from '../types'
+import DataTable from '../ui/DataTable'
 
 function look(button: FormButton): string {
-  if (button.main) return 'bg-primary text-white hover:bg-primary-dark'
-  if (button.on) return 'border border-primary bg-primary/10 text-primary-dark'
-  return 'border border-slate-200 bg-surface text-ink hover:border-primary'
+  if (button.main) return 'bg-accent text-white active:opacity-90'
+  if (button.on) return 'bg-tint font-semibold text-ink active:bg-pressed'
+  return 'bg-fill text-ink active:bg-pressed'
 }
 
 export default function FormCard({ form, onPress }: { form: Card; onPress: (act: string) => Promise<void> }) {
@@ -58,29 +18,29 @@ export default function FormCard({ form, onPress }: { form: Card; onPress: (act:
     setBusy(null)
   }
   return (
-    <div data-testid="form" className="card w-full max-w-xl space-y-2.5 p-3.5">
+    <div data-testid="form" className="w-full max-w-xl space-y-3 rounded-pop border border-line bg-surface p-3">
       <div className="flex items-start gap-2">
-        <h3 className="flex-1 text-sm font-semibold">{view.title}</h3>
-        {form.status === 'done' && <Check size={16} className="mt-0.5 text-success" aria-label="записано" />}
+        <h3 className="min-w-0 flex-1 break-words text-body font-semibold">{view.title}</h3>
+        {form.status === 'done' && <Check size={20} className="mt-0.5 shrink-0 text-success" aria-label="записано" />}
       </div>
-      {view.text && <p className="whitespace-pre-wrap text-sm">{view.text}</p>}
-      {view.table && <Table table={view.table} />}
-      {view.note && <p className="whitespace-pre-wrap text-xs text-muted">{view.note}</p>}
+      {view.text && <p className="whitespace-pre-wrap break-words text-sub">{view.text}</p>}
+      {view.table && <DataTable head={view.table.head} rows={view.table.rows} total={view.table.total} />}
+      {view.note && <p className="whitespace-pre-wrap break-words text-cap text-muted">{view.note}</p>}
       {(view.rows ?? []).length > 0 && (
-        <div className="space-y-1.5">
+        <div className="space-y-2">
           {(view.rows ?? []).map((row, r) => (
-            <div key={r} className="flex gap-1.5">
+            <div key={r} className="flex gap-2">
               {row.map((button) => (
                 <button
                   key={button.act}
                   type="button"
                   aria-pressed={button.on}
-                  disabled={busy !== null}
+                  disabled={busy === button.act}
                   onClick={() => void press(button.act)}
-                  className={`flex min-h-9 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl px-2 py-1.5 text-sm transition-colors ${look(button)} ${busy === button.act ? 'opacity-60' : ''}`}
+                  className={`focus-ring flex min-h-12 min-w-0 flex-1 items-center justify-center gap-2 rounded-ctl px-3 text-sub transition-colors duration-100 md:min-h-10 ${look(button)} ${busy === button.act ? 'opacity-60' : ''}`}
                 >
-                  {button.on === true && <SquareCheck size={15} className="shrink-0" />}
-                  {button.on === false && <Square size={15} className="shrink-0 text-muted" />}
+                  {button.on === true && <SquareCheck size={18} className="shrink-0 text-accent" aria-hidden />}
+                  {button.on === false && <Square size={18} className="shrink-0 text-soft" aria-hidden />}
                   <span className="min-w-0 break-words">{button.text}</span>
                 </button>
               ))}

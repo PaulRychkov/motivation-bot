@@ -1,110 +1,65 @@
-import { ArrowDown, LoaderCircle } from 'lucide-react'
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useMemo } from 'react'
 import type { Api } from '../api'
 import { dayKey, dayTitle } from '../format'
-import { itemsOf, type Feed } from '../timeline'
-import type { Message } from '../types'
-import Bubble from './Bubble'
+import type { Density } from '../model/turns'
+import { itemsOf, type Feed, type Item } from '../timeline'
+import type { Message as MessageData } from '../types'
 import FormCard from './FormCard'
-import RunCard from './RunCard'
+import Message from './Message'
+import ScrollFeed from './ScrollFeed'
+import Turn from './Turn'
 
-const nearBottom = 80
-
-export default function Timeline({
-  api,
-  feed,
-  waiting,
-  dialog,
-  detailed,
-  onOlder,
-  onPress,
-}: {
+interface TimelineProps {
   api: Api
   feed: Feed
-  waiting: Message[]
-  dialog: boolean
-  detailed: boolean
+  waiting: MessageData[]
+  density: Density
+  anchor: string
   onOlder: () => Promise<void>
   onPress: (form: string, act: string) => Promise<void>
-}) {
-  const box = useRef<HTMLDivElement>(null)
-  const inner = useRef<HTMLDivElement>(null)
-  const stuck = useRef(true)
-  const heightBefore = useRef<number | null>(null)
-  const [below, setBelow] = useState(false)
-  const [loading, setLoading] = useState(false)
-  const items = useMemo(() => itemsOf(feed), [feed])
+  onOpenStep: (runId: string, stepId: string) => void
+  onWhy: (runId: string) => void
+}
 
-  const toBottom = () => {
-    stuck.current = true
-    if (box.current) box.current.scrollTop = box.current.scrollHeight
-  }
-  useLayoutEffect(() => {
-    if (!box.current) return
-    if (heightBefore.current !== null) {
-      box.current.scrollTop += box.current.scrollHeight - heightBefore.current
-      heightBefore.current = null
-    } else if (stuck.current) toBottom()
-  }, [items, waiting])
-  useEffect(() => {
-    if (!inner.current || !box.current) return
-    const watch = new ResizeObserver(() => stuck.current && toBottom())
-    watch.observe(inner.current)
-    watch.observe(box.current)
-    return () => watch.disconnect()
-  }, [])
+function newFrom(items: Item[], anchor: string): number {
+  if (!anchor) return -1
+  const index = items.findIndex((item) => Date.parse(item.at) > Date.parse(anchor) && item.message?.role !== 'user')
+  return index > 0 ? index : -1
+}
 
-  const onScroll = () => {
-    if (!box.current) return
-    const { scrollHeight, scrollTop, clientHeight } = box.current
-    stuck.current = scrollHeight - scrollTop - clientHeight < nearBottom
-    setBelow(!stuck.current)
-  }
-  const older = async () => {
-    heightBefore.current = box.current?.scrollHeight ?? null
-    stuck.current = false
-    setLoading(true)
-    await onOlder()
-    setLoading(false)
-  }
-
+function Divider({ children }: { children: string }) {
   return (
-    <div className="relative min-h-0 flex-1">
-      <div ref={box} onScroll={onScroll} data-testid="timeline" className="h-full overflow-y-auto overscroll-contain px-3 py-4">
-        <div ref={inner} className="mx-auto max-w-3xl space-y-3">
-          {feed.more && (
-            <div className="text-center">
-              <button type="button" disabled={loading} onClick={() => void older()} className="btn-ghost py-1.5 text-xs">
-                {loading && <LoaderCircle size={14} className="animate-spin" />} Раньше
-              </button>
-            </div>
-          )}
-          {items.length === 0 && waiting.length === 0 && <p className="py-10 text-center text-sm text-muted">Здесь пока пусто</p>}
-          {items.map((item, i) => (
-            <Fragment key={item.message?.id ?? item.run?.id}>
-              {(i === 0 || dayKey(items[i - 1].at) !== dayKey(item.at)) && (
-                <div className="py-1 text-center text-xs font-medium text-muted first-letter:uppercase">{dayTitle(item.at)}</div>
-              )}
-              {item.run && <RunCard run={item.run} detailed={detailed} background={!dialog} />}
-              {item.message && (
-                <Bubble api={api} message={item.message}>
-                  {item.message.form ? <FormCard form={item.message.form} onPress={(act) => onPress(item.message.form!.id, act)} /> : undefined}
-                </Bubble>
-              )}
-            </Fragment>
-          ))}
-          {waiting.map((message) => (
-            <div key={message.id} className="opacity-60">
-              <Bubble api={api} message={message} />
-            </div>
-          ))}
-        </div>
-      </div>
-      {below && (
-        <button type="button" aria-label="Вниз" onClick={toBottom} className="card absolute bottom-3 right-4 rounded-full p-2.5 text-muted shadow-md hover:text-ink">
-          <ArrowDown size={18} />
-        </button>
-      )}
+    <div role="separator" className="flex items-center gap-3 py-1 text-cap font-medium text-accent">
+      <span className="h-px flex-1 bg-line" />
+      {children}
+      <span className="h-px flex-1 bg-line" />
     </div>
+  )
+}
+
+export default function Timeline({ api, feed, waiting, density, anchor, onOlder, onPress, onOpenStep, onWhy }: TimelineProps) {
+  const items = useMemo(() => itemsOf(feed), [feed])
+  const fresh = useMemo(() => newFrom(items, anchor), [items, anchor])
+  return (
+    <ScrollFeed signal={[items, waiting]} count={items.length + waiting.length} more={feed.more} onOlder={onOlder}>
+      {items.length === 0 && waiting.length === 0 && <p className="py-12 text-center text-sub text-muted">Здесь пока пусто. Напиши сообщение, чтобы начать.</p>}
+      {items.map((item, i) => (
+        <Fragment key={item.message?.id ?? item.run?.id}>
+          {(i === 0 || dayKey(items[i - 1].at) !== dayKey(item.at)) && <div className="py-2 text-center text-cap font-medium text-muted first-letter:uppercase">{dayTitle(item.at)}</div>}
+          {i === fresh && <Divider>Новое</Divider>}
+          {item.run && <Turn run={item.run} density={density} onOpenStep={onOpenStep} />}
+          {item.message && (
+            <Message api={api} message={item.message} onWhy={onWhy}>
+              {item.message.form ? <FormCard form={item.message.form} onPress={(act) => onPress(item.message.form!.id, act)} /> : undefined}
+            </Message>
+          )}
+        </Fragment>
+      ))}
+      {waiting.map((message) => (
+        <div key={message.id} className="opacity-60">
+          <Message api={api} message={message} />
+        </div>
+      ))}
+    </ScrollFeed>
   )
 }

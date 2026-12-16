@@ -1,19 +1,112 @@
 import { expect, test, type Page } from '@playwright/test'
 import { join } from 'node:path'
+import { picture } from '../fixtures.mjs'
+
+const isPhone = () => test.info().project.name === 'mobile'
 
 async function shot(page: Page, name: string) {
   if (!process.env.UITEST_SHOTS) return
+  await page.waitForTimeout(350)
   await page.screenshot({ path: join(process.env.UITEST_SHOTS, `${test.info().project.name}-${name}.png`) })
 }
 
-async function enter(page: Page) {
+async function enter(page: Page, seen?: Record<string, string>) {
   await page.request.get('/test/reset')
-  await page.addInitScript(() => window.localStorage.setItem('chat_token', 'test-key'))
+  await page.addInitScript((stored) => {
+    window.localStorage.setItem('chat_token', 'test-key')
+    if (stored) window.localStorage.setItem('chat_seen', JSON.stringify(stored))
+  }, seen)
   await page.goto('/')
   await expect(page.getByTestId('mine').first()).toBeVisible()
 }
 
-const openThread = (page: Page, title: string) => page.getByRole('button', { name: new RegExp(`^${title}`) }).locator('visible=true').click()
+interface ServerState {
+  sent: { text: string; attachments: string[] }[]
+  sizes: number[]
+  uploaded: number
+  runFetches: number
+}
+
+const state = async (page: Page, path = '/test/state') => (await (await page.request.get(path)).json()) as ServerState
+const back = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event('app-back', { cancelable: true })))
+const message = (page: Page) => page.getByLabel('Сообщение', { exact: true })
+const turnLines = (page: Page) => page.getByTestId('turn-line')
+const steps = (page: Page) => page.getByTestId('step')
+
+async function openThread(page: Page, title: string) {
+  if (isPhone()) {
+    await page.getByRole('button', { name: /: потоки$/ }).click()
+    await page.getByRole('dialog', { name: 'Потоки' }).getByRole('button', { name: title, exact: true }).click()
+  } else {
+    await page.getByRole('navigation', { name: 'Потоки' }).getByRole('button', { name: title, exact: true }).click()
+  }
+  await expect(page.getByRole('heading', { name: title, level: 1 })).toBeVisible()
+}
+
+async function openMenu(page: Page, item: string) {
+  await page.getByRole('button', { name: 'Ещё', exact: true }).click()
+  await page.getByRole('menuitemradio', { name: item }).click()
+}
+
+async function closeDetails(page: Page) {
+  const back = page.getByRole('button', { name: 'Назад' })
+  if ((await back.count()) > 0) await back.click()
+  else await page.getByRole('button', { name: 'Закрыть подробности' }).click()
+}
+
+async function pickFilter(page: Page, title: string) {
+  if (isPhone()) await openMenu(page, title)
+  else await page.getByRole('tab', { name: title }).click()
+}
+
+async function addAction(page: Page, action: string) {
+  await page.getByRole('button', { name: 'Добавить' }).click()
+  await page.getByRole('dialog', { name: 'Добавить' }).getByRole('button', { name: action }).click()
+}
+
+const shutterOf = (page: Page) => page.getByRole('button', { name: 'Снять', exact: true })
+const cameraOf = (page: Page) => page.getByTestId('camera')
+
+async function openCamera(page: Page) {
+  await page.getByRole('button', { name: 'Сфотографировать' }).click()
+  await expect(shutterOf(page)).toBeEnabled()
+}
+
+async function shoot(page: Page, count: number) {
+  for (let i = 1; i <= count; i += 1) {
+    await shutterOf(page).click()
+    await expect(cameraOf(page).getByTestId('buffer-photo')).toHaveCount(i)
+  }
+}
+
+const png = (name: string, shade: number) => ({ name, mimeType: 'image/png', buffer: picture(shade, 90, 160) })
+
+async function assertFits(page: Page, name: string) {
+  const found = await page.evaluate(() => {
+    const edge = window.innerWidth + 1
+    const clipped = (el: HTMLElement) => {
+      for (let parent = el.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+        const overflow = getComputedStyle(parent).overflowX
+        if (overflow !== 'visible' && parent.getBoundingClientRect().right <= edge) return true
+      }
+      return false
+    }
+    const wide = [...document.querySelectorAll<HTMLElement>('body *')]
+      .filter((el) => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().right > edge && !clipped(el))
+      .map((el) => `${el.tagName.toLowerCase()}.${String(el.className).slice(0, 40)}`)
+    return { page: document.documentElement.scrollWidth - window.innerWidth, wide: wide.slice(0, 5) }
+  })
+  expect(found.page, `${name}: страница шире экрана`).toBeLessThanOrEqual(0)
+  expect(found.wide, `${name}: элементы вылезли за правый край`).toEqual([])
+}
+
+const filledButtons = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll('button')].filter((b) => {
+      const box = b.getBoundingClientRect()
+      return box.width > 0 && getComputedStyle(b).backgroundColor === 'rgb(0, 125, 156)'
+    }).length,
+  )
 
 test('the key is asked once and a wrong one is refused', async ({ page }) => {
   await page.request.get('/test/reset')
@@ -21,29 +114,103 @@ test('the key is asked once and a wrong one is refused', async ({ page }) => {
   await page.getByLabel('Ключ доступа').fill('wrong')
   await page.getByRole('button', { name: 'Войти' }).click()
   await expect(page.getByText('Ключ не подошёл')).toBeVisible()
+  await shot(page, 'key')
   await page.getByLabel('Ключ доступа').fill('test-key')
   await page.getByRole('button', { name: 'Войти' }).click()
-  await expect(page.getByText('Сколько я сегодня работал?').first()).toBeVisible()
+  await expect(page.getByText('Сколько я сегодня проработал').first()).toBeVisible()
   await page.reload()
   await expect(page.getByTestId('timeline')).toBeVisible()
 })
 
-test('every step of an answer is in sight and unfolds', async ({ page }) => {
+test('a turn is one line, errors and side effects stay in sight', async ({ page }) => {
   await enter(page)
-  const run = page.getByTestId('run').first()
-  await expect(run).toContainText('12 тыс. → 560')
-  await expect(run).toContainText('$0,0006')
-  await expect(run.getByTestId('step')).toHaveCount(4)
-  await expect(run).toContainText('pomodoro_history(from: «2026-01-01», to: «2026-01-01»)')
-  await expect(run).toContainText('сервис не ответил')
-  await run.getByTestId('step').nth(2).getByRole('button').click()
-  await expect(run.getByText('Размышления')).toBeVisible()
-  await expect(run.getByText('Надо посчитать помидоры')).toBeVisible()
   await shot(page, 'dialog')
-  await page.getByRole('button', { name: 'Подробно' }).click()
-  await expect(run.getByTestId('step')).toHaveCount(0)
-  await run.getByRole('button').first().click()
-  await expect(run.getByTestId('step')).toHaveCount(4)
+  await expect(turnLines(page).nth(0)).toHaveText(/^Выполнено 6 из 7 шагов · \d+ с$/)
+  await expect(turnLines(page).nth(1)).toHaveText(/^Выполнено 5 шагов · \d+ с$/)
+  await expect(turnLines(page).nth(2)).toHaveText(/^Ответ не отправлен: Модель не ответила вовремя\. Следующая попытка в \d\d:\d\d\.$/)
+  await expect(steps(page)).toHaveCount(3)
+  await expect(steps(page).filter({ hasText: 'Смотрю спорт' })).toContainText('Сервис спорта не ответил за 30 секунд')
+  await expect(steps(page).filter({ hasText: 'Записываю еду: обед' })).toContainText('540 ккал, Б 42, Ж 14, У 58')
+  await expect(page.getByText('Ищу продукт')).toHaveCount(0)
+
+  await turnLines(page).nth(0).click()
+  await expect(steps(page)).toHaveCount(9)
+  await expect(steps(page).filter({ hasText: 'Пишу ответ' })).toContainText('запрос повторён 2 раза')
+  await expect(page.getByTestId('run').first()).toContainText(/7 шагов · .*токен.* · \$/)
+  await shot(page, 'turn-open')
+  await turnLines(page).nth(0).click()
+  await expect(steps(page)).toHaveCount(3)
+})
+
+test('the density of the log is chosen in the menu', async ({ page }) => {
+  await enter(page)
+  await openMenu(page, 'Подробно')
+  await expect(steps(page)).toHaveCount(15)
+  await openMenu(page, 'Компактно')
+  await expect(steps(page)).toHaveCount(2)
+  await openMenu(page, 'Обычно')
+  await expect(steps(page)).toHaveCount(3)
+})
+
+test('nothing technical reaches the screen of the dialog', async ({ page }) => {
+  await enter(page)
+  await openMenu(page, 'Подробно')
+  const text = (await page.locator('body').innerText()).replace(/\s+/g, ' ')
+  expect(text).not.toMatch(/pomodoro_sessions|tasks_list_day|sport_overview|log_meal|food_search|thinkingmachines|The user asks|"date"|\{"/)
+})
+
+test('step details come on demand and read as labelled lines', async ({ page }) => {
+  await enter(page)
+  expect((await state(page)).runFetches).toBe(0)
+  await turnLines(page).nth(0).click()
+  await steps(page).filter({ hasText: 'Смотрю сессии помидоров' }).click()
+  const details = page.getByTestId('step-details')
+  await expect(details).toContainText('Смотрю сессии помидоров за 15 декабря')
+  await expect(details.getByText('Запрос', { exact: true })).toBeVisible()
+  await expect(details).toContainText('Сессий')
+  await expect(details).toContainText('1 ч 15 мин')
+  await expect(details).not.toContainText('pomodoro_sessions')
+  await expect(details).not.toContainText('"date"')
+  expect((await state(page)).runFetches).toBe(1)
+  await details.getByRole('button', { name: 'Как есть' }).click()
+  await expect(details).toContainText('"date": "2026-12-15"')
+  await shot(page, 'step-tool')
+  await closeDetails(page)
+  await expect(details).toHaveCount(0)
+
+  await steps(page).filter({ hasText: 'Пишу ответ' }).click()
+  await expect(details).toContainText('gpt-oss-20b')
+  await expect(details).toContainText('Запросов')
+  await expect(details).toContainText(/вход 7\s100/)
+  await expect(details).toContainText(/размышления 90/)
+  await expect(details).not.toContainText('The sport service failed')
+  await details.getByRole('button', { name: 'Размышления' }).click()
+  await expect(details).toContainText('The sport service failed twice')
+  await shot(page, 'step-model')
+  await closeDetails(page)
+
+  await steps(page).filter({ hasText: 'Смотрю спорт' }).click()
+  await expect(details.getByText('Сервис спорта не ответил за 30 секунд').first()).toBeVisible()
+  await expect(details).not.toContainText('context deadline')
+  await details.getByRole('button', { name: 'Как есть' }).click()
+  await expect(details).toContainText('context deadline exceeded')
+})
+
+test('a message the bot wrote by itself opens the run behind it', async ({ page }) => {
+  await enter(page)
+  await page.getByRole('button', { name: 'Почему написал' }).first().click()
+  const details = page.getByTestId('run-details')
+  await expect(details).toContainText('Дела стоят, телефон в руках')
+  await expect(details).toContainText('Написал в чат')
+  await expect(details.getByTestId('step')).toHaveCount(2)
+  await expect(details).toContainText('Отправляю сообщение')
+  await shot(page, 'why')
+  await details.getByTestId('step').filter({ hasText: 'Пишу сообщение' }).click()
+  await expect(page.getByTestId('step-details')).toContainText('Пишу сообщение')
+  await closeDetails(page)
+  await expect(details).toBeVisible()
+  await closeDetails(page)
+  await expect(details).toHaveCount(0)
 })
 
 test('corrections and removals of the bot stay visible', async ({ page }) => {
@@ -53,106 +220,363 @@ test('corrections and removals of the bot stay visible', async ({ page }) => {
   await expect(page.getByText('Было: Тренировки не было.')).toBeVisible()
 })
 
+test('long answers are clamped, formatted and can be opened', async ({ page }) => {
+  await enter(page)
+  const answer = page.getByTestId('bot').filter({ hasText: 'Сегодня ты отработал' })
+  await expect(answer.getByRole('table')).toBeVisible()
+  await expect(answer.locator('strong')).toContainText('3 помидора из 5')
+  await expect(answer.getByText('Загляни в раздел')).toHaveCount(0)
+  await answer.getByRole('button', { name: 'Показать полностью' }).click()
+  await expect(answer.getByText('Загляни в раздел «Спорт»')).toBeVisible()
+  await expect(answer.getByRole('link').or(answer.getByRole('button', { name: /example\.com/ }))).toBeVisible()
+  await expect(answer.locator('code')).toHaveText('/day')
+  await shot(page, 'answer-full')
+  await answer.getByRole('button', { name: 'Свернуть' }).click()
+  await expect(answer.getByText('Загляни в раздел')).toHaveCount(0)
+})
+
+test('the time of a message comes on tap', async ({ page }) => {
+  await enter(page)
+  const mine = page.getByTestId('mine').filter({ hasText: 'Привет, что у меня на сегодня?' })
+  await expect(mine.getByText(/^\d\d:\d\d$/)).toHaveCount(0)
+  await mine.getByRole('button', { name: 'Привет, что у меня на сегодня?' }).click()
+  await expect(mine.getByText(/^\d\d:\d\d$/)).toBeVisible()
+})
+
 test('a message shows the work live and then the answer', async ({ page }) => {
   await enter(page)
-  await page.getByLabel('Сообщение', { exact: true }).fill('что дальше')
+  await message(page).fill('что дальше')
   await page.getByRole('button', { name: 'Отправить' }).click()
   await expect(page.getByLabel('идёт')).toBeVisible()
-  await expect(page.getByText('tasks_list(date: «today»)')).toBeVisible()
-  await expect(page.getByText('Принял: что дальше')).toBeVisible()
+  await expect(turnLines(page).last()).toContainText(/Работаю · .* · \d+/)
+  await expect(page.getByText('Смотрю задачи на 15 декабря').last()).toBeVisible()
+  await shot(page, 'live')
+  await expect(page.getByTestId('timeline').getByText('Принял: что дальше')).toBeVisible({ timeout: 20_000 })
   await expect(page.getByTestId('mine').filter({ hasText: 'что дальше' })).toHaveCount(1)
   await expect(page.getByLabel('идёт')).toHaveCount(0)
-  await expect(page.getByLabel('Сообщение', { exact: true })).toHaveValue('')
+  await expect(message(page)).toHaveValue('')
 })
 
 test('a refused message stays in the field', async ({ page }) => {
   await enter(page)
-  await page.getByLabel('Сообщение', { exact: true }).fill('сломайся')
+  await message(page).fill('сломайся')
   await page.getByRole('button', { name: 'Отправить' }).click()
   await expect(page.getByRole('alert')).toContainText('сообщение не передано')
-  await expect(page.getByLabel('Сообщение', { exact: true })).toHaveValue('сломайся')
-  await expect(page.getByTestId('mine')).toHaveCount(1)
+  await expect(message(page)).toHaveValue('сломайся')
+  await expect(page.getByTestId('mine').filter({ hasText: 'сломайся' })).toHaveCount(0)
 })
 
-test('a photo takes two presses and can be removed', async ({ page }) => {
+test('the plus button opens the actions in a sheet with big rows', async ({ page }) => {
   await enter(page)
-  await page.getByRole('button', { name: 'Сфотографировать' }).click()
-  const shutter = page.getByRole('button', { name: 'Снять' })
-  await expect(shutter).toBeEnabled()
-  await shot(page, 'camera')
-  await shutter.click()
-  await expect(page.getByTestId('camera')).toHaveCount(0)
-  await expect(page.getByTestId('photo')).toHaveCount(1)
-  await page.getByRole('button', { name: 'Сфотографировать' }).click()
-  await expect(shutter).toBeEnabled()
-  await shutter.click()
+  await page.getByRole('button', { name: 'Добавить' }).click()
+  const sheet = page.getByRole('dialog', { name: 'Добавить' })
+  for (const title of ['Снять фото', 'Выбрать из галереи', 'Частые блюда', 'Записать тренировку']) {
+    const row = sheet.getByRole('button', { name: title })
+    await expect(row).toBeVisible()
+    if (isPhone()) expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(48)
+  }
+  await expect(sheet.getByRole('button', { name: 'Закрыть' })).toBeVisible()
+  await shot(page, 'add-sheet')
+  await sheet.getByRole('button', { name: 'Закрыть' }).click()
+  await expect(sheet).toHaveCount(0)
+})
+
+test('the camera stays open and shows every shot in a buffer', async ({ page }) => {
+  await enter(page)
+  await openCamera(page)
+  const camera = cameraOf(page)
+  await expect(camera.getByText('Снимай сверху и сбоку; рядом положи вилку или ладонь для масштаба')).toBeVisible()
+  await shoot(page, 3)
+  await expect(camera.getByTestId('buffer-count')).toHaveText('3 из 8')
+  await expect(camera.getByText('Снимай сверху')).toHaveCount(0)
+  await expect(shutterOf(page)).toBeEnabled()
+  await expect(camera).toBeVisible()
+  await expect.poll(async () => (await state(page)).uploaded).toBe(3)
+  await shot(page, 'camera-buffer')
+
+  await camera.getByRole('button', { name: 'Убрать снимок' }).first().click()
+  await expect(camera.getByTestId('buffer-photo')).toHaveCount(2)
+  await expect(camera.getByTestId('buffer-count')).toHaveText('2 из 8')
+
+  await camera.getByRole('button', { name: 'Открыть снимок' }).first().click()
+  await expect(page.getByTestId('camera-preview')).toBeVisible()
+  await shot(page, 'camera-preview')
+  expect(await back(page)).toBe(false)
+  await expect(page.getByTestId('camera-preview')).toHaveCount(0)
+  await expect(camera).toBeVisible()
+  expect(await back(page)).toBe(false)
+  await expect(camera).toHaveCount(0)
   await expect(page.getByTestId('photo')).toHaveCount(2)
-  await page.getByRole('button', { name: 'Убрать фото' }).first().click()
-  await expect(page.getByTestId('photo')).toHaveCount(1)
-  await page.getByLabel('Сообщение', { exact: true }).fill('обед')
-  await shot(page, 'photo')
+
+  await openCamera(page)
+  await expect(camera.getByTestId('buffer-photo')).toHaveCount(2)
+  await camera.getByRole('button', { name: 'Готово (2)' }).click()
+  await expect(camera).toHaveCount(0)
+  await message(page).fill('ужин')
+  await shot(page, 'photos-in-composer')
   await page.getByRole('button', { name: 'Отправить' }).click()
-  await expect(page.getByText('Принял: обед')).toBeVisible()
+  await expect(page.getByTestId('timeline').getByText('Принял: ужин')).toBeVisible()
   await expect(page.getByTestId('photo')).toHaveCount(0)
-  await expect(page.getByTestId('mine').filter({ hasText: 'обед' }).locator('img')).toBeVisible()
-  const { sent, sizes } = (await (await page.request.get('/test/state')).json()) as { sent: { attachments: string[] }[]; sizes: number[] }
-  expect(sent[0].attachments).toHaveLength(1)
-  expect(Math.min(...sizes)).toBeGreaterThan(1000)
+  const after = await state(page)
+  expect(after.sent[0].attachments).toHaveLength(2)
+  expect(after.uploaded).toBe(3)
+  expect(Math.min(...after.sizes)).toBeGreaterThan(1000)
+  await expect(page.getByTestId('mine').filter({ hasText: 'ужин' }).getByRole('button', { name: 'Открыть фото' })).toHaveCount(2)
 })
 
-test('back closes the camera, then returns to the dialog, then leaves', async ({ page }) => {
+test('the ninth photo is refused out loud and never uploaded', async ({ page }) => {
   await enter(page)
-  const back = () => page.evaluate(() => window.dispatchEvent(new Event('app-back', { cancelable: true })))
+  await openCamera(page)
+  await shoot(page, 8)
+  await expect(shutterOf(page)).toBeDisabled()
+  await expect(cameraOf(page).getByText('Максимум 8 фото')).toBeVisible()
+  await expect(cameraOf(page).getByTestId('buffer-count')).toHaveText('8 из 8')
+  await shot(page, 'camera-limit')
+  await expect.poll(async () => (await state(page)).uploaded).toBe(8)
+  await cameraOf(page).getByRole('button', { name: 'Готово (8)' }).click()
+  await page.locator('input[type=file]').setInputFiles([png('a.png', 10), png('b.png', 60)])
+  await expect(page.getByRole('status').filter({ hasText: 'Добавлено 0 из 2: максимум 8 фото' })).toBeVisible()
+  await expect(page.getByTestId('photo')).toHaveCount(8)
+  await page.waitForTimeout(600)
+  expect((await state(page)).uploaded).toBe(8)
+})
+
+test('the gallery adds to the same buffer while the camera is open', async ({ page }) => {
+  await enter(page)
+  await openCamera(page)
+  await shoot(page, 1)
+  const chooser = page.waitForEvent('filechooser')
+  await cameraOf(page).getByRole('button', { name: 'Выбрать из галереи' }).first().click()
+  await (await chooser).setFiles([png('a.png', 30), png('b.png', 80)])
+  await expect(cameraOf(page).getByTestId('buffer-photo')).toHaveCount(3)
+  await expect(cameraOf(page).getByTestId('buffer-count')).toHaveText('3 из 8')
+})
+
+test('a photo that failed to upload can be tried again', async ({ page }) => {
+  await enter(page)
+  let fail = true
+  await page.route('**/api/attachments', async (route) => {
+    if (route.request().method() === 'POST' && fail) await route.fulfill({ status: 502, contentType: 'application/json', body: '{"error":{"message":"нет"}}' })
+    else await route.continue()
+  })
+  await page.locator('input[type=file]').setInputFiles([png('a.png', 40)])
+  const retry = page.getByRole('button', { name: 'Повторить загрузку фото' })
+  await expect(retry).toBeVisible()
+  await message(page).fill('с фото')
+  await page.getByRole('button', { name: 'Отправить' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Фото не загрузилось' })).toBeVisible()
+  expect((await state(page)).sent).toHaveLength(0)
+  fail = false
+  await retry.click()
+  await expect(retry).toHaveCount(0)
+  await page.getByRole('button', { name: 'Отправить' }).click()
+  await expect(page.getByTestId('timeline').getByText('Принял: с фото')).toBeVisible()
+})
+
+test('without access to the camera the page says so and offers the gallery', async ({ page }) => {
+  await page.addInitScript(() => {
+    const devices = navigator.mediaDevices
+    const real = devices.getUserMedia.bind(devices)
+    Object.assign(window, { cameraDenied: true })
+    devices.getUserMedia = (constraints) =>
+      (window as unknown as { cameraDenied: boolean }).cameraDenied ? Promise.reject(new DOMException('denied', 'NotAllowedError')) : real(constraints)
+  })
+  await enter(page)
   await page.getByRole('button', { name: 'Сфотографировать' }).click()
-  await expect(page.getByTestId('camera')).toBeVisible()
-  expect(await back()).toBe(false)
-  await expect(page.getByTestId('camera')).toHaveCount(0)
-  await openThread(page, 'Данные')
-  await expect(page.getByLabel('Сообщение', { exact: true })).toBeHidden()
-  expect(await back()).toBe(false)
-  await expect(page.getByLabel('Сообщение', { exact: true })).toBeVisible()
-  expect(await back()).toBe(true)
+  const problem = page.getByTestId('camera-problem')
+  await expect(problem).toContainText('Нет доступа к камере')
+  await expect(problem.getByRole('button', { name: 'Выбрать из галереи' })).toBeVisible()
+  await expect(shutterOf(page)).toBeDisabled()
+  await shot(page, 'camera-denied')
+  await page.evaluate(() => Object.assign(window, { cameraDenied: false }))
+  await problem.getByRole('button', { name: 'Повторить' }).click()
+  await expect(shutterOf(page)).toBeEnabled()
+  await expect(problem).toHaveCount(0)
 })
 
-test('a form is filled with buttons', async ({ page }) => {
+test('back closes the layers one by one: details, camera, thread, then leaves', async ({ page }) => {
   await enter(page)
-  await page.getByRole('button', { name: 'Записать тренировку' }).click()
-  const form = page.getByTestId('form')
-  await expect(form).toHaveCount(1)
-  await form.getByRole('button', { name: 'Грудь' }).click()
-  await expect(form.getByRole('button', { name: 'Грудь' })).toHaveAttribute('aria-pressed', 'true')
-  await form.getByRole('button', { name: 'Бёдра' }).click()
-  await expect(form.getByRole('button', { name: 'Бёдра' })).toHaveAttribute('aria-pressed', 'true')
-  await shot(page, 'form')
-  await form.getByRole('button', { name: 'Записать' }).click()
-  await expect(form.getByText('Записано')).toBeVisible()
-  await expect(form.getByRole('button')).toHaveCount(0)
+  await turnLines(page).nth(0).click()
+  await steps(page).filter({ hasText: 'Смотрю спорт' }).click()
+  await expect(page.getByTestId('step-details')).toBeVisible()
+  expect(await back(page)).toBe(false)
+  await expect(page.getByTestId('step-details')).toHaveCount(0)
+  await openCamera(page)
+  expect(await back(page)).toBe(false)
+  await expect(cameraOf(page)).toHaveCount(0)
+  await openThread(page, 'Данные')
+  await expect(message(page)).toBeHidden()
+  expect(await back(page)).toBe(false)
+  await expect(message(page)).toBeVisible()
+  expect(await back(page)).toBe(true)
 })
 
-test('background threads are only read and mark what is new', async ({ page }) => {
+test('the sheet of threads closes with back', async ({ page }) => {
+  test.skip(!isPhone(), 'шторка потоков только на телефоне')
+  await enter(page)
+  await page.getByRole('button', { name: /: потоки$/ }).click()
+  await expect(page.getByRole('dialog', { name: 'Потоки' })).toBeVisible()
+  expect(await back(page)).toBe(false)
+  await expect(page.getByRole('dialog', { name: 'Потоки' })).toHaveCount(0)
+})
+
+test('threads show what happened last, unread marks and the spending', async ({ page }) => {
+  await enter(page)
+  if (isPhone()) {
+    await expect(page.getByTestId('other-fresh')).toBeVisible()
+    await page.getByRole('button', { name: /: потоки$/ }).click()
+  }
+  const list = isPhone() ? page.getByRole('dialog', { name: 'Потоки' }) : page.getByRole('navigation', { name: 'Потоки' })
+  for (const title of ['Чат', 'План дня', 'Наблюдение', 'Спорт и питание', 'Данные']) await expect(list.getByRole('button', { name: title, exact: true })).toBeVisible()
+  const watch = list.getByRole('button', { name: 'Наблюдение', exact: true })
+  await expect(watch).toContainText('Проверка своих сообщений')
+  await expect(watch.getByTestId('fresh')).toBeVisible()
+  await expect(list.getByRole('button', { name: 'План дня', exact: true })).toContainText('Отчёт о дне: 15 декабря')
+  await expect(list.getByRole('button', { name: 'Чат', exact: true })).toContainText('Тренировка записана: 36 минут.')
+  await shot(page, 'threads')
+  await list.getByRole('button', { name: /Потрачено сегодня/ }).or(page.getByTestId('usage-line')).click()
+  const usage = page.getByTestId('usage')
+  await expect(usage).toContainText('За месяц')
+  await expect(usage).toContainText('inkling-2-small')
+  await expect(usage).toContainText('muse-ember')
+  await expect(usage).not.toContainText('thinkingmachines')
+  await shot(page, 'usage')
+  if (isPhone()) {
+    await page.getByRole('dialog', { name: 'Расходы' }).getByRole('button', { name: 'Назад' }).click()
+    await expect(page.getByRole('dialog', { name: 'Потоки' })).toBeVisible()
+  }
+})
+
+test('a background thread is a readable journal, not cards', async ({ page }) => {
   await enter(page)
   await openThread(page, 'Наблюдение')
-  await expect(page.getByText('Писать не о чем: отвлечение 20 минут')).toBeVisible()
-  await expect(page.getByLabel('Сообщение', { exact: true })).toBeHidden()
-  await expect(page.getByText('сюда нельзя писать')).toBeVisible()
-  await shot(page, 'watch')
-  await openThread(page, 'Чат')
-  await expect(page.getByLabel('Сообщение', { exact: true })).toBeVisible()
-  await page.request.get('/test/background')
-  const row = page.getByRole('button', { name: /^Наблюдение/ }).locator('visible=true')
-  await expect(row.getByTestId('fresh')).toBeVisible()
-  await row.click()
-  await expect(page.getByText('Исправил одно сообщение')).toBeVisible()
-  await expect(row.getByTestId('fresh')).toHaveCount(0)
+  await expect(message(page)).toBeHidden()
+  await expect(page.getByText('Только чтение')).toBeVisible()
+  const entries = page.getByTestId('run')
+  const series = entries.filter({ hasText: /\d+ проверок/ }).first()
+  await expect(series).toContainText('Замечаний нет')
+  await expect(series).toContainText(/\d\d:\d\d–\d\d:\d\d/)
+  await expect(entries.filter({ hasText: 'Работа стоит' })).toContainText('Не писал: идёт помидор «Английский»')
+  await expect(entries.filter({ hasText: 'Работа стоит' })).toContainText('6 раз')
+  await expect(entries.filter({ hasText: 'Отдых за ноутбуком' })).toContainText('Ошибка')
+  await expect(entries.filter({ hasText: 'Дела стоят, телефон в руках' })).toContainText('Сделано')
+  await expect(page.getByText('Let me analyze')).toHaveCount(0)
+  await shot(page, 'journal')
+
+  await entries.filter({ hasText: 'Отдых за ноутбуком' }).click()
+  await expect(steps(page)).toHaveCount(2)
+  await expect(steps(page).first()).toContainText('Пишу сообщение')
+  await expect(steps(page).first()).toContainText('Модель не ответила: превышено время ожидания')
+  await expect(steps(page).first()).toContainText('запрос повторён 3 раза')
+  await shot(page, 'journal-open')
+  await steps(page).first().click()
+  await expect(page.getByTestId('step-details')).toContainText('Модель не ответила')
+  await closeDetails(page)
 })
 
-test('older runs are added above without a jump', async ({ page }) => {
+test('the journal is filtered by status', async ({ page }) => {
+  await enter(page)
+  await openThread(page, 'Наблюдение')
+  const entries = page.getByTestId('run')
+  await expect(entries.first()).toBeVisible()
+  const all = await entries.count()
+  await pickFilter(page, 'Ошибки')
+  await expect(entries).toHaveCount(1)
+  await expect(entries.first()).toContainText('Отдых за ноутбуком')
+  await shot(page, 'journal-errors')
+  await pickFilter(page, 'Сделано')
+  await expect(entries).toHaveCount(1)
+  await expect(entries.first()).toContainText('Дела стоят')
+  await pickFilter(page, 'Решил не писать')
+  await expect(entries).toHaveCount(all - 2)
+  await expect(page.getByText('Ошибка', { exact: true })).toHaveCount(0)
+  await pickFilter(page, 'Всё')
+  await expect(entries).toHaveCount(all)
+})
+
+const reportEntry = (page: Page, day: string) => page.getByTestId('run').filter({ hasText: `Отчёт о дне: ${day}` })
+
+const showFromStart = (page: Page, day: string) => reportEntry(page, day).evaluate((el) => el.scrollIntoView({ block: 'start' }))
+
+const scrollBy = (page: Page, pixels: number) => page.getByTestId('timeline').evaluate((box, by) => (box.scrollTop += by), pixels)
+
+test('a day report without a score shows the useful time, efforts, food and what is not seen', async ({ page }) => {
+  await enter(page)
+  await openThread(page, 'План дня')
+  const report = reportEntry(page, '15 декабря').getByTestId('day-report')
+  await expect(report).toBeVisible()
+  await expect(report.locator('p').first()).toHaveText('Подъём в 10:13, на 4 ч 13 мин позже плана, тренировка в 07:10 пришлась на сон')
+  await expect(report).toContainText('Полезное время, без оценки')
+  await expect(report).toContainText('4 ч 36 мин')
+  await expect(report).toContainText('из 6 ч')
+  await expect(report).not.toContainText('из 10')
+  await expect(report.getByText('Из чего оценка')).toHaveCount(0)
+  await expect(report).toContainText('Подъём в 10:13 по данным сна')
+  await expect(report).toContainText('Работа с 12:00 до 18:36')
+  for (const word of ['Продуктивно', 'Не за экраном', 'Без данных']) await expect(report.getByText(word, { exact: true }).first()).toBeVisible()
+  await expect(report.getByText('Спорт', { exact: true })).toHaveCount(0)
+  await expect(report.getByText('Задачи на объём')).toBeVisible()
+  await expect(report.getByRole('progressbar', { name: 'Работа с ИИ' })).toHaveAttribute('aria-valuenow', '48')
+  await expect(report.getByRole('progressbar', { name: /Отчёт для заказчика/ })).toHaveAttribute('aria-valuenow', '100')
+  await expect(report).toContainText('36 мин из 1 ч 15 мин')
+  await expect(report).toContainText('Закрыто')
+  await expect(report.getByText('Еда', { exact: true })).toBeVisible()
+  await expect(report).toContainText(/1\s540 из 2\s200 ккал/)
+  await expect(report).toContainText('2 приёма пищи')
+  await expect(report).toContainText('82 из 120 г')
+  await expect(report.getByRole('listitem').filter({ hasText: 'Продуктивных 4 ч 36 мин при цели 6 ч' })).toHaveCount(1)
+  await expect(report.getByRole('listitem').filter({ hasText: 'Подъём на 4 ч 13 мин позже плана' })).toHaveCount(1)
+  await expect(report.getByRole('heading', { name: 'Чего не видно' })).toBeVisible()
+  await expect(report).toContainText('Телефон с 11:00 и сон за ночь')
+  await expect(report).toContainText('сбор выключен в Focus')
+  await expect(report).toContainText('Что сделать: открой приложение, пропущенное догрузится')
+  await showFromStart(page, '15 декабря')
+  await shot(page, 'report-blind')
+  await scrollBy(page, 620)
+  await shot(page, 'report-blind-lower')
+  await page.getByTestId('timeline').evaluate((box) => (box.scrollTop = box.scrollHeight))
+  await shot(page, 'report-blind-end')
+})
+
+test('the plan thread shows the day report with a score as a report', async ({ page }) => {
+  await enter(page)
+  await openThread(page, 'План дня')
+  await reportEntry(page, '14 декабря').click()
+  const report = reportEntry(page, '14 декабря').getByTestId('day-report')
+  await expect(report).toBeVisible()
+  await expect(report).toContainText('Оценка дня')
+  await expect(report).toContainText('6,8')
+  await expect(report).toContainText('из 10')
+  await expect(report.locator('p').first()).toHaveText('Рабочий день на 5 ч 12 мин, спорт был, вечер ушёл в отвлечения')
+  for (const word of ['Продуктивно', 'Спорт', 'Нейтрально', 'Отвлечения', 'Без данных']) await expect(report.getByText(word, { exact: true }).first()).toBeVisible()
+  await expect(report).toContainText('5 ч 12 мин')
+  await expect(report.getByRole('img', { name: 'Часы дня' })).toBeVisible()
+  await expect(report).toContainText('Работа над ботом motivation-bot')
+  await expect(report).toContainText('2 ч 56 мин')
+  await expect(report).toContainText('Из чего оценка')
+  await expect(report).toContainText('3,1 из 4,5')
+  await expect(report.getByText('Чего не видно')).toHaveCount(0)
+  await expect(report.getByRole('heading', { name: 'Хорошо' })).toBeVisible()
+  await expect(report.getByRole('heading', { name: 'Плохо' })).toBeVisible()
+  await expect(report.getByRole('heading', { name: 'Завтра' })).toBeVisible()
+  await showFromStart(page, '14 декабря')
+  await shot(page, 'report')
+  await scrollBy(page, 620)
+  await shot(page, 'report-lower')
+  await report.getByRole('button', { name: 'Показать ещё 2' }).click()
+  await expect(report).toContainText('Прочее на телефоне')
+  await expect(page.getByTestId('run').filter({ hasText: 'Утренний план' })).toContainText('Сделано')
+  await page.getByTestId('run').filter({ hasText: 'Утренний план' }).click()
+  await expect(page.getByTestId('run').filter({ hasText: 'Утренний план' }).getByTestId('step')).toHaveCount(2)
+})
+
+test('the data thread loads older entries above without a jump', async ({ page }) => {
   await enter(page)
   await openThread(page, 'Данные')
-  await expect(page.getByText('Обмен 60', { exact: true })).toBeInViewport()
+  await expect(page.getByText('Пачка №60:')).toBeInViewport()
   await expect(page.getByTestId('run')).toHaveCount(40)
   await page.getByTestId('timeline').evaluate((box) => (box.scrollTop = 0))
-  const anchor = page.getByText('Обмен 21', { exact: true })
+  const anchor = page.getByText('Пачка №21:')
   const before = await anchor.boundingBox()
   await page.getByRole('button', { name: 'Раньше' }).click()
   await expect(page.getByTestId('run')).toHaveCount(60)
@@ -160,35 +584,213 @@ test('older runs are added above without a jump', async ({ page }) => {
   expect(Math.abs(after!.y - before!.y)).toBeLessThan(45)
   await expect(page.getByRole('button', { name: 'Раньше' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Вниз' }).click()
-  await expect(page.getByText('Обмен 60', { exact: true })).toBeInViewport()
+  await expect(page.getByText('Пачка №60:')).toBeInViewport()
 })
 
-test('the end of the dialog stays in sight when the keyboard takes half of the screen', async ({ page }) => {
+test('what is new is marked, and the end is followed only when close', async ({ page }) => {
+  await enter(page, { dialog: new Date(Date.now() - 30 * 60_000).toISOString() })
+  await expect(page.getByRole('separator').filter({ hasText: 'Новое' })).toHaveCount(1)
+  const left = () => page.getByTestId('timeline').evaluate((box) => Math.round(box.scrollHeight - box.scrollTop - box.clientHeight))
+  await expect.poll(left).toBeLessThan(2)
+  await page.getByTestId('timeline').evaluate((box) => (box.scrollTop -= 100))
+  await page.request.get('/test/say?text=Первое')
+  await expect(page.getByText('Первое')).toBeVisible()
+  await expect.poll(left).toBeLessThan(2)
+  await page.getByTestId('timeline').evaluate((box) => (box.scrollTop = 0))
+  await expect(page.getByRole('button', { name: 'Вниз' })).toBeVisible()
+  await page.request.get('/test/say?text=Второе')
+  await page.request.get('/test/say?text=Третье')
+  const jump = page.getByRole('button', { name: '2 новых' })
+  await expect(jump).toBeVisible()
+  await shot(page, 'new-below')
+  await jump.click()
+  await expect(page.getByText('Третье')).toBeInViewport()
+  await expect(jump).toHaveCount(0)
+})
+
+test('the draft and the photos survive a trip to another thread', async ({ page }) => {
   await enter(page)
-  const left = () =>
-    page.getByTestId('timeline').evaluate((box) => Math.round(box.scrollHeight - box.scrollTop - box.clientHeight))
+  await message(page).fill('черновик про обед')
+  await page.locator('input[type=file]').setInputFiles([png('a.png', 50)])
+  await expect(page.getByTestId('photo')).toHaveCount(1)
+  await openThread(page, 'Данные')
+  await page.getByRole('button', { name: 'Обсудить в диалоге' }).click()
+  await expect(message(page)).toHaveValue('черновик про обед')
+  await expect(page.getByTestId('photo')).toHaveCount(1)
+})
+
+test('discussing a background thread quotes it in an empty draft', async ({ page }) => {
+  await enter(page)
+  await openThread(page, 'Наблюдение')
+  await page.getByRole('button', { name: 'Обсудить в диалоге' }).click()
+  await expect(message(page)).toHaveValue('«Наблюдение»: ')
+})
+
+test('unread marks follow the changes of a thread', async ({ page }) => {
+  const seen = new Date().toISOString()
+  await enter(page, { dialog: seen, plan: seen, watch: seen, body: seen, data: seen })
+  await openThread(page, 'Наблюдение')
+  await openThread(page, 'Чат')
+  await page.request.get('/test/background')
+  if (isPhone()) await expect(page.getByTestId('other-fresh')).toBeVisible()
+  else await expect(page.getByRole('navigation', { name: 'Потоки' }).getByRole('button', { name: 'Наблюдение', exact: true }).getByTestId('fresh')).toBeVisible()
+  await openThread(page, 'Наблюдение')
+  await expect(page.getByText('Нашёл неточность в сообщении про тренировку и исправил')).toBeVisible()
+  if (isPhone()) await expect(page.getByTestId('other-fresh')).toHaveCount(0)
+})
+
+test('a running run is marked in the list of threads', async ({ page }) => {
+  await enter(page)
+  await page.request.get('/test/running')
+  if (isPhone()) await page.getByRole('button', { name: /: потоки$/ }).click()
+  const list = isPhone() ? page.getByRole('dialog', { name: 'Потоки' }) : page.getByRole('navigation', { name: 'Потоки' })
+  await expect(list.getByRole('button', { name: 'Наблюдение', exact: true }).getByLabel('работает')).toBeVisible()
+})
+
+test('a form is filled with buttons and its table fits', async ({ page }) => {
+  await enter(page)
+  await addAction(page, 'Записать тренировку')
+  const form = page.getByTestId('form')
+  await expect(form).toHaveCount(1)
+  await form.getByRole('button', { name: 'Грудь' }).click()
+  await expect(form.getByRole('button', { name: 'Грудь' })).toHaveAttribute('aria-pressed', 'true')
+  await form.getByRole('button', { name: 'Бёдра' }).click()
+  await expect(form.getByRole('button', { name: 'Бёдра' })).toHaveAttribute('aria-pressed', 'true')
+  if (isPhone()) expect((await form.getByRole('button', { name: 'Грудь' }).boundingBox())!.height).toBeGreaterThanOrEqual(48)
+  await shot(page, 'form')
+  await form.getByRole('button', { name: 'Записать' }).click()
+  await expect(form.getByText('Записано')).toBeVisible()
+  await expect(form.getByRole('button')).toHaveCount(0)
+})
+
+test('the table of a meal fits the phone without scrolling', async ({ page }) => {
+  await enter(page)
+  if (isPhone()) await page.setViewportSize({ width: 360, height: 740 })
+  await addAction(page, 'Частые блюда')
+  const form = page.getByTestId('form')
+  await expect(form).toContainText('Гречка варёная с маслом')
+  await expect(form.getByRole('table')).toContainText('48,8')
+  const fits = await form.evaluate((card) => [...card.querySelectorAll('*')].every((el) => el.scrollWidth <= el.clientWidth + 1 || getComputedStyle(el).display === 'inline'))
+  expect(fits).toBe(true)
+  await assertFits(page, 'форма блюд')
+  await shot(page, 'meal-form')
+})
+
+test('only the send button is filled', async ({ page }) => {
+  await enter(page)
+  await expect.poll(() => filledButtons(page)).toBe(0)
+  await message(page).fill('привет')
+  await expect.poll(() => filledButtons(page)).toBe(1)
+  await message(page).fill('')
+  await addAction(page, 'Записать тренировку')
+  await expect(page.getByTestId('form')).toBeVisible()
+  await expect.poll(() => filledButtons(page)).toBe(1)
+})
+
+test('the end of the dialog stays in sight when the keyboard takes the screen', async ({ page }) => {
+  await enter(page)
+  const left = () => page.getByTestId('timeline').evaluate((box) => Math.round(box.scrollHeight - box.scrollTop - box.clientHeight))
   await expect.poll(left).toBeLessThan(2)
   const size = page.viewportSize()!
-  await page.setViewportSize({ width: size.width, height: Math.round(size.height / 2) })
+  const keyboard = Math.round(size.height * 0.42)
+  await message(page).focus()
+  await page.setViewportSize({ width: size.width, height: size.height - keyboard })
   await expect.poll(left).toBeLessThan(2)
+  const height = (await page.getByTestId('timeline').boundingBox())!.height
+  expect(height).toBeGreaterThan(size.height - keyboard - 56 - 90)
+  const field = (await message(page).boundingBox())!
+  expect(field.y + field.height).toBeLessThanOrEqual(size.height - keyboard)
+  await shot(page, 'keyboard')
 })
 
 test('the line comes back by itself after a break', async ({ page }) => {
   await enter(page)
-  await expect(page.getByLabel('на связи')).toBeVisible()
-  await page.request.get('/test/cut')
-  await expect(page.getByLabel('нет связи')).toBeVisible()
-  await expect(page.getByLabel('на связи')).toBeVisible()
-  await page.getByLabel('Сообщение', { exact: true }).fill('после обрыва')
+  await expect(page.getByText('Нет связи, подключаюсь заново')).toHaveCount(0)
+  await page.request.get('/test/cut?hold=3500')
+  await expect(page.getByText('Нет связи, подключаюсь заново')).toBeVisible()
+  await shot(page, 'offline')
+  await expect(page.getByText('Нет связи, подключаюсь заново')).toHaveCount(0, { timeout: 15_000 })
+  await message(page).fill('после обрыва')
   await page.getByRole('button', { name: 'Отправить' }).click()
-  await expect(page.getByText('Принял: после обрыва')).toBeVisible()
+  await expect(page.getByTestId('timeline').getByText('Принял: после обрыва')).toBeVisible()
 })
 
-test('nothing is wider than the screen', async ({ page }) => {
+test('an old server without the new fields still reads in Russian', async ({ page }) => {
+  await page.request.get('/test/reset')
+  await page.request.get('/test/legacy?on=1')
+  await page.addInitScript(() => window.localStorage.setItem('chat_token', 'test-key'))
+  await page.goto('/')
+  await expect(page.getByTestId('mine').first()).toBeVisible()
+  await openMenu(page, 'Подробно')
+  const day = page.getByTestId('run').first()
+  await expect(day.getByTestId('step').filter({ hasText: 'Смотрю сессии помидоров за 15 декабря' })).toContainText('найдено: 3')
+  await expect(day).toContainText('Открыт навык «Помидоры»')
+  await expect(day).toContainText('Решаю, что сделать')
+  await expect(day).toContainText('Сервис спорта не ответил за 30 секунд')
+  const text = (await page.locator('body').innerText()).replace(/\s+/g, ' ')
+  expect(text).not.toMatch(/pomodoro_sessions|tasks_list_day|sport_overview|thinkingmachines|The user asks|"date"|\{"/)
+  await day.getByTestId('step').filter({ hasText: 'Смотрю сессии помидоров' }).click()
+  const details = page.getByTestId('step-details')
+  await expect(details).toContainText('Дата')
+  await expect(details).toContainText('15 декабря')
+  await expect(details).not.toContainText('"date"')
+  await shot(page, 'legacy-step')
+  await closeDetails(page)
+  await openThread(page, 'Наблюдение')
+  await expect(page.getByTestId('run').filter({ hasText: 'Работа стоит' })).toContainText('Не писал: идёт помидор')
+})
+
+test('nothing is wider than the screen at every width', async ({ page }) => {
+  test.setTimeout(150_000)
   await enter(page)
-  for (const title of ['Чат', 'Наблюдение', 'Данные']) {
-    await openThread(page, title)
-    await expect(page.getByTestId('run').first()).toBeVisible()
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
+  const widths = isPhone() ? [360, 390, 412] : [1180, 900]
+  const height = isPhone() ? 780 : 860
+  for (const width of widths) {
+    await page.setViewportSize({ width, height })
+    const label = `${width}`
+    await expect(page.getByTestId('turn-line').first()).toBeVisible()
+    await assertFits(page, `диалог ${label}`)
+    await shot(page, `w${label}-dialog`)
+
+    await turnLines(page).nth(0).click()
+    await assertFits(page, `ход работы ${label}`)
+    await shot(page, `w${label}-turn-open`)
+    await steps(page).filter({ hasText: 'Пишу ответ' }).click()
+    await expect(page.getByTestId('step-details')).toBeVisible()
+    await assertFits(page, `шаг ${label}`)
+    await shot(page, `w${label}-step`)
+    await closeDetails(page)
+    await turnLines(page).nth(0).click()
+
+    if (isPhone()) {
+      await page.getByRole('button', { name: /: потоки$/ }).click()
+      await assertFits(page, `шторка ${label}`)
+      await shot(page, `w${label}-threads`)
+      await page.getByRole('dialog', { name: 'Потоки' }).getByRole('button', { name: 'Закрыть' }).click()
+    }
+
+    await openThread(page, 'Наблюдение')
+    await assertFits(page, `наблюдение ${label}`)
+    await shot(page, `w${label}-journal`)
+    await openThread(page, 'План дня')
+    await expect(page.getByTestId('day-report')).toBeVisible()
+    await assertFits(page, `отчёт ${label}`)
+    await showFromStart(page, '15 декабря')
+    await shot(page, `w${label}-report`)
+    await openThread(page, 'Данные')
+    await assertFits(page, `данные ${label}`)
+    await openThread(page, 'Чат')
+
+    await openCamera(page)
+    await shoot(page, 2)
+    await assertFits(page, `камера ${label}`)
+    await shot(page, `w${label}-camera`)
+    await cameraOf(page).getByRole('button', { name: 'Готово (2)' }).click()
+    await expect(cameraOf(page)).toHaveCount(0)
+    const remove = page.getByRole('button', { name: 'Убрать фото' })
+    await remove.first().click()
+    await expect(page.getByTestId('photo')).toHaveCount(1)
+    await remove.first().click()
+    await expect(page.getByTestId('photo')).toHaveCount(0)
   }
 })

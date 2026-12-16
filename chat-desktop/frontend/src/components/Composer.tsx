@@ -1,38 +1,25 @@
-import { Camera as CameraIcon, Dumbbell, LoaderCircle, Paperclip, SendHorizontal, Utensils, X } from 'lucide-react'
-import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
-import type { Api } from '../api'
-import { shrinkFile } from '../photo'
-import Camera from './Camera'
+import { Camera, LoaderCircle, Plus, SendHorizontal } from 'lucide-react'
+import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
+import type { Draft } from '../hooks/useDraft'
+import { IconButton } from '../ui/Button'
+import AddSheet from './AddSheet'
+import Attachments from './Attachments'
+import CameraPage from './CameraPage'
 
-interface Photo {
-  key: number
-  preview: string
-  saved: Promise<string>
-  state: 'loading' | 'ready' | 'failed'
-}
+const tallest = 152
 
-const photosAtOnce = 8
-const tallest = 160
-
-export default function Composer({
-  api,
-  onSend,
-  onForm,
-  onProblem,
-}: {
-  api: Api
+interface ComposerProps {
+  draft: Draft
   onSend: (text: string, attachments: string[]) => Promise<boolean>
   onForm: (kind: 'meal' | 'workout') => Promise<void>
-  onProblem: (text: string) => void
-}) {
-  const [text, setText] = useState('')
-  const [photos, setPhotos] = useState<Photo[]>([])
+}
+
+export default function Composer({ draft, onSend, onForm }: ComposerProps) {
+  const [adding, setAdding] = useState(false)
   const [camera, setCamera] = useState(false)
-  const [busy, setBusy] = useState(false)
   const area = useRef<HTMLTextAreaElement>(null)
   const files = useRef<HTMLInputElement>(null)
-  const system = useRef<HTMLInputElement>(null)
-  const nextKey = useRef(1)
+  const { text, setText, photos, busy } = draft
 
   useEffect(() => {
     if (!area.current) return
@@ -40,38 +27,9 @@ export default function Composer({
     area.current.style.height = `${Math.min(area.current.scrollHeight, tallest)}px`
   }, [text])
 
-  const add = (blob: Blob) => {
-    const key = nextKey.current++
-    const saved = api.upload(blob)
-    const mark = (state: Photo['state']) => setPhotos((old) => old.map((p) => (p.key === key ? { ...p, state } : p)))
-    setPhotos((old) => [...old, { key, preview: URL.createObjectURL(blob), saved, state: 'loading' as const }].slice(0, photosAtOnce))
-    saved.then(
-      () => mark('ready'),
-      () => mark('failed'),
-    )
-  }
-  const addFiles = (list: Iterable<File>) => {
-    for (const file of list) if (file.type.startsWith('image/')) void shrinkFile(file).then(add)
-  }
-  const drop = (photo: Photo) => {
-    URL.revokeObjectURL(photo.preview)
-    setPhotos((old) => old.filter((p) => p.key !== photo.key))
-  }
-
   const ready = (text.trim() !== '' || photos.length > 0) && !busy
   const send = async () => {
-    if (!ready) return
-    setBusy(true)
-    const ids = await Promise.allSettled(photos.map((p) => p.saved))
-    if (ids.some((r) => r.status === 'rejected')) {
-      onProblem('Фото не загрузилось: убери его крестиком или сними ещё раз')
-    } else if (await onSend(text.trim(), ids.map((r) => (r as PromiseFulfilledResult<string>).value))) {
-      photos.forEach((p) => URL.revokeObjectURL(p.preview))
-      setPhotos([])
-      setText('')
-    }
-    setBusy(false)
-    area.current?.focus()
+    if (ready && (await draft.submit(onSend))) area.current?.focus()
   }
   const onKey = (e: KeyboardEvent) => {
     if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || window.matchMedia('(pointer: coarse)').matches) return
@@ -81,79 +39,56 @@ export default function Composer({
   const onPaste = (e: ClipboardEvent) => {
     if (e.clipboardData.files.length === 0) return
     e.preventDefault()
-    addFiles(e.clipboardData.files)
+    void draft.addFiles(e.clipboardData.files)
+  }
+  const pickFiles = (e: ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(e.target.files ?? [])
+    e.target.value = ''
+    void draft.addFiles(picked)
   }
   const onDrop = (e: DragEvent) => {
     e.preventDefault()
-    addFiles(e.dataTransfer.files)
-  }
-  const openCamera = () => {
-    if ('mediaDevices' in navigator) setCamera(true)
-    else system.current?.click()
+    void draft.addFiles(e.dataTransfer.files)
   }
 
   return (
-    <div className="border-t border-slate-200 bg-surface px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2" onDrop={onDrop} onDragOver={(e) => e.preventDefault()}>
-      <div className="mx-auto max-w-3xl space-y-2">
-        <div className="flex gap-2 overflow-x-auto">
-          <button type="button" className="btn-outline shrink-0 px-3 py-1.5 text-xs" onClick={() => void onForm('meal')}>
-            <Utensils size={14} /> Частые блюда
-          </button>
-          <button type="button" className="btn-outline shrink-0 px-3 py-1.5 text-xs" onClick={() => void onForm('workout')}>
-            <Dumbbell size={14} /> Записать тренировку
-          </button>
-        </div>
-        {photos.length > 0 && (
-          <div className="flex gap-2 overflow-x-auto py-1">
-            {photos.map((photo) => (
-              <div key={photo.key} data-testid="photo" className="relative shrink-0">
-                <img src={photo.preview} alt="" className={`h-20 w-20 rounded-xl object-cover ${photo.state === 'failed' ? 'ring-2 ring-danger' : ''}`} />
-                {photo.state === 'loading' && <LoaderCircle size={20} className="absolute left-7 top-7 animate-spin text-white drop-shadow" />}
-                <button type="button" aria-label="Убрать фото" onClick={() => drop(photo)} className="absolute right-1 top-1 rounded-full bg-ink/70 p-1 text-white">
-                  <X size={14} />
-                </button>
-              </div>
-            ))}
-          </div>
+    <div className="shrink-0 border-t border-line bg-surface pb-[max(8px,env(safe-area-inset-bottom))]" onDrop={onDrop} onDragOver={(e) => e.preventDefault()}>
+      <div className="mx-auto max-w-[760px]">
+        {draft.notice && (
+          <p role="status" className="px-4 pt-2 text-sub text-ink">
+            {draft.notice}
+          </p>
         )}
-        <div className="flex items-end gap-1.5">
-          <button type="button" aria-label="Сфотографировать" onClick={openCamera} className="btn-ghost h-11 w-11 shrink-0 p-0">
-            <CameraIcon size={22} />
-          </button>
-          <button type="button" aria-label="Приложить фото" onClick={() => files.current?.click()} className="btn-ghost h-11 w-9 shrink-0 p-0">
-            <Paperclip size={19} />
-          </button>
-          <textarea
-            ref={area}
-            rows={1}
-            value={text}
-            placeholder="Сообщение"
-            aria-label="Сообщение"
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={onKey}
-            onPaste={onPaste}
-            className="input min-h-11 resize-none py-2.5"
+        {photos.length > 0 && <Attachments photos={photos} onRemove={draft.remove} onRetry={draft.retry} />}
+        <div className="flex items-end gap-1 px-2 pt-2 md:px-4">
+          <IconButton icon={Plus} label="Добавить" onClick={() => setAdding(true)} className="h-12 w-12 md:h-10 md:w-10" />
+          <div className="relative min-w-0 flex-1">
+            <textarea
+              ref={area}
+              rows={1}
+              value={text}
+              placeholder="Сообщение"
+              aria-label="Сообщение"
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={onKey}
+              onPaste={onPaste}
+              className="block min-h-12 w-full resize-none rounded-ctl border border-muted bg-surface py-[11px] pl-3 pr-12 text-body text-ink outline-none placeholder:text-muted focus:border-accent focus:ring-2 focus:ring-accent md:min-h-10 md:py-[7px] md:text-chat"
+            />
+            <IconButton icon={Camera} label="Сфотографировать" onClick={() => setCamera(true)} className="absolute bottom-0 right-0" />
+          </div>
+          <IconButton
+            icon={busy ? LoaderCircle : SendHorizontal}
+            label="Отправить"
+            tone="filled"
+            disabled={!ready}
+            onClick={() => void send()}
+            className={`h-12 w-12 md:h-10 md:w-10 ${busy ? '[&_svg]:animate-spin' : ''}`}
           />
-          <button type="button" aria-label="Отправить" disabled={!ready} onClick={() => void send()} className="btn-primary h-11 w-11 shrink-0 p-0">
-            {busy ? <LoaderCircle size={18} className="animate-spin" /> : <SendHorizontal size={18} />}
-          </button>
         </div>
       </div>
-      <input ref={files} type="file" accept="image/*" multiple hidden onChange={(e) => e.target.files && addFiles(Array.from(e.target.files))} />
-      <input ref={system} type="file" accept="image/*" capture="environment" hidden onChange={(e) => e.target.files && addFiles(Array.from(e.target.files))} />
-      {camera && (
-        <Camera
-          onClose={() => setCamera(false)}
-          onMissing={() => {
-            setCamera(false)
-            system.current?.click()
-          }}
-          onShot={(photo) => {
-            setCamera(false)
-            add(photo)
-          }}
-        />
-      )}
+      <input ref={files} type="file" accept="image/*" multiple hidden onChange={pickFiles} />
+      {adding && <AddSheet onClose={() => setAdding(false)} onCamera={() => setCamera(true)} onGallery={() => files.current?.click()} onMeal={() => void onForm('meal')} onWorkout={() => void onForm('workout')} />}
+      {camera && <CameraPage draft={draft} onClose={() => setCamera(false)} onGallery={() => files.current?.click()} />}
     </div>
   )
 }

@@ -1,4 +1,4 @@
-import type { ChatEvent, FormCard, Page, Thread, Usage } from './types'
+import type { ChatEvent, FormCard, Page, Run, Thread, Usage } from './types'
 
 interface Desktop {
   main?: { App?: { Address?: () => Promise<string>; Token?: () => Promise<string>; OpenLink?: (url: string) => Promise<void> } }
@@ -92,19 +92,30 @@ export class Api {
     return this.write(`forms/${form}/press`, { act })
   }
 
-  async upload(photo: Blob): Promise<string> {
-    const res = await this.ask('attachments', { method: 'POST', headers: { 'Content-Type': photo.type || 'image/jpeg' }, body: photo })
+  async run(id: string): Promise<Run> {
+    const body = await this.read<Run & { run?: Run }>(`runs/${id}`)
+    return body.run ?? body
+  }
+
+  async upload(photo: Blob, signal?: AbortSignal): Promise<string> {
+    const res = await this.ask('attachments', { method: 'POST', headers: { 'Content-Type': photo.type || 'image/jpeg' }, body: photo, signal })
     return ((await res.json()) as { id: string }).id
   }
 
-  picture(id: string): Promise<string> {
-    let found = this.pictures.get(id)
+  private fetchPicture(id: string, thumb: boolean): Promise<string> {
+    const query = thumb ? '?size=thumb' : ''
+    return this.ask(`attachments/${id}${query}`)
+      .then((res) => res.blob())
+      .then((blob) => URL.createObjectURL(blob))
+  }
+
+  picture(id: string, thumb = false): Promise<string> {
+    const key = thumb ? `${id}:thumb` : id
+    let found = this.pictures.get(key)
     if (!found) {
-      found = this.ask(`attachments/${id}`)
-        .then((res) => res.blob())
-        .then((blob) => URL.createObjectURL(blob))
-      found.catch(() => this.pictures.delete(id))
-      this.pictures.set(id, found)
+      found = thumb ? this.fetchPicture(id, true).catch(() => this.picture(id)) : this.fetchPicture(id, false)
+      found.catch(() => this.pictures.delete(key))
+      this.pictures.set(key, found)
     }
     return found
   }

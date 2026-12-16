@@ -2,82 +2,119 @@ import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { extname, join, normalize } from 'node:path'
+import { ago, backgroundRuns, dialogMessages, dialogRuns, message, picture, run, step, tokens } from './fixtures.mjs'
 
 const port = Number(process.argv[2])
 const root = process.argv[3]
 const key = 'test-key'
-const mimes = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' }
-const tokens = (prompt, completion, cost) => ({ prompt_tokens: prompt, completion_tokens: completion, cached_tokens: 0, cost_usd: cost })
-const ago = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString()
+const mimes = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' }
 
 let state
+let holdUntil = 0
 const viewers = new Set()
 
-const step = (seq, kind, name, more = {}) => ({
-  id: randomUUID(), run_id: '', seq, kind, name, input: '', output: '', thinking: '', error: '',
-  started_at: ago(5), duration_ms: 1200, ...tokens(0, 0, 0), ...more,
-})
+const heavy = ['input', 'output', 'thinking', 'request', 'response', 'raw_error']
+const modern = ['title', 'summary', 'model', 'attempts', 'side_effect', 'details', 'request', 'response', 'raw_error', 'truncated', 'reasoning_tokens']
 
-const run = (thread, title, minutes, more = {}) => {
-  const steps = more.steps ?? []
-  const id = randomUUID()
-  return {
-    id, thread, kind: thread, title, status: 'done', result: '', model: 'test/model', model_calls: 2, tool_calls: 1,
-    started_at: ago(minutes), finished_at: ago(minutes - 0.1), ...tokens(12400, 560, 0.0006), ...more,
-    steps: steps.map((s) => ({ ...s, run_id: id })),
-  }
+const lightStep = (s) => Object.fromEntries(Object.entries(s).filter(([name]) => !heavy.includes(name)))
+const oldStep = (s) => Object.fromEntries(Object.entries(s).filter(([name]) => !modern.includes(name)))
+const oldRun = (r) => {
+  const { repeats, last_at, data, reasoning_tokens, steps, ...rest } = r
+  return { ...rest, steps: (steps ?? []).map(oldStep) }
 }
+const pageRun = (r) => (state.legacy ? oldRun(r) : { ...r, steps: r.steps.map(lightStep) })
+const eventRun = (r) => ({ ...(state.legacy ? oldRun(r) : r), steps: undefined })
 
-const message = (role, content, minutes, more = {}) => ({
-  id: randomUUID(), role, content, origin: 'dialog', run_id: null, form_id: null, attachments: null, created_at: ago(minutes), ...more,
-})
-
-const formOf = (chosen) => ({
-  id: 'form-1', kind: 'workout', status: chosen.saved ? 'done' : 'open', text: 'Тренировка',
-  view: {
-    kind: 'workout', title: 'Тренировка сегодня', text: chosen.saved ? 'Записано' : 'Что делал первым?',
-    table: { head: ['Группа', 'Подходы', 'Вес'], rows: [['Грудь', '6', '60 кг'], ['Бёдра', '4', '—']], total: ['Итого', '10', ''] },
-    note: 'Можно отметить несколько',
-    rows: chosen.saved ? [] : [
-      [{ text: 'Грудь', act: 'g0', on: chosen.has('g0') }, { text: 'Бёдра', act: 'g1', on: chosen.has('g1') }],
-      [{ text: 'Записать', act: 'save', main: true }],
-    ],
-  },
-})
+const formOf = (kind, chosen) =>
+  kind === 'meal'
+    ? {
+        id: 'form-2',
+        kind: 'meal',
+        status: chosen.saved ? 'done' : 'open',
+        text: 'Частые блюда',
+        view: {
+          kind: 'meal',
+          title: 'Обед: что из этого ты съел?',
+          text: chosen.saved ? 'Записано' : '',
+          table: {
+            head: ['', 'г', 'ккал', 'Б', 'Ж', 'У', 'Кл'],
+            rows: [
+              ['Гречка варёная с маслом', '180', '248', '9,5', '3,4', '46,8', '5,4'],
+              ['Куриная грудка на гриле', '120', '198', '37,2', '4,3', '0', '0'],
+              ['Салат из огурцов и помидоров со сметаной', '150', '94', '2,1', '7,5', '4,9', '1,8'],
+            ],
+            total: ['Итого', '450', '540', '48,8', '15,2', '51,7', '7,2'],
+          },
+          note: 'Вес можно поправить после записи',
+          rows: chosen.saved
+            ? []
+            : [
+                [{ text: 'Гречка', act: 'd0', on: chosen.has('d0') }, { text: 'Курица', act: 'd1', on: chosen.has('d1') }],
+                [{ text: 'Записать', act: 'save', main: true }],
+              ],
+        },
+      }
+    : {
+        id: 'form-1',
+        kind: 'workout',
+        status: chosen.saved ? 'done' : 'open',
+        text: 'Тренировка',
+        view: {
+          kind: 'workout',
+          title: 'Тренировка сегодня',
+          text: chosen.saved ? 'Записано' : 'Что делал первым?',
+          table: { head: ['Группа', 'Подходы', 'Вес'], rows: [['Грудь', '6', '60 кг'], ['Бёдра', '4', '—']], total: ['Итого', '10', ''] },
+          note: 'Можно отметить несколько',
+          rows: chosen.saved
+            ? []
+            : [
+                [{ text: 'Грудь', act: 'g0', on: chosen.has('g0') }, { text: 'Бёдра', act: 'g1', on: chosen.has('g1') }],
+                [{ text: 'Записать', act: 'save', main: true }],
+              ],
+        },
+      }
 
 function reset() {
-  const chosen = new Set()
-  const question = message('user', 'Сколько я сегодня работал?', 12)
-  const answer = message('assistant', 'Помидоров 3 из 5. Подробнее: https://example.com/day. **Осталось два.**', 11)
-  const edited = message('assistant', 'Тренировка записана: 36 минут.', 8, { origin: 'background', original_content: 'Тренировки не было.', edited_at: ago(7) })
-  const deleted = message('assistant', 'Ты отвлёкся на 20 минут.', 9, { origin: 'background', deleted_at: ago(8) })
+  const dialog = dialogRuns()
+  const { messages, nudgeRun } = dialogMessages(dialog)
+  const background = backgroundRuns(nudgeRun)
+  const uploads = new Map()
+  uploads.set('fixture-photo-1', { type: 'image/png', body: picture(40, 160, 90) })
+  uploads.set('fixture-photo-2', { type: 'image/png', body: picture(200, 120, 60) })
   state = {
-    chosen,
-    messages: [question, answer, deleted, edited],
-    runs: [
-      run('dialog', 'Сколько я сегодня работал?', 11.9, {
-        steps: [
-          step(1, 'skill', 'pomodoro', { output: 'открыт по словам сообщения' }),
-          step(2, 'tool', 'pomodoro_history', { input: '{"from":"2026-01-01","to":"2026-01-01"}', output: '{"sessions":[{"from":"10:00","to":"10:25"}]}' }),
-          step(3, 'model', 'test/model', { input: '[{"role":"user"}]', output: 'Помидоров 3 из 5.', thinking: 'Надо посчитать помидоры', ...tokens(12400, 560, 0.0006) }),
-          step(4, 'tool', 'journal_read', { input: '{}', error: 'сервис не ответил' }),
-        ],
-      }),
-      run('watch', 'Отвлечение на ноутбуке', 30, { status: 'skipped', result: 'Писать не о чем: отвлечение 20 минут', steps: [step(1, 'log', 'Решение', { output: 'тихо' })] }),
-      ...Array.from({ length: 60 }, (_, i) => run('data', `Обмен ${i + 1}`, 600 - i * 5, { model_calls: 0, tool_calls: 0, ...tokens(0, 0, 0) })),
-    ],
-    uploads: new Map(),
+    legacy: false,
+    chosen: { workout: new Set(), meal: new Set() },
+    messages,
+    runs: [...dialog, ...background.watch, ...background.plan, ...background.body, ...background.data],
+    uploads,
+    uploaded: [],
+    runFetches: 0,
     sent: [],
   }
+  holdUntil = 0
 }
 
-const threads = () =>
-  [['dialog', 'Чат', 'Диалог с ботом', true], ['plan', 'План дня', 'Утренний план', false], ['watch', 'Наблюдение', 'Что бот видит', false], ['body', 'Спорт и питание', 'Тренировки и еда', false], ['data', 'Данные', 'Обмен', false]].map(
-    ([id, title, about, writable]) => {
-      const runs = state.runs.filter((r) => r.thread === id)
-      return { id, title, about, writable, runs: runs.length, last_at: runs.at(-1)?.started_at ?? null, ...tokens(12400, 560, 0.0006) }
-    },
-  )
+const threadDefs = [
+  ['dialog', 'Чат', 'Диалог с ботом', true],
+  ['plan', 'План дня', 'Утренний план, итог и напоминания', false],
+  ['watch', 'Наблюдение', 'Что бот видит и когда пишет сам', false],
+  ['body', 'Спорт и питание', 'Тренировки, еда и показатели тела', false],
+  ['data', 'Данные', 'Обмен с телефоном и ноутбуком', false],
+]
+
+const firstLine = (text) => text.split('\n').find((l) => l.trim() !== '') ?? ''
+
+function threads() {
+  return threadDefs.map(([id, title, about, writable]) => {
+    const runs = state.runs.filter((r) => r.thread === id).sort((a, b) => Date.parse(a.started_at) - Date.parse(b.started_at))
+    const last = runs.at(-1)
+    const lastMessage = id === 'dialog' ? state.messages.at(-1) : null
+    const base = { id, title, about, writable, runs: runs.length, last_at: last?.last_at ?? last?.started_at ?? null, ...tokens(12400, 560, 0.0006) }
+    if (id === 'dialog' && lastMessage) base.last_at = [base.last_at, lastMessage.created_at].filter(Boolean).sort().at(-1)
+    if (state.legacy) return base
+    return { ...base, last_title: id === 'dialog' ? firstLine(lastMessage?.content ?? '') : (last?.title ?? ''), last_status: id === 'dialog' ? '' : (last?.status ?? ''), running: runs.some((r) => r.status === 'running') }
+  })
+}
 
 const emit = (event) => viewers.forEach((res) => res.write(`data: ${JSON.stringify(event)}\n\n`))
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -86,20 +123,25 @@ async function answer(text, attachments) {
   const mine = message('user', text, 0, { attachments })
   state.messages.push(mine)
   emit({ type: 'message', message: mine })
-  const live = { ...run('dialog', text || 'Фото', 0), status: 'running', finished_at: null, model_calls: 0, tool_calls: 0, ...tokens(0, 0, 0) }
+  const live = { ...run('dialog', 'dialog', text || 'Фото', 0), status: 'running', finished_at: null }
   state.runs.push(live)
-  emit({ type: 'run', run: { ...live, steps: undefined } })
-  await wait(400)
-  const called = { ...step(1, 'tool', 'tasks_list', { input: '{"date":"today"}', output: '[]' }), run_id: live.id }
+  emit({ type: 'run', run: eventRun(live) })
+  await wait(500)
+  const called = {
+    ...step('tool', 'tasks_list_day', { title: 'Смотрю задачи на 15 декабря', summary: '7 задач', request: [{ label: 'Дата', value: '15 декабря' }], input: '{"date":"2026-12-15"}', output: '[]' }),
+    run_id: live.id,
+    seq: 1,
+    started_at: ago(0),
+  }
   live.steps.push(called)
   live.tool_calls = 1
-  emit({ type: 'step', run: { ...live, steps: undefined }, step: called })
-  await wait(700)
-  const reply = message('assistant', `Принял: ${text || 'фото'}`, 0)
+  emit({ type: 'step', run: eventRun(live), step: state.legacy ? oldStep(called) : lightStep(called) })
+  await wait(2500)
+  const reply = message('assistant', `Принял: ${text || 'фото'}`, 0, { run_id: live.id })
   state.messages.push(reply)
   emit({ type: 'message', message: reply })
-  Object.assign(live, { status: 'done', finished_at: ago(0) })
-  emit({ type: 'run', run: { ...live, steps: undefined } })
+  Object.assign(live, { status: 'done', finished_at: ago(0), last_at: ago(0) })
+  emit({ type: 'run', run: eventRun(live) })
 }
 
 const slice = (rows, at, before, limit) => rows.filter((r) => !before || Date.parse(r[at]) < Date.parse(before)).slice(-limit)
@@ -123,7 +165,10 @@ async function api(req, res, url) {
     return send(200, {
       today: { since: ago(600), model_calls: 14, ...tokens(123400, 4100, 0.0213) },
       month: { since: ago(20000), model_calls: 410, ...tokens(3456000, 99000, 0.61) },
-      models: [{ model: 'test/model', model_calls: 410, ...tokens(3456000, 99000, 0.61) }],
+      models: [
+        { model: 'thinkingmachines/inkling-2-small', model_calls: 360, ...tokens(3100000, 90000, 0.55) },
+        { model: 'meta/muse-ember', model_calls: 50, ...tokens(356000, 9000, 0.06) },
+      ],
     })
   }
   if (path.startsWith('threads/')) {
@@ -131,7 +176,13 @@ async function api(req, res, url) {
     const before = url.searchParams.get('before')
     const limit = Number(url.searchParams.get('limit'))
     const runs = slice(state.runs.filter((r) => r.thread === thread), 'started_at', before, limit)
-    return send(200, { runs, messages: thread === 'dialog' ? slice(state.messages, 'created_at', before, limit) : [] })
+    return send(200, { runs: runs.map(pageRun), messages: thread === 'dialog' ? slice(state.messages, 'created_at', before, limit) : [] })
+  }
+  if (path.startsWith('runs/')) {
+    state.runFetches += 1
+    const found = state.runs.find((r) => r.id === path.slice(5))
+    if (state.legacy || !found) return send(404, { error: { message: 'нет такого запуска' } })
+    return send(200, found)
   }
   if (path === 'messages') {
     const { text, attachments } = JSON.parse(raw)
@@ -142,34 +193,42 @@ async function api(req, res, url) {
   }
   if (path === 'attachments') {
     const id = randomUUID()
-    state.uploads.set(id, raw)
-    await wait(200)
+    await wait(Number(req.headers['x-test-delay'] ?? 150))
+    state.uploads.set(id, { type: req.headers['content-type'] ?? 'image/jpeg', body: raw })
+    state.uploaded.push(raw.length)
     return send(201, { id })
   }
   if (path.startsWith('attachments/')) {
-    res.writeHead(200, { 'Content-Type': 'image/jpeg' })
-    return res.end(state.uploads.get(path.slice(12)))
+    const file = state.uploads.get(path.slice(12))
+    if (!file) return send(404, { error: { message: 'нет файла' } })
+    res.writeHead(200, { 'Content-Type': file.type })
+    return res.end(file.body)
   }
   if (path === 'forms') {
-    state.chosen = new Set()
-    const form = formOf(state.chosen)
+    const kind = JSON.parse(raw).kind === 'meal' ? 'meal' : 'workout'
+    state.chosen[kind] = new Set()
+    const form = formOf(kind, state.chosen[kind])
     const holder = message('assistant', form.text, 0, { form_id: form.id })
     state.messages.push({ ...holder, form })
     emit({ type: 'message', message: holder })
     emit({ type: 'form', form })
     return send(201, form)
   }
-  if (path === 'forms/form-1/press') {
+  const press = /^forms\/(form-\d)\/press$/.exec(path)
+  if (press) {
+    const kind = press[1] === 'form-2' ? 'meal' : 'workout'
     const { act } = JSON.parse(raw)
-    if (act === 'save') state.chosen.saved = true
-    else if (!state.chosen.delete(act)) state.chosen.add(act)
-    const form = formOf(state.chosen)
+    const chosen = state.chosen[kind]
+    if (act === 'save') chosen.saved = true
+    else if (!chosen.delete(act)) chosen.add(act)
+    const form = formOf(kind, chosen)
     const holder = state.messages.find((m) => m.form_id === form.id)
     if (holder) holder.form = form
     emit({ type: 'form', form })
     return send(200, form)
   }
   if (path === 'events') {
+    if (Date.now() < holdUntil) return send(503, { error: { message: 'связь прервана' } })
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
     res.write('event: ready\ndata: {}\n\n')
     viewers.add(res)
@@ -179,15 +238,31 @@ async function api(req, res, url) {
   return send(404, { error: { message: 'нет' } })
 }
 
-async function control(req, res, url) {
+function control(req, res, url) {
+  const query = url.searchParams
   if (url.pathname === '/test/reset') reset()
-  if (url.pathname === '/test/cut') viewers.forEach((v) => v.destroy())
-  if (url.pathname === '/test/background') {
-    const fresh = run('watch', 'Проверка своих сообщений', 0, { result: 'Исправил одно сообщение' })
-    state.runs.push(fresh)
-    emit({ type: 'run', run: { ...fresh, steps: undefined } })
+  if (url.pathname === '/test/cut') {
+    holdUntil = Date.now() + Number(query.get('hold') ?? 0)
+    viewers.forEach((v) => v.destroy())
   }
-  res.end(JSON.stringify({ sent: state.sent, sizes: [...state.uploads.values()].map((b) => b.length) }))
+  if (url.pathname === '/test/legacy') state.legacy = query.get('on') !== '0'
+  if (url.pathname === '/test/background') {
+    const fresh = run('watch', 'self_review', 'Проверка своих сообщений', 0, { status: 'skipped', result: 'Нашёл неточность в сообщении про тренировку и исправил', steps: [] })
+    state.runs.push(fresh)
+    emit({ type: 'run', run: eventRun(fresh) })
+  }
+  if (url.pathname === '/test/running') {
+    const live = { ...run('watch', 'work_nudge', 'Работа стоит', 0), status: 'running', finished_at: null }
+    state.runs.push(live)
+    emit({ type: 'run', run: eventRun(live) })
+  }
+  if (url.pathname === '/test/say') {
+    const said = message('assistant', query.get('text') ?? 'Новое сообщение', 0)
+    state.messages.push(said)
+    emit({ type: 'message', message: said })
+  }
+  res.setHeader('Content-Type', 'application/json')
+  res.end(JSON.stringify({ sent: state.sent, sizes: state.uploaded, uploaded: state.uploaded.length, runFetches: state.runFetches }))
 }
 
 reset()

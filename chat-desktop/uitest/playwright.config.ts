@@ -8,7 +8,7 @@ export default defineConfig({
   testDir: './tests',
   workers: 1,
   fullyParallel: false,
-  timeout: 30_000,
+  timeout: 60_000,
   expect: { timeout: 7_000 },
   reporter: [['list']],
   use: {
@@ -21,8 +21,13 @@ export default defineConfig({
     launchOptions: { args: camera, ...(process.env.UITEST_CHROMIUM ? { executablePath: process.env.UITEST_CHROMIUM } : {}) },
   },
   projects: [
-    { name: 'desktop', use: { ...devices['Desktop Chrome'], viewport: { width: 1180, height: 860 } } },
-    { name: 'mobile', use: { browserName: 'chromium', viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true } },
+    { name: 'unit', testMatch: /model\.spec\.ts/ },
+    { name: 'desktop', testIgnore: /model\.spec\.ts/, use: { ...devices['Desktop Chrome'], viewport: { width: 1180, height: 860 } } },
+    {
+      name: 'mobile',
+      testIgnore: /model\.spec\.ts/,
+      use: { browserName: 'chromium', viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
+    },
   ],
   webServer: {
     command: `node server.mjs ${port} ../frontend/dist`,

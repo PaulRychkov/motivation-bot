@@ -1,0 +1,125 @@
+name_ru	name_en	aliases	group	unit	grams_low	grams_mid	grams_high	kcal	protein	fat	carbs	fiber	added_sugar	documents	source
+апельсиновая газировка			drinks	cup	500	550	600	49	0.0	0.0	11.6		11.6	3	Yakitoriya menu data (yakitoriya.ru); OFF; https://yakitoriya.ru/ https://world.openfoodfacts.org/product/4600494505683; values per 100 g (drinks about 1 g/ml)
+апельсиновый сок	orange juice	свежевыжатый апельсиновый сок	drinks	cup	131	209	500	48	0.7	0.2	10.8	0.3	0	2	FNDDS Yakitoriya menu data (yakitoriya.ru); USDA FNDDS 2017-2018 61210220; https://yakitoriya.ru/ https://fdc.nal.usda.gov/ (FNDDS food code 61210220); values per 100 g (drinks about 1 g/ml)
+большой бургер с говядиной	large beef burger	бургер большой,воппер,биг бургер	ready_dishes	piece	149.1	210	304.5	300	18.8	17.7	15.2	0.5		1	FNDDS USDA FNDDS 2017-2018 27510261; https://fdc.nal.usda.gov/ (FNDDS food code 27510261)
+брауни	brownie		sweets	piece	30	50	90	450	5.5	26.0	48.0	2.1		3	FNDDS OFF; USDA FNDDS 2017-2018 53204010; https://world.openfoodfacts.org/product/4660043859049 https://world.openfoodfacts.org/product/4680019670164
+булочка с корицей	cinnamon roll	синнабон,синабон,рулет с корицей	refined_grains	piece	54	90	153	372	6.2	16.4	50.9	2.4		1	FNDDS USDA FNDDS 2017-2018 51160100; https://fdc.nal.usda.gov/ (FNDDS food code 51160100)
+варенье	jam	джем,повидло	sweets	spoon	14.2	20	29	266	0.1	0.0	67.0	1.0	67.0	3	FNDDS OFF; USDA FNDDS 2017-2018 91401000; https://world.openfoodfacts.org/product/4604921000857 https://world.openfoodfacts.org/product/4627089740656
+вафля	waffle	вафля мягкая	refined_grains	piece	39	55	79.8	309	7.4	9.5	48.4	2.6		1	FNDDS USDA FNDDS 2017-2018 55200020; https://fdc.nal.usda.gov/ (FNDDS food code 55200020)
+вино белое	white table wine	белое вино	drinks	cup	127.8	180	261	82	0.1	0.0	2.6	0.0		1	FNDDS USDA FNDDS 2017-2018 93401020; https://fdc.nal.usda.gov/ (FNDDS food code 93401020); values per 100 g (drinks about 1 g/ml); alcohol about 10.3 g per 100 g included
+вино красное	red table wine	красное вино	drinks	cup	127.8	180	261	85	0.1	0.0	2.6	0.0		1	FNDDS USDA FNDDS 2017-2018 93401010; https://fdc.nal.usda.gov/ (FNDDS food code 93401010); values per 100 g (drinks about 1 g/ml); alcohol about 10.6 g per 100 g included
+вок с лапшой			ready_dishes	portion	300	320	325	191	9.5	10.6	16.4			1	Yakitoriya menu data (yakitoriya.ru); https://yakitoriya.ru/
+гамбургер	hamburger from fast food		ready_dishes	piece	63.9	90	130.5	285	15.5	11.7	28.3	1.0		1	FNDDS USDA FNDDS 2017-2018 27510531; https://fdc.nal.usda.gov/ (FNDDS food code 27510531)
+горячий шоколад со сливками	hot chocolate with whipped cream		drinks	cup	176.1	248	359.6	103	2.7	3.2	15.9	0.0		1	FNDDS USDA FNDDS 2017-2018 11512100; https://fdc.nal.usda.gov/ (FNDDS food code 11512100); values per 100 g (drinks about 1 g/ml)
+диетический шоколадный кекс	diet chocolate cake	диетический кекс,диетическое пирожное	sweets	piece	44	62	89.9	409	3.7	13.0	69.4	14.9		1	FNDDS USDA FNDDS 2017-2018 53105500; https://fdc.nal.usda.gov/ (FNDDS food code 53105500)
+зелёный чай	green tea		drinks	cup	240	360	480	1	0.2	0.0	0.0	0.0	0	1	FNDDS USDA FNDDS 2017-2018 92303010; https://fdc.nal.usda.gov/ (FNDDS food code 92303010); values per 100 g (drinks about 1 g/ml)
+злаковый батончик	cereal bar	батончик мюсли	sweets	piece	28.4	40	58	413	6.5	11.0	72.0	0.4		1	FNDDS USDA FNDDS 2017-2018 53710600; https://fdc.nal.usda.gov/ (FNDDS food code 53710600)
+какао на молоке	cocoa with milk	какао	drinks	cup	176.1	248	359.6	91	2.7	1.5	16.5	0.0		1	FNDDS USDA FNDDS 2017-2018 11512010; https://fdc.nal.usda.gov/ (FNDDS food code 11512010); values per 100 g (drinks about 1 g/ml)
+капучино	cappuccino with cow milk	капуччино	drinks	cup	240	360	480	27	1.7	1.0	2.8	0.0	0	1	FNDDS USDA FNDDS 2017-2018 92161000; https://fdc.nal.usda.gov/ (FNDDS food code 92161000); values per 100 g (drinks about 1 g/ml)
+капучино на обезжиренном молоке	cappuccino with nonfat milk		drinks	cup	240	360	480	19	1.8	0.1	2.8	0.0	0	1	FNDDS USDA FNDDS 2017-2018 92161001; https://fdc.nal.usda.gov/ (FNDDS food code 92161001); values per 100 g (drinks about 1 g/ml)
+капучино на растительном молоке	cappuccino with plant milk	капучино на овсяном молоке,капучино на миндальном молоке,капучино на соевом молоке	drinks	cup	240	360	480	20	0.8	0.6	2.9	0.1	0	1	FNDDS USDA FNDDS 2017-2018 92161002; https://fdc.nal.usda.gov/ (FNDDS food code 92161002); values per 100 g (drinks about 1 g/ml)
+картофель фри	french fries fast food	картошка фри	vegetables_other	portion	110	147.5	180	269	3.3	12.5	35.7	3.8		2	FNDDS Yakitoriya menu data (yakitoriya.ru); USDA FNDDS 2017-2018 71401030; https://yakitoriya.ru/ https://fdc.nal.usda.gov/ (FNDDS food code 71401030)
+картофельные дольки			vegetables_other	portion	90	110	130	140	2.5	4.5	23.0			1	Subjoy KBJU menu PDF (kbgy.pdf); https://subjoy.ru/kaloriynost-blyud/kbgy.pdf
+картофельные чипсы			other	pack	50	100	130	515	5.8	31.0	53.0	4.1		26	OFF (+23 more); https://world.openfoodfacts.org/product/0099990004877 https://world.openfoodfacts.org/product/4602041016246
+кекс			sweets	piece	19.9	28	40.6	385	5.2	18.0	52.0	1.0		4	OFF (+1 more); https://world.openfoodfacts.org/product/4605082000557 https://world.openfoodfacts.org/product/4602391003811
+кетчуп порционный	ketchup packet	кетчуп саше	sauces	portion	7.1	10	14.5	101	1.0	0.1	27.4	0.3		1	FNDDS USDA FNDDS 2017-2018 74401010; https://fdc.nal.usda.gov/ (FNDDS food code 74401010)
+кетчуп	ketchup		sauces	spoon	12.1	17	24.6	98	1.0	0.1	24.5	0.9		6	FNDDS OFF; USDA FNDDS 2017-2018 74401010 (+3 more); https://world.openfoodfacts.org/product/2000000036894 https://world.openfoodfacts.org/product/4601674008642
+кола без сахара			drinks	cup	355	500	725	0	0.0	0.0	0.0		0	1	Yakitoriya menu data (yakitoriya.ru); https://yakitoriya.ru/; values per 100 g (drinks about 1 g/ml)
+кола	cola	кока-кола,пепси	drinks	cup	330	500	524	42	0.0	0.0	10.6	0.0	10.6	4	FNDDS Yakitoriya menu data (yakitoriya.ru); OFF; USDA FNDDS 2017-2018 92410310 (+1 more); https://yakitoriya.ru/ https://world.openfoodfacts.org/product/4600494685545; values per 100 g (drinks about 1 g/ml)
+крекер	cracker		refined_grains	piece	2.1	3	4.3	510	6.6	26.4	61.3	2.3		1	FNDDS USDA FNDDS 2017-2018 54001000; https://fdc.nal.usda.gov/ (FNDDS food code 54001000)
+круассан с сыром	cheese croissant		refined_grains	piece	40.5	57	82.6	414	9.2	20.9	47.0	2.6		1	FNDDS USDA FNDDS 2017-2018 51166100; https://fdc.nal.usda.gov/ (FNDDS food code 51166100)
+круассан с шоколадом	chocolate croissant		refined_grains	piece	40.5	57	82.6	421	7.4	22.8	49.4	3.3		1	FNDDS USDA FNDDS 2017-2018 51166200; https://fdc.nal.usda.gov/ (FNDDS food code 51166200)
+круассан	croissant	круассан простой	refined_grains	piece	42	57	73	411	7.0	21.0	45.7	1.7		7	FNDDS OFF; USDA FNDDS 2017-2018 51166000 (+4 more); https://world.openfoodfacts.org/product/2100100727949 https://world.openfoodfacts.org/product/2100100466954
+куриная ножка в панировке			poultry	piece	59.6	84	121.8	186	22.2	5.8	6.3			1	KFC KZ nutrition sheet (allergens-RU.pdf); https://www.kfc.kz/media/allergens-RU.pdf
+куриное крылышко	chicken wing	крылья,крылышки,крылышко,крыло	poultry	piece	24.8	35	50.8	257	23.4	18.0	0.6	0.0		1	FNDDS USDA FNDDS 2017-2018 24160110; https://fdc.nal.usda.gov/ (FNDDS food code 24160110)
+куриное филе в панировке			poultry	piece	84	85.5	87	205	25.3	9.2	5.6			1	KFC KZ nutrition sheet (allergens-RU.pdf); https://www.kfc.kz/media/allergens-RU.pdf
+куриные наггетсы	chicken nuggets	наггетсы,наггетс,куриный наггетс,куриный попкорн,куриные шарики,куриные байтсы,боллы куриные	poultry	piece	11.4	16	23.2	307	15.9	20.4	14.9	0.9		1	FNDDS USDA FNDDS 2017-2018 24198731; https://fdc.nal.usda.gov/ (FNDDS food code 24198731)
+латте	latte with cow milk	кофе латте	drinks	cup	240	360	480	43	2.8	1.6	4.4	0.0	0	1	FNDDS USDA FNDDS 2017-2018 92101900; https://fdc.nal.usda.gov/ (FNDDS food code 92101900); values per 100 g (drinks about 1 g/ml)
+латте на обезжиренном молоке	latte with nonfat milk		drinks	cup	240	360	480	30	2.9	0.1	4.3	0.0	0	1	FNDDS USDA FNDDS 2017-2018 92101901; https://fdc.nal.usda.gov/ (FNDDS food code 92101901); values per 100 g (drinks about 1 g/ml)
+латте на растительном молоке	latte with plant milk	латте на овсяном молоке,латте на миндальном молоке,латте на соевом молоке	drinks	cup	240	360	480	32	1.3	1.0	4.5	0.2	0	1	FNDDS USDA FNDDS 2017-2018 92101903; https://fdc.nal.usda.gov/ (FNDDS food code 92101903); values per 100 g (drinks about 1 g/ml)
+лимонад			drinks	cup	355	500	725	34	0.0	0.0	8.1	0.1	8.1	8	Yakitoriya menu data (yakitoriya.ru); OFF (+5 more); https://yakitoriya.ru/ https://world.openfoodfacts.org/product/80022725; values per 100 g (drinks about 1 g/ml)
+майонез порционный	mayonnaise packet	майонез саше	sauces	portion	8.5	12	17.4	680	1.0	74.8	0.6	0.0		1	FNDDS USDA FNDDS 2017-2018 83107000; https://fdc.nal.usda.gov/ (FNDDS food code 83107000)
+майонез	mayonnaise		sauces	spoon	9.8	13.8	20	615	0.3	67.0	2.6	0.0		11	FNDDS OFF; USDA FNDDS 2017-2018 83107000 (+8 more); https://world.openfoodfacts.org/product/4600528000023 https://world.openfoodfacts.org/product/4600528347265
+маффин шоколадный	chocolate muffin		refined_grains	piece	70	130	180	391	6.4	18.5	50.6	1.9		1	FNDDS USDA FNDDS 2017-2018 52302600; https://fdc.nal.usda.gov/ (FNDDS food code 52302600)
+маффин	muffin		refined_grains	piece	70	107.5	180	378	4.8	21.0	48.0	1.1		4	FNDDS Subjoy KBJU menu PDF (kbgy.pdf); OFF; USDA FNDDS 2017-2018 52301000 (+1 more); https://subjoy.ru/kaloriynost-blyud/kbgy.pdf https://world.openfoodfacts.org/product/4605082002971
+милкшейк	milkshake	молочный коктейль	drinks	cup	405	526	690	67	3.1	1.8	10.1	0.9		4	FNDDS OFF; USDA FNDDS 2017-2018 11542200 (+1 more); https://world.openfoodfacts.org/product/4690228006845 https://world.openfoodfacts.org/product/4610540350013; values per 100 g (drinks about 1 g/ml)
+мисо-суп			other	portion	149.1	210	304.5	24	2.0	0.4	3.0			1	Yakitoriya menu data (yakitoriya.ru); https://yakitoriya.ru/
+молочный шоколад			sweets	pack	34	95	260	540	7.0	34.0	51.0	2.8		13	OFF (+10 more); https://world.openfoodfacts.org/product/4600300075409 https://world.openfoodfacts.org/product/4600452021149
+морковный фреш			other	cup	355	500	725	28	1.1	0.1	6.4		0	1	Yakitoriya menu data (yakitoriya.ru); https://yakitoriya.ru/
+мороженое в вафельном рожке	ice cream cone	мороженое в рожке	sweets	piece	88.8	125	181.2	248	4.5	12.1	25.9	0.7		16	FNDDS OFF; USDA FNDDS 2017-2018 13120730 (+13 more); https://world.openfoodfacts.org/product/4607052682497 https://world.openfoodfacts.org/product/4602358003472
+мороженое пломбир		пломбир	sweets	piece	80	85	100	275	3.5	15.9	20.7			10	OFF (+7 more); https://world.openfoodfacts.org/product/2000000085507 https://world.openfoodfacts.org/product/4600625314498
+мороженое пломбир	vanilla ice cream	мороженое,мороженое шарик,пломбир	sweets	portion	120	120	240	240	3.5	14.0	22.0			33	FNDDS OFF; USDA FNDDS 2017-2018 13110100 (+30 more); https://world.openfoodfacts.org/product/4660260401656 https://world.openfoodfacts.org/product/4607004849084
+мороженое эскимо			sweets	piece	49.7	70	101.5	336	4.3	24.5	26.5	11.0		6	OFF (+3 more); https://world.openfoodfacts.org/product/4610169567564 https://world.openfoodfacts.org/product/4602358011224
+морс	berry fruit drink		drinks	cup	355	500	725	34	0.0	0.0	8.2		8.2	1	Yakitoriya menu data (yakitoriya.ru); https://yakitoriya.ru/; values per 100 g (drinks about 1 g/ml)
+начос чипс	single tortilla chip	чипсина начос,чипсы начос штука,начос	other	piece	2.1	3	4.3	472	7.1	20.7	67.8	5.4		1	FNDDS USDA FNDDS 2017-2018 54401075; https://fdc.nal.usda.gov/ (FNDDS food code 54401075)
+начос	tortilla chips	тортилья чипсы,начос чипсы	other	pack	28	89	150	465	7.0	22.5	60.5	5.4		6	FNDDS OFF; USDA FNDDS 2017-2018 54401075 (+3 more); https://world.openfoodfacts.org/product/4607003120948 https://world.openfoodfacts.org/product/4607003121549
+пельмени гёдза			other	portion	74.5	105	152.2	182	10.4	3.6	27.0			1	Yakitoriya menu data (yakitoriya.ru); https://yakitoriya.ru/
+печенье с шоколадной крошкой	chocolate chip cookie		sweets	piece	20	30	45	492	5.1	24.7	65.4	2.0		1	FNDDS USDA FNDDS 2017-2018 53206000; https://fdc.nal.usda.gov/ (FNDDS food code 53206000)
+печенье			sweets	piece	39	55	79.8	419	5.3	18.0	59.1			1	Subjoy kbgy.xlsx 2025; https://subjoy.ru/kaloriynost-blyud/kbgy.xlsx
+пиво	beer		drinks	cup	360	420	480	43	0.5	0.0	3.5	0.0		1	FNDDS USDA FNDDS 2017-2018 93101000; https://fdc.nal.usda.gov/ (FNDDS food code 93101000); values per 100 g (drinks about 1 g/ml); alcohol about 3.9 g per 100 g included
+пирожок с вишней			other	piece	56.8	80	116	220	3.0	7.0	36.0			1	KFC KZ nutrition sheet (allergens-RU.pdf); https://www.kfc.kz/media/allergens-RU.pdf
+пирожок с яблоком	apple turnover		sweets	piece	58.2	82	118.9	348	3.6	18.1	43.5	1.3		1	FNDDS USDA FNDDS 2017-2018 53450000; https://fdc.nal.usda.gov/ (FNDDS food code 53450000)
+пирожок с ягодами			other	piece	56.8	80	116	230	4.0	5.0	43.0			1	KFC KZ nutrition sheet (allergens-RU.pdf); https://www.kfc.kz/media/allergens-RU.pdf
+питта	pita bread	пита,лепёшка пита	refined_grains	piece	28	57	85	275	9.1	1.2	55.7	2.2		1	FNDDS USDA FNDDS 2017-2018 51109100; https://fdc.nal.usda.gov/ (FNDDS food code 51109100)
+пицца сырная кусок	cheese pizza slice	пицца маргарита кусок,кусок пиццы	ready_dishes	slice	80	119	119	266	11.4	9.7	33.3	2.3		1	FNDDS USDA FNDDS 2017-2018 58106210; https://fdc.nal.usda.gov/ (FNDDS food code 58106210)
+поке	poke bowl		ready_dishes	portion	290	310	330	131	4.7	8.7	8.5			1	Yakitoriya menu data (yakitoriya.ru); https://yakitoriya.ru/
+пончик	doughnut	донат	refined_grains	piece	15	60	70	434	5.3	24.9	47.1	1.7		1	USDA FNDDS 2017-2018 53520100 doughnut, cake type, plain; https://fdc.nal.usda.gov/; values per 100 g
+ролл в лепешке овощной			ready_dishes	portion	132.8	187	271.1	170	4.6	5.8	24.3			1	Subjoy KBJU menu PDF (kbgy.pdf); https://subjoy.ru/kaloriynost-blyud/kbgy.pdf
+ролл в лепешке с ветчиной			ready_dishes	portion	231	243	267	169	6.7	7.2	18.9			1	Subjoy KBJU menu PDF (kbgy.pdf); https://subjoy.ru/kaloriynost-blyud/kbgy.pdf
+ролл в лепешке с говядиной			ready_dishes	portion	184	226	232	236	7.7	12.0	19.8			1	Subjoy KBJU menu PDF (kbgy.pdf); https://subjoy.ru/kaloriynost-blyud/kbgy.pdf
+ролл в лепешке с грибами			ready_dishes	portion	175.4	247	358.1	192	4.7	10.2	19.5			1	Subjoy KBJU menu PDF (kbgy.pdf); https://subjoy.ru/kaloriynost-blyud/kbgy.pdf
+ролл в лепешке с индейкой			ready_dishes	portion	164.7	232	336.4	151	6.4	4.9	19.6			1	Subjoy KBJU menu PDF (kbgy.pdf); https://subjoy.ru/kaloriynost-blyud/kbgy.pdf
+ролл в лепешке с колбасой			ready_dishes	portion	237	238	239	196	6.3	10.0	19.5			1	Subjoy KBJU menu PDF (kbgy.pdf); https://subjoy.ru/kaloriynost-blyud/kbgy.pdf
+ролл в лепешке с курицей			ready_dishes	portion	247	261	292	169	8.0	6.6	18.6			1	Subjoy KBJU menu PDF (kbgy.pdf); https://subjoy.ru/kaloriynost-blyud/kbgy.pdf
+ролл в лепешке с лососем			ready_dishes	portion	188.1	265	384.2	189	7.1	9.5	17.4			1	Subjoy KBJU menu PDF (kbgy.pdf); https://subjoy.ru/kaloriynost-blyud/kbgy.pdf
+ролл в лепешке с тунцом			ready_dishes	portion	175.4	247	358.1	175	5.1	7.8	20.7			1	Subjoy KBJU menu PDF (kbgy.pdf); https://subjoy.ru/kaloriynost-blyud/kbgy.pdf
+ролл маки			ready_dishes	portion	100	110	110	164	6.4	4.8	26.3			1	Yakitoriya menu data (yakitoriya.ru); https://yakitoriya.ru/
+ролл темпура			ready_dishes	portion	135	197.5	240	325	7.0	15.2	28.4			1	Yakitoriya menu data (yakitoriya.ru); https://yakitoriya.ru/
+ролл урамаки			ready_dishes	portion	190	208	225	197	8.0	8.1	22.9			1	Yakitoriya menu data (yakitoriya.ru); https://yakitoriya.ru/
+ролл филадельфия			ready_dishes	portion	195	225	245	177	7.2	6.8	21.4			1	Yakitoriya menu data (yakitoriya.ru); https://yakitoriya.ru/
+семечки подсолнечника			nuts_seeds	pack	75	100	300	601	22.3	52.9	5.8	7.0		9	OFF (+6 more); https://world.openfoodfacts.org/product/4605362006217 https://world.openfoodfacts.org/product/4605362008488
+сироп	pancake syrup	сироп для блинов,кленовый сироп	sweets	spoon	14.2	20	29	318	3.6	1.6	73.8	0.0	73.8	2	FNDDS OFF; USDA FNDDS 2017-2018 91300100; https://world.openfoodfacts.org/product/2100100095963 https://fdc.nal.usda.gov/ (FNDDS food code 91300100)
+сиропный латте на коровьем молоке	flavored latte with cow milk	латте с сиропом,ванильный латте,карамельный латте	drinks	cup	248	372	496	54	2.7	1.6	7.5	0.0		1	FNDDS USDA FNDDS 2017-2018 92101904; https://fdc.nal.usda.gov/ (FNDDS food code 92101904); values per 100 g (drinks about 1 g/ml)
+слойка с творогом	cheese danish	слойка с сыром,датская слойка	refined_grains	piece	56	113	142	374	8.0	21.9	37.2	1.0		1	FNDDS USDA FNDDS 2017-2018 53511000; https://fdc.nal.usda.gov/ (FNDDS food code 53511000)
+смузи	fruit smoothie		drinks	cup	216	500	864	66	1.4	0.6	13.1	1.2		2	FNDDS Yakitoriya menu data (yakitoriya.ru); USDA FNDDS 2017-2018 11553110; https://yakitoriya.ru/ https://fdc.nal.usda.gov/ (FNDDS food code 11553110); values per 100 g (drinks about 1 g/ml)
+соевый соус			sauces	portion	10.6	15	21.8	58	3.5	0.0	11.0			1	OFF; https://world.openfoodfacts.org/product/4607041132026
+сосиска в тесте	pig in a blanket		ready_dishes	piece	60.3	85	123.2	324	11.8	21.8	19.3	0.7		1	FNDDS USDA FNDDS 2017-2018 27560350; https://fdc.nal.usda.gov/ (FNDDS food code 27560350)
+соус барбекю			sauces	portion	17.8	25	36.2	125	0.7	0.0	30.6			1	KFC KZ nutrition sheet (allergens-RU.pdf); https://www.kfc.kz/media/allergens-RU.pdf
+соус кисло-сладкий			sauces	portion	17.8	25	36.2	145	0.2	0.0	36.0			1	KFC KZ nutrition sheet (allergens-RU.pdf); https://www.kfc.kz/media/allergens-RU.pdf
+соус ранч	ranch dip	ранч	sauces	spoon	10.6	15	21.8	433	2.2	45.8	3.5	0.3		1	FNDDS USDA FNDDS 2017-2018 12350230; https://fdc.nal.usda.gov/ (FNDDS food code 12350230)
+соус сырный			sauces	portion	17.8	25	36.2	309	0.4	30.0	9.2			1	KFC KZ nutrition sheet (allergens-RU.pdf); https://www.kfc.kz/media/allergens-RU.pdf
+соус чесночный			sauces	portion	17.8	25	36.2	308	0.4	30.0	9.1			1	KFC KZ nutrition sheet (allergens-RU.pdf); https://www.kfc.kz/media/allergens-RU.pdf
+стрипсы куриные		стрипс,стрипсы,стрипс куриный,куриный стрипс	poultry	piece	24.1	34	49.3	229	25.5	13.7	2.4			1	KFC KZ nutrition sheet (allergens-RU.pdf); https://www.kfc.kz/media/allergens-RU.pdf
+сухарики	rusks croutons		other	pack	40	40	50	390	10.0	10.0	63.0			7	OFF (+4 more); https://world.openfoodfacts.org/product/4030957761620 https://world.openfoodfacts.org/product/4030957761644
+суши гункан			ready_dishes	piece	30	34	37	175	6.9	6.4	21.6			1	Yakitoriya menu data (yakitoriya.ru); https://yakitoriya.ru/
+суши нигири			ready_dishes	piece	28	29	30	153	9.6	1.7	24.1			1	Yakitoriya menu data (yakitoriya.ru); https://yakitoriya.ru/
+сырный соус порционный	cheese sauce dipping cup		sauces	portion	19.9	28	40.6	160	3.2	13.0	7.7	0.3		1	FNDDS USDA FNDDS 2017-2018 14650100; https://fdc.nal.usda.gov/ (FNDDS food code 14650100)
+сырный соус	cheese sauce		sauces	spoon	11.4	16	23.2	360	2.4	36.0	6.3	0.3		2	FNDDS OFF; USDA FNDDS 2017-2018 14650100; https://world.openfoodfacts.org/product/4601674009281 https://fdc.nal.usda.gov/ (FNDDS food code 14650100)
+сэндвич-саб овощной			ready_dishes	portion	162.6	229	332.1	127	3.8	3.8	18.6			1	Subjoy KBJU menu PDF (kbgy.pdf); https://subjoy.ru/kaloriynost-blyud/kbgy.pdf
+сэндвич-саб с ветчиной			ready_dishes	portion	273	285	309	134	5.7	5.4	15.1			1	Subjoy KBJU menu PDF (kbgy.pdf); https://subjoy.ru/kaloriynost-blyud/kbgy.pdf
+сэндвич-саб с говядиной			ready_dishes	portion	198	219	240	206	7.7	11.0	18.9			1	Subjoy KBJU menu PDF (kbgy.pdf); https://subjoy.ru/kaloriynost-blyud/kbgy.pdf
+сэндвич-саб с грибами			ready_dishes	portion	205.2	289	419.1	154	4.1	8.0	15.6			1	Subjoy KBJU menu PDF (kbgy.pdf); https://subjoy.ru/kaloriynost-blyud/kbgy.pdf
+сэндвич-саб с индейкой			ready_dishes	portion	194.5	274	397.3	117	5.4	3.4	15.5			1	Subjoy KBJU menu PDF (kbgy.pdf); https://subjoy.ru/kaloriynost-blyud/kbgy.pdf
+сэндвич-саб с колбасой			ready_dishes	portion	279	280	281	157	5.3	7.8	15.6			1	Subjoy KBJU menu PDF (kbgy.pdf); https://subjoy.ru/kaloriynost-blyud/kbgy.pdf
+сэндвич-саб с курицей			ready_dishes	portion	289	303	334	137	7.0	5.1	14.9			1	Subjoy KBJU menu PDF (kbgy.pdf); https://subjoy.ru/kaloriynost-blyud/kbgy.pdf
+сэндвич-саб с лососем			ready_dishes	portion	218	307	445.1	154	6.2	7.5	14.1			1	Subjoy KBJU menu PDF (kbgy.pdf); https://subjoy.ru/kaloriynost-blyud/kbgy.pdf
+сэндвич-саб с ростбифом			ready_dishes	portion	194.5	274	397.3	126	5.0	4.5	15.7			1	Subjoy KBJU menu PDF (kbgy.pdf); https://subjoy.ru/kaloriynost-blyud/kbgy.pdf
+сэндвич-саб с тунцом			ready_dishes	portion	205.2	289	419.1	140	4.4	5.9	16.7			1	Subjoy KBJU menu PDF (kbgy.pdf); https://subjoy.ru/kaloriynost-blyud/kbgy.pdf
+тёмный шоколад			sweets	pack	50	90	100	543	6.0	35.6	49.9	7.1		6	OFF (+3 more); https://world.openfoodfacts.org/product/4600823031098 https://world.openfoodfacts.org/product/4606720001820
+хашбраун			other	piece	28.4	40	58	156	3.0	3.5	27.7			1	Subjoy KBJU menu PDF (kbgy.pdf); https://subjoy.ru/kaloriynost-blyud/kbgy.pdf
+хот-дог	hot dog sandwich	хотдог	ready_dishes	piece	72.4	102	147.9	308	11.2	18.2	23.8	0.8		1	FNDDS USDA FNDDS 2017-2018 27564000; https://fdc.nal.usda.gov/ (FNDDS food code 27564000)
+хумус	hummus		sauces	spoon	10.6	15	21.8	260	8.2	17.8	19.9	5.9		1	FNDDS USDA FNDDS 2017-2018 41205070; https://fdc.nal.usda.gov/ (FNDDS food code 41205070)
+чизбургер	cheeseburger from fast food		ready_dishes	piece	81.6	115	166.8	299	16.5	14.9	23.8	0.8		1	FNDDS USDA FNDDS 2017-2018 27510160; https://fdc.nal.usda.gov/ (FNDDS food code 27510160)
+чизкейк	cheesecake		sweets	slice	90.9	128	185.6	360	6.0	23.2	32.8	0.4		2	FNDDS OFF; USDA FNDDS 2017-2018 53104500; https://world.openfoodfacts.org/product/4610434830010 https://fdc.nal.usda.gov/ (FNDDS food code 53104500)
+чёрный кофе	black brewed coffee	американо,кофе фильтр,кофе без молока	drinks	cup	240	360	480	1	0.1	0.0	0.0	0.0	0	1	FNDDS USDA FNDDS 2017-2018 92101000; https://fdc.nal.usda.gov/ (FNDDS food code 92101000); values per 100 g (drinks about 1 g/ml)
+чёрный чай	black tea	чай,чай чёрный	drinks	cup	240	360	480	1	0.0	0.0	0.3	0.0	0	1	FNDDS USDA FNDDS 2017-2018 92302000; https://fdc.nal.usda.gov/ (FNDDS food code 92302000); values per 100 g (drinks about 1 g/ml)
+шаурма			ready_dishes	portion	234.3	330	478.5	239	11.5	14.7	15.1			1	Yakitoriya menu data (yakitoriya.ru); https://yakitoriya.ru/
+шоколадный капкейк	chocolate cupcake	капкейк	sweets	piece	25	50	75	389	3.5	20.1	52.8	2.2		1	FNDDS USDA FNDDS 2017-2018 53105270; https://fdc.nal.usda.gov/ (FNDDS food code 53105270)
+шоколадный милкшейк	chocolate milkshake	шоколадный молочный коктейль	drinks	cup	405	526	690	150	3.7	6.7	20.4	1.6		1	FNDDS USDA FNDDS 2017-2018 11542100; https://fdc.nal.usda.gov/ (FNDDS food code 11542100); values per 100 g (drinks about 1 g/ml)
+штрудель	apple strudel	штрудель яблочный	sweets	piece	71.7	101	146.4	245	3.6	10.8	33.4			1	Yakitoriya menu data (yakitoriya.ru); https://yakitoriya.ru/
+эклер	eclair		sweets	piece	72.4	102	147.9	320	5.5	19.2	31.2	0.9		2	FNDDS OFF; USDA FNDDS 2017-2018 53420200; https://world.openfoodfacts.org/product/2100100149260 https://fdc.nal.usda.gov/ (FNDDS food code 53420200)
+энергетик	energy drink	энергетический напиток	drinks	cup	257	314.5	372	47	0.5	0.0	11.3	0.0	11.3	1	FNDDS USDA FNDDS 2017-2018 95310400; https://fdc.nal.usda.gov/ (FNDDS food code 95310400); values per 100 g (drinks about 1 g/ml)
+эспрессо	espresso	кофе эспрессо	drinks	cup	42.6	60	87	9	0.1	0.2	1.7	0.0	0	1	FNDDS USDA FNDDS 2017-2018 92101610; https://fdc.nal.usda.gov/ (FNDDS food code 92101610); values per 100 g (drinks about 1 g/ml)
+яблочный пирог	apple pie	пирог с яблоками	sweets	slice	106.5	150	217.5	237	1.9	11.0	34.0	1.6		1	FNDDS USDA FNDDS 2017-2018 53301000; https://fdc.nal.usda.gov/ (FNDDS food code 53301000)
+яблочный сок	apple juice	сок яблочный	drinks	cup	131	170	209	46	0.0	0.0	11.5	0.2	0	4	FNDDS OFF; USDA FNDDS 2017-2018 64104010 (+1 more); https://world.openfoodfacts.org/product/4607163091584 https://world.openfoodfacts.org/product/4607163093038; values per 100 g (drinks about 1 g/ml)
+лапша быстрого приготовления	instant noodle soup, prepared	доширак,роллтон,лапша быстрорастворимая,быстрая лапша,рамен быстрого приготовления,лапша в стакане,лапша из пакетика	ready_dishes	portion	370	494	705	67	1.55	2.68	9.17	0.4	0	1	USDA FNDDS 2017-2018 58407030 Soup, mostly noodles; portions: 2.25 oz cup, 3 oz package and 4.3 oz cup, prepared; https://fdc.nal.usda.gov/; values per 100 g as prepared with broth

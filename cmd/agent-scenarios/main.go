@@ -34,6 +34,7 @@ func main() {
 	model := flag.String("model", "", "model id (default LLM_MODEL from the environment or config)")
 	timeout := flag.Duration("timeout", 30*time.Minute, "overall time limit")
 	stopAfter := flag.Int("stop-after", 5, "stop after this many failed scenarios (0 runs all)")
+	dialog := flag.String("dialog", "", "JSON file with dialogs to play instead of the built-in set; prints every reply and tool call in full")
 	flag.Parse()
 
 	cfg := config.Load()
@@ -77,8 +78,14 @@ func main() {
 	}
 	defer stack.Close()
 
+	set := scenario.Scenarios()
+	if *dialog != "" {
+		if set, err = scenario.ReadDialogs(*dialog); err != nil {
+			fail("диалоги не прочитаны: %v", err)
+		}
+	}
 	var picked []scenario.Scenario
-	for _, sc := range scenario.Scenarios() {
+	for _, sc := range set {
 		if chosen(sc.Name, *only) {
 			picked = append(picked, sc)
 		}
@@ -111,7 +118,15 @@ func main() {
 		}
 	})
 	fmt.Println()
-	fmt.Println(scenario.Report(results))
+	if *dialog != "" {
+		played, err := scenario.WriteDialogs(results)
+		if err != nil {
+			fail("диалоги не записаны: %v", err)
+		}
+		fmt.Println(played)
+	} else {
+		fmt.Println(scenario.Report(results))
+	}
 	for _, r := range results {
 		if !r.Passed() {
 			stack.Close()

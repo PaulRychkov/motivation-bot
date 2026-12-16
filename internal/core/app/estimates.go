@@ -49,10 +49,10 @@ func (c foodCatalogue) Search(ctx context.Context, query string, limit int) ([]p
 	return out, nil
 }
 
-func (a *App) pastPortions(ctx context.Context, chatID int64, skip string) portion.History {
+func (a *App) pastPortions(ctx context.Context, chatID int64, skip string, before time.Time) portion.History {
 	var rows []models.MealEstimate
 	err := a.DB.WithContext(ctx).
-		Where("chat_id = ? AND record <> ? AND recorded_at >= ?", chatID, skip, time.Now().UTC().AddDate(0, 0, -historyDays)).
+		Where("chat_id = ? AND record <> ? AND recorded_at >= ? AND recorded_at <= ?", chatID, skip, before.UTC().AddDate(0, 0, -historyDays), before.UTC()).
 		Order("recorded_at DESC").Find(&rows).Error
 	if err != nil {
 		a.Log.Warn("прошлые порции", zap.Error(err))
@@ -69,13 +69,13 @@ func (a *App) pastPortions(ctx context.Context, chatID int64, skip string) porti
 	return portion.NewEstimateHistory(list)
 }
 
-func (a *App) estimator(ctx context.Context, chatID int64, skip string) (*portion.Estimator, error) {
+func (a *App) estimator(ctx context.Context, chatID int64, skip string, before time.Time) (*portion.Estimator, error) {
 	tables, err := portion.DefaultTables()
 	if err != nil {
 		return nil, fmt.Errorf("таблицы порций: %w", err)
 	}
 	return &portion.Estimator{
-		Tables: tables, Foods: foodCatalogue{a.Tasks}, History: a.pastPortions(ctx, chatID, skip),
+		Tables: tables, Foods: foodCatalogue{a.Tasks}, History: a.pastPortions(ctx, chatID, skip, before),
 		Factors: a.foodFactors(ctx, a.DB, chatID), SearchTimeout: foodSearchTimeout,
 	}, nil
 }
@@ -204,13 +204,8 @@ func mealItems(items []portion.Item) []forms.Item {
 
 func basisOf(it portion.Item) string {
 	parts := []string{it.Basis}
-	switch {
-	case it.FoodName != "":
-		parts = append(parts, "состав: таблица USDA, "+it.FoodName)
-	case it.Approx:
-		parts = append(parts, "состав: оценка бота, микроэлементы приблизительные")
-	default:
-		parts = append(parts, "состав: оценка бота")
+	if it.Origin != "" {
+		parts = append(parts, it.Origin)
 	}
 	return strings.Join(parts, "; ")
 }

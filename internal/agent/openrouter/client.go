@@ -1,11 +1,9 @@
 package openrouter
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"regexp"
 	"slices"
@@ -18,13 +16,15 @@ import (
 type Client struct {
 	apiKey  string
 	baseURL string
-	http    *http.Client
+	routes  []route
 	// ReasoningEffort, when set ("none", "low", ...), is sent as reasoning.effort with every request that sets
 	// no reasoning options of its own.
 	ReasoningEffort string
 	// RetryDelays are the waits before repeating a request the gateway shed with 429 or 5xx.
-	RetryDelays []time.Duration
+	RetryDelays     []time.Duration
 	Interchangeable []string
+	ConnectTimeout  time.Duration
+	RouteRest       time.Duration
 
 	mu     sync.Mutex
 	closed map[string]time.Time
@@ -45,9 +45,11 @@ func New(apiKey, baseURL string) *Client {
 	return &Client{
 		apiKey:  apiKey,
 		baseURL: baseURL,
-		http:    &http.Client{Timeout: 120 * time.Second},
+		routes:  routesTo(baseURL),
 
-		RetryDelays: []time.Duration{1500 * time.Millisecond, 5 * time.Second, 12 * time.Second, 25 * time.Second},
+		ConnectTimeout: connectTimeout,
+		RouteRest:      routeRest,
+		RetryDelays:    []time.Duration{1500 * time.Millisecond, 5 * time.Second, 12 * time.Second, 25 * time.Second},
 	}
 }
 
@@ -133,8 +135,32 @@ type ToolCallFunction struct {
 }
 
 type Tool struct {
-	Type     string       `json:"type"`
-	Function ToolFunction `json:"function"`
+	Type     string         `json:"type"`
+	Function ToolFunction   `json:"function"`
+	Config   map[string]any `json:"config,omitempty"`
+}
+
+const functionToolType = "function"
+
+type serverToolEntry struct {
+	Type   string         `json:"type"`
+	Config map[string]any `json:"config,omitempty"`
+}
+
+func ServerTool(kind string, config map[string]any) Tool {
+	return Tool{Type: kind, Config: config}
+}
+
+func (t Tool) IsServerTool() bool {
+	return t.Function.Name == "" && t.Type != "" && t.Type != functionToolType
+}
+
+func (t Tool) MarshalJSON() ([]byte, error) {
+	if t.IsServerTool() {
+		return json.Marshal(serverToolEntry{Type: t.Type, Config: t.Config})
+	}
+	type plain Tool
+	return json.Marshal(plain(t))
 }
 
 type ToolFunction struct {
@@ -256,36 +282,33 @@ func (c *Client) once(ctx context.Context, in ChatRequest) (Message, error) {
 }
 
 func (c *Client) sendRetrying(ctx context.Context, in ChatRequest) (string, int, []byte, int, error) {
-	options := c.options(in)
+	models := c.options(in)
 	for attempt := 0; ; attempt++ {
-		in.Model, _ = c.open(options)
+		way, _ := c.open(models)
+		in.Model = way.model
 		body, err := json.Marshal(in)
 		if err != nil {
 			return in.Model, 0, nil, attempt, fmt.Errorf("marshal chat request: %w", err)
 		}
-		status, raw, retryAfter, err := c.send(ctx, body)
-		if err != nil {
-			return in.Model, 0, nil, attempt + 1, err
-		}
-		gone := unavailable(status, raw)
-		if (status != http.StatusTooManyRequests && status < 500 && !gone) || attempt >= len(c.RetryDelays) {
-			return in.Model, status, raw, attempt + 1, nil
+		status, raw, retryAfter, err := c.send(ctx, c.routes[way.route], body)
+		gone, limited := unavailable(status, raw), status == http.StatusTooManyRequests
+		if failed := err != nil || gone || limited || status >= 500; !failed || attempt >= len(c.RetryDelays) {
+			return in.Model, status, raw, attempt + 1, err
 		}
 		wait := max(c.RetryDelays[attempt], retryAfter)
-		if gone {
-			wait = unavailableFor
+		switch {
+		case err != nil:
+			c.close(c.routeKey(way.route), c.rest(wait))
+		case gone:
+			c.close(c.regionKey(way), unavailableFor)
+		case limited:
+			c.close(modelKey(way.model), wait)
 		}
-		if gone || status == http.StatusTooManyRequests {
-			c.close(in.Model, wait)
-			_, wait = c.open(options)
+		if err != nil || gone || limited {
+			_, wait = c.open(models)
 		}
-		if deadline, ok := ctx.Deadline(); wait > longestWait || (ok && time.Until(deadline) <= wait) {
-			return in.Model, status, raw, attempt + 1, nil
-		}
-		select {
-		case <-ctx.Done():
-			return in.Model, 0, nil, attempt + 1, ctx.Err()
-		case <-time.After(wait):
+		if wait > longestWait || !pause(ctx, wait) {
+			return in.Model, status, raw, attempt + 1, err
 		}
 	}
 }
@@ -296,47 +319,6 @@ func (c *Client) options(in ChatRequest) []string {
 		return []string{in.Model}
 	}
 	return append([]string{in.Model}, c.Interchangeable...)
-}
-
-func (c *Client) close(model string, wait time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closed == nil {
-		c.closed = map[string]time.Time{}
-	}
-	c.closed[model] = time.Now().Add(wait)
-}
-
-func (c *Client) open(options []string) (string, time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	best, shortest := options[0], max(0, time.Until(c.closed[options[0]]))
-	for _, model := range options[1:] {
-		if wait := max(0, time.Until(c.closed[model])); wait < shortest {
-			best, shortest = model, wait
-		}
-	}
-	return best, shortest
-}
-
-func (c *Client) send(ctx context.Context, body []byte) (int, []byte, time.Duration, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/chat/completions", bytes.NewReader(body))
-	if err != nil {
-		return 0, nil, 0, fmt.Errorf("build chat request: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+c.apiKey)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Title", "activization-bot")
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return 0, nil, 0, fmt.Errorf("openrouter request: %w", err)
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return 0, nil, 0, fmt.Errorf("read openrouter response: %w", err)
-	}
-	return resp.StatusCode, raw, retryAfter(resp.Header.Get("Retry-After"), time.Now()), nil
 }
 
 func retryAfter(header string, now time.Time) time.Duration {

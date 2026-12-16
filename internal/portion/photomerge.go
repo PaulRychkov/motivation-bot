@@ -334,7 +334,7 @@ func (t *Tables) addHidden(out *PhotoResult, v Vision, order []Index, mealOf map
 			high = h.Grams.Likely * 2
 		}
 		out.Meals[meal].Items = append(out.Meals[meal].Items, PhotoItem{
-			Name: what, Group: hiddenGroup(t, h), Likely: h.Grams.Likely, Low: low, High: high, Source: sourceHidden, Added: true,
+			Name: what, English: h.NameEN, Group: hiddenGroup(t, h), Likely: h.Grams.Likely, Low: low, High: high, Source: sourceHidden, Added: true,
 		})
 	}
 }

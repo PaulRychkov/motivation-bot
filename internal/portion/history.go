@@ -14,6 +14,9 @@ func NewEstimateHistory(newestFirst []*Estimate) *EstimateHistory {
 				continue
 			}
 			last := LastPortion{Grams: it.Grams.Mid / it.portionScale(), Per100: it.Per100.Clone()}
+			if it.Pieces > 0 {
+				last.Piece = it.Grams.Mid / it.Pieces
+			}
 			if _, ok := h.seen[it.Dish]; !ok {
 				h.seen[it.Dish] = last
 			}

@@ -28,6 +28,7 @@ import (
 	gormlogger "gorm.io/gorm/logger"
 
 	bot "github.com/PaulRychkov/motivation-bot"
+	"github.com/PaulRychkov/motivation-bot/internal/agent/brand"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/coreclient"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/prompts"
@@ -42,6 +43,7 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 	"github.com/PaulRychkov/motivation-bot/internal/core/pomoclient"
 	"github.com/PaulRychkov/motivation-bot/internal/kafkax"
+	"github.com/PaulRychkov/motivation-bot/internal/portion"
 	"github.com/PaulRychkov/motivation-bot/internal/sqlitemigrate"
 	migrationssqlite "github.com/PaulRychkov/motivation-bot/migrations_sqlite"
 )
@@ -142,6 +144,13 @@ func NewStack(opts Options) (*Stack, error) {
 		Research:     tools.NewResearch(""),
 		TasksBase:    cfg.TasksURL,
 		PomodoroBase: cfg.PomodoroURL,
+	}
+	if opts.LLM != nil {
+		tables, err := portion.DefaultTables()
+		if err != nil {
+			return nil, err
+		}
+		svc.Brands = &brand.Finder{LLM: rec, Model: opts.Model, Core: coreCli, Generic: tables.Generic, Log: log}
 	}
 	loc, _ := time.LoadLocation(Timezone)
 	s := &Stack{

@@ -12,6 +12,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/PaulRychkov/motivation-bot"
+	"github.com/PaulRychkov/motivation-bot/internal/agent/brand"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/coreclient"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/prompts"
@@ -23,6 +24,7 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/config"
 	"github.com/PaulRychkov/motivation-bot/internal/kafkax"
 	"github.com/PaulRychkov/motivation-bot/internal/logger"
+	"github.com/PaulRychkov/motivation-bot/internal/portion"
 )
 
 const traceFlushTimeout = 15 * time.Second
@@ -61,6 +63,10 @@ func main() {
 		log.Fatal("база знаний", zap.Error(err))
 	}
 	core := coreclient.New(cfg.CoreURL)
+	portions, err := portion.DefaultTables()
+	if err != nil {
+		log.Fatal("база блюд", zap.Error(err))
+	}
 
 	engine := &react.Engine{
 		LLM:           llm,
@@ -83,6 +89,7 @@ func main() {
 
 		Knowledge: knowledge,
 		Research:  tools.NewResearch(""),
+		Brands:    &brand.Finder{LLM: llm, Model: cfg.LLMModel, Core: core, Generic: portions.Generic, Log: log},
 
 		TasksBase:    tools.RestBase(cfg.TasksMCPURL, cfg.TasksURL),
 		PomodoroBase: tools.RestBase(cfg.PomodoroMCPURL, cfg.PomodoroURL),

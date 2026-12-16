@@ -74,6 +74,7 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 	source := s.dialogTools(tools.FormScope{
 		Core: s.Core, Tasks: s.TasksBase, ChatID: a.chatID, Channel: a.order.Channel, RunID: a.run.ID(), Photos: a.order.Attachments,
 		Now: clock, Desk: t.desk, Silent: now.silent, MayAsk: t.mayAsk,
+		Said: saidBy(history, asked), Brands: s.Brands,
 	}, a.profile.Timezone, t.checkEdit(wrote(history)))
 
 	if len(a.order.Needs) == 0 {

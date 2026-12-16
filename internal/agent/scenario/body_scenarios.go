@@ -132,7 +132,7 @@ func bodyScenarios() []Scenario {
 		}}},
 		{Name: "еда словами", Turns: []TurnSpec{{
 			Say:         "пообедал: гречка 200 г, куриная грудка 150 и огурец",
-			Ideal:       [][]IdealCall{C("log_meal", `{"title":"Гречка с курицей","kind":"lunch","items":[{"name":"Гречка варёная","grams":200,"kcal":95,"protein":3.5,"fat":1,"carbs":19},{"name":"Куриная грудка запечённая","grams":150,"kcal":165,"protein":31,"fat":3.6,"carbs":0},{"name":"Огурец","grams":120,"kcal":15,"protein":0.7,"fat":0.1,"carbs":3}]}`)},
+			Ideal:       [][]IdealCall{C("log_meal", `{"title":"Гречка с курицей","kind":"lunch","items":[{"name":"гречка","english":"buckwheat groats, cooked","amount":"200 г","group":"whole_grains"},{"name":"куриная грудка","english":"chicken breast, baked","amount":"150","group":"poultry"},{"name":"огурец","english":"cucumber, raw","amount":"","group":"vegetables_other"}]}`)},
 			IdealAnswer: done,
 			Check: every(oneForm, replyHas("Итого"), recordCheck("meal", func(data Obj, _ *Stack, _ Turn) error {
 				total, _ := data["total"].(map[string]any)

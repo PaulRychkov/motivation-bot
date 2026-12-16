@@ -1,9 +1,11 @@
 package portion
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -17,11 +19,20 @@ const (
 	bandLeeway       = 0.15
 	searchParallel   = 16
 	defaultSugarPart = 0.5
-	nameWordsLeast   = 3
-	guessFloor       = 0.5
 	waterKey         = "water"
+	alcoholKey       = "alcohol"
+	alcoholTrace     = 0.5
+	englishSizes     = "small medium large big little mini standard portion piece serving"
 	photoSigmaLeast  = 0.08
 	photoSigmaMost   = 0.7
+	packLeeway       = 1.5
+
+	originSaid        = "цифра из твоих слов"
+	originGiven       = "состав передан с блюдом"
+	originLabel       = "состав от производителя: "
+	originBase        = "состав из базы блюд: "
+	originTableUSDA   = "состав: таблица USDA, "
+	originGroupMiddle = "в базе нет, состав по группе: "
 )
 
 type FoodPortion struct {
@@ -44,7 +55,30 @@ type Catalogue interface {
 
 type LastPortion struct {
 	Grams  float64
+	Piece  float64
 	Per100 Nutrients
+}
+
+type Label struct {
+	Title  string  `json:"title,omitempty"`
+	Pack   float64 `json:"pack,omitempty"`
+	Piece  float64 `json:"piece,omitempty"`
+	Pieces float64 `json:"pieces,omitempty"`
+	Source string  `json:"source,omitempty"`
+}
+
+func (l Label) Known() bool { return l.Source != "" }
+
+func (l Label) piece(parts float64) float64 {
+	switch {
+	case l.Piece > 0:
+		return l.Piece
+	case l.Pack > 0 && l.Pieces > 1:
+		return l.Pack / l.Pieces
+	case l.Pack > 0 && parts > 1:
+		return l.Pack / parts
+	}
+	return 0
 }
 
 type History interface {
@@ -53,7 +87,11 @@ type History interface {
 
 type Line struct {
 	Name       string     `json:"name"`
+	English    string     `json:"english,omitempty"`
+	Brand      string     `json:"brand,omitempty"`
 	Amount     string     `json:"amount,omitempty"`
+	Addition   bool       `json:"addition,omitempty"`
+	Label      Label      `json:"label,omitzero"`
 	Grams      float64    `json:"grams,omitempty"`
 	Count      float64    `json:"count,omitempty"`
 	Group      string     `json:"group,omitempty"`
@@ -98,11 +136,7 @@ func (e *Estimator) Estimate(ctx context.Context, lines []Line) Result {
 			go func() {
 				defer wg.Done()
 				defer func() { <-slots }()
-				query := strings.TrimSpace(line.Query)
-				if query == "" {
-					query = line.Name
-				}
-				found[i], errs[i] = e.Foods.Search(searching, query, foodsCompared)
+				found[i], errs[i] = e.search(searching, line)
 			}()
 		}
 		wg.Wait()
@@ -115,6 +149,40 @@ func (e *Estimator) Estimate(ctx context.Context, lines []Line) Result {
 		out.Items = append(out.Items, e.One(line, found[i]))
 	}
 	return out
+}
+
+func (e *Estimator) search(ctx context.Context, line Line) ([]Food, error) {
+	if query := strings.TrimSpace(line.Query); query != "" {
+		return e.Foods.Search(ctx, query, foodsCompared)
+	}
+	var found []Food
+	group := e.Tables.ParseGroup(line.Group)
+	for _, forms := range [][]wording{e.Tables.wordings(line.Name, line.Brand), e.Tables.heads(line.English, line.Brand+" "+englishSizes)} {
+		for _, form := range forms {
+			more, err := e.Foods.Search(ctx, form.text(), foodsCompared)
+			if err != nil {
+				return found, err
+			}
+			for _, f := range more {
+				if f.Per100[alcoholKey] > alcoholTrace && f.Match < foodSure || form.exact && f.Match < sameStem || e.Tables.dressing(f, group) {
+					continue
+				}
+				f.Match = form.score(f.Match)
+				if e.Tables.foreign(f, group) {
+					if form.weight < whole {
+						continue
+					}
+					f.Match *= foreignGroup
+				}
+				found = append(found, f)
+			}
+		}
+		slices.SortStableFunc(found, func(a, b Food) int { return cmp.Compare(b.Match, a.Match) })
+		if len(found) > 0 && found[0].Match >= foodSure {
+			break
+		}
+	}
+	return found, nil
 }
 
 func (e *Estimator) One(line Line, found []Food) Item {
@@ -135,46 +203,131 @@ func (e *Estimator) One(line Line, found []Food) Item {
 	return item
 }
 
-func (e *Estimator) build(line Line, found []Food, history History) Item {
+type reading struct {
+	line     Line
+	amount   Amount
+	forms    []wording
+	mods     []ModifierRow
+	scale    float64
+	share    float64
+	same     bool
+	dish     DishRow
+	match    float64
+	portion  PortionRow
+	portions bool
+	found    []Food
+	last     LastPortion
+	known    bool
+}
+
+func (e *Estimator) read(line Line, found []Food, history History) (reading, Item) {
 	t := e.Tables
-	nameTokens := words(line.Name)
-	nameMods, nameRest := t.FindModifiers(nameTokens)
+	nameMods, nameRest := t.FindModifiers(words(line.Name))
 	nameSizing := t.ReadSizes(nameRest)
 	amount := t.ParseAmount(line.Amount)
-	flagTokens := words(strings.Join(line.Flags, " "))
-	mods, rest := t.FindModifiers(append(append(append([]string{}, nameSizing.Remain...), words(line.Amount)...), flagTokens...))
-	mods = append(nameMods, mods...)
-	query := dropStop(nameSizing.Remain)
-	_, query = t.FindModifiers(query)
-	if len(query) == 0 {
-		query = dropStop(rest)
+	mods, rest := t.FindModifiers(append(append(append([]string{}, nameSizing.Remain...), words(line.Amount)...), words(strings.Join(line.Flags, " "))...))
+	forms := t.wordings(line.Name, line.Brand)
+	if left := dropStop(rest); len(forms) == 0 && len(left) > 0 && !mentions(line.Name, line.Brand) {
+		forms = []wording{{tokens: left, weight: whole}}
 	}
-	scale := amount.Sizing.Scale * nameSizing.Scale
-	same := amount.Sizing.Same || nameSizing.Same
-	dish := DishKey(t, line.Name)
-	group := t.ParseGroup(line.Group)
-	state := ParseState(line.State)
-	portion, hasPortion := t.FindPortion(query, group)
-	if group == OtherFood && hasPortion {
-		group = portion.Group
+	r := reading{
+		line: line, amount: amount, forms: forms, mods: distinct(append(nameMods, mods...)), found: found,
+		scale: amount.Sizing.Scale * nameSizing.Scale, share: amount.Share * nameSizing.Share, same: amount.Sizing.Same || nameSizing.Same,
 	}
-	info, _ := t.Group(group)
 	item := Item{
-		Name: strings.TrimSpace(line.Name), Dish: dish, Group: group, State: state, Processing: line.Processing,
-		Flags: line.Flags, Factor: 1,
+		Name: strings.TrimSpace(line.Name), Dish: DishKey(t, line.Name), Group: t.ParseGroup(line.Group), State: ParseState(line.State),
+		Processing: line.Processing, Flags: line.Flags, Factor: 1,
 	}
-	e.per100(&item, line, found, mods, info)
-	last := e.grams(&item, line, amount, query, scale, same, dish, portion, hasPortion, found, history)
-	if last.Known() && last[Kcal] >= info.KcalPerGram[0]*100 && last[Kcal] <= info.KcalPerGram[1]*100 {
+	r.dish, r.match = t.compositionOf(forms, item.Group)
+	portion, score := t.portionOf(forms, item.Group)
+	if served, fit := t.dishOf(forms, item.Group, DishRow.Served); fit > 0 && fit >= score {
+		portion, score = served.portion(), fit
+	}
+	if single, fit := t.dishOf(forms, item.Group, DishRow.Single); fit > score {
+		portion, score = single.portion(), fit
+	}
+	r.portion, r.portions = portion, score > 0
+	switch {
+	case item.Group != OtherFood:
+	case r.match > 0:
+		item.Group = r.dish.Group
+	case r.portions:
+		item.Group = r.portion.Group
+	}
+	r.last, r.known = lastOf(history, item.Dish, r.same)
+	return r, item
+}
+
+func distinct(mods []ModifierRow) []ModifierRow {
+	var out []ModifierRow
+	for _, m := range mods {
+		if !slices.ContainsFunc(out, func(known ModifierRow) bool { return known.Source == m.Source && known.Kind == m.Kind }) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func (e *Estimator) build(line Line, found []Food, history History) Item {
+	r, item := e.read(line, found, history)
+	info, _ := e.Tables.Group(item.Group)
+	e.per100(&item, r, info)
+	e.grams(&item, r)
+	if last := r.last.Per100; r.known && (r.same || item.Evidence == EvidenceLast) && !line.Per100.Known() && last.Known() && info.holds(last[Kcal]) {
 		item.Per100, item.Per100Sigma = last.Clone(), sigmaLast
-		item.Per100Lo = max(info.KcalPerGram[0]*100, last[Kcal]*math.Exp(-intervalZ*sigmaLast))
-		item.Per100Hi = min(info.KcalPerGram[1]*100, last[Kcal]*math.Exp(intervalZ*sigmaLast))
+		item.band(info)
+	}
+	if r.amount.Kcal > 0 || r.amount.Kcal100 > 0 {
+		item.say(r)
 	}
 	return item
 }
 
-func (e *Estimator) grams(item *Item, line Line, amount Amount, query []string, scale float64, same bool, dish string, portion PortionRow, hasPortion bool, found []Food, history History) Nutrients {
-	t := e.Tables
+func (g GroupInfo) holds(kcal float64) bool {
+	return kcal >= g.KcalPerGram[0]*100 && kcal <= g.KcalPerGram[1]*100
+}
+
+func (i *Item) band(info GroupInfo) {
+	lo, hi := info.KcalPerGram[0]*100, info.KcalPerGram[1]*100
+	low, high := i.Per100[Kcal]*math.Exp(-intervalZ*i.Per100Sigma), i.Per100[Kcal]*math.Exp(intervalZ*i.Per100Sigma)
+	i.Per100Lo, i.Per100Hi = max(lo, low), min(hi, high)
+	if i.Per100Lo > i.Per100Hi {
+		i.Per100Lo, i.Per100Hi = low, high
+	}
+}
+
+func (i *Item) say(r reading) {
+	have := i.Per100[Kcal]
+	want := r.amount.Kcal100
+	if ml := r.millilitres(i.Group); want > 0 && ml > 0 && i.Grams.Mid > 0 {
+		want *= ml / i.Grams.Mid
+	}
+	if want == 0 && i.Grams.Mid > 0 {
+		want = r.amount.Kcal * r.share / i.Grams.Mid * 100
+	}
+	for _, m := range r.mods {
+		want *= m.Energy
+	}
+	if have <= 0 || want <= 0 {
+		return
+	}
+	i.Per100, i.Per100Sigma = i.Per100.Scale(want/have), sigmaStated
+	i.Per100Lo, i.Per100Hi = want, want
+	i.Origin = originSaid
+	if r.amount.Kcal100 == 0 {
+		i.Evidence = EvidenceStated
+	}
+}
+
+func (r reading) millilitres(group Group) float64 {
+	if group == Drinks && r.amount.ML == 0 {
+		return r.amount.inLitres()
+	}
+	return r.amount.ML
+}
+
+func (e *Estimator) grams(item *Item, r reading) {
+	t, line, amount := e.Tables, r.line, r.amount
 	set := func(ev Evidence, mid, sigma float64, basis string) {
 		item.Evidence, item.Grams, item.Basis = ev, NewInterval(mid, sigma), basis
 	}
@@ -182,65 +335,121 @@ func (e *Estimator) grams(item *Item, line Line, amount Amount, query []string, 
 	if count == 0 && line.Count > 0 {
 		count = line.Count
 	}
+	ml := r.millilitres(item.Group)
 	switch {
 	case line.Grams > 0:
 		set(EvidenceStated, line.Grams, sigmaStated, fmt.Sprintf("%s г", number(line.Grams)))
-		return nil
+		return
 	case amount.Grams > 0:
 		set(EvidenceStated, amount.Grams, sigmaStated, fmt.Sprintf("%s г", number(amount.Grams)))
-		return nil
-	case amount.ML > 0:
+		return
+	case ml > 0:
 		d := t.Density([]string{item.Name}, item.Group, item.State, KindLiquid)
 		sigma := sigmaStated
 		if d.Origin != originTable {
 			sigma = math.Hypot(sigmaStated, d.LogSigma)
 		}
-		set(EvidenceStated, amount.ML*d.GramsPerML, sigma, fmt.Sprintf("%s мл", number(amount.ML)))
-		return nil
+		set(EvidenceStated, ml*d.GramsPerML, sigma, fmt.Sprintf("%s мл", number(ml)))
+		return
 	}
-	if count > 0 {
-		if each, how, ok := e.pieceGrams(item, query, amount.Unit, found); ok {
-			set(EvidenceCount, count*each*scale, sigmaCount, countBasis(count, each*scale, amount.Sizing.Found, how))
-			return nil
+	if mid, basis := e.labelled(item, r, count); mid > 0 {
+		set(EvidenceStated, mid, sigmaStated, basis)
+		return
+	}
+	times := max(1, count)
+	if count > 0 || amount.OfPack {
+		if each, how, ok := e.pieceGrams(item, r); ok {
+			set(EvidenceCount, times*each*r.scale*r.share, sigmaCount, countBasis(times*r.share, each*r.scale, amount.Sizing.Found, how))
+			item.Pieces = times * r.share
+			return
 		}
 	}
 	if line.Guess > 0 && (line.GuessLow > 0 || line.GuessHigh > 0) {
 		item.Evidence, item.Grams = EvidencePhoto, photoInterval(line.Guess, line.GuessLow, line.GuessHigh)
 		item.Basis = fmt.Sprintf("по фото, %s г (%s–%s)", number(item.Grams.Mid), number(item.Grams.Low), number(item.Grams.High))
-		return nil
+		return
 	}
-	mult := scale
-	if count > 1 {
-		mult *= count
-	}
-	if last, ok := lastOf(history, dish, same); ok {
-		set(EvidenceLast, last.Grams*mult, sigmaLast, fmt.Sprintf("как в прошлый раз, %s г", number(last.Grams*mult)))
+	mult := r.scale * r.share * times
+	if r.known {
+		set(EvidenceLast, r.last.Grams*mult, sigmaLast, fmt.Sprintf("как в прошлый раз, %s г", number(r.last.Grams*mult)))
 		item.Scale = mult
-		return last.Per100
+		return
 	}
-	if hasPortion {
-		item.Scale = mult
-		item.Evidence, item.Basis = EvidenceUsual, usualBasis(portion.Mid*mult, amount.Sizing.Found)
-		item.Grams = Interval{Low: portion.Low * mult, Mid: portion.Mid * mult, High: portion.High * mult, Sigma: portion.Sigma()}
-		return nil
-	}
-	group, hasGroup := t.GroupPortion(item.Group)
-	if line.Guess > 0 {
-		mid := line.Guess
-		if hasGroup {
-			mid = min(group.High*max(1, count), max(group.Low*guessFloor, mid))
+	usual, sigma, ok := r.portion, r.portion.Sigma(), r.portions
+	if line.Addition {
+		if grams, how := e.addition(item); grams > 0 {
+			set(EvidenceUsual, grams*mult, sigmaGroup, how)
+			item.Scale = mult
+			return
 		}
-		set(EvidenceGuess, mid, sigmaGuess, "оценка по описанию")
-		return nil
 	}
-	if hasGroup {
-		item.Scale = mult
-		item.Evidence, item.Basis = EvidenceUsual, usualBasis(group.Mid*mult, amount.Sizing.Found)
-		item.Grams = Interval{Low: group.Low * mult, Mid: group.Mid * mult, High: group.High * mult, Sigma: max(group.Sigma(), sigmaGroup)}
-		return nil
+	if !ok {
+		usual, ok = t.GroupPortion(item.Group)
+		sigma = max(usual.Sigma(), sigmaGroup)
 	}
-	set(EvidenceGuess, max(1, line.Guess), sigmaGuess, "оценка по описанию")
-	return nil
+	if !ok {
+		set(EvidenceGuess, max(1, line.Guess), sigmaGuess, "порция неизвестна")
+		return
+	}
+	item.Scale = mult
+	item.Evidence, item.Basis = EvidenceUsual, usualBasis(usual, usual.Mid*mult, amount.Sizing.Found)
+	item.Grams = Interval{Low: usual.Low * mult, Mid: usual.Mid * mult, High: usual.High * mult, Sigma: sigma}
+}
+
+func (e *Estimator) labelled(item *Item, r reading, count float64) (float64, string) {
+	label, amount := r.line.Label, r.amount
+	if !label.Known() || count > 0 && amount.Unit.Volumetric() {
+		return 0, ""
+	}
+	piece := label.piece(amount.Parts)
+	tell := func(times, each float64, what string) (float64, string) {
+		return times * each * r.scale, fmt.Sprintf("%s %s по %s г", number(times), what, number(each))
+	}
+	switch {
+	case amount.Parts > 1 && piece > 0:
+		item.Pieces = count
+		return tell(count, piece, "шт")
+	case amount.Unit == UnitPack && label.Pack > 0 && (count > 0 || amount.OfPack), amount.OfPack && label.Pack > 0:
+		item.Pieces = max(1, count) * r.share
+		return tell(item.Pieces, label.Pack, "уп.")
+	case count > 0 && piece > 0:
+		item.Pieces = count * r.share
+		return tell(item.Pieces, piece, "шт")
+	case count > 0 && label.Pack > 0:
+		if _, score := e.Tables.pieceOf(r.forms, amount.Unit); score > 0 || !e.oneToAPack(item, r) {
+			return 0, ""
+		}
+		item.Pieces = count * r.share
+		return tell(item.Pieces, label.Pack, "уп.")
+	case count == 0 && label.Pack > 0 && (amount.Share < whole || e.oneToAPack(item, r)):
+		item.Pieces = r.share
+		return tell(r.share, label.Pack, "уп.")
+	case count == 0 && piece > 0 && label.Pack == 0:
+		item.Pieces = r.share
+		return tell(r.share, piece, "шт")
+	}
+	return 0, ""
+}
+
+func (e *Estimator) oneToAPack(item *Item, r reading) bool {
+	usual, known := r.portion, r.portions
+	if !known {
+		usual, known = e.Tables.GroupPortion(item.Group)
+	}
+	return r.line.Label.Pieces <= 1 && (!known || r.line.Label.Pack <= packLeeway*usual.High)
+}
+
+func (e *Estimator) addition(item *Item) (float64, string) {
+	ml, ok := e.Tables.MeasureML(UnitTablespoon)
+	if !ok {
+		return 0, ""
+	}
+	kind := KindBulk
+	if item.Group == Sauces || item.Group == Oils {
+		kind = KindLiquid
+	}
+	grams := ml * e.Tables.Density([]string{item.Name}, item.Group, item.State, kind).GramsPerML
+	return grams, fmt.Sprintf("добавка к блюду, столовая ложка %s г", number(grams))
 }
 
 func photoInterval(likely, low, high float64) Interval {
@@ -263,8 +472,12 @@ func lastOf(history History, dish string, same bool) (LastPortion, bool) {
 	return last, ok && last.Grams > 0
 }
 
-func usualBasis(grams float64, sizes []string) string {
-	out := fmt.Sprintf("обычная порция, %s г", number(grams))
+func usualBasis(row PortionRow, grams float64, sizes []string) string {
+	kind := "обычная порция"
+	if row.Context == contextCanteen {
+		kind = "столовская порция"
+	}
+	out := fmt.Sprintf("%s, %s г", kind, number(grams))
 	if len(sizes) > 0 {
 		out += " (" + strings.Join(sizes, ", ") + ")"
 	}
@@ -292,15 +505,8 @@ func number(v float64) string {
 	return fmt.Sprintf("%.0f", v)
 }
 
-func (e *Estimator) pieceGrams(item *Item, query []string, unit Unit, found []Food) (float64, string, bool) {
-	t := e.Tables
-	if row, ok := t.FindPiece(query, unit); ok {
-		how := ""
-		if row.Edible {
-			how = "съедобная часть"
-		}
-		return row.Grams, how, true
-	}
+func (e *Estimator) pieceGrams(item *Item, r reading) (float64, string, bool) {
+	t, unit := e.Tables, r.amount.Unit
 	if unit.Volumetric() {
 		ml, ok := t.MeasureML(unit)
 		if !ok {
@@ -313,14 +519,40 @@ func (e *Estimator) pieceGrams(item *Item, query []string, unit Unit, found []Fo
 		d := t.Density([]string{item.Name}, item.Group, item.State, kind)
 		return ml * d.GramsPerML, "", d.GramsPerML > 0
 	}
-	if grams, ok := t.UnitGrams(query, unit); ok {
+	forms, group := r.forms, item.Group
+	if len(r.amount.Like) > 0 {
+		forms, group = []wording{{tokens: r.amount.Like, weight: whole}}, OtherFood
+	}
+	piece, fit := t.pieceOf(forms, unit)
+	dish, score := t.dishOf(forms, group, func(row DishRow) bool { return dishUnitFits(row, unit) })
+	if score > 0 && score >= fit {
+		return dish.Mid, "", true
+	}
+	if fit > 0 {
+		how := ""
+		if piece.Edible {
+			how = "съедобная часть"
+		}
+		return piece.Grams, how, true
+	}
+	if len(r.amount.Like) > 0 {
+		return 0, "", false
+	}
+	if grams, ok := t.unitGramsOf(forms, unit); ok {
 		return grams, "", true
 	}
-	for _, f := range found {
+	if r.same && r.last.Piece > 0 {
+		return r.last.Piece, "как в прошлый раз", true
+	}
+	if r.portions || r.same && r.known {
+		return 0, "", false
+	}
+	most, _ := t.GroupPortion(item.Group)
+	for _, f := range r.found {
 		if f.Match < foodLikely {
 			continue
 		}
-		if grams, ok := foodPieceGrams(f, unit); ok {
+		if grams, ok := foodPieceGrams(f, unit); ok && grams <= most.High {
 			return grams, "по таблице продуктов", true
 		}
 	}
@@ -348,59 +580,63 @@ func foodPieceGrams(f Food, unit Unit) (float64, bool) {
 	return fallback, fallback > 0
 }
 
-func (e *Estimator) per100(item *Item, line Line, found []Food, mods []ModifierRow, info GroupInfo) {
+func (e *Estimator) per100(item *Item, r reading, info GroupInfo) {
 	lo, hi := info.KcalPerGram[0]*100, info.KcalPerGram[1]*100
-	model := line.Per100
-	modelOK := model.Known() && model.EnergyConsistent() && model[Kcal] >= lo*(1-bandLeeway) && model[Kcal] <= hi*(1+bandLeeway)
+	given := r.line.Per100
+	givenOK := given.Known() && given.EnergyConsistent() && (r.line.Label.Known() || given[Kcal] >= lo*(1-bandLeeway) && given[Kcal] <= hi*(1+bandLeeway))
 	var table *Food
-	for i := range found {
-		if found[i].Match >= foodLikely && found[i].Per100.Known() {
-			table = &found[i]
+	for i := range r.found {
+		if r.found[i].Match >= foodLikely && r.found[i].Per100.Known() {
+			table = &r.found[i]
 			break
 		}
 	}
-	var chosen Nutrients
+	var chosen, filler Nutrients
 	sigma := sigmaGroup
-	filler := Nutrients(nil)
+	mods := r.mods
 	switch {
-	case table != nil && table.Match >= foodSure:
-		chosen, sigma = table.Per100.Clone(), sigmaTable
-	case table != nil && modelOK && withinShare(table.Per100[Kcal], model[Kcal], sameEnergyShare):
-		chosen, sigma = table.Per100.Clone(), sigmaTable
-	case modelOK:
-		chosen, sigma = model.Clone(), sigmaMatch
-		if table != nil {
-			filler = table.Per100
-			item.Approx = true
+	case givenOK && r.line.Label.Known():
+		chosen, sigma, item.Origin = given.Clone(), sigmaStated, originLabel+r.line.Label.Source
+		lo, hi, mods = 0, 0, nil
+	case givenOK:
+		chosen, sigma, item.Origin = given.Clone(), sigmaTable, originGiven
+	case r.match > 0 && (table == nil || r.match >= dishMatchSure || r.match >= table.Match):
+		chosen, sigma, item.Origin = r.dish.Per100.Clone(), sigmaTable, originBase+r.dish.NameRU
+		mods = apart(mods, r.dish.NameRU)
+		if r.match < dishMatchSure {
+			sigma, item.Approx = sigmaMatch, true
 		}
 	case table != nil:
-		chosen, sigma = table.Per100.Clone(), sigmaMatch
+		chosen, sigma, item.Origin = table.Per100.Clone(), sigmaTable, originTableUSDA+table.Name
+		mods = apart(mods, table.Name)
+		item.FoodID, item.FoodName, item.Table = table.ID, table.Name, table.Per100.Clone()
+		if table.Match < foodSure {
+			sigma, item.Approx = sigmaMatch, true
+		}
 	default:
 		if profile, ok := e.Tables.Profile(item.Group); ok {
-			chosen, sigma = profile, sigmaGroup
-			item.Approx = true
+			chosen = profile
+		} else {
+			chosen = Nutrients{Kcal: (lo + hi) / 2}
 		}
+		item.Approx, item.Origin = true, originGroupMiddle+info.Title
 	}
-	if chosen == nil {
-		chosen = Nutrients{Kcal: (lo + hi) / 2}
-		item.Approx = true
-	}
-	if table != nil && chosen[Kcal] == table.Per100[Kcal] {
-		item.FoodID, item.FoodName, item.Table = table.ID, table.Name, table.Per100.Clone()
+	if table != nil && withinShare(table.Per100[Kcal], chosen[Kcal], sameEnergyShare) {
+		filler = table.Per100
 	}
 	if filler == nil && !chosen.hasMicros() {
-		filler = e.profileFor(item, found)
-		item.Approx = item.Approx || filler != nil
+		filler = e.profileFor(item, r.found)
 	}
-	chosen = fillMicros(chosen, filler)
-	chosen = applyModifiers(chosen, mods)
-	chosen = clampEnergy(chosen, lo, hi)
+	chosen = applyModifiers(fillMicros(chosen, filler), mods)
+	if hi > 0 {
+		chosen = clampEnergy(chosen, lo, hi)
+	}
 	item.Per100, item.Per100Sigma = chosen, sigma
-	item.Per100Lo = max(lo, chosen[Kcal]*math.Exp(-intervalZ*sigma))
-	item.Per100Hi = min(hi, chosen[Kcal]*math.Exp(intervalZ*sigma))
-	if item.Per100Lo > item.Per100Hi {
-		item.Per100Lo, item.Per100Hi = chosen[Kcal]*math.Exp(-intervalZ*sigma), chosen[Kcal]*math.Exp(intervalZ*sigma)
-	}
+	item.band(info)
+}
+
+func apart(mods []ModifierRow, name string) []ModifierRow {
+	return slices.DeleteFunc(slices.Clone(mods), func(m ModifierRow) bool { return m.within(name) })
 }
 
 func (e *Estimator) profileFor(item *Item, found []Food) Nutrients {
@@ -419,7 +655,7 @@ func (e *Estimator) profileFor(item *Item, found []Food) Nutrients {
 func (n Nutrients) hasMicros() bool {
 	for k := range n {
 		switch k {
-		case Kcal, Protein, Fat, Carbs, Fiber:
+		case Kcal, Protein, Fat, Carbs, Fiber, AddedSugar:
 		default:
 			return true
 		}
@@ -450,6 +686,9 @@ func withinShare(a, b, share float64) bool { return math.Abs(a-b) <= b*share }
 func applyModifiers(n Nutrients, mods []ModifierRow) Nutrients {
 	out := n.Clone()
 	for _, m := range mods {
+		if m.Energy != 1 {
+			out = out.Scale(m.Energy)
+		}
 		if m.FatFactor != 1 && out[Fat] > 0 {
 			delta := out[Fat] * (m.FatFactor - 1)
 			out[Fat] += delta
@@ -457,14 +696,18 @@ func applyModifiers(n Nutrients, mods []ModifierRow) Nutrients {
 		}
 		if m.SugarFactor != 1 && out[Carbs] > 0 {
 			share := defaultSugarPart
-			if s, ok := out[Sugar]; ok {
+			if s, ok := out[AddedSugar]; ok {
+				share = min(1, s/out[Carbs])
+			} else if s, ok := out[Sugar]; ok {
 				share = min(1, s/out[Carbs])
 			}
 			delta := -out[Carbs] * share * (1 - m.SugarFactor)
 			out[Carbs] += delta
 			out[Kcal] += kcalPerCarbs * delta
-			if s, ok := out[Sugar]; ok {
-				out[Sugar] = s + delta
+			for _, key := range []string{Sugar, AddedSugar} {
+				if s, ok := out[key]; ok {
+					out[key] = max(0, s+delta)
+				}
 			}
 		}
 	}

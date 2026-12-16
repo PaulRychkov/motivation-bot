@@ -14,6 +14,8 @@ const (
 	sameStem      = 0.85
 	stemLengthGap = 1
 	queryShare    = 0.5
+	longWord      = 5
+	commonLeast   = 4
 )
 
 type record map[string]string
@@ -96,6 +98,15 @@ func closeness(a, b string) float64 {
 	if a == b {
 		return wholeWord
 	}
+	if latin(a) && latin(b) {
+		if singular(a) == singular(b) {
+			return sameStem
+		}
+		return 0
+	}
+	if !related(a, b) {
+		return 0
+	}
 	sa, sb := stem(a), stem(b)
 	if len([]rune(sa)) > len([]rune(sb)) {
 		sa, sb = sb, sa
@@ -104,6 +115,40 @@ func closeness(a, b string) float64 {
 		return sameStem
 	}
 	return 0
+}
+
+func latin(word string) bool {
+	return strings.IndexFunc(word, func(r rune) bool { return r > unicode.MaxASCII }) < 0
+}
+
+func singular(word string) string {
+	for _, ending := range []string{"es", "s"} {
+		if cut := strings.TrimSuffix(word, ending); cut != word && len(cut) >= stemLeast {
+			return strings.TrimSuffix(cut, "e")
+		}
+	}
+	return strings.TrimSuffix(word, "e")
+}
+
+func consonants(word string) string {
+	return strings.Map(func(r rune) rune {
+		if strings.ContainsRune("аеиоуыэюяьъй", r) {
+			return -1
+		}
+		return r
+	}, word)
+}
+
+func related(a, b string) bool {
+	ra, rb := []rune(a), []rune(b)
+	if min(len(ra), len(rb)) < longWord {
+		return true
+	}
+	common := 0
+	for common < min(len(ra), len(rb)) && ra[common] == rb[common] {
+		common++
+	}
+	return common >= commonLeast || consonants(a) == consonants(b)
 }
 
 func coverage(query, phrase []string) float64 {

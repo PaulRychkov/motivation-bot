@@ -1,0 +1,215 @@
+package brand
+
+import (
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
+)
+
+const (
+	kcalAgreement      = 0.08
+	kcalAgreementFloor = 2
+	titleRunesAtMost   = 100
+)
+
+type group []candidate
+
+func kcalAgree(a, b float64) bool {
+	return math.Abs(a-b) <= max(kcalAgreement*max(a, b), kcalAgreementFloor)
+}
+
+func (g group) agree() bool {
+	for i := range g {
+		for j := i + 1; j < len(g); j++ {
+			if !kcalAgree(g[i].Per100.Kcal, g[j].Per100.Kcal) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (g group) confirmed() group {
+	var out group
+	for _, c := range g {
+		if c.Confirmed {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func (g group) sites() int {
+	seen := map[string]bool{}
+	for _, c := range g {
+		seen[c.Site] = true
+	}
+	return len(seen)
+}
+
+func (g group) trusted() bool {
+	return len(g.confirmed()) > 0 || g.sites() >= 2
+}
+
+func outranks(a, b group) bool {
+	if (len(a.confirmed()) > 0) != (len(b.confirmed()) > 0) {
+		return len(a.confirmed()) > 0
+	}
+	if a.sites() != b.sites() {
+		return a.sites() > b.sites()
+	}
+	return len(a) > len(b)
+}
+
+func bestGroup(pool []candidate) (group, bool) {
+	var best group
+	for mask := 1; mask < 1<<len(pool); mask++ {
+		var g group
+		for i, c := range pool {
+			if mask&(1<<i) != 0 {
+				g = append(g, c)
+			}
+		}
+		if !g.agree() || !g.trusted() {
+			continue
+		}
+		if best == nil || outranks(g, best) {
+			best = g
+		}
+	}
+	return best, best != nil
+}
+
+func settle(key string, q Query, candidates []candidate, at time.Time) (models.BrandFood, bool) {
+	var exact, variants []candidate
+	for _, c := range candidates {
+		if c.Variant {
+			variants = append(variants, c)
+		} else {
+			exact = append(exact, c)
+		}
+	}
+	if g, ok := bestGroup(exact); ok {
+		return foodOf(key, q, g, at), true
+	}
+	if g, ok := bestGroup(variants); ok {
+		return foodOf(key, q, g, at), true
+	}
+	return models.BrandFood{Key: key, Brand: q.Brand, Product: q.Product, Title: productName(q), Missing: true, FoundAt: at}, false
+}
+
+func productName(q Query) string {
+	return strings.TrimSpace(q.Brand + " " + q.Product)
+}
+
+func foodOf(key string, q Query, g group, at time.Time) models.BrandFood {
+	source := g[0]
+	values := medianNutrition(g)
+	if confirmed := g.confirmed(); len(confirmed) > 0 {
+		source, values = confirmed[0], confirmed[0].Per100
+	}
+	return models.BrandFood{
+		Key:        key,
+		Brand:      q.Brand,
+		Product:    q.Product,
+		Title:      titleOf(q, source),
+		Kcal:       values.Kcal,
+		Protein:    values.Protein,
+		Fat:        values.Fat,
+		Carbs:      values.Carbs,
+		Fiber:      values.Fiber,
+		PackGrams:  medianOfPositive(g, func(c candidate) float64 { return c.PackGrams }),
+		PieceGrams: medianOfPositive(g, func(c candidate) float64 { return c.PieceGrams }),
+		Pieces:     int(math.Round(medianOfPositive(g, func(c candidate) float64 { return c.Pieces }))),
+		Source:     source.URL,
+		Sources:    sourcesOf(g),
+		FoundAt:    at,
+	}
+}
+
+func titleOf(q Query, source candidate) string {
+	name := productName(q)
+	label := clipped(source.Title)
+	if !source.Variant {
+		if label == "" {
+			return name
+		}
+		return label
+	}
+	if label == "" {
+		label = source.Site
+	}
+	return fmt.Sprintf("%s (близкий вариант той же линейки: %s)", name, label)
+}
+
+func clipped(title string) string {
+	if utf8.RuneCountInString(title) <= titleRunesAtMost {
+		return title
+	}
+	return string([]rune(title)[:titleRunesAtMost])
+}
+
+func sourcesOf(g group) []string {
+	ordered := append(g.confirmed(), unconfirmed(g)...)
+	var urls []string
+	for _, c := range ordered {
+		if !slices.Contains(urls, c.URL) {
+			urls = append(urls, c.URL)
+		}
+	}
+	return urls
+}
+
+func unconfirmed(g group) group {
+	var out group
+	for _, c := range g {
+		if !c.Confirmed {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func medianNutrition(g group) nutrition {
+	pick := func(field func(nutrition) float64) float64 {
+		values := make([]float64, 0, len(g))
+		for _, c := range g {
+			values = append(values, field(c.Per100))
+		}
+		return median(values)
+	}
+	return nutrition{
+		Kcal:    pick(func(n nutrition) float64 { return n.Kcal }),
+		Protein: pick(func(n nutrition) float64 { return n.Protein }),
+		Fat:     pick(func(n nutrition) float64 { return n.Fat }),
+		Carbs:   pick(func(n nutrition) float64 { return n.Carbs }),
+		Fiber:   pick(func(n nutrition) float64 { return n.Fiber }),
+	}
+}
+
+func medianOfPositive(g group, field func(candidate) float64) float64 {
+	var values []float64
+	for _, c := range g {
+		if v := field(c); v > 0 {
+			values = append(values, v)
+		}
+	}
+	return median(values)
+}
+
+func median(values []float64) float64 {
+	if len(values) == 0 {
+		return 0
+	}
+	sorted := slices.Sorted(slices.Values(values))
+	middle := len(sorted) / 2
+	if len(sorted)%2 == 1 {
+		return sorted[middle]
+	}
+	return rounded((sorted[middle-1] + sorted[middle]) / 2)
+}

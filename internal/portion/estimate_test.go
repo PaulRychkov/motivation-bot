@@ -7,6 +7,8 @@ import (
 	"math"
 	"math/rand"
 	"os"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +17,12 @@ import (
 type fakeCatalogue map[string][]Food
 
 func (f fakeCatalogue) Search(_ context.Context, query string, _ int) ([]Food, error) {
-	return f[query], nil
+	for name, foods := range f {
+		if strings.Join(contentWords(name), " ") == query {
+			return foods, nil
+		}
+	}
+	return nil, nil
 }
 
 type fixture struct {
@@ -186,6 +193,56 @@ func TestParseAmount(t *testing.T) {
 		unitOK := c.unit == "" || a.Unit == c.unit
 		if a.Grams != c.grams || a.ML != c.ml || a.Count != c.count || math.Abs(a.Sizing.Scale-c.scale) > 1e-9 || a.Sizing.Same != c.same || !unitOK {
 			t.Errorf("%q: got %+v", c.text, a)
+		}
+	}
+}
+
+func TestAmountsAsPeopleSayThem(t *testing.T) {
+	tables, err := DefaultTables()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		text string
+		want Amount
+	}{
+		{"1 упаковка 40г", Amount{Grams: 40, Share: 1, OfPack: true, Unit: UnitPack}},
+		{"2 батончика 25 г", Amount{Grams: 50, Share: 1, OfPack: true, Unit: UnitPack}},
+		{"90г упаковка половина упаковки", Amount{Grams: 45, Share: 1, OfPack: true, Unit: UnitPack}},
+		{"пачка 120 г, съел треть", Amount{Grams: 39.996, Share: 1, OfPack: true, Unit: UnitPack}},
+		{"3/4 от упаковки", Amount{Share: 0.75, OfPack: true, Unit: UnitPack}},
+		{"четверть пачки", Amount{Share: 0.25, OfPack: true, Unit: UnitPack}},
+		{"1/8 (одна штука)", Amount{Count: 1, Share: 1, Parts: 8, Unit: UnitPiece}},
+		{"1/2 стакана", Amount{Count: 0.5, Share: 1, Unit: UnitGlass}},
+		{"0.4", Amount{Count: 0.4, Share: 1, Bare: true, Unit: UnitPiece}},
+		{"60ккал 100мл выпито 0.6", Amount{Count: 0.6, Share: 1, Bare: true, Unit: UnitPiece, Kcal100: 60}},
+		{"бутылка 1 л, выпил 300 мл", Amount{ML: 300, Share: 1, Unit: UnitPiece}},
+		{"100 г - 250 ккал, съел 80 г", Amount{Grams: 80, Share: 1, Unit: UnitPiece, Kcal100: 250}},
+		{"410 ккал", Amount{Kcal: 410, Share: 1, Unit: UnitPiece}},
+		{"1 небольшой ломтик", Amount{Count: 1, Share: 1, Unit: UnitSlice}},
+		{"150", Amount{Grams: 150, Share: 1, Unit: UnitPiece}},
+		{"2 стакана", Amount{Count: 2, Share: 1, Unit: UnitGlass}},
+		{"2 упаковки", Amount{Count: 2, Share: 1, OfPack: true, Unit: UnitPack}},
+	}
+	for _, c := range cases {
+		got := tables.ParseAmount(c.text)
+		got.Raw, got.UnitWord, got.Sizing = "", "", Sizing{}
+		got.Grams = math.Round(got.Grams*1000) / 1000
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%q: got %+v, want %+v", c.text, got, c.want)
+		}
+	}
+}
+
+func TestNumbersAreReadFromFiguresAndWords(t *testing.T) {
+	tables, err := DefaultTables()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := tables.Numbers("четыре оладьи, пара ложек мёда и 0,2 кефира")
+	for _, want := range []float64{4, 2, 0.2} {
+		if !slices.Contains(got, want) {
+			t.Errorf("%v is missing in %v", want, got)
 		}
 	}
 }

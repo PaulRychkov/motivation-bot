@@ -43,19 +43,33 @@ type WorkoutReport struct {
 }
 
 type MealReport struct {
-	Token  string     `json:"token,omitempty"`
-	Record string     `json:"record,omitempty"`
-	Kind   string     `json:"kind,omitempty"`
-	Title  string     `json:"title,omitempty"`
-	Note   string     `json:"note,omitempty"`
-	Photo  string     `json:"photo,omitempty"`
-	At     *time.Time `json:"at,omitempty"`
-	Items  []MealItem `json:"items,omitempty"`
+	Token    string     `json:"token,omitempty"`
+	Record   string     `json:"record,omitempty"`
+	Kind     string     `json:"kind,omitempty"`
+	WholeDay bool       `json:"whole_day,omitempty"`
+	Title    string     `json:"title,omitempty"`
+	Note     string     `json:"note,omitempty"`
+	Photo    string     `json:"photo,omitempty"`
+	Date     string     `json:"date,omitempty"`
+	At       *time.Time `json:"at,omitempty"`
+	Items    []MealItem `json:"items,omitempty"`
+}
+
+type ProductLabel struct {
+	Title  string  `json:"title,omitempty"`
+	Pack   float64 `json:"pack,omitempty"`
+	Piece  float64 `json:"piece,omitempty"`
+	Pieces float64 `json:"pieces,omitempty"`
+	Source string  `json:"source,omitempty"`
 }
 
 type MealItem struct {
 	Name      string             `json:"name"`
+	English   string             `json:"english,omitempty"`
+	Brand     string             `json:"brand,omitempty"`
 	Amount    string             `json:"amount,omitempty"`
+	Addition  bool               `json:"addition,omitempty"`
+	Label     ProductLabel       `json:"label,omitzero"`
 	Grams     float64            `json:"grams,omitempty"`
 	Count     float64            `json:"count,omitempty"`
 	Group     string             `json:"group,omitempty"`

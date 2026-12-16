@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,39 +37,94 @@ func mealKindAt(at time.Time) string {
 	return "snack"
 }
 
-func (a *App) reportedMeal(ctx context.Context, p models.ChatProfile, in models.MealReport) (*forms.Meal, error) {
+type mealMoment struct {
+	date  string
+	at    time.Time
+	clock string
+	whole bool
+}
+
+const (
+	clockLayout   = "15:04"
+	dayMarkLayout = "02.01"
+	noonHour      = 12
+)
+
+func (a *App) mealMoment(ctx context.Context, p models.ChatProfile, in models.MealReport, kept tasksclient.Record) (mealMoment, error) {
 	loc, now := a.location(p), time.Now().UTC()
-	at := now
-	if in.At != nil {
-		at = in.At.UTC()
+	today := a.dayAt(ctx, p.ChatID, loc, now, now).Date
+	out := mealMoment{at: now, date: today, whole: in.WholeDay}
+	switch {
+	case in.At != nil:
+		out.at = in.At.UTC()
+		out.date = a.dayAt(ctx, p.ChatID, loc, out.at, now).Date
+	case in.Date != "" && in.Date != today && in.Date != logic.LocalDate(now, loc):
+		day, err := time.ParseInLocation(dayLayout, in.Date, loc)
+		if err != nil {
+			return out, fmt.Errorf("%w: день %q", models.ErrInvalid, in.Date)
+		}
+		out.at, out.date, out.whole = day.Add(noonHour*time.Hour).UTC(), in.Date, true
+	case in.Date == "" && kept.At != nil:
+		out.at, out.date = kept.At.UTC(), firstOf(kept.Date, a.dayAt(ctx, p.ChatID, loc, kept.At.UTC(), now).Date)
 	}
-	if at.After(now.Add(time.Hour)) {
-		return nil, fmt.Errorf("%w: еда в будущем", models.ErrInvalid)
+	if out.at.After(now.Add(time.Hour)) {
+		return out, fmt.Errorf("%w: еда в будущем", models.ErrInvalid)
 	}
+	var marks []string
+	if day, err := time.Parse(dayLayout, out.date); err == nil && out.date != today {
+		marks = append(marks, day.Format(dayMarkLayout))
+	}
+	if !out.whole {
+		marks = append(marks, out.at.In(loc).Format(clockLayout))
+	}
+	out.clock = strings.Join(marks, " ")
+	return out, nil
+}
+
+func (a *App) reportedMeal(ctx context.Context, p models.ChatProfile, in models.MealReport, run *uuid.UUID) (*forms.Meal, error) {
 	for _, it := range in.Items {
 		if strings.TrimSpace(it.Name) == "" {
 			return nil, fmt.Errorf("%w: у каждого продукта нужен name", models.ErrInvalid)
 		}
 	}
 	f := &forms.Meal{Record: in.Record, Kind: in.Kind, Title: strings.TrimSpace(in.Title), Note: strings.TrimSpace(in.Note), Source: sourceBot}
-	if f.Record == "" {
-		f.Record = newRecordID(p.ChatID, in.Token)
-	} else {
-		was, kept, err := a.keptMeal(ctx, f.Record)
+	if run != nil {
+		f.Run = run.String()
+	}
+	if f.Record == "" && len(in.Items) > 0 {
+		moment, err := a.mealMoment(ctx, p, in, tasksclient.Record{})
 		if err != nil {
 			return nil, err
 		}
-		if in.At == nil && kept.At != nil {
-			at = kept.At.UTC()
+		if f.Record, err = a.toldBefore(ctx, p.ChatID, f.Run, moment.date, in.Items); err != nil {
+			return nil, err
+		}
+	}
+	in.Record = f.Record
+	var kept tasksclient.Record
+	if f.Record == "" {
+		f.Record = newRecordID(p.ChatID, in.Token)
+	} else {
+		var was tasksclient.Meal
+		var err error
+		if was, kept, err = a.keptMeal(ctx, f.Record); err != nil {
+			return nil, err
 		}
 		f.Kind, f.Title, f.Photo = firstOf(f.Kind, was.Kind), firstOf(f.Title, was.Title), was.Photo
 		for _, it := range was.Items {
 			f.Items = append(f.Items, forms.Item(it))
 		}
 	}
-	f.Date, f.At, f.Clock = a.dayAt(ctx, p.ChatID, loc, at, now).Date, at.Format(time.RFC3339), at.In(loc).Format("15:04")
-	if f.Kind == "" {
-		f.Kind = mealKindAt(at.In(loc))
+	moment, err := a.mealMoment(ctx, p, in, kept)
+	if err != nil {
+		return nil, err
+	}
+	f.Date, f.At, f.Clock = moment.date, moment.at.Format(time.RFC3339), moment.clock
+	switch {
+	case in.WholeDay:
+		f.Kind = ""
+	case f.Kind == "" && !moment.whole && in.Record == "":
+		f.Kind = mealKindAt(moment.at.In(a.location(p)))
 	}
 	if len(in.Items) == 0 && len(f.Items) > 0 {
 		f.Show()
@@ -83,11 +139,11 @@ func (a *App) reportedMeal(ctx context.Context, p models.ChatProfile, in models.
 		f.Offer(dishes)
 		return f, nil
 	}
-	est, err := a.estimator(ctx, p.ChatID, f.Record)
+	est, err := a.estimator(ctx, p.ChatID, f.Record, moment.at)
 	if err != nil {
 		return nil, err
 	}
-	res := est.Estimate(ctx, linesOf(in.Items))
+	res := est.Estimate(ctx, est.Tables.SplitAll(linesOf(in.Items)))
 	for _, failure := range res.SearchErrors {
 		a.Log.Warn("поиск продукта", zap.Error(failure))
 	}
@@ -111,6 +167,74 @@ func (a *App) reportedMeal(ctx context.Context, p models.ChatProfile, in models.
 		}
 	}
 	return f, nil
+}
+
+const (
+	sameListLeast  = 4
+	sameListShare  = 0.7
+	sameRunShare   = 0.5
+	sameNameShare  = 0.5
+	mealFormsShown = 50
+)
+
+func (a *App) toldBefore(ctx context.Context, chatID int64, run, date string, items []models.MealItem) (string, error) {
+	tables, err := portion.DefaultTables()
+	if err != nil {
+		return "", fmt.Errorf("таблицы порций: %w", err)
+	}
+	var rows []models.Form
+	if err := a.DB.WithContext(ctx).Where("chat_id = ? AND kind = ? AND status <> ?", chatID, forms.KindMeal, models.FormCancelled).
+		Order("updated_at DESC").Limit(mealFormsShown).Find(&rows).Error; err != nil {
+		return "", fmt.Errorf("записи о еде: %w", err)
+	}
+	var said []string
+	for _, line := range tables.SplitAll(linesOf(items)) {
+		said = append(said, portion.DishKey(tables, line.Name))
+	}
+	for _, row := range rows {
+		form, err := forms.Load(row.Kind, row.State)
+		if err != nil {
+			continue
+		}
+		meal, ok := form.(*forms.Meal)
+		if !ok || meal.Date != date || meal.Record == "" || len(meal.Items) == 0 {
+			continue
+		}
+		known := make([]string, len(meal.Items))
+		for i, it := range meal.Items {
+			known[i] = portion.DishKey(tables, it.Name)
+		}
+		share := sharedNames(said, known)
+		if run != "" && meal.Run == run && share >= sameRunShare || len(said) >= sameListLeast && share >= sameListShare {
+			return meal.Record, nil
+		}
+	}
+	return "", nil
+}
+
+func sharedNames(a, b []string) float64 {
+	used := make([]bool, len(b))
+	same := 0
+	for _, name := range a {
+		for i, other := range b {
+			if !used[i] && sameName(name, other) {
+				used[i], same = true, same+1
+				break
+			}
+		}
+	}
+	return float64(same) / float64(max(len(a), len(b)))
+}
+
+func sameName(a, b string) bool {
+	wa, wb := strings.Fields(a), strings.Fields(b)
+	common := 0
+	for _, w := range wa {
+		if slices.Contains(wb, w) {
+			common++
+		}
+	}
+	return common > 0 && float64(common) >= sameNameShare*float64(max(len(wa), len(wb)))
 }
 
 func (a *App) keptMeal(ctx context.Context, record string) (tasksclient.Meal, tasksclient.Record, error) {
@@ -144,7 +268,7 @@ func linesOf(items []models.MealItem) []portion.Line {
 	out := make([]portion.Line, 0, len(items))
 	for _, it := range items {
 		out = append(out, portion.Line{
-			Name: strings.TrimSpace(it.Name), Amount: it.Amount, Grams: it.Grams, Count: it.Count, Group: it.Group, State: it.State,
+			Name: strings.TrimSpace(it.Name), English: it.English, Brand: it.Brand, Amount: it.Amount, Addition: it.Addition, Label: portion.Label(it.Label), Grams: it.Grams, Count: it.Count, Group: it.Group, State: it.State,
 			Flags: it.Flags, Per100: portion.Nutrients(it.Per100), Guess: it.Guess, GuessLow: it.GuessLow, GuessHigh: it.GuessHigh,
 			Query: strings.TrimSpace(it.Food),
 		})

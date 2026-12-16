@@ -174,9 +174,9 @@ func (c *Client) send(req *http.Request, out any) error {
 			} `json:"error"`
 		}
 		if json.Unmarshal(raw, &envelope) == nil && envelope.Error.Message != "" {
-			return fmt.Errorf("core %s: %s (%s)", resp.Status, envelope.Error.Message, envelope.Error.Code)
+			return &StatusError{Status: resp.StatusCode, Text: fmt.Sprintf("core %s: %s (%s)", resp.Status, envelope.Error.Message, envelope.Error.Code)}
 		}
-		return fmt.Errorf("core %s: %s", resp.Status, string(raw))
+		return &StatusError{Status: resp.StatusCode, Text: fmt.Sprintf("core %s: %s", resp.Status, string(raw))}
 	}
 	if out == nil {
 		return nil
@@ -186,3 +186,10 @@ func (c *Client) send(req *http.Request, out any) error {
 	}
 	return nil
 }
+
+type StatusError struct {
+	Status int
+	Text   string
+}
+
+func (e *StatusError) Error() string { return e.Text }

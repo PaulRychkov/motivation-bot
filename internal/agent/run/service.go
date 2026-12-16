@@ -35,6 +35,7 @@ type Service struct {
 	Skills       *skills.Library
 	Knowledge    *tools.Knowledge
 	Research     *tools.Research
+	Brands       tools.Brands
 	TasksBase    string
 	PomodoroBase string
 	Now          func() time.Time

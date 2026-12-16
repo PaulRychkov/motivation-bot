@@ -156,6 +156,7 @@ const (
 var unitAliases = map[string]Unit{
 	"шт": UnitPiece, "штука": UnitPiece, "штуки": UnitPiece, "штук": UnitPiece, "piece": UnitPiece, "pieces": UnitPiece, "pcs": UnitPiece, "pc": UnitPiece,
 	"item": UnitPiece, "items": UnitPiece, "кусок": UnitPiece, "куска": UnitPiece, "кусочек": UnitPiece, "кусочка": UnitPiece, "": UnitPiece,
+	"кольцо": UnitSlice, "кольца": UnitSlice, "колечко": UnitSlice, "колечка": UnitSlice, "колец": UnitSlice,
 	"ломтик": UnitSlice, "ломтика": UnitSlice, "ломтиков": UnitSlice, "slice": UnitSlice, "slices": UnitSlice, "долька": UnitSlice, "дольки": UnitSlice,
 	"ч. л.": UnitTeaspoon, "ч.л.": UnitTeaspoon, "чайная ложка": UnitTeaspoon, "tsp": UnitTeaspoon, "teaspoon": UnitTeaspoon, "teaspoons": UnitTeaspoon,
 	"дес. л.": UnitDessertSpoon, "десертных": UnitDessertSpoon, "десертная": UnitDessertSpoon, "десертные": UnitDessertSpoon, "десертная ложка": UnitDessertSpoon, "dessert_spoon": UnitDessertSpoon,
@@ -167,9 +168,18 @@ var unitAliases = map[string]Unit{
 	"порция": UnitPortion, "portion": UnitPortion, "serving": UnitPortion,
 }
 
+func knownUnit(word string) (Unit, bool) {
+	if word == "" {
+		return UnitPiece, false
+	}
+	if u, ok := unitAliases[word]; ok {
+		return u, true
+	}
+	return UnitPack, containerWord.MatchString(word)
+}
+
 func ParseUnit(text string) Unit {
-	key := strings.ToLower(strings.TrimSpace(text))
-	if u, ok := unitAliases[key]; ok {
+	if u, ok := knownUnit(strings.ToLower(strings.TrimSpace(text))); ok {
 		return u
 	}
 	return UnitPiece

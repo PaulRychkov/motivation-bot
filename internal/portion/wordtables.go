@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -20,6 +21,7 @@ const (
 	sizeScaleKind      = "scale"
 	sizeNumberKind     = "number"
 	sizeSameKind       = "same"
+	sizeShareKind      = "share"
 	modifierLeanKind   = "lean"
 	modifierRichKind   = "rich"
 	pieceSpoonUnit     = "spoon"
@@ -48,7 +50,7 @@ var (
 	profilesData string
 )
 
-var contextRank = map[string]int{contextDelivery: 0, contextHome: 1, contextCanteen: 2}
+var contextRank = map[string]int{contextCanteen: 0, contextHome: 1, contextDelivery: 2}
 
 type PortionRow struct {
 	NameRU  string
@@ -90,6 +92,7 @@ type ModifierRow struct {
 	Kind        string
 	FatFactor   float64
 	SugarFactor float64
+	Energy      float64
 	Source      string
 }
 
@@ -193,7 +196,7 @@ func (t *Tables) readSizes(text string) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", r["words"], err)
 		}
-		if r["kind"] != sizeScaleKind && r["kind"] != sizeNumberKind && r["kind"] != sizeSameKind {
+		if !slices.Contains([]string{sizeScaleKind, sizeNumberKind, sizeSameKind, sizeShareKind}, r["kind"]) {
 			return fmt.Errorf("%s: вид %q", r["words"], r["kind"])
 		}
 		t.words.Sizes = append(t.words.Sizes, SizeRow{Phrases: phrasesOf(r["words"]), Factor: factor, Kind: r["kind"], Source: r["source"]})
@@ -209,7 +212,8 @@ func (t *Tables) readModifiers(text string) error {
 	for _, r := range rows {
 		fat, err1 := r.number("fat_factor")
 		sugar, err2 := r.number("sugar_factor")
-		for _, err := range []error{err1, err2} {
+		energy, err3 := r.number("energy_factor")
+		for _, err := range []error{err1, err2, err3} {
 			if err != nil {
 				return fmt.Errorf("%s: %w", r["words"], err)
 			}
@@ -217,7 +221,7 @@ func (t *Tables) readModifiers(text string) error {
 		if r["kind"] != modifierLeanKind && r["kind"] != modifierRichKind {
 			return fmt.Errorf("%s: вид %q", r["words"], r["kind"])
 		}
-		t.words.Modifiers = append(t.words.Modifiers, ModifierRow{Phrases: phrasesOf(r["words"]), Kind: r["kind"], FatFactor: fat, SugarFactor: sugar, Source: r["source"]})
+		t.words.Modifiers = append(t.words.Modifiers, ModifierRow{Phrases: phrasesOf(r["words"]), Kind: r["kind"], FatFactor: fat, SugarFactor: sugar, Energy: energy, Source: r["source"]})
 	}
 	return nil
 }
@@ -255,6 +259,11 @@ func (t *Tables) Profile(group Group) (Nutrients, bool) {
 
 func findPhrase(tokens, phrase []string) int {
 	for start := 0; start+len(phrase) <= len(tokens); start++ {
+		if slices.Equal(tokens[start:start+len(phrase)], phrase) {
+			return start
+		}
+	}
+	for start := 0; start+len(phrase) <= len(tokens); start++ {
 		ok := true
 		for i, p := range phrase {
 			if closeness(tokens[start+i], p) == 0 {
@@ -276,28 +285,32 @@ func (r PortionRow) rank() int {
 	return contextRankDefault
 }
 
-func (t *Tables) FindPortion(query []string, group Group) (PortionRow, bool) {
+func (t *Tables) FindPortion(query []string, group Group) (PortionRow, float64) {
 	var best PortionRow
-	bestScore := 0.0
+	bestScore, bestRank := 0.0, 0.0
 	for _, r := range t.words.Portions {
-		if !r.Dish {
+		if !r.Dish || !carried(r.Group, group) {
 			continue
 		}
 		score := nameScore(query, r.phrases)
 		if score < portionMatchLeast {
 			continue
 		}
+		if !t.akin(r.Group, group) {
+			score *= foreignGroup
+		}
+		rank := score
 		switch {
 		case r.Group == group:
-			score += sameGroupBonus
+			rank += sameGroupBonus
 		case group != OtherFood:
-			score -= otherGroupCut
+			rank -= otherGroupCut
 		}
-		if score > bestScore || (score == bestScore && r.rank() < best.rank()) {
-			best, bestScore = r, score
+		if rank > bestRank || (rank == bestRank && r.rank() < best.rank()) {
+			best, bestScore, bestRank = r, score, rank
 		}
 	}
-	return best, bestScore > 0
+	return best, bestScore
 }
 
 func (t *Tables) GroupPortion(group Group) (PortionRow, bool) {
@@ -328,7 +341,7 @@ func pieceUnitFits(rowUnit string, u Unit) bool {
 	return false
 }
 
-func (t *Tables) FindPiece(query []string, u Unit) (PieceRow, bool) {
+func (t *Tables) FindPiece(query []string, u Unit) (PieceRow, float64) {
 	var best PieceRow
 	bestScore := 0.0
 	for _, r := range t.words.Pieces {
@@ -339,11 +352,12 @@ func (t *Tables) FindPiece(query []string, u Unit) (PieceRow, bool) {
 			best, bestScore = r, score
 		}
 	}
-	return best, bestScore > 0
+	return best, bestScore
 }
 
 type Sizing struct {
 	Scale  float64
+	Share  float64
 	Count  float64
 	Same   bool
 	Found  []string
@@ -351,28 +365,34 @@ type Sizing struct {
 }
 
 func (t *Tables) ReadSizes(tokens []string) Sizing {
-	out := Sizing{Scale: 1}
+	out := Sizing{Scale: 1, Share: whole}
 	used := make([]bool, len(tokens))
 	type hit struct {
 		row   SizeRow
 		start int
 		width int
+		exact bool
 	}
 	var hits []hit
 	for _, row := range t.words.Sizes {
 		for _, ph := range row.Phrases {
 			if start := findPhrase(tokens, ph); start != phraseNoMatch {
-				hits = append(hits, hit{row, start, len(ph)})
+				hits = append(hits, hit{row, start, len(ph), slices.Equal(tokens[start:start+len(ph)], ph)})
 			}
 		}
 	}
-	for i := range hits {
-		for j := i + 1; j < len(hits); j++ {
-			if hits[j].width > hits[i].width {
-				hits[i], hits[j] = hits[j], hits[i]
-			}
+	slices.SortStableFunc(hits, func(a, b hit) int {
+		if a.width != b.width {
+			return b.width - a.width
 		}
-	}
+		if a.exact != b.exact && a.exact {
+			return -1
+		}
+		if a.exact != b.exact {
+			return 1
+		}
+		return 0
+	})
 	for _, h := range hits {
 		clash := false
 		for k := h.start; k < h.start+h.width; k++ {
@@ -390,6 +410,8 @@ func (t *Tables) ReadSizes(tokens []string) Sizing {
 		switch h.row.Kind {
 		case sizeScaleKind:
 			out.Scale *= h.row.Factor
+		case sizeShareKind:
+			out.Share *= h.row.Factor
 		case sizeNumberKind:
 			if out.Count == 0 {
 				out.Count = h.row.Factor

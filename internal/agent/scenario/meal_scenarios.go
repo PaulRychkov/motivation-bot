@@ -82,7 +82,7 @@ func mealScenarios() []Scenario {
 	return []Scenario{{Name: "оценка еды не похожа на правду", Turns: []TurnSpec{
 		{
 			Say:         "за сегодня съел тарелку овсянки на молоке, миску куриного супа, порцию гречки с котлетой, яблоко и пару ложек сметаны",
-			Ideal:       [][]IdealCall{C("log_meal", `{"title":"Еда за день","items":[{"name":"Овсяная каша на молоке","amount":"тарелка","kcal":102,"protein":3.2,"fat":4.1,"carbs":14.2},{"name":"Суп куриный","amount":"миска","kcal":45,"protein":3.5,"fat":1.8,"carbs":3.8},{"name":"Гречка варёная","amount":"порция","kcal":101,"protein":3.4,"fat":0.6,"carbs":20},{"name":"Котлета домашняя","amount":"1","kcal":220,"protein":15,"fat":14,"carbs":8},{"name":"Яблоко","amount":"1","kcal":52,"protein":0.3,"fat":0.2,"carbs":12},{"name":"Сметана","amount":"пара ложек","kcal":162,"protein":2.6,"fat":15,"carbs":3.6}]}`)},
+			Ideal:       [][]IdealCall{C("log_meal", `{"title":"Еда за день","items":[{"name":"овсянка на молоке","english":"oatmeal made with milk","amount":"тарелка","group":"whole_grains"},{"name":"куриный суп","english":"chicken soup","amount":"миска","group":"ready_dishes"},{"name":"гречка","english":"buckwheat groats, cooked","amount":"порция","group":"whole_grains"},{"name":"котлета","english":"meat patty, fried","amount":"","group":"red_meat"},{"name":"яблоко","english":"apple, raw","amount":"","group":"fruit"},{"name":"сметана","english":"sour cream","amount":"пара ложек","group":"dairy"}]}`)},
 			IdealAnswer: done,
 			Check:       every(resultOnly, day.written),
 		},

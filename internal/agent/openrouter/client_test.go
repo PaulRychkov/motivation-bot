@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -189,7 +191,7 @@ func TestTheOtherModelAnswersWhileOneIsOverItsLimit(t *testing.T) {
 	if !slices.Equal(asked, []string{"main", "spare", "spare"}) {
 		t.Errorf("asked %v: a model over its limit is left alone until the time the gateway named", asked)
 	}
-	c.close("main", 0)
+	c.close(modelKey("main"), 0)
 	limited["main"] = false
 	if msg, err := c.Chat(ctx, ChatRequest{Model: "main"}); err != nil || msg.Model != "main" {
 		t.Errorf("the model must return when its limit is over: %+v %v", msg, err)
@@ -392,5 +394,68 @@ func TestAnswerFromReasoning(t *testing.T) {
 		if got := AnswerFromReasoning(in); got != want {
 			t.Errorf("AnswerFromReasoning(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestTheDirectRouteAnswersWhileTheProxyIsDown(t *testing.T) {
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Model string `json:"model"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		asked = append(asked, in.Model)
+		if in.Model == "spare" {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":{"message":"spare is not available in your region","type":"model_unavailable_in_region"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ок"}}]}`))
+	}))
+	defer srv.Close()
+	dead, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dead.Close()
+	c := New("k", srv.URL)
+	c.Interchangeable = []string{"main", "spare"}
+	c.ConnectTimeout = 200 * time.Millisecond
+	silent := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(&url.URL{Scheme: "socks5", Host: dead.Addr().String()})}}
+	c.routes = []route{{name: "proxy", http: silent}, {name: "direct", http: srv.Client()}}
+	started := time.Now()
+	for range 2 {
+		if msg, err := c.Chat(context.Background(), ChatRequest{Model: "spare"}); err != nil || msg.Content != "ок" || msg.Model != "main" {
+			t.Fatalf("msg=%+v err=%v", msg, err)
+		}
+	}
+	if time.Since(started) > time.Second {
+		t.Errorf("the silent proxy held the answer for %v", time.Since(started))
+	}
+	if !slices.Equal(asked, []string{"spare", "main", "main"}) {
+		t.Errorf("asked %v", asked)
+	}
+	c.close(c.routeKey(0), 0)
+	c.routes[0].http = srv.Client()
+	if _, err := c.Chat(context.Background(), ChatRequest{Model: "spare"}); err != nil || asked[3] != "spare" {
+		t.Errorf("a model closed on one route stays open on the other: asked %v, err %v", asked, err)
+	}
+}
+
+func TestABrokenConnectionIsTriedAgain(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls++; calls < 3 {
+			conn, _, _ := w.(http.Hijacker).Hijack()
+			_ = conn.Close()
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ок"}}]}`))
+	}))
+	defer srv.Close()
+	c := New("k", srv.URL)
+	c.RetryDelays = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	if msg, err := c.Chat(context.Background(), ChatRequest{Model: "m"}); err != nil || msg.Content != "ок" {
+		t.Fatalf("msg=%+v err=%v calls=%d", msg, err, calls)
 	}
 }

@@ -27,6 +27,20 @@ const formShown = "Форма уже показана Павлу, он види�
 type Desk struct {
 	mu    sync.Mutex
 	shown []string
+	told  map[string]bool
+}
+
+func (d *Desk) first(what string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.told[what] {
+		return false
+	}
+	if d.told == nil {
+		d.told = map[string]bool{}
+	}
+	d.told[what] = true
+	return true
 }
 
 func (d *Desk) Cards() []string {
@@ -91,6 +105,8 @@ type FormScope struct {
 	Silent  bool
 	MayAsk  func(ctx context.Context, tool, question string) error
 	Shelf   *foodphoto.Shelf
+	Said    string
+	Brands  Brands
 }
 
 func (s FormScope) open(ctx context.Context, in models.FormOpening) (string, error) {
@@ -128,6 +144,13 @@ func (s FormScope) moment(date, clock string) (*time.Time, error) {
 		return nil, err
 	}
 	return &at, nil
+}
+
+func (s FormScope) day(said string) (string, error) {
+	if strings.TrimSpace(said) == "" {
+		return "", nil
+	}
+	return parsePastDay(said, s.Now())
 }
 
 func listOf(item map[string]any, description string) map[string]any {
@@ -209,10 +232,8 @@ func (s FormScope) report(ctx context.Context, in workoutArgs, ask bool) (string
 		next := out.EndedAt.AddDate(0, 0, 1)
 		out.EndedAt = &next
 	}
-	if strings.TrimSpace(in.Date) != "" {
-		if out.Date, err = parsePastDay(in.Date, s.Now()); err != nil {
-			return "", err
-		}
+	if out.Date, err = s.day(in.Date); err != nil {
+		return "", err
 	}
 	return s.open(ctx, models.FormOpening{Kind: forms.KindWorkout, Workout: &out})
 }
@@ -266,19 +287,15 @@ func (s FormScope) addWorkout(to *Static) {
 }
 
 type mealItemArgs struct {
-	Name    string   `json:"name"`
-	Amount  string   `json:"amount"`
-	Grams   float64  `json:"grams"`
-	Group   string   `json:"group"`
-	State   string   `json:"state"`
-	Flags   []string `json:"flags"`
-	Guess   float64  `json:"guess"`
-	Food    string   `json:"food"`
-	Kcal    float64  `json:"kcal"`
-	Protein float64  `json:"protein"`
-	Fat     float64  `json:"fat"`
-	Carbs   float64  `json:"carbs"`
-	Fiber   float64  `json:"fiber"`
+	Name      string   `json:"name"`
+	English   string   `json:"english"`
+	Amount    string   `json:"amount"`
+	Brand     string   `json:"brand"`
+	BrandSaid string   `json:"brand_said"`
+	Addition  bool     `json:"addition"`
+	Group     string   `json:"group"`
+	State     string   `json:"state"`
+	Flags     []string `json:"flags"`
 }
 
 type mealArgs struct {
@@ -304,6 +321,7 @@ type reviseArgs struct {
 }
 
 const (
+	wholeDay   = "day"
 	answerRule = "Павлу уже показана карточка. Ответь ему ровно строкой из answer и ничем больше: без вопроса, оправдания, объяснения метода и пояснения про приблизительность."
 	itemStates = "raw dry boiled steamed stewed fried deep_fried baked grilled canned cured"
 )
@@ -379,29 +397,25 @@ func rowsText(rows []models.MealRow) string {
 
 func (s FormScope) addMeal(to *Static) {
 	item := obj(map[string]any{
-		"name":    prop("string", "продукт или блюдо по-русски, как сказал Павел, с тем как приготовлено: «гречка варёная»; одно блюдо — одна строка, масло, соус и напитки отдельно"),
-		"amount":  prop("string", "его слова о количестве дословно: «300мл», «3», «немного», «маленький кусочек», «пара ложек», «как вчера»; не сказал — пустая строка. Граммы сам не придумывай: количество считает код"),
-		"grams":   prop("number", "только если Павел сам назвал вес в граммах"),
-		"group":   prop("string", "группа продукта, одно из: "+strings.Join(groupIDs(), ", ")),
-		"state":   prop("string", "как приготовлено, одно из: "+strings.Join(strings.Fields(itemStates), ", ")),
-		"flags":   listOf(prop("string", ""), "слова Павла о составе как он их сказал: пп, диетический, без масла, без сахара, во фритюре, жирный"),
-		"guess":   prop("number", "вес порции в граммах, только если блюдо редкое и обычной порции ты не знаешь; иначе не передавай"),
-		"food":    prop("string", "id или точное название из food_search, если искал"),
-		"kcal":    prop("number", "на 100 г обычного блюда без поправки на «пп» и «без масла»: поправку сделает код"),
-		"protein": prop("number", "на 100 г"),
-		"fat":     prop("number", "на 100 г"),
-		"carbs":   prop("number", "на 100 г"),
-		"fiber":   prop("number", "на 100 г"),
-	}, "name", "amount", "kcal", "protein", "fat", "carbs")
+		"name":       prop("string", "что это и как приготовлено, словами Павла, без количества и без марки: «рис отварной», «котлета в томатном соусе», «печенье овсяное»"),
+		"english":    prop("string", "то же коротко по-английски для поиска в таблице продуктов: «rice, cooked», «meat patty with tomato sauce»"),
+		"amount":     prop("string", "всё, что он сказал о количестве этой еды, дословно и целиком, со всеми числами: «250мл», «2», «чуть-чуть», «большой кусок», «упаковка 90г, половина», «1/4 от пачки», «60ккал 100мл выпито 0.5», «как вчера»; не сказал — пустая строка"),
+		"brand":      prop("string", "официальное название марки, сети или производителя латиницей или как на упаковке, только если Павел её назвал; у обычной еды пусто"),
+		"brand_said": prop("string", "эта марка так, как её написал Павел"),
+		"addition":   prop("boolean", "true, если это посыпка или добавка внутри другого блюда: мёд в твороге, тёртый сыр на супе, ягоды сверху"),
+		"group":      prop("string", "группа продукта, одно из: "+strings.Join(groupIDs(), ", ")),
+		"state":      prop("string", "как приготовлено, одно из: "+strings.Join(strings.Fields(itemStates), ", ")),
+		"flags":      listOf(prop("string", ""), "слова Павла о составе как он их сказал: пп, диетический, без масла, без сахара, без бульона, во фритюре, жирный"),
+	}, "name", "english", "amount", "group")
 	to.Add("log_meal",
-		"Записать еду и показать Павлу таблицу по продуктам с калориями, БЖУ и клетчаткой; витамины и минералы посчитаются сами. Каждый продукт отдельной строкой. Ты только читаешь слова Павла: количество, размер и вес порции считает код. Фото из сообщения прикрепится само. Если фото разобрано и в сообщении есть блок, передай его номер в photo: продукты, веса и состав возьмутся из блока, items тогда только для нового продукта или когда Павел сам назвал вес или количество. Ответ — одна строка answer из результата.",
+		"Записать еду и показать Павлу таблицу по продуктам с калориями, БЖУ и клетчаткой; витамины и минералы посчитаются сами. Каждый продукт отдельной строкой. Ты только разбираешь слова Павла: вес порции, калории и БЖУ берёт код из базы блюд, у названной марки — со страницы производителя. Фото из сообщения прикрепится само. Если фото разобрано и в сообщении есть блок, передай его номер в photo: продукты, веса и состав возьмутся из блока, items тогда только для нового продукта или когда Павел сам назвал вес или количество. Ответ — одна строка answer из результата.",
 		obj(map[string]any{
 			"photo": prop("integer", "номер блока из разбора фото («Запиши: вызови log_meal с photo=1»); items блока переписывать не надо"),
 			"items": listOf(item, "всё съеденное по продуктам; с photo — только новый продукт или слова Павла о весе и количестве"),
 			"title": prop("string", "короткое название: «Гречка с курицей»"),
-			"kind":  enumProp([]string{"breakfast", "lunch", "dinner", "snack"}, "приём пищи; пусто — по времени"),
-			"date":  prop("string", "день: YYYY-MM-DD, «сегодня», «вчера»"),
-			"time":  prop("string", "когда ел, HH:MM; пусто — сейчас"),
+			"kind":  enumProp([]string{"breakfast", "lunch", "dinner", "snack", wholeDay}, "приём пищи; day — в сообщении еда за весь день; пусто — по времени"),
+			"date":  prop("string", "день, за который эта еда: YYYY-MM-DD, «сегодня», «вчера»; пусто — сегодня"),
+			"time":  prop("string", "когда ел, HH:MM, только если он назвал время"),
 			"meal":  prop("string", "номер записи, если исправляешь уже записанную еду"),
 			"note":  prop("string", "одна фраза Павлу под таблицей, только если она полезна"),
 		}),
@@ -421,9 +435,15 @@ func (s FormScope) addMeal(to *Static) {
 				}
 			}
 			out := models.MealReport{Title: in.Title, Kind: in.Kind, Note: in.Note, Token: s.token(args)}
+			if in.Kind == wholeDay {
+				out.Kind, out.WholeDay = "", true
+			}
 			var err error
 			if out.At, err = s.moment(in.Date, in.Time); err != nil {
 				return "", fmt.Errorf("time: %w", err)
+			}
+			if out.Date, err = s.day(in.Date); err != nil {
+				return "", fmt.Errorf("date: %w", err)
 			}
 			if out.Record, err = s.record(ctx, tasksclient.RecordMeal, in.Meal); err != nil {
 				return "", err
@@ -431,12 +451,8 @@ func (s FormScope) addMeal(to *Static) {
 			if len(s.Photos) > 0 {
 				out.Photo = s.Photos[0]
 			}
-			for _, it := range in.Items {
-				food := models.MealItem{Name: it.Name, Amount: it.Amount, Grams: it.Grams, Group: it.Group, State: it.State, Flags: it.Flags, Guess: it.Guess, Food: it.Food}
-				if it.Kcal > 0 {
-					food.Per100 = map[string]float64{"kcal": it.Kcal, "protein": it.Protein, "fat": it.Fat, "carbs": it.Carbs, "fiber": it.Fiber}
-				}
-				out.Items = append(out.Items, food)
+			if out.Items, err = s.eaten(ctx, in.Items); err != nil {
+				return "", err
 			}
 			if in.Photo != 0 {
 				out.Items = block.Merge(out.Items)
@@ -462,6 +478,9 @@ func (s FormScope) addMeal(to *Static) {
 			}
 			if in.Verdict == "" && in.TotalKcal <= 0 && len(in.Items) == 0 {
 				return "", fmt.Errorf("нужен verdict, total_kcal или items")
+			}
+			if err := s.revisionSaid(in); err != nil {
+				return "", err
 			}
 			req := models.MealRevise{Meal: in.Meal, Verdict: in.Verdict, TotalKcal: in.TotalKcal}
 			for _, it := range in.Items {
@@ -492,10 +511,14 @@ func (s FormScope) addMeal(to *Static) {
 			if err != nil {
 				return "", fmt.Errorf("time: %w", err)
 			}
+			day, err := s.day(in.Date)
+			if err != nil {
+				return "", fmt.Errorf("date: %w", err)
+			}
 			if err := s.ask(ctx, "show_dishes", "карточки частых блюд: выбери, что ел"); err != nil {
 				return "", err
 			}
-			return s.open(ctx, models.FormOpening{Kind: forms.KindMeal, Meal: &models.MealReport{At: at}})
+			return s.open(ctx, models.FormOpening{Kind: forms.KindMeal, Meal: &models.MealReport{At: at, Date: day}})
 		})
 }
 

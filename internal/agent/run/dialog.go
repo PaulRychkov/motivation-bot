@@ -174,6 +174,16 @@ func wrote(history []models.DialogMessage) bool {
 	return false
 }
 
+func saidBy(history []models.DialogMessage, asked string) string {
+	said := []string{asked}
+	for _, m := range history {
+		if m.Role == models.RoleUser && m.DeletedAt == nil {
+			said = append(said, m.Text())
+		}
+	}
+	return strings.Join(said, "\n")
+}
+
 func (s *Service) dialogSources(chatID int64, timezone string) []tools.Source {
 	clock := s.clockIn(timezone)
 	sources := []tools.Source{

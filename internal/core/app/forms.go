@@ -327,7 +327,7 @@ func (a *App) OpenForm(ctx context.Context, chatID int64, channel string, in mod
 		if card, opened, err := a.openedMeal(ctx, chatID, in.Meal.Token); err != nil || opened {
 			return card, err
 		}
-		form, err := a.reportedMeal(ctx, p, *in.Meal)
+		form, err := a.reportedMeal(ctx, p, *in.Meal, in.RunID)
 		if err != nil {
 			return models.FormCard{}, invalidFrom(err)
 		}

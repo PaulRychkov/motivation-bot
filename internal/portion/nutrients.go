@@ -10,6 +10,8 @@ const (
 	Fiber   = "fiber"
 	Sugar   = "sugar"
 
+	AddedSugar = "added_sugar"
+
 	kcalPerProtein = 4.0
 	kcalPerFat     = 9.0
 	kcalPerCarbs   = 4.0

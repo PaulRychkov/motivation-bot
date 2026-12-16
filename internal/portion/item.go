@@ -64,6 +64,8 @@ type Item struct {
 	LowSlack      float64
 	HighSlack     float64
 	Sure          bool
+	Pieces        float64
+	Origin        string
 	Scale         float64
 	Table         Nutrients `json:"-"`
 }

@@ -124,7 +124,7 @@ func itemText(it models.MealItem) string {
 
 func (p *Pipeline) mealItem(it portion.PhotoItem, line portion.Line, est portion.Item) models.MealItem {
 	out := models.MealItem{
-		Name: it.Name, Amount: line.Amount, Grams: line.Grams, Group: line.Group, State: line.State,
+		Name: it.Name, English: line.English, Amount: line.Amount, Grams: line.Grams, Group: line.Group, State: line.State,
 		Flags: line.Flags, Guess: line.Guess, GuessLow: line.GuessLow, GuessHigh: line.GuessHigh,
 	}
 	if out.State == string(portion.StateUnknown) {

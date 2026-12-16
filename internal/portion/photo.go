@@ -42,6 +42,7 @@ const (
 
 type PhotoItem struct {
 	Name       string
+	English    string
 	Group      Group
 	State      State
 	Likely     float64
@@ -202,7 +203,7 @@ func (t *Tables) pieceWeight(it SeenItem) (float64, bool) {
 	}
 	unit := ParseUnit(it.CountUnit)
 	query := contentWords(it.NameRU)
-	if row, ok := t.FindPiece(query, unit); ok {
+	if row, score := t.FindPiece(query, unit); score > 0 {
 		return row.Grams, true
 	}
 	if grams, ok := t.UnitGrams([]string{it.NameRU}, unit); ok {
@@ -226,12 +227,12 @@ func (t *Tables) reconcileItem(it SeenItem, env photoEnv, note PhotoNote) PhotoI
 	group := t.ParseGroup(it.Group)
 	state := ParseState(it.State)
 	if group == OtherFood {
-		if row, ok := t.FindPortion(contentWords(it.NameRU), OtherFood); ok {
+		if row, score := t.FindPortion(contentWords(it.NameRU), OtherFood); score > 0 {
 			group = row.Group
 		}
 	}
 	out := PhotoItem{
-		Name: it.NameRU, Group: group, State: state, Count: float64(it.Count), Flags: fatFlags(it, state),
+		Name: it.NameRU, English: it.NameEN, Group: group, State: state, Count: float64(it.Count), Flags: fatFlags(it, state),
 		Confidence: float64(it.Confidence), Doubt: it.Doubt, Photos: []Index{it.Photo}, Occluded: float64(it.Occluded),
 		View: note.View, Role: note.Role, ID: it.ID,
 	}
@@ -330,7 +331,7 @@ func (p PhotoItem) Amount() string {
 }
 
 func (p PhotoItem) Line() Line {
-	line := Line{Name: p.Name, Group: string(p.Group), State: string(p.State), Flags: append([]string(nil), p.Flags...), Per100: p.Per100}
+	line := Line{Name: p.Name, English: p.English, Group: string(p.Group), State: string(p.State), Flags: append([]string(nil), p.Flags...), Per100: p.Per100}
 	switch {
 	case p.Stated:
 		line.Grams = roundGrams(p.Likely)

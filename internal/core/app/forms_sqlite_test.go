@@ -280,7 +280,7 @@ func TestMealIsCountedByTheEngine(t *testing.T) {
 	}
 	var m tasksclient.Meal
 	rec := tasks.only(t, tasksclient.RecordMeal, &m)
-	if m.Items[0].FoodID != "1" || m.Items[0].Nutrients["kcal"] != 184 || m.Items[0].Nutrients["iron"] != 1.6 || m.Items[0].Estimated {
+	if m.Items[0].FoodID != "" || m.Items[0].Nutrients["kcal"] != 300 || m.Items[0].Nutrients["iron"] <= 0 || !strings.Contains(m.Items[0].Basis, "из базы блюд") || m.Items[0].Estimated {
 		t.Errorf("the weighed item %+v", m.Items[0])
 	}
 	if m.Items[1].FoodID != "" || m.Items[1].Nutrients["kcal"] != 300 || m.Items[1].Estimated {
@@ -320,6 +320,88 @@ func TestMealIsCountedByTheEngine(t *testing.T) {
 		if statuses[title] != status {
 			t.Errorf("the body thread has no %q with status %s: %v", title, status, statuses)
 		}
+	}
+}
+
+func TestFoodOfAPastDayStaysOnThatDay(t *testing.T) {
+	a, _, tasks := formsApp(t)
+	ctx := context.Background()
+	p, err := a.ProfileByChatID(ctx, testChatID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := time.Now().In(a.location(p)).AddDate(0, 0, -3)
+	in := models.MealReport{Date: day.Format("2006-01-02"), Title: "Еда за день", Items: []models.MealItem{{Name: "Плов", Amount: "порция"}}}
+	open := func() (models.FormCard, tasksclient.Record, tasksclient.Meal) {
+		t.Helper()
+		card, err := a.OpenForm(ctx, testChatID, contracts.ChannelTelegram, models.FormOpening{Kind: forms.KindMeal, Meal: &in})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m tasksclient.Meal
+		return card, tasks.only(t, tasksclient.RecordMeal, &m), m
+	}
+	card, rec, m := open()
+	if rec.Date != in.Date || rec.At == nil || rec.At.In(a.location(p)).Format("2006-01-02") != in.Date || m.Kind != "" {
+		t.Errorf("the record is on %s at %v, kind %q", rec.Date, rec.At, m.Kind)
+	}
+	if !strings.Contains(card.Text, day.Format("02.01")+" Еда за день") || strings.Contains(card.Text, "Ужин") || strings.Contains(card.Text, "Обед") {
+		t.Errorf("the card does not name the day: %s", card.Text)
+	}
+	in = models.MealReport{Record: rec.ID, Items: []models.MealItem{{Name: "Плов", Amount: "порция"}, {Name: "Чай", Amount: "200 мл"}}}
+	if _, again, m := open(); again.Date != rec.Date || !again.At.Equal(*rec.At) || len(m.Items) != 2 || m.Kind != "" {
+		t.Errorf("the corrected record moved to %s %v, %+v", again.Date, again.At, m)
+	}
+	in = models.MealReport{Date: time.Now().In(a.location(p)).AddDate(0, 0, 3).Format("2006-01-02"), Items: in.Items}
+	if _, err := a.OpenForm(ctx, testChatID, contracts.ChannelTelegram, models.FormOpening{Kind: forms.KindMeal, Meal: &in}); err == nil {
+		t.Error("food of the future was taken")
+	}
+}
+
+func TestTheSameListToldTwiceIsOneRecord(t *testing.T) {
+	a, _, tasks := formsApp(t)
+	ctx := context.Background()
+	first, second := uuid.New(), uuid.New()
+	tell := func(run uuid.UUID, token string, names ...string) {
+		t.Helper()
+		in := models.MealReport{Token: token}
+		for _, name := range names {
+			in.Items = append(in.Items, models.MealItem{Name: name, Amount: "порция"})
+		}
+		if _, err := a.OpenForm(ctx, testChatID, contracts.ChannelTelegram, models.FormOpening{Kind: forms.KindMeal, RunID: &run, Meal: &in}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tell(first, "a", "плов", "чай чёрный")
+	tell(first, "b", "плов узбекский", "чай чёрный")
+	var m tasksclient.Meal
+	tasks.only(t, tasksclient.RecordMeal, &m)
+	if len(m.Items) != 2 || m.Items[0].Name != "плов узбекский" {
+		t.Errorf("the repeated call of one run %+v", m.Items)
+	}
+	tell(second, "c", "чай чёрный")
+	if len(tasks.records) != 2 {
+		t.Errorf("%d records, want a second cup of tea as a new one", len(tasks.records))
+	}
+	tell(second, "d", "борщ", "гуляш", "рис", "компот", "хлеб")
+	tell(uuid.New(), "e", "борщ", "гуляш говяжий", "рис", "компот", "хлеб")
+	if len(tasks.records) != 3 {
+		t.Errorf("%d records, want the long list told again to correct its record", len(tasks.records))
+	}
+}
+
+func TestFoodOfTheWholeDayHasNoMealName(t *testing.T) {
+	a, _, tasks := formsApp(t)
+	card, err := a.OpenForm(context.Background(), testChatID, contracts.ChannelTelegram, models.FormOpening{Kind: forms.KindMeal, Meal: &models.MealReport{
+		WholeDay: true, Title: "Еда за день", Items: []models.MealItem{{Name: "Плов", Amount: "порция"}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m tasksclient.Meal
+	tasks.only(t, tasksclient.RecordMeal, &m)
+	if m.Kind != "" || !strings.HasPrefix(strings.TrimSpace(card.Text), "Еда за день") {
+		t.Errorf("kind %q, card %s", m.Kind, card.Text)
 	}
 }
 

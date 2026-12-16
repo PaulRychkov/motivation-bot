@@ -41,6 +41,8 @@ type AgentStore interface {
 	LatestOrder(ctx context.Context, chatID int64) (models.Order, bool, error)
 	GetOrder(ctx context.Context, chatID int64, id uuid.UUID) (models.Order, error)
 	SaveOrder(ctx context.Context, chatID int64, in models.Order) (models.Order, error)
+	BrandFood(ctx context.Context, key string) (models.BrandFood, bool, error)
+	SaveBrandFood(ctx context.Context, in models.BrandFood) (models.BrandFood, error)
 }
 
 func (h *Handler) agentRoutes(in *gin.RouterGroup) {
@@ -66,6 +68,8 @@ func (h *Handler) agentRoutes(in *gin.RouterGroup) {
 	in.GET("/orders/:chat_id/latest", h.latestOrder)
 	in.GET("/orders/:chat_id/:id", h.order)
 	in.PUT("/orders/:chat_id", h.saveOrder)
+	in.GET("/brands", h.brandFood)
+	in.PUT("/brands", h.saveBrandFood)
 }
 
 func (h *Handler) answer(c *gin.Context, status int, body any, err error) {

@@ -1,0 +1,180 @@
+package brand
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"unicode/utf8"
+)
+
+var (
+	errPageRefused      = errors.New("страница не отдана")
+	errTooManyRedirects = errors.New("слишком много перенаправлений")
+	errNotHTML          = errors.New("страница не текстовая")
+	errBadScheme        = errors.New("разрешены только http и https")
+)
+
+const (
+	pageBytesAtMost   = 2 << 20
+	redirectsAtMost   = 5
+	charsetProbeBytes = 4096
+	pageUserAgent     = "nutrition-check/1.0"
+	pageAccept        = "text/html,application/xhtml+xml,text/plain;q=0.9"
+	pageLanguages     = "ru,en;q=0.8"
+)
+
+var metaCharset = regexp.MustCompile(`(?i)<meta[^>]+charset\s*=\s*["']?([\w-]+)`)
+
+func (f *Finder) pageClient() *http.Client {
+	f.clientOnce.Do(func() {
+		base := f.HTTP
+		if base == nil {
+			base = guardedClient(f.addressPolicy())
+		}
+		client := *base
+		client.Jar = nil
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		f.client = &client
+	})
+	return f.client
+}
+
+func (f *Finder) fetchText(ctx context.Context, address string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, f.pageTimeout())
+	defer cancel()
+	current, err := url.Parse(address)
+	if err != nil {
+		return "", err
+	}
+	for hop := 0; hop <= redirectsAtMost; hop++ {
+		resp, err := f.get(ctx, current)
+		if err != nil {
+			return "", err
+		}
+		if next, redirected := redirectTarget(resp, current); redirected {
+			_ = resp.Body.Close()
+			current = next
+			continue
+		}
+		return readPage(resp)
+	}
+	return "", errTooManyRedirects
+}
+
+func (f *Finder) get(ctx context.Context, target *url.URL) (*http.Response, error) {
+	if target.Scheme != "http" && target.Scheme != "https" {
+		return nil, errBadScheme
+	}
+	if err := f.checkReachable(ctx, target.Hostname()); err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", pageUserAgent)
+	req.Header.Set("Accept", pageAccept)
+	req.Header.Set("Accept-Language", pageLanguages)
+	return f.pageClient().Do(req)
+}
+
+func redirectTarget(resp *http.Response, from *url.URL) (*url.URL, bool) {
+	switch resp.StatusCode {
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+	default:
+		return nil, false
+	}
+	location := resp.Header.Get("Location")
+	if location == "" {
+		return nil, false
+	}
+	next, err := from.Parse(location)
+	if err != nil {
+		return nil, false
+	}
+	return next, true
+}
+
+func readPage(resp *http.Response) (string, error) {
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("%w: %d", errPageRefused, resp.StatusCode)
+	}
+	contentType := resp.Header.Get("Content-Type")
+	if !textual(contentType) {
+		return "", errNotHTML
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, pageBytesAtMost))
+	if err != nil {
+		return "", err
+	}
+	return visibleText(decodePage(body, contentType)), nil
+}
+
+func textual(contentType string) bool {
+	if contentType == "" {
+		return true
+	}
+	kind, _, err := mime.ParseMediaType(contentType)
+	return err == nil && (strings.HasPrefix(kind, "text/") || kind == "application/xhtml+xml")
+}
+
+func decodePage(body []byte, contentType string) string {
+	if charsetOf(body, contentType) == "windows-1251" {
+		return decodeWindows1251(body)
+	}
+	return strings.ToValidUTF8(string(body), " ")
+}
+
+func charsetOf(body []byte, contentType string) string {
+	declared := ""
+	if _, params, err := mime.ParseMediaType(contentType); err == nil {
+		declared = params["charset"]
+	}
+	if declared == "" {
+		probe := body[:min(len(body), charsetProbeBytes)]
+		if found := metaCharset.FindSubmatch(probe); found != nil {
+			declared = string(found[1])
+		}
+	}
+	switch strings.ToLower(declared) {
+	case "windows-1251", "cp1251", "win-1251", "x-cp1251":
+		return "windows-1251"
+	}
+	return ""
+}
+
+const (
+	cyrillicCapitalA   = 0x410
+	windows1251Capital = 0xC0
+	windows1251Yo      = 0xA8
+	windows1251YoSmall = 0xB8
+	cyrillicYo         = 0x401
+	cyrillicYoSmall    = 0x451
+)
+
+func decodeWindows1251(body []byte) string {
+	var b strings.Builder
+	b.Grow(len(body) * 2)
+	for _, c := range body {
+		switch {
+		case c < utf8.RuneSelf:
+			b.WriteByte(c)
+		case c >= windows1251Capital:
+			b.WriteRune(rune(cyrillicCapitalA + int(c) - windows1251Capital))
+		case c == windows1251Yo:
+			b.WriteRune(cyrillicYo)
+		case c == windows1251YoSmall:
+			b.WriteRune(cyrillicYoSmall)
+		default:
+			b.WriteByte(' ')
+		}
+	}
+	return b.String()
+}

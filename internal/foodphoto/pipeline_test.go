@@ -263,8 +263,8 @@ func TestThePhotoBecomesBlocksForLogMeal(t *testing.T) {
 	if len(chicken.Flags) != 1 || chicken.Flags[0] != "на масле" || chicken.Group != "poultry" || chicken.State != "fried" {
 		t.Errorf("chicken flags %+v", chicken)
 	}
-	if rice.Food != "Рис варёный" || rice.Per100["kcal"] != 130 || rice.Per100["protein"] != 2.7 || rice.Per100["fiber"] != 0.4 {
-		t.Errorf("rice %+v", rice)
+	if rice.Guess != 180 || rice.Food != "" || len(rice.Per100) != 0 {
+		t.Errorf("rice of the dish base needs no composition from the photo: %+v", rice)
 	}
 	for _, want := range []string{"Блок 1", "куриная грудка жареная: 150 г (", "рис отварной: 180 г (", "photo=1", "items не переписывай"} {
 		if !strings.Contains(text, want) {

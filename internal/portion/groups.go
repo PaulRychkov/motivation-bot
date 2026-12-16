@@ -141,8 +141,10 @@ type Tables struct {
 	Densities  []DensityRow
 	Units      []UnitRow
 	References []ReferenceRow
+	Dishes     []DishRow
 	byGroup    map[Group]GroupInfo
 	words      *wordTables
+	vocabulary vocabulary
 }
 
 var loadTables = sync.OnceValues(readTables)
@@ -166,6 +168,13 @@ func readTables() (*Tables, error) {
 	if err := t.readWords(); err != nil {
 		return nil, err
 	}
+	if err := t.readDishes(canteenData, true); err != nil {
+		return nil, fmt.Errorf("canteen.tsv: %w", err)
+	}
+	if err := t.readDishes(cafeData, false); err != nil {
+		return nil, fmt.Errorf("cafe.tsv: %w", err)
+	}
+	t.readVocabulary()
 	return t, nil
 }
 

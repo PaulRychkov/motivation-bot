@@ -112,17 +112,19 @@ type printedFigures struct {
 }
 
 type candidate struct {
-	URL        string
-	Site       string
-	Title      string
-	Variant    bool
-	Quote      string
-	Printed    printedFigures
-	Per100     nutrition
-	PackGrams  float64
-	PieceGrams float64
-	Pieces     float64
-	Confirmed  bool
+	URL         string
+	Site        string
+	Title       string
+	Variant     bool
+	Quote       string
+	Printed     printedFigures
+	Per100      nutrition
+	PackGrams   float64
+	PieceGrams  float64
+	Pieces      float64
+	Confirmed   bool
+	Fetched     bool
+	Unreachable bool
 }
 
 const (

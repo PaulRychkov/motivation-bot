@@ -47,7 +47,7 @@ func (a *App) storePhoneAppHeartbeat(ctx context.Context, env cloudevents.Envelo
 	a.Log.Info("сигнал приложения телефона",
 		zap.Int64("chat_id", hb.ChatID), zap.String("device_id", hb.DeviceID), zap.String("version", hb.AppVersion),
 		zap.String("trigger", hb.Trigger), zap.Bool("enabled", hb.Enabled), zap.Strings("missing", ids),
-		zap.Int("pending", hb.Pending), zap.String("last_error", hb.LastError))
+		zap.Int("pending", hb.Pending), zap.String("last_error", hb.LastError), zap.String("last_exit", hb.LastExit()))
 	return models.IngestResult{Status: models.IngestStored, Received: 1, Stored: 1}, nil
 }
 

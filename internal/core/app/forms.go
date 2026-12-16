@@ -37,18 +37,27 @@ func (a *App) openForm(ctx context.Context, p models.ChatProfile, in formRequest
 	if err != nil {
 		return models.FormCard{}, fmt.Errorf("состояние формы: %w", err)
 	}
-	row, known, err := a.formBySubject(ctx, p.ChatID, in.Kind, in.Subject)
+	var row models.Form
+	var known bool
+	shown := ""
+	err = a.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		if row, known, err = a.lockedFormBySubject(tx, p.ChatID, in.Kind, in.Subject); err != nil {
+			return err
+		}
+		shown = ""
+		if row.DialogMessageID != nil {
+			shown = row.DialogMessageID.String()
+		}
+		row.ChatID, row.Kind, row.Subject = p.ChatID, in.Kind, in.Subject
+		row.Title, row.State, row.Status = view.Title, datatypes.JSON(state), statusOf(in.Form)
+		if err := tx.Save(&row).Error; err != nil {
+			return fmt.Errorf("форма: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
 		return models.FormCard{}, err
-	}
-	shown := ""
-	if row.DialogMessageID != nil {
-		shown = row.DialogMessageID.String()
-	}
-	row.ChatID, row.Kind, row.Subject = p.ChatID, in.Kind, in.Subject
-	row.Title, row.State, row.Status = view.Title, datatypes.JSON(state), statusOf(in.Form)
-	if err := a.DB.WithContext(ctx).Save(&row).Error; err != nil {
-		return models.FormCard{}, fmt.Errorf("форма: %w", err)
 	}
 	msg, err := a.post(ctx, p, post{
 		Text: view.Plain(), HTML: view.HTML(), Keyboard: view.Keyboard(row.ID.String()), FormID: &row.ID,
@@ -74,12 +83,26 @@ func (a *App) openForm(ctx context.Context, p models.ChatProfile, in formRequest
 }
 
 func (a *App) formBySubject(ctx context.Context, chatID int64, kind, subject string) (models.Form, bool, error) {
+	return formWhere(a.DB.WithContext(ctx), chatID, kind, subject)
+}
+
+func (a *App) lockedFormBySubject(tx *gorm.DB, chatID int64, kind, subject string) (models.Form, bool, error) {
+	return formWhere(lockingRows(tx), chatID, kind, subject)
+}
+
+func lockingRows(tx *gorm.DB) *gorm.DB { return tx.Clauses(clause.Locking{Strength: "UPDATE"}) }
+
+func formQuery(db *gorm.DB, chatID int64, kind, subject string) *gorm.DB {
+	return db.Where("chat_id = ? AND kind = ? AND subject = ?", chatID, kind, subject).Limit(1)
+}
+
+func formWhere(db *gorm.DB, chatID int64, kind, subject string) (models.Form, bool, error) {
 	fresh := models.Form{ID: uuid.New()}
 	if subject == "" {
 		return fresh, false, nil
 	}
 	var rows []models.Form
-	if err := a.DB.WithContext(ctx).Where("chat_id = ? AND kind = ? AND subject = ?", chatID, kind, subject).Limit(1).Find(&rows).Error; err != nil {
+	if err := formQuery(db, chatID, kind, subject).Find(&rows).Error; err != nil {
 		return fresh, false, fmt.Errorf("форма %s: %w", subject, err)
 	}
 	if len(rows) == 0 {
@@ -308,10 +331,14 @@ func (a *App) pressFromTelegram(ctx context.Context, upd contracts.TgUpdate) (bo
 
 const formOpeningTime = 2 * time.Minute
 
+func detached(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), formOpeningTime)
+}
+
 func (a *App) OpenForm(ctx context.Context, chatID int64, channel string, in models.FormOpening) (models.FormCard, error) {
 	a.openingMu.Lock()
 	defer a.openingMu.Unlock()
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), formOpeningTime)
+	ctx, cancel := detached(ctx)
 	defer cancel()
 	p, err := a.ProfileByChatID(ctx, chatID)
 	if err != nil {

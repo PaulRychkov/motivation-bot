@@ -61,27 +61,32 @@ type Dish struct {
 }
 
 type Meal struct {
-	Record string  `json:"record,omitempty"`
-	Run    string  `json:"run,omitempty"`
-	Token  string  `json:"token,omitempty"`
-	Date   string  `json:"date"`
-	At     string  `json:"at,omitempty"`
-	Clock  string  `json:"clock,omitempty"`
-	Kind   string  `json:"kind"`
-	Title  string  `json:"title"`
-	Items  []Item  `json:"items"`
-	Photo  string  `json:"photo,omitempty"`
-	Source string  `json:"source,omitempty"`
-	Note   string  `json:"note,omitempty"`
-	Day    string  `json:"day,omitempty"`
-	Dishes []Dish  `json:"dishes,omitempty"`
-	All    bool    `json:"all,omitempty"`
-	Screen string  `json:"screen"`
-	ItemAt int     `json:"item_at"`
-	Share  float64 `json:"share,omitempty"`
+	Record   string  `json:"record,omitempty"`
+	Run      string  `json:"run,omitempty"`
+	Token    string  `json:"token,omitempty"`
+	Date     string  `json:"date"`
+	At       string  `json:"at,omitempty"`
+	Clock    string  `json:"clock,omitempty"`
+	WholeDay bool    `json:"whole_day,omitempty"`
+	Kind     string  `json:"kind"`
+	Title    string  `json:"title"`
+	Items    []Item  `json:"items"`
+	Photo    string  `json:"photo,omitempty"`
+	Source   string  `json:"source,omitempty"`
+	Note     string  `json:"note,omitempty"`
+	Day      string  `json:"day,omitempty"`
+	Dishes   []Dish  `json:"dishes,omitempty"`
+	All      bool    `json:"all,omitempty"`
+	Screen   string  `json:"screen"`
+	ItemAt   int     `json:"item_at"`
+	Share    float64 `json:"share,omitempty"`
 
 	Confirmed bool   `json:"confirmed,omitempty"`
 	Verdict   string `json:"-"`
+}
+
+func (m *Meal) AllDay() bool {
+	return m.WholeDay || m.Kind == "" && !strings.Contains(m.Clock, ":")
 }
 
 func (m *Meal) Answer() string {

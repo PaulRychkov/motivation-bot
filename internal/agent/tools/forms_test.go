@@ -319,3 +319,19 @@ func TestARevisionTakesOnlyTheNumbersThatWereSaid(t *testing.T) {
 		t.Errorf("a said weight was refused: %v", err)
 	}
 }
+
+func TestTheMessageCompletesWhatTheModelLeftOut(t *testing.T) {
+	forms := &openedForms{}
+	srv := httptest.NewServer(forms)
+	t.Cleanup(srv.Close)
+	tool := NewStatic()
+	asked := "плов пп\nнемного салата из капусты"
+	FormScope{Core: coreclient.New(srv.URL), ChatID: 7, Desk: &Desk{}, Said: asked, Asked: asked}.addMeal(tool)
+	if _, err := logMeal(t, tool, `{"items":[{"name":"плов","amount":""},{"name":"салат из капусты","amount":""}]}`); err != nil {
+		t.Fatal(err)
+	}
+	items := forms.meals()[0].Items
+	if !reflect.DeepEqual(items[0].Flags, []string{"пп"}) || !strings.Contains(items[1].Amount, "немного") {
+		t.Errorf("items %+v", items)
+	}
+}

@@ -130,23 +130,23 @@ func TestInventedNumbersAreRefusedWhenNeitherConfirmedNorSeconded(t *testing.T) 
 	}
 }
 
-func TestRefusingSitesWithTwoAgreeingHostsAreAccepted(t *testing.T) {
-	for _, status := range []int{403, 429, 202} {
-		other := goodClaim("http://"+siteB+"/zorvex").with("kcal", 460).with("protein", 12).with("fat", 21).with("carbs", 54).
-			with("quote", "На 100 г: белки 12 г, жиры 21 г, углеводы 54 г, 460 ккал")
-		w := newWorld(t, answering(replyWith([]pageClaim{goodClaim("http://" + siteA + "/zorvex"), other})))
-		w.site.serveStatus(siteA+"/zorvex", status, "")
-		w.site.serveStatus(siteB+"/zorvex", status, "")
-		food, ok, err := w.finder.Find(context.Background(), zorvexQuery())
-		if err != nil || !ok {
-			t.Fatalf("status %d: ok=%v err=%v", status, ok, err)
-		}
-		if !near(food.Kcal, 456) || !near(food.Protein, 12.3) || len(food.Sources) != 2 {
-			t.Errorf("status %d: the median of the group was expected: %+v", status, food)
-		}
-		if food.Source != "http://"+siteA+"/zorvex" {
-			t.Errorf("status %d: source %q", status, food.Source)
-		}
+const pageWithoutNumbers = "<html><body><h1>Zorvex сухарики лосось и сыр</h1><p>Состав: пшеница, соль.</p></body></html>"
+
+func TestTwoAgreeingHostsThatWereFetchedAreAccepted(t *testing.T) {
+	other := goodClaim("http://"+siteB+"/zorvex").with("kcal", 460).with("protein", 12).with("fat", 21).with("carbs", 54).
+		with("quote", "На 100 г: белки 12 г, жиры 21 г, углеводы 54 г, 460 ккал")
+	w := newWorld(t, answering(replyWith([]pageClaim{goodClaim("http://" + siteA + "/zorvex"), other})))
+	w.site.serveHTML(siteA+"/zorvex", pageWithoutNumbers)
+	w.site.serveHTML(siteB+"/zorvex", pageWithoutNumbers)
+	food, ok, err := w.finder.Find(context.Background(), zorvexQuery())
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if !near(food.Kcal, 456) || !near(food.Protein, 12.3) || len(food.Sources) != 2 {
+		t.Errorf("the median of the group was expected: %+v", food)
+	}
+	if food.Source != "http://"+siteA+"/zorvex" {
+		t.Errorf("source %q", food.Source)
 	}
 }
 
@@ -396,7 +396,7 @@ func TestWeightsOfAgreeingPagesAreMedians(t *testing.T) {
 	}
 	w := newWorld(t, answering(replyWith([]pageClaim{weighed(siteA, 40, 10, 4), weighed(siteB, 50, 12.5, 4), weighed(siteC, 45, 11, 4)})))
 	for _, site := range []string{siteA, siteB, siteC} {
-		w.site.serveStatus(site+"/p", 403, "")
+		w.site.serveHTML(site+"/p", pageWithoutNumbers)
 	}
 	food, ok, err := w.finder.Find(context.Background(), zorvexQuery())
 	if err != nil || !ok {

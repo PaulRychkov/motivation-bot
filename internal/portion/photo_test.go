@@ -103,6 +103,31 @@ func TestPieceWeightBeatsBothEstimates(t *testing.T) {
 	}
 }
 
+func TestAPieceWeightThePhotoContradictsIsDropped(t *testing.T) {
+	cut := `{"id":"a","name_ru":"помидоры кусочками","group":"vegetables_other","state":"raw","count":3,"count_unit":"шт","photo":1,"grams":{"low":20,"likely":40,"high":70}}`
+	it := onlyItem(t, reconcile(t, visionWith(cut)))
+	if it.Piece || it.Source != sourceDirect || it.Likely != 40 {
+		t.Errorf("three bits of a tomato weigh %v by %q", it.Likely, it.Source)
+	}
+	whole := `{"id":"a","name_ru":"помидор","group":"vegetables_other","state":"raw","count":3,"count_unit":"шт","photo":1,"grams":{"low":250,"likely":320,"high":420}}`
+	if it := onlyItem(t, reconcile(t, visionWith(whole))); !it.Piece || it.Likely != 369 {
+		t.Errorf("three whole tomatoes weigh %v by %q", it.Likely, it.Source)
+	}
+	cherry := `{"id":"a","name_ru":"томаты черри","group":"vegetables_other","state":"raw","count":7,"count_unit":"шт","photo":1,"grams":{"low":90,"likely":120,"high":150}}`
+	if it := onlyItem(t, reconcile(t, visionWith(cherry))); !it.Piece || it.Likely != 119 {
+		t.Errorf("seven cherry tomatoes weigh %v by %q", it.Likely, it.Source)
+	}
+}
+
+func TestAHeapIsNotMultipliedByThePiecesInIt(t *testing.T) {
+	heap := `{"id":"a","name_ru":"миндаль","group":"nuts_seeds","state":"raw","count":%d,"count_unit":"шт","photo":1,"shape":"heap_cap","dims_cm":{"a":8,"b":8,"h":2},"fill":0.8}`
+	one := onlyItem(t, reconcile(t, visionWith(fmt.Sprintf(heap, 0)))).Volume.Likely
+	many := onlyItem(t, reconcile(t, visionWith(fmt.Sprintf(heap, 40)))).Volume.Likely
+	if one <= 0 || !near(many, one, 0.001) {
+		t.Errorf("a heap of forty weighs %v, the same heap %v", many, one)
+	}
+}
+
 func TestTheVesselCapacityLimitsALiquid(t *testing.T) {
 	milk := `{"id":"a","name_ru":"Молоко","group":"dairy","photo":1,"shape":"liquid_in_vessel","dims_cm":{"a":7,"h":14}%s}`
 	vessels := `,"vessels":[{"id":"v1","kind":"glass","capacity_ml":250}]`

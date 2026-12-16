@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -64,7 +65,10 @@ const (
 	storeMargin          = 10 * time.Second
 )
 
-var errUnfinished = errors.New("поиск не завершён")
+var (
+	errUnfinished       = errors.New("поиск не завершён")
+	errPagesUnreachable = errors.New("страницы продукта не открылись")
+)
 
 type flight struct {
 	once   sync.Once
@@ -278,11 +282,17 @@ func (f *Finder) conclude(ctx context.Context, j job, answer productPages, again
 	}
 	candidates := screenAll(answer.Claims)
 	f.confirm(ctx, j.query, candidates)
-	food, ok := settle(j.key, j.query, candidates, f.now())
+	unreachable := slices.ContainsFunc(candidates, func(c candidate) bool { return c.Unreachable })
+	fetched := slices.DeleteFunc(slices.Clone(candidates), func(c candidate) bool { return !c.Fetched })
+	food, ok := settle(j.key, j.query, fetched, f.now())
 	f.logger().Info("продукт бренда",
-		zap.String("key", j.key), zap.Int("claimed", len(answer.Claims)), zap.Int("checked", len(candidates)), zap.Bool("found", ok))
+		zap.String("key", j.key), zap.Int("claimed", len(answer.Claims)), zap.Int("checked", len(candidates)), zap.Int("fetched", len(fetched)), zap.Bool("found", ok))
 	if !ok && again {
 		return false
+	}
+	if !ok && unreachable {
+		f.finish(j, models.BrandFood{}, false, errPagesUnreachable)
+		return true
 	}
 	f.remember(ctx, food)
 	f.finish(j, food, ok, nil)
@@ -315,9 +325,10 @@ func (f *Finder) check(ctx context.Context, q Query, c *candidate) {
 	text, err := f.fetchText(ctx, c.URL)
 	if err != nil {
 		f.logger().Debug("страница не подтверждена", zap.String("url", c.URL), zap.Error(err))
-		c.PackGrams, c.PieceGrams, c.Pieces = printedWeights(*c, nil)
+		c.Unreachable = transientFetch(err)
 		return
 	}
+	c.Fetched = true
 	numbers := numbersIn(text)
 	c.Confirmed = mentionsBrand(text, q) && printedTogether(numbers, c.Printed)
 	c.PackGrams, c.PieceGrams, c.Pieces = printedWeights(*c, numbers)

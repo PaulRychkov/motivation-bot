@@ -333,6 +333,8 @@ func (a *App) mealFormRow(ctx context.Context, db *gorm.DB, chatID int64, ref st
 }
 
 func (a *App) ReviseMeal(ctx context.Context, chatID int64, in models.MealRevise) (models.MealRevision, error) {
+	ctx, cancel := detached(ctx)
+	defer cancel()
 	p, err := a.ProfileByChatID(ctx, chatID)
 	if err != nil {
 		return models.MealRevision{}, err
@@ -345,7 +347,7 @@ func (a *App) ReviseMeal(ctx context.Context, chatID int64, in models.MealRevise
 	var meal *forms.Meal
 	var out models.MealRevision
 	err = a.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND chat_id = ?", found.ID, chatID).First(&row).Error; err != nil {
+		if err := lockingRows(tx).Where("id = ? AND chat_id = ?", found.ID, chatID).First(&row).Error; err != nil {
 			return fmt.Errorf("форма: %w", err)
 		}
 		form, err := forms.Load(row.Kind, row.State)

@@ -7,6 +7,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
+
+	"go.uber.org/zap"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/brand"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
@@ -18,10 +21,25 @@ type Brands interface {
 }
 
 const (
-	oneOfIt      = 1
-	unclearWords = "unclear words"
-	unclearRule  = "ещё не записано: в базе блюд нет слов у строк: %s. Если это марка, сеть или название с упаковки — добавь этой строке brand и brand_said; если в слове опечатка — исправь name; если это обычная еда — оставь как есть. Остальные строки не меняй и вызови log_meal ещё раз со всеми строками"
+	brandLookupTimeout = 45 * time.Second
+	oneOfIt            = 1
+	unclearWords       = "unclear words"
+	unclearRule        = "ещё не записано: в базе блюд нет слов у строк: %s. Если это марка, сеть или название с упаковки — добавь этой строке brand и brand_said; если в слове опечатка — исправь name; если это обычная еда — оставь как есть. Остальные строки не меняй и вызови log_meal ещё раз со всеми строками"
 )
+
+func (s FormScope) brandTimeout() time.Duration {
+	if s.BrandTimeout > 0 {
+		return s.BrandTimeout
+	}
+	return brandLookupTimeout
+}
+
+func (s FormScope) logger() *zap.Logger {
+	if s.Log != nil {
+		return s.Log
+	}
+	return zap.NewNop()
+}
 
 func (s FormScope) unsaid(tables *portion.Tables, amount string) string {
 	if strings.TrimSpace(s.Said) == "" {
@@ -66,7 +84,18 @@ func (s FormScope) eaten(ctx context.Context, items []mealItemArgs) ([]models.Me
 	var queries []brand.Query
 	var branded []int
 	var unclear []string
+	names := make([]string, len(items))
 	for i, it := range items {
+		names[i] = it.Name
+	}
+	for i, it := range items {
+		heard := tables.Heard(s.Asked, it.Name, it.Brand+" "+it.BrandSaid, it.Amount, slices.Delete(slices.Clone(names), i, i+1))
+		it.Amount = heard.Amount
+		for _, flag := range heard.Flags {
+			if !slices.Contains(it.Flags, flag) {
+				it.Flags = append(it.Flags, flag)
+			}
+		}
 		if figure := s.unsaid(tables, it.Amount); figure != "" {
 			return nil, fmt.Errorf("%s: в словах Павла нет числа %s; в amount идут только его слова о количестве, дословно", it.Name, figure)
 		}
@@ -89,8 +118,13 @@ func (s FormScope) eaten(ctx context.Context, items []mealItemArgs) ([]models.Me
 	if len(queries) == 0 {
 		return out, nil
 	}
-	for k, found := range s.Brands.FindAll(ctx, queries) {
+	lookup, cancel := context.WithTimeout(ctx, s.brandTimeout())
+	defer cancel()
+	for k, found := range s.Brands.FindAll(lookup, queries) {
 		it := &out[branded[k]]
+		if found.Err != nil {
+			s.logger().Warn("марка не найдена из-за ошибки поиска", zap.String("brand", queries[k].Brand), zap.String("product", queries[k].Product), zap.Error(found.Err))
+		}
 		if !found.OK {
 			continue
 		}

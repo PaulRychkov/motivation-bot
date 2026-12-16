@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -101,10 +103,38 @@ func redirectTarget(resp *http.Response, from *url.URL) (*url.URL, bool) {
 	return next, true
 }
 
+type pageStatusError struct{ code int }
+
+func (e pageStatusError) Error() string { return fmt.Sprintf("%v: %d", errPageRefused, e.code) }
+
+func (e pageStatusError) Unwrap() error { return errPageRefused }
+
+func transientStatus(code int) bool {
+	switch code {
+	case http.StatusAccepted, http.StatusRequestTimeout, http.StatusTooEarly, http.StatusTooManyRequests:
+		return true
+	}
+	return code >= http.StatusInternalServerError
+}
+
+var definiteFailures = []error{ErrPrivateAddress, errBadScheme, errNotHTML, errTooManyRedirects}
+
+func transientFetch(err error) bool {
+	var refused pageStatusError
+	if errors.As(err, &refused) {
+		return transientStatus(refused.code)
+	}
+	if slices.ContainsFunc(definiteFailures, func(definite error) bool { return errors.Is(err, definite) }) {
+		return false
+	}
+	var missing *net.DNSError
+	return !errors.As(err, &missing) || !missing.IsNotFound
+}
+
 func readPage(resp *http.Response) (string, error) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("%w: %d", errPageRefused, resp.StatusCode)
+		return "", pageStatusError{code: resp.StatusCode}
 	}
 	contentType := resp.Header.Get("Content-Type")
 	if !textual(contentType) {

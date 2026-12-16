@@ -291,6 +291,9 @@ func (c *Client) sendRetrying(ctx context.Context, in ChatRequest) (string, int,
 			return in.Model, 0, nil, attempt, fmt.Errorf("marshal chat request: %w", err)
 		}
 		status, raw, retryAfter, err := c.send(ctx, c.routes[way.route], body)
+		if err != nil && ctx.Err() != nil {
+			return in.Model, status, raw, attempt + 1, err
+		}
 		gone, limited := unavailable(status, raw), status == http.StatusTooManyRequests
 		if failed := err != nil || gone || limited || status >= 500; !failed || attempt >= len(c.RetryDelays) {
 			return in.Model, status, raw, attempt + 1, err

@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/google/uuid"
+	"go.uber.org/zap"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/coreclient"
 	"github.com/PaulRychkov/motivation-bot/internal/core/forms"
@@ -106,7 +107,11 @@ type FormScope struct {
 	MayAsk  func(ctx context.Context, tool, question string) error
 	Shelf   *foodphoto.Shelf
 	Said    string
+	Asked   string
 	Brands  Brands
+	Log     *zap.Logger
+
+	BrandTimeout time.Duration
 }
 
 func (s FormScope) open(ctx context.Context, in models.FormOpening) (string, error) {
@@ -144,6 +149,18 @@ func (s FormScope) moment(date, clock string) (*time.Time, error) {
 		return nil, err
 	}
 	return &at, nil
+}
+
+func (s FormScope) mealMoment(date, clock string) (*time.Time, error) {
+	at, err := s.moment(date, clock)
+	if err != nil || at == nil || strings.TrimSpace(date) != "" {
+		return at, err
+	}
+	if _, notClock := ParseClock(clock); notClock != nil || !at.After(s.Now().Add(mealToldAhead)) {
+		return at, nil
+	}
+	earlier := at.AddDate(0, 0, -1)
+	return &earlier, nil
 }
 
 func (s FormScope) day(said string) (string, error) {
@@ -321,9 +338,10 @@ type reviseArgs struct {
 }
 
 const (
-	wholeDay   = "day"
-	answerRule = "Павлу уже показана карточка. Ответь ему ровно строкой из answer и ничем больше: без вопроса, оправдания, объяснения метода и пояснения про приблизительность."
-	itemStates = "raw dry boiled steamed stewed fried deep_fried baked grilled canned cured"
+	mealToldAhead = time.Hour
+	wholeDay      = "day"
+	answerRule    = "Павлу уже показана карточка. Ответь ему ровно строкой из answer и ничем больше: без вопроса, оправдания, объяснения метода и пояснения про приблизительность."
+	itemStates    = "raw dry boiled steamed stewed fried deep_fried baked grilled canned cured"
 )
 
 func groupIDs() []string {
@@ -439,7 +457,7 @@ func (s FormScope) addMeal(to *Static) {
 				out.Kind, out.WholeDay = "", true
 			}
 			var err error
-			if out.At, err = s.moment(in.Date, in.Time); err != nil {
+			if out.At, err = s.mealMoment(in.Date, in.Time); err != nil {
 				return "", fmt.Errorf("time: %w", err)
 			}
 			if out.Date, err = s.day(in.Date); err != nil {
@@ -507,7 +525,7 @@ func (s FormScope) addMeal(to *Static) {
 			if err := decodeArgs(args, &in); err != nil {
 				return "", err
 			}
-			at, err := s.moment(in.Date, in.Time)
+			at, err := s.mealMoment(in.Date, in.Time)
 			if err != nil {
 				return "", fmt.Errorf("time: %w", err)
 			}

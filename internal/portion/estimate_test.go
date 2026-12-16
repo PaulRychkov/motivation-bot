@@ -226,7 +226,7 @@ func TestAmountsAsPeopleSayThem(t *testing.T) {
 	}
 	for _, c := range cases {
 		got := tables.ParseAmount(c.text)
-		got.Raw, got.UnitWord, got.Sizing = "", "", Sizing{}
+		got.Sizing = Sizing{}
 		got.Grams = math.Round(got.Grams*1000) / 1000
 		if !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%q: got %+v, want %+v", c.text, got, c.want)

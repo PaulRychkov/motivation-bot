@@ -21,6 +21,28 @@ words	factor	kind	source
 восемь,восьми	8	number	words for eight
 девять,девяти	9	number	words for nine
 десять,десяти	10	number	words for ten
+одиннадцать,одиннадцати	11	number	words for eleven
+двенадцать,двенадцати	12	number	words for twelve
+тринадцать,тринадцати	13	number	words for thirteen
+четырнадцать,четырнадцати	14	number	words for fourteen
+пятнадцать,пятнадцати	15	number	words for fifteen
+шестнадцать,шестнадцати	16	number	words for sixteen
+семнадцать,семнадцати	17	number	words for seventeen
+восемнадцать,восемнадцати	18	number	words for eighteen
+девятнадцать,девятнадцати	19	number	words for nineteen
+двадцать,двадцати	20	number	words for twenty
+тридцать,тридцати	30	number	words for thirty
+сорок,сорока	40	number	words for forty
+пятьдесят,пятидесяти	50	number	words for fifty
+шестьдесят,шестидесяти	60	number	words for sixty
+семьдесят,семидесяти	70	number	words for seventy
+восемьдесят,восьмидесяти	80	number	words for eighty
+девяносто,девяноста	90	number	words for ninety
+сто,ста	100	number	words for one hundred
+двести,двухсот	200	number	words for two hundred
+триста,трехсот	300	number	words for three hundred
+четыреста,четырехсот	400	number	words for four hundred
+пятьсот,пятисот	500	number	words for five hundred
 как вчера,что и вчера,как обычно,как всегда,то же,то же самое,такой же,такая же,такое же,как в прошлый раз	1	same	marker of a dish eaten before; the amount is taken from the last record of the same dish
 треть,третью,трети,третья часть,третью часть	0.3333	share	the meaning of the word: an exact share of the named whole
 четверть,четвертинка,четвертинку,четвертую часть	0.25	share	the meaning of the word: an exact share of the named whole

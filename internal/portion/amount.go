@@ -12,6 +12,7 @@ const (
 	mlPerLiter   = 1000.0
 	maxStatedAmt = 20000.0
 	whole        = 1.0
+	halfShare    = 0.5
 	bareLitres   = 3.0
 	bareGrams    = 30.0
 )
@@ -23,11 +24,19 @@ const (
 	containerRaw = `(?:упаков|пачк|пачек|банк|банок|бутыл|короб|пакет|плитк|плиток|батончик|стаканчик)\p{L}*`
 )
 
+const (
+	halfMeasured = `(?:чайн|десертн|столов)\p{L}*\s+ложк\p{L}*|(?:стакан|чашк|кружк|ложк|литр|кило|куск|кусоч|ломт|штук|дольк)\p{L}*|` + containerRaw
+	mixedFigure  = `\d+\s+\d+/\d+`
+)
+
 var (
-	amountPattern     = regexp.MustCompile(`(\d+/\d+|` + decimalText + `)\s*(%?)\s*([\p{L}]+)?`)
+	amountPattern     = regexp.MustCompile(`(` + mixedFigure + `|\d+/\d+|` + decimalText + `)\s*(%?)\s*([\p{L}]+)?`)
 	multipliedPattern = regexp.MustCompile(`(` + decimalText + `)\s*(?:[\p{L}]+\s+)?(?:по|x|х|×|\*)\s*(` + decimalText + `)\s*([\p{L}]+)`)
 	rangePattern      = regexp.MustCompile(`(` + decimalText + `)\s*[-–—]\s*(` + decimalText + `)\s*([\p{L}]+)?`)
-	halfPattern       = regexp.MustCompile(`пол\s*(стакан\p{L}*|чашк\p{L}*|ложк\p{L}*|литр\p{L}*)`)
+	halfPattern       = regexp.MustCompile(`(^|[^\p{L}])пол[-\s]?(` + halfMeasured + `)`)
+	mixedPattern      = regexp.MustCompile(mixedFigure)
+	fractionPattern   = regexp.MustCompile(`\d+/\d+`)
+	sharedOfPattern   = regexp.MustCompile(`(?:^|[^\p{L}])(?:от|из)\s+\d`)
 	energyPerHundred  = regexp.MustCompile(`(` + decimalText + `)\s*` + energyWord + `\s*(?:/|на|в|за|[-–—:])?\s*` + perHundred)
 	hundredOfEnergy   = regexp.MustCompile(perHundred + `\s*(?:/|это|[-–—:=])?\s*(` + decimalText + `)\s*` + energyWord)
 	energyTotal       = regexp.MustCompile(`(` + decimalText + `)\s*` + energyWord)
@@ -47,25 +56,21 @@ var spoonAbbreviations = []struct {
 }
 
 type Amount struct {
-	Raw      string
-	Grams    float64
-	ML       float64
-	Count    float64
-	Unit     Unit
-	UnitWord string
-	Sizing   Sizing
-	Share    float64
-	Parts    float64
-	OfPack   bool
-	Bare     bool
-	Kcal     float64
-	Kcal100  float64
-	Like     []string
+	Grams   float64
+	ML      float64
+	Count   float64
+	Unit    Unit
+	Sizing  Sizing
+	Share   float64
+	Parts   float64
+	OfPack  bool
+	Bare    bool
+	Kcal    float64
+	Kcal100 float64
+	Like    []string
 }
 
 func (a Amount) Stated() bool { return a.Grams > 0 || a.ML > 0 }
-
-func (a Amount) Counted() bool { return a.Count > 0 }
 
 var figurePattern = regexp.MustCompile(decimalText)
 
@@ -81,7 +86,23 @@ func Figures(text string) []float64 {
 
 func (t *Tables) Numbers(text string) []float64 {
 	out := Figures(text)
-	tokens := words(strings.ToLower(text))
+	lower := strings.ToLower(text)
+	for _, found := range mixedPattern.FindAllString(lower, -1) {
+		if v, ok := parseNumber(found); ok {
+			out = append(out, v)
+		}
+	}
+	for _, found := range fractionPattern.FindAllString(lower, -1) {
+		if v, ok := parseNumber(found); ok {
+			out = append(out, v)
+		}
+	}
+	if halfPattern.MatchString(lower) {
+		out = append(out, halfShare)
+	}
+	_, spelled := t.spelledNumbers(lower)
+	out = append(out, spelled...)
+	tokens := words(lower)
 	for _, row := range t.words.Sizes {
 		if row.Kind == sizeSameKind {
 			continue
@@ -97,6 +118,11 @@ func (t *Tables) Numbers(text string) []float64 {
 }
 
 func parseNumber(text string) (float64, bool) {
+	if integer, fraction, ok := strings.Cut(strings.TrimSpace(text), " "); ok && strings.Contains(fraction, "/") {
+		base, okBase := parseNumber(integer)
+		part, okPart := parseNumber(strings.TrimSpace(fraction))
+		return base + part, okBase && okPart
+	}
 	if num, den, ok := strings.Cut(text, "/"); ok {
 		n, err1 := strconv.ParseFloat(num, 64)
 		d, err2 := strconv.ParseFloat(den, 64)
@@ -112,6 +138,8 @@ func parseNumber(text string) (float64, bool) {
 func measureWord(word string) (grams, ml float64, ok bool) {
 	switch {
 	case word == "кг" || strings.HasPrefix(word, "килогр") || word == "kg":
+		return gramsPerKg, 0, true
+	case word == "кило":
 		return gramsPerKg, 0, true
 	case word == "г" || word == "гр" || word == "g" || strings.HasPrefix(word, "грамм"):
 		return 1, 0, true
@@ -146,29 +174,18 @@ func cutNumber(text string, pattern *regexp.Regexp) (float64, string) {
 }
 
 type quantity struct {
-	grams, ml  float64
-	count      float64
-	share      float64
-	parts      float64
-	unit       Unit
-	unitWord   string
-	bare       bool
-	container  bool
-	multiplied bool
+	grams, ml float64
+	count     float64
+	share     float64
+	parts     float64
+	unit      Unit
+	bare      bool
+	container bool
 }
 
 func (q quantity) measured() bool { return q.grams > 0 || q.ml > 0 }
 
 func (q quantity) named() bool { return q.measured() || q.count > 0 || q.share > 0 }
-
-func unitAmong(tokens []string) (Unit, string) {
-	for _, tok := range tokens {
-		if u, ok := knownUnit(tok); ok {
-			return u, tok
-		}
-	}
-	return UnitPiece, ""
-}
 
 func (t *Tables) readQuantity(text string) quantity {
 	out := quantity{unit: UnitPiece, container: containerPattern.MatchString(text)}
@@ -176,7 +193,7 @@ func (t *Tables) readQuantity(text string) quantity {
 		count, ok1 := parseNumber(m[1])
 		each, ok2 := parseNumber(m[2])
 		if grams, ml, isMeasure := measureWord(m[3]); ok1 && ok2 && isMeasure {
-			out.grams, out.ml, out.multiplied = count*each*grams, count*each*ml, true
+			out.grams, out.ml = count*each*grams, count*each*ml
 			return out
 		}
 	}
@@ -186,7 +203,7 @@ func (t *Tables) readQuantity(text string) quantity {
 			continue
 		}
 		raw, word := text[at[2]:at[3]], ""
-		if at[6] >= 0 {
+		if at[6] >= 0 && !stopWords[text[at[6]:at[7]]] {
 			word = text[at[6]:at[7]]
 		}
 		value, ok := parseNumber(raw)
@@ -203,7 +220,7 @@ func (t *Tables) readQuantity(text string) quantity {
 			out.grams = value
 			continue
 		}
-		unit, unitWord := unitAmong(words(text[at[3]:]))
+		unit := unitAmong(words(text[at[3]:]))
 		if strings.Contains(raw, "/") && value < whole && !unit.Volumetric() {
 			if out.share == 0 {
 				out.share = value
@@ -214,7 +231,7 @@ func (t *Tables) readQuantity(text string) quantity {
 			continue
 		}
 		if out.count == 0 {
-			out.count, out.unit, out.unitWord = value, unit, unitWord
+			out.count, out.unit = value, unit
 			out.bare = word == "" && strings.ContainsAny(raw, ".,")
 		}
 	}
@@ -224,22 +241,20 @@ func (t *Tables) readQuantity(text string) quantity {
 	}
 	if out.count == 0 && sizing.Count > 0 {
 		out.count = sizing.Count
-		out.unit, out.unitWord = unitAmong(sizing.Remain)
+		out.unit = unitAmong(sizing.Remain)
 	}
 	return out
 }
 
 func (t *Tables) ParseAmount(text string) Amount {
 	lower := strings.ReplaceAll(strings.ToLower(text), "ё", "е")
-	lower = halfPattern.ReplaceAllString(lower, "0,5 $1")
-	for _, abbreviation := range spoonAbbreviations {
-		lower = abbreviation.pattern.ReplaceAllString(lower, abbreviation.replacement)
-	}
-	out := Amount{Raw: text, Unit: UnitPiece, Share: whole}
+	lower = halfPattern.ReplaceAllString(lower, "${1}0,5 $2")
+	lower, _ = t.spelledNumbers(spokenSpoons(lower))
+	out := Amount{Unit: UnitPiece, Share: whole}
 	out.Sizing = t.ReadSizes(words(lower))
 	if at := likePattern.FindStringSubmatch(lower); at != nil && !out.Sizing.Same {
 		like := t.ParseAmount(at[1])
-		like.Raw, like.Like, like.Count = text, t.nameTokens(at[1], nil), max(like.Count, 0)
+		like.Like, like.Count = t.nameTokens(at[1], nil), max(like.Count, 0)
 		if like.Count == 0 {
 			like.Count = whole
 		}
@@ -260,7 +275,7 @@ func (t *Tables) ParseAmount(text string) Amount {
 	if !eaten.measured() && eaten.share > 0 && container.measured() {
 		eaten.grams, eaten.ml, eaten.container = container.grams, container.ml, true
 	}
-	out.Count, out.Unit, out.UnitWord, out.Bare = eaten.count, eaten.unit, eaten.unitWord, eaten.bare
+	out.Count, out.Unit, out.Bare = eaten.count, eaten.unit, eaten.bare
 	out.OfPack = eaten.container
 	if eaten.share > 0 {
 		out.Share = eaten.share
@@ -273,11 +288,14 @@ func (t *Tables) ParseAmount(text string) Amount {
 	}
 	if eaten.measured() {
 		times := whole
-		if eaten.container {
+		switch {
+		case eaten.container:
 			times = out.Share
 			if eaten.unit == UnitPack && eaten.count > whole {
 				times *= eaten.count
 			}
+		case sharedOfPattern.MatchString(lower):
+			times = out.Share
 		}
 		out.Grams, out.ML, out.Count, out.Share, out.Parts = eaten.grams*times, eaten.ml*times, 0, whole, 0
 	}

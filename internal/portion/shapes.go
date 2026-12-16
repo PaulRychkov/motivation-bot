@@ -54,6 +54,8 @@ var shapeLogSigma = map[Shape]float64{
 
 func (s Shape) LogSigma() float64 { return shapeLogSigma[s] }
 
+func (s Shape) OneMass() bool { return s == ShapeHeapCap || s == ShapeLayer }
+
 type DensityKind string
 
 const (

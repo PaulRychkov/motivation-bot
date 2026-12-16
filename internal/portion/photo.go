@@ -3,6 +3,7 @@ package portion
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -165,7 +166,7 @@ func (t *Tables) volumeEstimate(it SeenItem, env photoEnv, group Group, state St
 	if ml <= 0 {
 		return estimate{}, false
 	}
-	if it.Count > 1 {
+	if it.Count > 1 && !shape.OneMass() {
 		ml *= float64(it.Count)
 	}
 	if limit := float64(vessel.CapacityML); limit > 0 && (kind == VesselBowl || kind == VesselMug || kind == VesselGlass) {
@@ -182,12 +183,20 @@ func (t *Tables) volumeEstimate(it SeenItem, env photoEnv, group Group, state St
 
 func sq(x float64) float64 { return x * x }
 
+func (e estimate) agrees(other estimate) bool {
+	return math.Abs(math.Log(e.mid/other.mid)) <= math.Log(disagreeRatio)
+}
+
+func (e estimate) contradictedBy(seen []estimate) bool {
+	return len(seen) > 0 && !slices.ContainsFunc(seen, e.agrees)
+}
+
 func fuse(a, b estimate) (estimate, float64, float64, bool) {
 	la, lb := math.Log(a.mid), math.Log(b.mid)
 	wa, wb := 1/sq(a.sigma), 1/sq(b.sigma)
 	mid := math.Exp((wa*la + wb*lb) / (wa + wb))
 	sigma := math.Sqrt(1 / (wa + wb))
-	if math.Abs(la-lb) <= math.Log(disagreeRatio) {
+	if a.agrees(b) {
 		out := estimate{mid: mid, sigma: sigma}
 		return out, out.low(), out.high(), false
 	}
@@ -239,12 +248,15 @@ func (t *Tables) reconcileItem(it SeenItem, env photoEnv, note PhotoNote) PhotoI
 	if it.Pack != nil && it.Pack.HasNutrition() {
 		out.Per100 = packPer100(it.Pack)
 	}
+	var seen []estimate
 	direct, hasDirect := directEstimate(it)
 	if hasDirect {
+		seen = append(seen, direct)
 		out.Direct = Range{Low: it.Grams.Low, Likely: it.Grams.Likely, High: it.Grams.High}
 	}
 	volume, hasVolume := t.volumeEstimate(it, env, group, state)
 	if hasVolume {
+		seen = append(seen, volume)
 		out.Volume = Range{Low: volume.low(), Likely: volume.mid, High: volume.high()}
 	}
 	if it.Pack != nil && it.Pack.NetGrams > 0 {
@@ -253,9 +265,10 @@ func (t *Tables) reconcileItem(it SeenItem, env photoEnv, note PhotoNote) PhotoI
 		return out
 	}
 	if each, ok := t.pieceWeight(it); ok {
-		e := estimate{mid: each * float64(it.Count), sigma: sigmaCount}
-		out.Likely, out.Low, out.High, out.Piece, out.Source = e.mid, e.low(), e.high(), true, sourcePiece
-		return out
+		if e := (estimate{mid: each * float64(it.Count), sigma: sigmaCount}); !e.contradictedBy(seen) {
+			out.Likely, out.Low, out.High, out.Piece, out.Source = e.mid, e.low(), e.high(), true, sourcePiece
+			return out
+		}
 	}
 	var fused estimate
 	switch {

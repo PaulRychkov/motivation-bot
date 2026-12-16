@@ -96,7 +96,8 @@ func (a *App) reportedMeal(ctx context.Context, p models.ChatProfile, in models.
 		if err != nil {
 			return nil, err
 		}
-		if f.Record, err = a.toldBefore(ctx, p.ChatID, f.Run, moment.date, in.Items); err != nil {
+		told := mealTelling{run: f.Run, kind: in.Kind, moment: moment, items: in.Items}
+		if f.Record, err = a.toldBefore(ctx, p.ChatID, told); err != nil {
 			return nil, err
 		}
 	}
@@ -110,7 +111,7 @@ func (a *App) reportedMeal(ctx context.Context, p models.ChatProfile, in models.
 		if was, kept, err = a.keptMeal(ctx, f.Record); err != nil {
 			return nil, err
 		}
-		f.Kind, f.Title, f.Photo = firstOf(f.Kind, was.Kind), firstOf(f.Title, was.Title), was.Photo
+		f.Kind, f.Title, f.Photo = firstOf(f.Kind, was.Kind), firstOf(f.Title, typedTitle(was)), was.Photo
 		for _, it := range was.Items {
 			f.Items = append(f.Items, forms.Item(it))
 		}
@@ -119,7 +120,7 @@ func (a *App) reportedMeal(ctx context.Context, p models.ChatProfile, in models.
 	if err != nil {
 		return nil, err
 	}
-	f.Date, f.At, f.Clock = moment.date, moment.at.Format(time.RFC3339), moment.clock
+	f.Date, f.At, f.Clock, f.WholeDay = moment.date, moment.at.Format(time.RFC3339), moment.clock, moment.whole
 	switch {
 	case in.WholeDay:
 		f.Kind = ""
@@ -175,23 +176,56 @@ const (
 	sameRunShare   = 0.5
 	sameNameShare  = 0.5
 	mealFormsShown = 50
+	sameMealWindow = 2 * time.Hour
 )
 
-func (a *App) toldBefore(ctx context.Context, chatID int64, run, date string, items []models.MealItem) (string, error) {
+type mealTelling struct {
+	run    string
+	kind   string
+	moment mealMoment
+	items  []models.MealItem
+}
+
+func (t mealTelling) fits(meal *forms.Meal) bool {
+	if t.moment.whole != meal.AllDay() {
+		return false
+	}
+	if t.moment.whole {
+		return true
+	}
+	if t.kind != "" && meal.Kind != "" && t.kind != meal.Kind {
+		return false
+	}
+	at, err := time.Parse(time.RFC3339, meal.At)
+	return err == nil && t.moment.at.Sub(at).Abs() <= sameMealWindow
+}
+
+func typedTitle(was tasksclient.Meal) string {
+	items := make([]forms.Item, 0, len(was.Items))
+	for _, it := range was.Items {
+		items = append(items, forms.Item(it))
+	}
+	if was.Title == itemNames(items) {
+		return ""
+	}
+	return was.Title
+}
+
+func (a *App) toldBefore(ctx context.Context, chatID int64, told mealTelling) (string, error) {
 	tables, err := portion.DefaultTables()
 	if err != nil {
 		return "", fmt.Errorf("таблицы порций: %w", err)
 	}
-	told, err := a.mealForms(ctx, chatID)
+	recorded, err := a.mealForms(ctx, chatID)
 	if err != nil {
 		return "", err
 	}
 	var said []string
-	for _, line := range tables.SplitAll(linesOf(items)) {
+	for _, line := range tables.SplitAll(linesOf(told.items)) {
 		said = append(said, portion.DishKey(tables, line.Name))
 	}
-	for _, meal := range told {
-		if meal.Date != date || meal.Record == "" || len(meal.Items) == 0 {
+	for _, meal := range recorded {
+		if meal.Date != told.moment.date || meal.Record == "" || len(meal.Items) == 0 || !told.fits(meal.Meal) {
 			continue
 		}
 		known := make([]string, len(meal.Items))
@@ -199,7 +233,7 @@ func (a *App) toldBefore(ctx context.Context, chatID int64, run, date string, it
 			known[i] = portion.DishKey(tables, it.Name)
 		}
 		share := sharedNames(said, known)
-		if run != "" && meal.Run == run && share >= sameRunShare || len(said) >= sameListLeast && share >= sameListShare {
+		if told.run != "" && meal.Run == told.run && share >= sameRunShare || len(said) >= sameListLeast && share >= sameListShare {
 			return meal.Record, nil
 		}
 	}

@@ -2,20 +2,22 @@ package portion
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 )
 
 const (
-	stemCut       = 2
-	stemLeast     = 3
-	wholeWord     = 1.0
-	sameStem      = 0.85
-	stemLengthGap = 1
-	queryShare    = 0.5
-	longWord      = 5
-	commonLeast   = 4
+	stemCut        = 2
+	shortStemLeast = 2
+	stemLeast      = 3
+	wholeWord      = 1.0
+	sameStem       = 0.85
+	stemLengthGap  = 1
+	queryShare     = 0.5
+	longWord       = 5
+	commonLeast    = 4
 )
 
 type record map[string]string
@@ -104,6 +106,12 @@ func closeness(a, b string) float64 {
 		}
 		return 0
 	}
+	if min(len([]rune(a)), len([]rune(b))) < longWord {
+		if caseVariant(a, b) {
+			return sameStem
+		}
+		return 0
+	}
 	if !related(a, b) {
 		return 0
 	}
@@ -139,11 +147,25 @@ func consonants(word string) string {
 	}, word)
 }
 
+var caseEndings = strings.Fields("а я о е ы и у ю й ь ой ей ью ом ем ам ям ах ях ов ев ами ями ых их ого его ому ему ым им ую юю ая яя ый ий ое ее ые ие")
+
+func caseVariant(a, b string) bool {
+	ra, rb := []rune(a), []rune(b)
+	common := 0
+	for common < min(len(ra), len(rb)) && ra[common] == rb[common] {
+		common++
+	}
+	ending := func(tail []rune) bool { return len(tail) == 0 || slices.Contains(caseEndings, string(tail)) }
+	for cut := common; cut >= max(shortStemLeast, common-endingShared); cut-- {
+		if ending(ra[cut:]) && ending(rb[cut:]) {
+			return true
+		}
+	}
+	return false
+}
+
 func related(a, b string) bool {
 	ra, rb := []rune(a), []rune(b)
-	if min(len(ra), len(rb)) < longWord {
-		return true
-	}
 	common := 0
 	for common < min(len(ra), len(rb)) && ra[common] == rb[common] {
 		common++

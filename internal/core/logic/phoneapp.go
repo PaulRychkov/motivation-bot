@@ -28,6 +28,20 @@ type PhoneAppCheck struct {
 // Health reports whether the check is about Health Connect, so the band data depends on it.
 func (c PhoneAppCheck) Health() bool { return strings.HasPrefix(c.ID, "health") }
 
+type PhoneAppExit struct {
+	At         string `json:"at"`
+	Reason     string `json:"reason"`
+	Text       string `json:"text"`
+	Importance int    `json:"importance"`
+}
+
+type PhoneAppLine struct {
+	At    string `json:"t"`
+	Level string `json:"level"`
+	Area  string `json:"area"`
+	Text  string `json:"msg"`
+}
+
 // PhoneAppHeartbeat is what the phone app sends after every collection run.
 type PhoneAppHeartbeat struct {
 	DeviceID       string            `json:"device_id"`
@@ -46,6 +60,15 @@ type PhoneAppHeartbeat struct {
 	Pending        int               `json:"pending"`
 	LastError      string            `json:"last_error"`
 	LastErrorAt    string            `json:"last_error_at"`
+	Exits          []PhoneAppExit    `json:"exits,omitempty"`
+	Journal        []PhoneAppLine    `json:"journal,omitempty"`
+}
+
+func (h PhoneAppHeartbeat) LastExit() string {
+	if len(h.Exits) == 0 {
+		return ""
+	}
+	return h.Exits[0].At + " " + h.Exits[0].Text
 }
 
 // PhoneAppState is the last heartbeat with the time the bot received it.

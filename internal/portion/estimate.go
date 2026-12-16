@@ -26,6 +26,7 @@ const (
 	photoSigmaLeast  = 0.08
 	photoSigmaMost   = 0.7
 	packLeeway       = 1.5
+	howLast          = "как в прошлый раз"
 
 	originSaid        = "цифра из твоих слов"
 	originGiven       = "состав передан с блюдом"
@@ -219,6 +220,7 @@ type reading struct {
 	found    []Food
 	last     LastPortion
 	known    bool
+	poured   bool
 }
 
 func (e *Estimator) read(line Line, found []Food, history History) (reading, Item) {
@@ -259,7 +261,19 @@ func (e *Estimator) read(line Line, found []Food, history History) (reading, Ite
 		item.Group = r.portion.Group
 	}
 	r.last, r.known = lastOf(history, item.Dish, r.same)
+	r.poured = e.poured(item)
 	return r, item
+}
+
+func (e *Estimator) poured(item Item) bool {
+	switch item.Group {
+	case Drinks:
+		return true
+	case Dairy, ReadyDishes:
+		density := e.Tables.Density([]string{item.Name}, item.Group, item.State, KindLiquid)
+		return density.Origin == originTable && density.Row != nil && density.Row.Kind == KindLiquid
+	}
+	return false
 }
 
 func (s Sizing) repeats(other Sizing) bool {
@@ -309,7 +323,7 @@ func (i *Item) band(info GroupInfo) {
 func (i *Item) say(r reading) {
 	have := i.Per100[Kcal]
 	want := r.amount.Kcal100
-	if ml := r.millilitres(i.Group); want > 0 && ml > 0 && i.Grams.Mid > 0 {
+	if ml := r.millilitres(); want > 0 && ml > 0 && i.Grams.Mid > 0 {
 		want *= ml / i.Grams.Mid
 	}
 	if want == 0 && i.Grams.Mid > 0 {
@@ -329,11 +343,18 @@ func (i *Item) say(r reading) {
 	}
 }
 
-func (r reading) millilitres(group Group) float64 {
-	if group == Drinks && r.amount.ML == 0 {
+func (r reading) millilitres() float64 {
+	if r.poured && r.amount.ML == 0 {
 		return r.amount.inLitres()
 	}
 	return r.amount.ML
+}
+
+func countOrOne(count float64) float64 {
+	if count > 0 {
+		return count
+	}
+	return whole
 }
 
 func (e *Estimator) grams(item *Item, r reading) {
@@ -345,7 +366,7 @@ func (e *Estimator) grams(item *Item, r reading) {
 	if count == 0 && line.Count > 0 {
 		count = line.Count
 	}
-	ml := r.millilitres(item.Group)
+	ml := r.millilitres()
 	switch {
 	case line.Grams > 0:
 		set(EvidenceStated, line.Grams, sigmaStated, fmt.Sprintf("%s г", number(line.Grams)))
@@ -366,10 +387,14 @@ func (e *Estimator) grams(item *Item, r reading) {
 		set(EvidenceStated, mid, sigmaStated, basis)
 		return
 	}
-	times := max(1, count)
+	times := countOrOne(count)
 	if count > 0 || amount.OfPack {
 		if each, how, ok := e.pieceGrams(item, r); ok {
-			set(EvidenceCount, times*each*r.scale*r.share, sigmaCount, countBasis(times*r.share, each*r.scale, amount.Sizing.Found, how))
+			evidence, sigma := EvidenceCount, sigmaCount
+			if how == howLast {
+				evidence, sigma = EvidenceLast, sigmaLast
+			}
+			set(evidence, times*each*r.scale*r.share, sigma, countBasis(times*r.share, each*r.scale, amount.Sizing.Found, how))
 			item.Pieces = times * r.share
 			return
 		}
@@ -423,7 +448,7 @@ func (e *Estimator) labelled(item *Item, r reading, count float64) (float64, str
 		item.Pieces = count
 		return tell(count, piece, "шт")
 	case amount.Unit == UnitPack && label.Pack > 0 && (count > 0 || amount.OfPack), amount.OfPack && label.Pack > 0:
-		item.Pieces = max(1, count) * r.share
+		item.Pieces = countOrOne(count) * r.share
 		return tell(item.Pieces, label.Pack, "уп.")
 	case count > 0 && piece > 0:
 		item.Pieces = count * r.share
@@ -555,7 +580,7 @@ func (e *Estimator) pieceGrams(item *Item, r reading) (float64, string, bool) {
 		return grams, "", true
 	}
 	if r.same && r.last.Piece > 0 {
-		return r.last.Piece, "как в прошлый раз", true
+		return r.last.Piece, howLast, true
 	}
 	if r.portions || r.same && r.known {
 		return 0, "", false

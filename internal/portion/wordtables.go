@@ -25,9 +25,7 @@ const (
 	modifierLeanKind   = "lean"
 	modifierRichKind   = "rich"
 	pieceSpoonUnit     = "spoon"
-	pieceHandfulUnit   = "handful"
 	pieceSliceUnit     = "slice"
-	pieceMLUnit        = "ml"
 	phraseNoMatch      = -1
 	sizeScaleLeast     = 0.1
 	sizeScaleMost      = 4.0
@@ -102,6 +100,7 @@ type wordTables struct {
 	Sizes     []SizeRow
 	Modifiers []ModifierRow
 	Profiles  map[Group]Nutrients
+	Numerals  map[string]float64
 }
 
 func phrasesOf(list string) [][]string {
@@ -115,7 +114,7 @@ func phrasesOf(list string) [][]string {
 }
 
 func (t *Tables) readWords() error {
-	t.words = &wordTables{Profiles: map[Group]Nutrients{}}
+	t.words = &wordTables{Profiles: map[Group]Nutrients{}, Numerals: map[string]float64{}}
 	if err := t.readPortions(portionsData); err != nil {
 		return fmt.Errorf("portions.tsv: %w", err)
 	}
@@ -199,7 +198,16 @@ func (t *Tables) readSizes(text string) error {
 		if !slices.Contains([]string{sizeScaleKind, sizeNumberKind, sizeSameKind, sizeShareKind}, r["kind"]) {
 			return fmt.Errorf("%s: вид %q", r["words"], r["kind"])
 		}
-		t.words.Sizes = append(t.words.Sizes, SizeRow{Phrases: phrasesOf(r["words"]), Factor: factor, Kind: r["kind"], Source: r["source"]})
+		row := SizeRow{Phrases: phrasesOf(r["words"]), Factor: factor, Kind: r["kind"], Source: r["source"]}
+		t.words.Sizes = append(t.words.Sizes, row)
+		if row.Kind != sizeNumberKind {
+			continue
+		}
+		for _, phrase := range row.Phrases {
+			if len(phrase) == 1 {
+				t.words.Numerals[phrase[0]] = factor
+			}
+		}
 	}
 	return nil
 }

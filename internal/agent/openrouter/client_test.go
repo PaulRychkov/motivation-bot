@@ -442,6 +442,31 @@ func TestTheDirectRouteAnswersWhileTheProxyIsDown(t *testing.T) {
 	}
 }
 
+func TestACallerThatGaveUpDoesNotCloseTheRoute(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+	c := New("k", srv.URL)
+	deadline, stop := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer stop()
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	for name, ctx := range map[string]context.Context{"deadline": deadline, "cancel": cancelled} {
+		if _, err := c.Chat(ctx, ChatRequest{Model: "m"}); err == nil {
+			t.Fatalf("%s: a call that nobody waits for succeeded", name)
+		}
+		if _, wait := c.open([]string{"m"}); wait > 0 {
+			t.Errorf("%s: the caller gave up and the route was closed for %v", name, wait)
+		}
+	}
+}
+
 func TestABrokenConnectionIsTriedAgain(t *testing.T) {
 	calls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

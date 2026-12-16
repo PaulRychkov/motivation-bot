@@ -2,6 +2,7 @@ package portion
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -155,17 +156,28 @@ const (
 
 var unitAliases = map[string]Unit{
 	"шт": UnitPiece, "штука": UnitPiece, "штуки": UnitPiece, "штук": UnitPiece, "piece": UnitPiece, "pieces": UnitPiece, "pcs": UnitPiece, "pc": UnitPiece,
-	"item": UnitPiece, "items": UnitPiece, "кусок": UnitPiece, "куска": UnitPiece, "кусочек": UnitPiece, "кусочка": UnitPiece, "": UnitPiece,
+	"item": UnitPiece, "items": UnitPiece, "кусок": UnitPiece, "куска": UnitPiece, "кусочек": UnitPiece, "кусочка": UnitPiece,
 	"кольцо": UnitSlice, "кольца": UnitSlice, "колечко": UnitSlice, "колечка": UnitSlice, "колец": UnitSlice,
 	"ломтик": UnitSlice, "ломтика": UnitSlice, "ломтиков": UnitSlice, "slice": UnitSlice, "slices": UnitSlice, "долька": UnitSlice, "дольки": UnitSlice,
-	"ч. л.": UnitTeaspoon, "ч.л.": UnitTeaspoon, "чайная ложка": UnitTeaspoon, "tsp": UnitTeaspoon, "teaspoon": UnitTeaspoon, "teaspoons": UnitTeaspoon,
-	"дес. л.": UnitDessertSpoon, "десертных": UnitDessertSpoon, "десертная": UnitDessertSpoon, "десертные": UnitDessertSpoon, "десертная ложка": UnitDessertSpoon, "dessert_spoon": UnitDessertSpoon,
-	"ст. л.": UnitTablespoon, "ст.л.": UnitTablespoon, "столовая ложка": UnitTablespoon, "tbsp": UnitTablespoon, "tablespoon": UnitTablespoon, "tablespoons": UnitTablespoon,
+	"tsp": UnitTeaspoon, "teaspoon": UnitTeaspoon, "teaspoons": UnitTeaspoon, "dessert_spoon": UnitDessertSpoon,
+	"tbsp": UnitTablespoon, "tablespoon": UnitTablespoon, "tablespoons": UnitTablespoon,
 	"ложка": UnitTablespoon, "ложки": UnitTablespoon, "ложек": UnitTablespoon, "ложку": UnitTablespoon,
-	"чайных": UnitTeaspoon, "стаканов": UnitGlass, "чашек": UnitCup, "кусков": UnitPiece, "кусочков": UnitPiece,
+	"стаканов": UnitGlass, "чашек": UnitCup, "кусков": UnitPiece, "кусочков": UnitPiece,
 	"стакан": UnitGlass, "стакана": UnitGlass, "glass": UnitGlass, "чашка": UnitCup, "чашки": UnitCup, "cup": UnitCup, "cups": UnitCup,
 	"упаковка": UnitPack, "пачка": UnitPack, "pack": UnitPack, "package": UnitPack, "банка": UnitPack,
 	"порция": UnitPortion, "portion": UnitPortion, "serving": UnitPortion,
+}
+
+var spoonAdjective = regexp.MustCompile(`^(чайн|десертн|столов)(?:ая|ой|ую|ые|ых|ыми|ое|ом)$`)
+
+var spoonOfAdjective = map[string]Unit{"чайн": UnitTeaspoon, "десертн": UnitDessertSpoon, "столов": UnitTablespoon}
+
+func spoonKind(word string) (Unit, bool) {
+	found := spoonAdjective.FindStringSubmatch(word)
+	if found == nil {
+		return UnitPiece, false
+	}
+	return spoonOfAdjective[found[1]], true
 }
 
 func knownUnit(word string) (Unit, bool) {
@@ -175,14 +187,44 @@ func knownUnit(word string) (Unit, bool) {
 	if u, ok := unitAliases[word]; ok {
 		return u, true
 	}
+	if u, ok := spoonKind(word); ok {
+		return u, true
+	}
 	return UnitPack, containerWord.MatchString(word)
 }
 
+func unitAmong(tokens []string) Unit {
+	first := UnitPiece
+	for _, token := range tokens {
+		if u, ok := knownUnit(token); ok {
+			first = u
+			break
+		}
+	}
+	if first != UnitTablespoon {
+		return first
+	}
+	for _, token := range tokens {
+		if u, ok := spoonKind(token); ok {
+			return u
+		}
+	}
+	return first
+}
+
 func ParseUnit(text string) Unit {
-	if u, ok := knownUnit(strings.ToLower(strings.TrimSpace(text))); ok {
+	lower := strings.ToLower(strings.TrimSpace(text))
+	if u, ok := unitAliases[lower]; ok {
 		return u
 	}
-	return UnitPiece
+	return unitAmong(words(spokenSpoons(lower)))
+}
+
+func spokenSpoons(text string) string {
+	for _, abbreviation := range spoonAbbreviations {
+		text = abbreviation.pattern.ReplaceAllString(text, abbreviation.replacement)
+	}
+	return text
 }
 
 func (u Unit) Volumetric() bool {

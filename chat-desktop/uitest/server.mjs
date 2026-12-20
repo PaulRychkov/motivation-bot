@@ -90,6 +90,7 @@ function reset() {
     uploaded: [],
     runFetches: 0,
     sent: [],
+    pressed: [],
   }
   holdUntil = 0
 }
@@ -191,6 +192,22 @@ async function api(req, res, url) {
     void answer(text, attachments)
     return send(202, { sent_at: ago(0) })
   }
+  if (path === 'buttons') {
+    const { data } = JSON.parse(raw)
+    const asked = state.messages.find((m) => (m.buttons ?? []).some((b) => b.data === data))
+    if (!asked) return send(400, { error: { message: 'такой кнопки нет' } })
+    state.pressed.push(data)
+    const label = asked.buttons.find((b) => b.data === data).text
+    asked.buttons = null
+    emit({ type: 'message', message: asked })
+    const pressed = message('user', label, 0, { origin: 'button' })
+    state.messages.push(pressed)
+    emit({ type: 'message', message: pressed })
+    const reply = message('assistant', data.endsWith(':yes') ? '«Сборы в зал» начат в 06:43.' : 'Понял, спрошу ещё раз через 10 мин.', 0)
+    state.messages.push(reply)
+    emit({ type: 'message', message: reply })
+    return send(202, { pressed_at: ago(0) })
+  }
   if (path === 'attachments') {
     const id = randomUUID()
     await wait(Number(req.headers['x-test-delay'] ?? 150))
@@ -256,13 +273,23 @@ function control(req, res, url) {
     state.runs.push(live)
     emit({ type: 'run', run: eventRun(live) })
   }
+  if (url.pathname === '/test/ask') {
+    const asked = message('assistant', 'Начал собираться? По плану с 06:40.', 0, {
+      buttons: [
+        { text: 'Да, начал', data: 'q:q-1:yes' },
+        { text: 'Ещё нет', data: 'q:q-1:no' },
+      ],
+    })
+    state.messages.push(asked)
+    emit({ type: 'message', message: asked })
+  }
   if (url.pathname === '/test/say') {
     const said = message('assistant', query.get('text') ?? 'Новое сообщение', 0)
     state.messages.push(said)
     emit({ type: 'message', message: said })
   }
   res.setHeader('Content-Type', 'application/json')
-  res.end(JSON.stringify({ sent: state.sent, sizes: state.uploaded, uploaded: state.uploaded.length, runFetches: state.runFetches }))
+  res.end(JSON.stringify({ sent: state.sent, sizes: state.uploaded, uploaded: state.uploaded.length, runFetches: state.runFetches, pressed: state.pressed }))
 }
 
 reset()

@@ -25,6 +25,7 @@ interface ServerState {
   sizes: number[]
   uploaded: number
   runFetches: number
+  pressed: string[]
 }
 
 const state = async (page: Page, path = '/test/state') => (await (await page.request.get(path)).json()) as ServerState
@@ -674,6 +675,22 @@ test('the table of a meal fits the phone without scrolling', async ({ page }) =>
   expect(fits).toBe(true)
   await assertFits(page, 'форма блюд')
   await shot(page, 'meal-form')
+})
+
+test('a question of the bot is answered with the same buttons as in Telegram', async ({ page }) => {
+  await enter(page)
+  await page.request.get('/test/ask')
+  const asked = page.getByTestId('bot').filter({ hasText: 'Начал собираться?' })
+  await expect(asked.getByRole('button', { name: 'Да, начал' })).toBeVisible()
+  await expect(asked.getByRole('button', { name: 'Ещё нет' })).toBeVisible()
+  if (isPhone()) expect((await asked.getByRole('button', { name: 'Да, начал' }).boundingBox())!.height).toBeGreaterThanOrEqual(48)
+  await shot(page, 'question')
+  await asked.getByRole('button', { name: 'Да, начал' }).click()
+  await expect.poll(async () => (await state(page)).pressed).toEqual(['q:q-1:yes'])
+  await expect(page.getByTestId('mine').filter({ hasText: 'Да, начал' })).toBeVisible()
+  await expect(page.getByText('«Сборы в зал» начат в 06:43.')).toBeVisible()
+  await expect(asked.getByRole('button')).toHaveCount(0)
+  await assertFits(page, 'question')
 })
 
 test('only the send button is filled', async ({ page }) => {

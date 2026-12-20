@@ -339,7 +339,7 @@ func replyWith(products ...[]pageClaim) string {
 	return string(raw)
 }
 
-var numberedLine = regexp.MustCompile(`(?m)^\d+\. бренд:`)
+var numberedLine = regexp.MustCompile(`(?m)^\d+\. как написал пользователь:`)
 
 func productCount(req openrouter.ChatRequest) int {
 	return len(numberedLine.FindAllString(req.Messages[len(req.Messages)-1].Content, -1))

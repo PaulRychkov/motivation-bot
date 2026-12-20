@@ -14,6 +14,7 @@ type Query struct {
 	Said    string
 	Product string
 	Message string
+	Counted bool
 }
 
 const (

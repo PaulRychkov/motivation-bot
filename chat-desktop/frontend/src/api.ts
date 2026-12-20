@@ -88,6 +88,10 @@ export class Api {
     return this.write('forms', { kind })
   }
 
+  answer(data: string): Promise<unknown> {
+    return this.write('buttons', { data })
+  }
+
   press(form: string, act: string): Promise<FormCard> {
     return this.write(`forms/${form}/press`, { act })
   }

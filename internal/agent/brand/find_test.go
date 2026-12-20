@@ -205,7 +205,7 @@ func TestSiblingFlavourIsReturnedAndMarkedInTheTitle(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("ok=%v err=%v", ok, err)
 	}
-	if want := "Zorvex сухарики лосось сыр (близкий вариант той же линейки: Zorvex сухарики лук)"; food.Title != want {
+	if want := "сухарики лосось сыр зорвекс (близкий вариант той же линейки: Zorvex сухарики лук)"; food.Title != want {
 		t.Fatalf("title %q, want %q", food.Title, want)
 	}
 }

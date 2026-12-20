@@ -179,7 +179,13 @@ export interface Message {
   edited_at?: string | null
   deleted_at?: string | null
   form?: FormCard | null
+  buttons?: MessageButton[] | null
   created_at: string
+}
+
+export interface MessageButton {
+  text: string
+  data: string
 }
 
 export interface Thread extends Tokens {

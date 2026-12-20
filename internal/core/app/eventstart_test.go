@@ -187,6 +187,53 @@ func TestYesButtonRecordsStartAndStopsQuestions(t *testing.T) {
 	}
 }
 
+func TestTheAppPressesTheSameStartButtons(t *testing.T) {
+	f := newGymFixture(t)
+	f.tick(400)
+	q := f.questions(t)[0]
+	var asked models.DialogMessage
+	if err := f.a.DB.Where("role = ? AND buttons IS NOT NULL", models.RoleAssistant).First(&asked).Error; err != nil {
+		t.Fatalf("the question keeps its buttons for the app: %v", err)
+	}
+	if !strings.Contains(string(asked.Buttons), logic.QuestionCallback(q.ID.String(), "yes")) || !strings.Contains(string(asked.Buttons), "Ещё нет") {
+		t.Fatalf("buttons of the question %s", asked.Buttons)
+	}
+	sent, _ := json.Marshal(contracts.TgSent{CorrelationID: correlationQuestion + q.ID.String(), ChatID: testChatID, MessageID: 501, DialogID: asked.ID.String()})
+	if err := f.a.HandleKafka(context.Background(), kafkax.TopicTgSent, nil, sent); err != nil {
+		t.Fatal(err)
+	}
+	before := len(f.outgoing(t))
+	upd := contracts.TgUpdate{ChatID: testChatID, CallbackData: logic.QuestionCallback(q.ID.String(), "yes"), Channel: contracts.ChannelApp, Date: f.at(402)}
+	b, _ := json.Marshal(upd)
+	if err := f.a.HandleKafka(context.Background(), kafkax.TopicTgUpdates, nil, b); err != nil {
+		t.Fatal(err)
+	}
+	var runs []models.EventRun
+	f.a.DB.Find(&runs)
+	if len(runs) != 1 || !runs[0].StartedAt.Equal(f.at(402)) {
+		t.Fatalf("the press in the app records the start like Telegram does: %+v", runs)
+	}
+	var now models.DialogMessage
+	f.a.DB.Where("id = ?", asked.ID).First(&now)
+	if len(now.Buttons) != 0 {
+		t.Fatalf("answered buttons stay: %s", now.Buttons)
+	}
+	msgs := f.outgoing(t)[before:]
+	var unbuttoned, confirmed bool
+	for _, m := range msgs {
+		unbuttoned = unbuttoned || (m.EditMessageID == 501 && len(m.Buttons) == 0 && len(m.Keyboard) == 0)
+		confirmed = confirmed || strings.Contains(m.Text, "начат в 06:42")
+	}
+	if !unbuttoned || !confirmed {
+		t.Fatalf("Telegram loses the buttons and gets the same confirmation: %+v", msgs)
+	}
+	var pressed []models.DialogMessage
+	f.a.DB.Where("role = ?", models.RoleUser).Find(&pressed)
+	if len(pressed) != 1 || pressed[0].Text() != "Да, начал" {
+		t.Fatalf("the press is kept in the dialog: %+v", pressed)
+	}
+}
+
 func TestNoButtonFreesThePlannedWindow(t *testing.T) {
 	f := newGymFixture(t)
 	f.tick(400)

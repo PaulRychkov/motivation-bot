@@ -42,7 +42,7 @@ func TestSearchRequestUsesTheGatewaySearchTool(t *testing.T) {
 		t.Fatalf("messages: %+v", sent.Messages)
 	}
 	user := sent.Messages[1].Content
-	for _, want := range []string{"1. бренд: Zorvex; как написал пользователь: зорвекс; продукт: сухарики лосось сыр", `{"products":[{"n":1,"pages":`, "per_g", "quote", "variant"} {
+	for _, want := range []string{"1. как написал пользователь: зорвекс; продукт: сухарики лосось сыр; бренд (догадка бота): Zorvex", `{"products":[{"n":1,"pages":`, "per_g", "quote", "variant"} {
 		if !strings.Contains(user, want) {
 			t.Errorf("the prompt lacks %q:\n%s", want, user)
 		}
@@ -152,12 +152,12 @@ func TestSeveralProductsGoIntoOneRequestInTheOrderOfTheQueries(t *testing.T) {
 	if w.llm.calls() != 2 {
 		t.Fatalf("%d requests for one message, want one for all and one more for what was not found", w.llm.calls())
 	}
-	if again := w.llm.request(1); productCount(again) != 1 || !strings.Contains(again.Messages[1].Content, "1. бренд: Lumino") {
+	if again := w.llm.request(1); productCount(again) != 1 || !strings.Contains(again.Messages[1].Content, "1. как написал пользователь: лумино") {
 		t.Errorf("the second request is not about the missed product alone: %s", again.Messages[1].Content)
 	}
 	request := w.llm.request(0)
 	user := request.Messages[1].Content
-	if productCount(request) != 2 || !strings.Contains(user, "1. бренд: Zorvex") || !strings.Contains(user, "2. бренд: Lumino") || strings.Contains(user, "Mellowa") {
+	if productCount(request) != 2 || !strings.Contains(user, "1. как написал пользователь: зорвекс") || !strings.Contains(user, "2. как написал пользователь: лумино") || strings.Contains(user, "Mellowa") {
 		t.Errorf("the prompt does not list exactly the products left:\n%s", user)
 	}
 	if request.MaxTokens != 2000+1500*2 {

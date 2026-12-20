@@ -200,10 +200,7 @@ func (s *Service) try(ctx context.Context, a *attempt) {
 	if a.order.Attempts > 0 {
 		a.run.Log(againTitle, fmt.Sprintf("попытка %d", a.order.Attempts+1), a.order.LastReason)
 	}
-	stopTyping := func() {}
-	if a.order.Channel != contracts.ChannelApp {
-		stopTyping = s.typing(ctx, a.chatID)
-	}
+	stopTyping := s.typing(ctx, a.chatID)
 	turn, cancel := context.WithTimeout(ctx, turnTimeout)
 	done, err := s.fulfil(turn, a)
 	cancel()

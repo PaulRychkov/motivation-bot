@@ -26,6 +26,13 @@ type DialogAppend struct {
 	RunID                    *uuid.UUID      `json:"run_id,omitempty"`
 	FormID                   *uuid.UUID      `json:"form_id,omitempty"`
 	Attachments              []uuid.UUID     `json:"attachments,omitempty"`
+	FromApp                  bool            `json:"from_app,omitempty"`
+	Buttons                  []MessageButton `json:"buttons,omitempty"`
+}
+
+type MessageButton struct {
+	Text string `json:"text"`
+	Data string `json:"data"`
 }
 
 type KindStat struct {

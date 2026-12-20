@@ -24,7 +24,8 @@ const (
 2. Страница подходит, только если на ней напечатана пищевая ценность именно этого продукта этого бренда: сайт производителя, магазина или каталога. Страницы про другие продукты не включай.
 3. Один товар в разных странах бывает разного состава. Сначала бери страницы на языке, на котором написал пользователь; на других языках — только если таких нет.
 4. Если подходящих страниц нет, верни для продукта пустой список pages: это правильный ответ.
-5. Отвечай только JSON, без пояснений и текста вокруг.`
+5. Продукт определяют слова пользователя. Бренд в запросе — догадка бота и может быть ошибочной: если по словам пользователя находится продукт другого производителя, бери его, а не продукт с похожим названием от бренда-догадки.
+6. Отвечай только JSON, без пояснений и текста вокруг.`
 	answerFormatForSearch = `{"products":[{"n":1,"pages":[{"url":"","title":"","same_product":true,"variant":false,"kcal":null,"protein":null,"fat":null,"carbs":null,"fiber":null,"per_g":null,"pack_g":null,"piece_g":null,"pieces":null,"quote":""}]}]}`
 	pageFieldsForSearch   = `Поля страницы:
 - url: адрес страницы из результатов поиска;
@@ -70,7 +71,7 @@ func searchPrompt(batch []Query) string {
 		if product == "" {
 			product = productNotNamed
 		}
-		fmt.Fprintf(&b, "%d. бренд: %s; как написал пользователь: %s; продукт: %s\n", i+1, strings.TrimSpace(q.Brand), strings.TrimSpace(q.Said), product)
+		fmt.Fprintf(&b, "%d. как написал пользователь: %s; продукт: %s; бренд (догадка бота): %s\n", i+1, strings.TrimSpace(q.Said), product, strings.TrimSpace(q.Brand))
 	}
 	b.WriteString("\nФормат ответа:\n" + answerFormatForSearch + "\n\n" + pageFieldsForSearch)
 	return b.String()

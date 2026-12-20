@@ -158,6 +158,7 @@ func (f *Finder) FindAll(ctx context.Context, queries []Query) []Found {
 			out[i] = current.wait(ctx)
 		}
 	}
+	f.addPieces(ctx, queries, out)
 	return out
 }
 

@@ -86,10 +86,10 @@ func TestOrdinaryFoodNeverReachesAnyService(t *testing.T) {
 }
 
 func TestQueryKeyIgnoresInflectionAndWordOrder(t *testing.T) {
-	a := Query{Brand: "Zorvex", Product: "сухарики лосось сыр"}
-	b := Query{Brand: "ZORVEX", Product: "Сыр, лосось, сухарик"}
-	c := Query{Brand: "Zorvex", Product: "сухарики сметана"}
-	d := Query{Brand: "Lumino", Product: "сухарики лосось сыр"}
+	a := Query{Brand: "Zorvex", Said: "зорвекс", Product: "сухарики лосось сыр"}
+	b := Query{Brand: "ZORVEX", Said: "Зорвекс", Product: "Сыр, лосось, сухарик"}
+	c := Query{Brand: "Zorvex", Said: "зорвекс", Product: "сухарики сметана"}
+	d := Query{Brand: "Lumino", Said: "лумино", Product: "сухарики лосось сыр"}
 	if a.Key() != b.Key() {
 		t.Errorf("same product, different spelling: %q vs %q", a.Key(), b.Key())
 	}

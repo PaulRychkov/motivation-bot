@@ -1,0 +1,103 @@
+package brand
+
+import (
+	"context"
+	"encoding/json"
+	"math"
+	"strings"
+	"testing"
+
+	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
+)
+
+func packedPage() string {
+	return strings.Replace(zorvexPage(), "</body>", "<p>Масса нетто: 380 г</p></body>", 1)
+}
+
+func piecesReply(pages ...pageClaim) string {
+	b, _ := json.Marshal(map[string]any{"pages": pages})
+	return string(b)
+}
+
+func countedQuery() Query {
+	q := zorvexQuery()
+	q.Message = "съел 3 штуки сухариков зорвекс лосось сыр"
+	q.Counted = true
+	return q
+}
+
+func searchingPieces(product, pieces string) *fakeLLM {
+	return &fakeLLM{answer: func(req openrouter.ChatRequest, _ int) (string, error) {
+		if strings.Contains(req.Messages[0].Content, "сколько весит одна штука") {
+			return pieces, nil
+		}
+		return product, nil
+	}}
+}
+
+func TestPiecesCountedWithoutAPieceWeightAreLookedUp(t *testing.T) {
+	product := replyWith([]pageClaim{goodClaim("http://"+siteA+"/zorvex").with("pack_g", 380)})
+	pieces := piecesReply(
+		pageClaim{"url": "http://" + siteB + "/zorvex", "title": "Зорвекс", "piece_g": 64, "quote": "штука 64 г"},
+		pageClaim{"url": "http://" + siteC + "/zorvex", "title": "Зорвекс", "pieces": 6, "quote": "в упаковке 6 шт"},
+	)
+	w := newWorld(t, searchingPieces(product, pieces))
+	w.site.serveHTML(siteA+"/zorvex", packedPage())
+	w.site.serveHTML(siteB+"/zorvex", "<html><body><h1>Сухарики зорвекс лосось сыр</h1><p>Порции: упаковка 380 г, штука 64 г</p></body></html>")
+	w.site.serveHTML(siteC+"/zorvex", "<html><body><h1>Зорвекс лосось и сыр</h1><p>Масса 380 г, в упаковке 6 шт.</p></body></html>")
+	q := countedQuery()
+
+	food, ok, err := w.finder.Find(context.Background(), q)
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if food.PackGrams != 380 || math.Abs(food.PieceGrams-64) > 1 {
+		t.Fatalf("the weight of a piece comes from the pages: pack %v, piece %v", food.PackGrams, food.PieceGrams)
+	}
+	if stored, _ := w.store.row(q.Key()); stored.PieceGrams != food.PieceGrams || len(stored.Sources) != 3 {
+		t.Fatalf("the piece is remembered with its pages: %+v", stored)
+	}
+	calls := w.llm.calls()
+	if again, _, _ := w.finder.Find(context.Background(), q); again.PieceGrams != food.PieceGrams || w.llm.calls() != calls {
+		t.Fatalf("the remembered piece is searched again: %d calls, piece %v", w.llm.calls(), again.PieceGrams)
+	}
+}
+
+func TestAPieceWeightNotPrintedByPiecesIsNotTaken(t *testing.T) {
+	product := replyWith([]pageClaim{goodClaim("http://"+siteA+"/zorvex").with("pack_g", 380)})
+	pieces := piecesReply(pageClaim{"url": "http://" + siteB + "/zorvex", "title": "Зорвекс", "piece_g": 95, "quote": "одна булочка 95 г"})
+	w := newWorld(t, searchingPieces(product, pieces))
+	w.site.serveHTML(siteA+"/zorvex", packedPage())
+	w.site.serveHTML(siteB+"/zorvex", "<html><body><h1>Зорвекс</h1><p>Рейтинг 95 из 100</p><p>Отзывов много, пишут про упаковки и цены, ничего о весе.</p></body></html>")
+
+	food, ok, err := w.finder.Find(context.Background(), countedQuery())
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if food.PieceGrams != 0 {
+		t.Fatalf("a number that is not a piece weight was taken: %v", food.PieceGrams)
+	}
+}
+
+func TestNothingIsLookedUpWhenPavelDidNotCount(t *testing.T) {
+	product := replyWith([]pageClaim{goodClaim("http://"+siteA+"/zorvex").with("pack_g", 380)})
+	w := newWorld(t, searchingPieces(product, piecesReply()))
+	w.site.serveHTML(siteA+"/zorvex", packedPage())
+	if _, ok, err := w.finder.Find(context.Background(), zorvexQuery()); err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if w.llm.calls() != 1 {
+		t.Fatalf("a piece was searched without a count: %d calls", w.llm.calls())
+	}
+}
+
+func TestTheKeyAndNameFollowPavelsWordsNotTheGuessedBrand(t *testing.T) {
+	guessed := Query{Brand: "Crembo", Said: "кремобон", Product: "кремобон", Message: "кремобон 3 штуки"}
+	right := Query{Brand: "Сдобная особа", Said: "Кремобон", Product: "кремобон", Message: "Кремобон 3 штуки"}
+	if guessed.Key() != right.Key() {
+		t.Fatalf("a wrong brand guess makes another product: %q vs %q", guessed.Key(), right.Key())
+	}
+	if name := productName(guessed); strings.Contains(name, "Crembo") {
+		t.Fatalf("the guessed brand got into the name: %q", name)
+	}
+}

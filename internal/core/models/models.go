@@ -119,6 +119,7 @@ type DialogMessage struct {
 	RunID             *uuid.UUID     `gorm:"type:uuid" json:"run_id"`
 	FormID            *uuid.UUID     `gorm:"type:uuid" json:"form_id"`
 	Attachments       datatypes.JSON `json:"attachments,omitempty"`
+	Buttons           datatypes.JSON `json:"buttons,omitempty"`
 	TelegramMessageID *int64         `json:"telegram_message_id"`
 	OriginalContent   *string        `json:"original_content,omitempty"`
 	EditedAt          *time.Time     `json:"edited_at,omitempty"`

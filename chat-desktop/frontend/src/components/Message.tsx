@@ -20,6 +20,35 @@ interface MessageProps {
   children?: ReactNode
 }
 
+function Answers({ api, message }: { api: Api; message: MessageData }) {
+  const [sent, setSent] = useState('')
+  const [problem, setProblem] = useState('')
+  const buttons = message.buttons ?? []
+  if (buttons.length === 0 || message.deleted_at) return null
+  const answer = async (data: string) => {
+    setSent(data)
+    setProblem('')
+    try {
+      await api.answer(data)
+    } catch {
+      setSent('')
+      setProblem('Не отправилось, нажми ещё раз')
+    }
+  }
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex flex-wrap gap-2">
+        {buttons.map((b) => (
+          <Button key={b.data} variant="tonal" disabled={sent !== ''} onClick={() => void answer(b.data)}>
+            {b.text}
+          </Button>
+        ))}
+      </div>
+      {problem && <span className="text-cap text-danger">{problem}</span>}
+    </div>
+  )
+}
+
 function Marks({ message }: { message: MessageData }) {
   const before = message.original_content?.trim()
   if (message.deleted_at) return <span className="text-cap text-muted">бот удалил</span>
@@ -62,6 +91,7 @@ export default function Message({ api, message, onWhy, children }: MessageProps)
               <RichText text={text} lines={14} perLine={wide ? 80 : 40} />
             </div>
           )))}
+      {!mine && <Answers api={api} message={message} />}
       <div className={`flex flex-wrap items-center gap-x-3 ${mine ? 'px-1' : ''}`}>
         {timeShown && <span className="text-cap text-muted">{[clock(message.created_at), note].filter(Boolean).join(' · ')}</span>}
         <Marks message={message} />

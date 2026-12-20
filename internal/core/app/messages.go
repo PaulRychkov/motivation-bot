@@ -21,6 +21,8 @@ import (
 
 const (
 	correlationMessage = "msg:"
+	correlationMirror  = "mirror:"
+	fromAppPrefix      = "Из приложения: "
 	editableFor        = 47 * time.Hour
 )
 
@@ -36,7 +38,6 @@ type post struct {
 	FormID         *uuid.UUID
 	Origin         string
 	Attachments    []uuid.UUID
-	Channel        string
 }
 
 func (a *App) post(ctx context.Context, p models.ChatProfile, in post) (models.DialogMessage, error) {
@@ -49,13 +50,10 @@ func (a *App) post(ctx context.Context, p models.ChatProfile, in post) (models.D
 	body := in.Text
 	msg, err := a.AppendDialogMessage(ctx, p.ChatID, models.DialogAppend{
 		Role: models.RoleAssistant, Content: &body, InterventionID: in.InterventionID,
-		Origin: in.Origin, RunID: in.RunID, FormID: in.FormID, Attachments: in.Attachments,
+		Origin: in.Origin, RunID: in.RunID, FormID: in.FormID, Attachments: in.Attachments, Buttons: messageButtons(in.Buttons),
 	})
 	if err != nil {
 		return msg, fmt.Errorf("сообщение бота в диалог: %w", err)
-	}
-	if in.Channel == contracts.ChannelApp {
-		return msg, nil
 	}
 	if in.Correlation == "" {
 		in.Correlation = correlationMessage + msg.ID.String()
@@ -72,6 +70,39 @@ func (a *App) post(ctx context.Context, p models.ChatProfile, in post) (models.D
 		return msg, err
 	}
 	return msg, nil
+}
+
+func messageButtons(buttons []contracts.TgButton) []models.MessageButton {
+	out := make([]models.MessageButton, 0, len(buttons))
+	for _, b := range buttons {
+		out = append(out, models.MessageButton{Text: b.Text, Data: b.Data})
+	}
+	return out
+}
+
+func (a *App) dropButtons(ctx context.Context, p models.ChatProfile, data string, inTelegram bool) {
+	var shown []models.DialogMessage
+	db := a.DB.WithContext(ctx)
+	if err := db.Where("chat_profile_id = ? AND buttons IS NOT NULL AND CAST(buttons AS TEXT) LIKE ?", p.ID, "%"+data+"%").Find(&shown).Error; err != nil {
+		a.Log.Warn("кнопки отвеченного вопроса", zap.Error(err))
+		return
+	}
+	for i := range shown {
+		if err := db.Model(&models.DialogMessage{}).Where("id = ?", shown[i].ID).Update("buttons", nil).Error; err != nil {
+			a.Log.Warn("кнопки отвеченного вопроса", zap.Error(err))
+			continue
+		}
+		shown[i].Buttons = nil
+		a.publish(models.ChatEvent{Type: models.ChatEventMessage, ChatID: p.ChatID, Message: &shown[i]})
+		if !inTelegram || shown[i].TelegramMessageID == nil {
+			continue
+		}
+		if err := a.sendTelegram(contracts.TgOutgoing{
+			CorrelationID: correlationMessage + shown[i].ID.String(), ChatID: p.ChatID, EditMessageID: *shown[i].TelegramMessageID, Text: shown[i].Text(),
+		}); err != nil {
+			a.Log.Warn("кнопки отвеченного вопроса в Telegram", zap.Error(err))
+		}
+	}
 }
 
 func (a *App) sendTelegram(out contracts.TgOutgoing) error {
@@ -98,7 +129,7 @@ func (a *App) SendMessage(ctx context.Context, chatID int64, channel string, in 
 			return models.DialogMessage{}, err
 		}
 	}
-	return a.post(ctx, p, post{Text: in.Text, ReplyTo: in.ReplyTo, RunID: in.RunID, Origin: in.Origin, Attachments: in.Attachments, Channel: channel})
+	return a.post(ctx, p, post{Text: in.Text, ReplyTo: in.ReplyTo, RunID: in.RunID, Origin: in.Origin, Attachments: in.Attachments})
 }
 
 func (a *App) MessageByRef(ctx context.Context, p models.ChatProfile, ref string) (models.DialogMessage, error) {

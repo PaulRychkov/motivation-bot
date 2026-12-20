@@ -225,6 +225,19 @@ func (a *App) sendIntervention(ctx context.Context, iv models.Intervention, runI
 		return fmt.Errorf("load profile: %w", err)
 	}
 	ivID := iv.ID
+	var shown []models.DialogMessage
+	if err := a.DB.WithContext(ctx).Where("intervention_id = ? AND role = ? AND deleted_at IS NULL", iv.ID, models.RoleAssistant).
+		Order("created_at").Limit(1).Find(&shown).Error; err != nil {
+		return fmt.Errorf("сообщение интервенции: %w", err)
+	}
+	if len(shown) > 0 {
+		if err := a.sendTelegram(contracts.TgOutgoing{
+			CorrelationID: iv.ID.String(), ChatID: p.ChatID, Text: shown[0].Text(), ReplyToMessageID: a.replyTarget(ctx, iv), DialogID: shown[0].ID.String(),
+		}); err != nil {
+			return fmt.Errorf("resend intervention: %w", err)
+		}
+		return nil
+	}
 	if _, err := a.post(ctx, p, post{
 		Correlation: iv.ID.String(), Text: iv.Body, ReplyTo: a.replyTarget(ctx, iv), InterventionID: &ivID, RunID: runID,
 	}); err != nil {

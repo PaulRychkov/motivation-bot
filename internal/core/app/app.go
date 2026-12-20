@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/PaulRychkov/motivation-bot/internal/config"
+	"github.com/PaulRychkov/motivation-bot/internal/contracts"
 	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 	"github.com/PaulRychkov/motivation-bot/internal/core/pomoclient"
@@ -237,6 +239,13 @@ func (a *App) AppendDialogMessage(ctx context.Context, chatID int64, in models.D
 		TelegramMessageID: in.TelegramMessageID,
 		Attachments:       attachmentsJSON(in.Attachments),
 	}
+	if len(in.Buttons) > 0 {
+		raw, err := json.Marshal(in.Buttons)
+		if err != nil {
+			return models.DialogMessage{}, fmt.Errorf("кнопки сообщения: %w", err)
+		}
+		msg.Buttons = datatypes.JSON(raw)
+	}
 	if len(in.ToolCalls) > 0 {
 		msg.ToolCalls = datatypes.JSON(in.ToolCalls)
 	}
@@ -267,7 +276,23 @@ func (a *App) AppendDialogMessage(ctx context.Context, chatID int64, in models.D
 	if in.Role == models.RoleUser && in.Origin != models.OriginForm {
 		a.dropChoices(ctx, p)
 	}
+	if in.FromApp && in.Role == models.RoleUser {
+		a.mirrorToTelegram(p.ChatID, msg.ID, msg.Text(), len(in.Attachments))
+	}
 	return msg, nil
+}
+
+func (a *App) mirrorToTelegram(chatID int64, id uuid.UUID, text string, photos int) {
+	if a.Prod == nil {
+		return
+	}
+	body := strings.TrimSpace(fromAppPrefix + text)
+	if photos > 0 {
+		body += fmt.Sprintf("\n(фото: %d)", photos)
+	}
+	if err := a.sendTelegram(contracts.TgOutgoing{CorrelationID: correlationMirror + id.String(), ChatID: chatID, Text: body}); err != nil {
+		a.Log.Warn("сообщение из приложения не показано в Telegram", zap.Error(err))
+	}
 }
 
 func (a *App) interventionIDByMessage(tx *gorm.DB, profileID uuid.UUID, telegramMessageID int64) *uuid.UUID {

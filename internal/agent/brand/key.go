@@ -15,7 +15,7 @@ var wordEndings = []string{
 const stemRunesLeft = 3
 
 func (q Query) Key() string {
-	return squash(q.Brand) + "|" + strings.Join(productStems(q.Product), " ")
+	return squash(q.Said) + "|" + strings.Join(productStems(q.Product), " ")
 }
 
 func squash(text string) string {

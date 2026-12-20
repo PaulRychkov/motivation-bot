@@ -13,7 +13,6 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/agent/react"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/tools"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/trace"
-	"github.com/PaulRychkov/motivation-bot/internal/agent/verify"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/worklog"
 	"github.com/PaulRychkov/motivation-bot/internal/contracts"
 	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
@@ -59,7 +58,7 @@ func (s *Service) handleUpdate(ctx context.Context, value []byte) error {
 func (s *Service) rememberUpdate(ctx context.Context, upd contracts.TgUpdate) error {
 	in := models.DialogAppend{
 		Role: models.RoleUser, Content: &upd.Text, ReplyToTelegramMessageID: upd.ReplyToMessageID,
-		Origin: models.OriginDialog, Attachments: attachmentIDs(upd.Attachments),
+		Origin: models.OriginDialog, Attachments: attachmentIDs(upd.Attachments), FromApp: upd.Channel == contracts.ChannelApp,
 	}
 	if upd.MessageID != 0 {
 		in.TelegramMessageID = &upd.MessageID
@@ -133,17 +132,6 @@ func (s *Service) recordWrite(chatID int64, step react.Step) {
 		models.AgentRun{ChatID: chatID, Thread: models.ThreadBody, Kind: step.Name, Title: title, StartedAt: step.Started.UTC()},
 		models.RunFinish{Status: models.RunDone, Result: logged.Summary}, logged,
 	)
-}
-
-func remember(check *verify.Check, step react.Step) {
-	if strings.HasPrefix(step.Name, "tasks_") || step.Name == "pomodoro_plan" {
-		check.Plans = append(check.Plans, step.Output, step.Input)
-	} else {
-		check.Facts = append(check.Facts, step.Output, step.Input)
-	}
-	if tools.ActionLabel(step.Name) != "" {
-		check.Changes++
-	}
 }
 
 func (s *Service) bodyContext(ctx context.Context, clock tools.Clock) string {

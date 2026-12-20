@@ -16,7 +16,12 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/kafkax"
 )
 
-const noteOrder = `{"task":"запомнить, что Павел не пьёт кофе","needs":[{"must":"заметка сохранена","check":"change","tool":"save_note"}]}`
+func noteJudge(matter string) string {
+	if strings.Contains(matter, "save_note") {
+		return approved
+	}
+	return `{"done":false,"missing":"Не сделано: заметка не сохранена инструментом."}`
+}
 
 func retry(t *testing.T, svc *Service, id uuid.UUID) {
 	t.Helper()
@@ -34,7 +39,7 @@ func refusals() []openrouter.Message {
 func TestAnAnswerThatDoesNotDoTheTaskIsNeverSent(t *testing.T) {
 	core := &fakeCore{}
 	svc, llm, bus := stand(t, core, refusals()...)
-	llm.order = noteOrder
+	llm.judge = noteJudge
 	tell(t, svc, "запомни: я не пью кофе")
 	settle(t, svc)
 
@@ -42,7 +47,7 @@ func TestAnAnswerThatDoesNotDoTheTaskIsNeverSent(t *testing.T) {
 	if len(core.sent) != 0 || len(llm.asked) != stepsPerAttempt || order.Status != models.OrderOpen || order.Attempts != 1 || order.NextAt == nil || !order.NextAt.Equal(svc.now().Add(time.Minute)) {
 		t.Fatalf("sent %+v, asked %d, order %+v", core.sent, len(llm.asked), order)
 	}
-	if end := core.ends[0]; end.Status != models.RunFailed || !strings.HasPrefix(end.Result, "Ответ не отправлен: Не сделано: заметка сохранена") || !strings.HasSuffix(end.Result, "Следующая попытка в 11:01.") {
+	if end := core.ends[0]; end.Status != models.RunFailed || !strings.HasPrefix(end.Result, "Ответ не отправлен: Не сделано: заметка не сохранена") || !strings.HasSuffix(end.Result, "Следующая попытка в 11:01.") {
 		t.Errorf("end %+v", end)
 	}
 
@@ -57,15 +62,12 @@ func TestAnAnswerThatDoesNotDoTheTaskIsNeverSent(t *testing.T) {
 	if got := bus.reactions(t); !slices.Equal(got, []string{"✍", "✍", "✍", "✍", "🤷"}) {
 		t.Errorf("reactions %q", got)
 	}
-	if got := strings.Count(strings.Join(llm.checks, " "), "order"); got != 1 {
-		t.Errorf("the task was read %d times", got)
-	}
 }
 
 func TestARetryFinishesTheTask(t *testing.T) {
 	core := &fakeCore{}
 	svc, llm, bus := stand(t, core, refusals()...)
-	llm.order = noteOrder
+	llm.judge = noteJudge
 	tell(t, svc, "запомни: я не пью кофе")
 	settle(t, svc)
 	llm.answers = []openrouter.Message{toolCall("save_note", `{"key":"food.coffee","note":"не пьёт кофе"}`), {Content: "Запомнил: кофе не предлагаю."}}
@@ -88,9 +90,9 @@ func TestTheJudgeHoldsTheAnswerBack(t *testing.T) {
 	svc, llm, _ := stand(t, core, openrouter.Message{Content: "Хорошего дня!"}, toolCall("get_journal", `{}`), openrouter.Message{Content: "Данных о сне за сегодня нет: телефон их не прислал."})
 	llm.judge = func(matter string) string {
 		if strings.Contains(matter, "Хорошего дня!") && !strings.Contains(matter, "Данных о сне за сегодня нет") {
-			return `{"needs":[{"id":1,"met":false,"why":"нет времени сна"}]}`
+			return `{"done":false,"missing":"нет времени сна"}`
 		}
-		return approves(matter)
+		return approved
 	}
 	tell(t, svc, "во сколько я лёг?")
 	settle(t, svc)
@@ -143,12 +145,11 @@ func TestAnAnswerTheCoreDidNotTakeIsTriedAgain(t *testing.T) {
 
 func TestAContinuedTaskTakesTheOldWordsAndWork(t *testing.T) {
 	older := models.Order{
-		ID: uuid.New(), Status: models.OrderOpen, Attempts: 2, LastReason: "нет заметки", Task: "запомнить про кофе", Said: []string{"запомни: я не пью кофе"},
-		Needs: []models.OrderNeed{{ID: 1, Must: "заметка сохранена", Check: models.NeedChange, Tool: "save_note"}}, Effects: []models.OrderEffect{{Tool: "save_note", Output: "ok"}},
+		ID: uuid.New(), Status: models.OrderOpen, Attempts: 0, Said: []string{"запомни: я не пью кофе"},
+		Effects: []models.OrderEffect{{Tool: "save_note", Output: "ok"}},
 	}
 	core := &fakeCore{orders: []models.Order{older}}
-	svc, llm, _ := stand(t, core, openrouter.Message{Content: "Запомнил: кофе не предлагаю."})
-	llm.order = strings.Replace(noteOrder, "{", `{"continues":true,"complaint":true,`, 1)
+	svc, _, _ := stand(t, core, openrouter.Message{Content: "Запомнил: кофе не предлагаю."})
 	tell(t, svc, "ну что?")
 	settle(t, svc)
 	if core.orders[0].Status != models.OrderDropped || len(core.orders[1].Effects) != 1 || len(core.orders[1].Said) != 2 || len(core.sent) != 1 {

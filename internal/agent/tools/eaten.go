@@ -107,7 +107,11 @@ func (s FormScope) eaten(ctx context.Context, items []mealItemArgs) ([]models.Me
 		})
 		if s.Brands != nil && strings.TrimSpace(it.Brand) != "" && strings.TrimSpace(it.BrandSaid) != "" {
 			size := tables.SizeNames(it.Amount)
-			queries = append(queries, brand.Query{Brand: it.Brand, Said: it.BrandSaid, Product: strings.Join(append([]string{it.Name}, size...), " "), Message: s.Said})
+			counted := tables.ParseAmount(it.Amount)
+			queries = append(queries, brand.Query{
+				Brand: it.Brand, Said: it.BrandSaid, Product: strings.Join(append([]string{it.Name}, size...), " "), Message: s.Said,
+				Counted: counted.Count > 0 && !counted.Stated() && counted.Unit != portion.UnitPack && !counted.Unit.Volumetric(),
+			})
 			branded = append(branded, i)
 			out[i].Label.Sized = len(size) > 0 || len(tables.SizeNames(it.Name)) > 0
 		}
@@ -144,8 +148,8 @@ func (s FormScope) eaten(ctx context.Context, items []mealItemArgs) ([]models.Me
 }
 
 func productName(name string, q brand.Query) string {
-	if strings.Contains(strings.ToLower(name), strings.ToLower(q.Brand)) {
+	if strings.Contains(strings.ToLower(name), strings.ToLower(strings.TrimSpace(q.Said))) {
 		return name
 	}
-	return strings.TrimSpace(name + " " + q.Brand)
+	return strings.TrimSpace(name + " " + q.Said)
 }

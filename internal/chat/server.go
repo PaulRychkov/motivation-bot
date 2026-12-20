@@ -21,6 +21,7 @@ import (
 
 	"github.com/PaulRychkov/motivation-bot/internal/contracts"
 	"github.com/PaulRychkov/motivation-bot/internal/core/forms"
+	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
@@ -59,6 +60,7 @@ func (s *Server) Router() *gin.Engine {
 		api.GET("/threads/:thread", s.thread)
 		api.GET("/events", s.events)
 		api.POST("/messages", s.send)
+		api.POST("/buttons", s.press)
 		api.POST("/attachments", s.upload)
 		api.GET("/attachments/:id", s.attachment)
 		api.GET("/runs/:id", s.pass(http.MethodGet, "/runs/{chat}/{id}"))
@@ -245,6 +247,27 @@ func (s *Server) send(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusAccepted, gin.H{"sent_at": now})
+}
+
+func (s *Server) press(c *gin.Context) {
+	var in struct {
+		Data string `json:"data"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	if _, _, ok := logic.ParseQuestionCallback(in.Data); !ok {
+		fail(c, http.StatusBadRequest, "такой кнопки нет")
+		return
+	}
+	now := time.Now().UTC()
+	if err := s.Send(contracts.TgUpdate{UpdateID: now.UnixNano(), ChatID: s.ChatID, CallbackData: in.Data, Channel: contracts.ChannelApp, Date: now}); err != nil {
+		s.Log.Warn("нажатие кнопки из чата не передано", zap.Error(err))
+		fail(c, http.StatusBadGateway, "нажатие не передано, попробуй ещё раз")
+		return
+	}
+	c.JSON(http.StatusAccepted, gin.H{"pressed_at": now})
 }
 
 var askedForms = map[string]models.FormOpening{

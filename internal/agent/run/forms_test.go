@@ -62,17 +62,23 @@ func TestAFormNeedsNoExtraMessage(t *testing.T) {
 func TestAQuestionWithButtonsIsShownOnlyWhenItIsNeeded(t *testing.T) {
 	question := toolCall("ask_choice", `{"question":"Что завтра?","options":["Зал","Бег"]}`)
 	for name, tc := range map[string]struct {
-		mayAsk string
-		forms  int
-		sent   string
-		status string
+		verdict string
+		forms   int
+		sent    string
+		status  string
 	}{
-		"needed":   {`{"needed":true,"why":"в плане пусто"}`, 1, "", models.OrderOpen},
-		"needless": {`{"needed":false,"why":"в плане зал","choose":"назвать зал"}`, 0, "Завтра зал.", models.OrderAnswered},
+		"needed":   {approved, 1, "", models.OrderOpen},
+		"needless": {`{"done":false,"missing":"в плане на завтра зал, спрашивать не нужно"}`, 0, "Завтра зал.", models.OrderAnswered},
 	} {
 		core := &fakeCore{}
 		svc, llm, _ := stand(t, core, question, openrouter.Message{Content: "Завтра зал."})
-		svc.TasksBase, llm.mayAsk = fakeTasks(t), tc.mayAsk
+		svc.TasksBase = fakeTasks(t)
+		llm.judge = func(matter string) string {
+			if strings.Contains(matter, "Вопрос Павлу кнопками: Что завтра?") {
+				return tc.verdict
+			}
+			return approved
+		}
 		tell(t, svc, "что делать завтра?")
 		settle(t, svc)
 		sent := ""
@@ -85,15 +91,15 @@ func TestAQuestionWithButtonsIsShownOnlyWhenItIsNeeded(t *testing.T) {
 	}
 }
 
-func TestWordsThatRepeatTheFormAreNotSent(t *testing.T) {
+func TestADoneWordAfterAFormIsNotSent(t *testing.T) {
 	core := &fakeCore{}
 	svc, llm, _ := stand(t, core,
 		toolCall("log_workout", `{"groups":[{"name":"Бицепс","sets":6}]}`),
-		openrouter.Message{Content: "Записал в форме: бицепс, 6 подходов."})
+		openrouter.Message{Content: "ГОТОВО"})
 	svc.TasksBase = fakeTasks(t)
 	tell(t, svc, "бицепс 6 подходов")
 	settle(t, svc)
-	if len(llm.asked) != 2 || len(core.sent) != 0 {
-		t.Errorf("%d model calls, sent %+v", len(llm.asked), core.sent)
+	if len(llm.asked) != 2 || len(core.sent) != 0 || len(core.forms) != 1 || core.orders[0].Status != models.OrderAnswered {
+		t.Errorf("%d model calls, sent %+v, forms %d, order %+v", len(llm.asked), core.sent, len(core.forms), core.orders[0])
 	}
 }

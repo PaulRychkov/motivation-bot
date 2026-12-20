@@ -59,9 +59,13 @@ func (a *App) openForm(ctx context.Context, p models.ChatProfile, in formRequest
 	if err != nil {
 		return models.FormCard{}, err
 	}
+	if known && a.cardOnScreen(ctx, row) {
+		a.showForm(ctx, p, row, view)
+		return cardOf(row, view), nil
+	}
 	msg, err := a.post(ctx, p, post{
 		Text: view.Plain(), HTML: view.HTML(), Keyboard: view.Keyboard(row.ID.String()), FormID: &row.ID,
-		RunID: in.RunID, Origin: in.Origin, Channel: in.Channel,
+		RunID: in.RunID, Origin: in.Origin,
 	})
 	if err != nil {
 		if !known {
@@ -80,6 +84,15 @@ func (a *App) openForm(ctx context.Context, p models.ChatProfile, in formRequest
 	card := cardOf(row, view)
 	a.publish(models.ChatEvent{Type: models.ChatEventForm, ChatID: p.ChatID, Form: &card})
 	return card, nil
+}
+
+func (a *App) cardOnScreen(ctx context.Context, row models.Form) bool {
+	if row.DialogMessageID == nil {
+		return false
+	}
+	var shown int64
+	err := a.DB.WithContext(ctx).Model(&models.DialogMessage{}).Where("id = ? AND deleted_at IS NULL", *row.DialogMessageID).Count(&shown).Error
+	return err == nil && shown > 0
 }
 
 func (a *App) formBySubject(ctx context.Context, chatID int64, kind, subject string) (models.Form, bool, error) {
@@ -140,6 +153,8 @@ func statusOf(f forms.Form) string {
 }
 
 func (a *App) PressForm(ctx context.Context, chatID int64, id uuid.UUID, act, channel string) (models.FormCard, error) {
+	ctx, cancel := detached(ctx)
+	defer cancel()
 	p, err := a.ProfileByChatID(ctx, chatID)
 	if err != nil {
 		return models.FormCard{}, err

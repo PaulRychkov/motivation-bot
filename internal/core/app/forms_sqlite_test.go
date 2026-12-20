@@ -256,8 +256,15 @@ func TestWorkoutToldInWordsIsShownFilled(t *testing.T) {
 	if again.ID != card.ID || len(w.Groups) != 3 || w.Groups[2].Skipped {
 		t.Errorf("the second telling made %s (was %s), %+v", again.ID, card.ID, w.Groups)
 	}
-	if got := len(sender.outgoing(t)); got != 2 {
-		t.Errorf("%d messages to Telegram, want the form twice", got)
+	if got := len(sender.outgoing(t)); got != 1 {
+		t.Errorf("%d messages to Telegram, want the form once, updated in place", got)
+	}
+	var shown []models.DialogMessage
+	if err := a.DB.Where("form_id IS NOT NULL").Find(&shown).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(shown) != 1 || shown[0].DeletedAt != nil || !strings.Contains(shown[0].Text(), "Квадрицепс") || strings.Contains(shown[0].Text(), "Не делал") {
+		t.Errorf("the card in the chat is not the corrected one: %+v", shown)
 	}
 	tomorrow := time.Now().Add(48 * time.Hour)
 	if _, err := a.OpenForm(ctx, testChatID, "", models.FormOpening{Kind: forms.KindWorkout, Workout: &models.WorkoutReport{StartedAt: &tomorrow}}); err == nil {
@@ -390,8 +397,8 @@ func TestTheSameListToldTwiceIsOneRecord(t *testing.T) {
 	if err := a.DB.Where("form_id IS NOT NULL").Order("created_at").Find(&messages).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(messages) != 2 || messages[0].DeletedAt == nil || messages[1].DeletedAt != nil || !strings.Contains(messages[1].Text(), "узбекский") {
-		t.Errorf("only the new card stays in the chat: %+v", messages)
+	if len(messages) != 1 || messages[0].DeletedAt != nil || !strings.Contains(messages[0].Text(), "узбекский") {
+		t.Errorf("the card is not corrected in place: %+v", messages)
 	}
 	if len(m.Items) != 2 || m.Items[0].Name != "плов узбекский" {
 		t.Errorf("the repeated call of one run %+v", m.Items)

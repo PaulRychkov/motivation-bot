@@ -23,7 +23,7 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/portion"
 )
 
-const formShown = "Форма уже показана Павлу, он видит её целиком:\n%s\nЕсли все его просьбы выполнены и добавить нечего — ответь одним словом ГОТОВО. Не пересказывай форму."
+const formShown = "Форма уже показана Павлу, он видит её целиком:\n%s\nНе пересказывай форму. Если он о чём-то спросил, ответь на это; если сказать сверх формы нечего — ответь одним словом ГОТОВО."
 
 type Desk struct {
 	mu    sync.Mutex
@@ -340,7 +340,7 @@ type reviseArgs struct {
 const (
 	mealToldAhead = time.Hour
 	wholeDay      = "day"
-	answerRule    = "Павлу уже показана карточка. Ответь ему ровно строкой из answer и ничем больше: без вопроса, оправдания, объяснения метода и пояснения про приблизительность."
+	answerRule    = "Павлу уже показана карточка, не пересказывай её. Если он только рассказал, что ел, ответь строкой из answer. Если он о чём-то спросил или сказал, как отвечать, ответь на это и так, как он велел."
 	itemStates    = "raw dry boiled steamed stewed fried deep_fried baked grilled canned cured"
 )
 

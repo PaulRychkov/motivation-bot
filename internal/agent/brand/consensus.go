@@ -104,7 +104,11 @@ func settle(key string, q Query, candidates []candidate, at time.Time) (models.B
 }
 
 func productName(q Query) string {
-	return strings.TrimSpace(q.Brand + " " + q.Product)
+	product := strings.TrimSpace(q.Product)
+	if said := strings.TrimSpace(q.Said); said != "" && !strings.Contains(strings.ToLower(product), strings.ToLower(said)) {
+		return strings.TrimSpace(product + " " + said)
+	}
+	return product
 }
 
 func foodOf(key string, q Query, g group, at time.Time) models.BrandFood {

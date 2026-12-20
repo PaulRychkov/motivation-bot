@@ -146,7 +146,6 @@ func (a *App) dayReportInput(ctx context.Context, p models.ChatProfile, loc *tim
 	if raw, err := a.PomoReport.LaptopReport(ctx, date, loc.String()); err == nil {
 		if rep, perr := logic.ParseLaptopReport(raw, loc); perr == nil {
 			in.Laptop = &rep
-			signs = append(signs, rep.Signs()...)
 		} else {
 			in.LaptopErr = "отчёт не разобран"
 			a.Log.Warn("отчёт о дне: отчёт активности ноутбука не разобран", zap.Error(perr))

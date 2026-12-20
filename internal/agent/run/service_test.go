@@ -32,44 +32,23 @@ type script struct {
 	mu      sync.Mutex
 	answers []openrouter.Message
 	asked   []openrouter.ChatRequest
-	order   string
 	judge   func(matter string) string
-	mayAsk  string
 	checks  []string
 	during  func()
 }
 
-const plainOrder = `{"task":"ответить Павлу","needs":[{"must":"дан ответ","check":"text"}]}`
-
-func approves(matter string) string {
-	quote := matter[strings.LastIndex(matter, "\n## Ответ, который собираются отправить\n")+len("\n## Ответ, который собираются отправить\n"):]
-	if _, card, shown := strings.Cut(matter, "## Показано Павлу карточкой\n"); shown {
-		quote, _, _ = strings.Cut(card, "\n\n")
-	}
-	raw, _ := json.Marshal(map[string]any{"needs": []map[string]any{{"id": 1, "met": true, "quote": quote}, {"id": 2, "met": true, "quote": quote}}})
-	return string(raw)
-}
+const approved = `{"done":true,"missing":""}`
 
 func (s *script) gate(in openrouter.ChatRequest) (string, bool) {
 	matter := in.Messages[len(in.Messages)-1].Content
-	switch system := in.Messages[0].Content; {
-	case strings.HasPrefix(system, "Ты разбираешь, чего Павел хочет"):
-		s.checks = append(s.checks, "order")
-		if s.order != "" {
-			return s.order, true
-		}
-		return plainOrder, true
-	case strings.HasPrefix(system, "Ты приёмщик"):
-		s.checks = append(s.checks, "judge")
-		if s.judge != nil {
-			return s.judge(matter), true
-		}
-		return approves(matter), true
-	case strings.HasPrefix(system, "Бот хочет задать"):
-		s.checks = append(s.checks, "question")
-		return s.mayAsk, true
+	if !strings.HasPrefix(in.Messages[0].Content, "Ты проверяешь одно") {
+		return "", false
 	}
-	return "", false
+	s.checks = append(s.checks, "judge")
+	if s.judge != nil {
+		return s.judge(matter), true
+	}
+	return approved, true
 }
 
 func (s *script) Chat(_ context.Context, in openrouter.ChatRequest) (openrouter.Message, error) {
@@ -301,17 +280,22 @@ func TestTheDialogSeesTimesAndSendsOnlyTheAnswerThatPassed(t *testing.T) {
 		openrouter.Message{Content: "Во сколько был зал?", Model: "vendor/small", Attempts: 2, Usage: openrouter.Usage{PromptTokens: 900, ReasoningTokens: 40, CostUSD: 0.001}},
 		openrouter.Message{Content: "[14.12 11:00 #ffffffff] " + right},
 	)
-	llm.order = `{"task":"сказать, когда были зал и работа","needs":[{"must":"названо время зала","check":"text"}]}`
+	llm.judge = func(matter string) string {
+		if strings.HasSuffix(strings.TrimSpace(matter), "Во сколько был зал?") {
+			return `{"done":false,"missing":"Вопрос Павлу вместо ответа: время зала есть в журнале."}`
+		}
+		return approved
+	}
 	tell(t, svc, asked)
 	settle(t, svc)
 	if len(core.sent) != 1 || core.sent[0].Text != right || core.sent[0].RunID == nil || !core.sent[0].Permit.Covers(right) {
 		t.Fatalf("sent %+v", core.sent)
 	}
-	if len(llm.asked) != 2 || strings.Join(llm.checks, " ") != "order judge judge" {
+	if len(llm.asked) != 2 || strings.Join(llm.checks, " ") != "judge judge" {
 		t.Fatalf("the model was asked %d times, checks %v", len(llm.asked), llm.checks)
 	}
 	first := llm.asked[0].Messages
-	for _, want := range []string{"09:45–10:21 (36 мин) Тренировка", "## Задание, которое надо выполнить сейчас\nсказать, когда были зал и работа", "1. названо время зала"} {
+	for _, want := range []string{"09:45–10:21 (36 мин) Тренировка"} {
 		if !strings.Contains(first[0].Content, want) {
 			t.Errorf("%q is not in the prompt", want)
 		}
@@ -323,13 +307,13 @@ func TestTheDialogSeesTimesAndSendsOnlyTheAnswerThatPassed(t *testing.T) {
 		t.Errorf("the background message is %q", got)
 	}
 	note := llm.asked[1].Messages[len(llm.asked[1].Messages)-1].Content
-	if !strings.Contains(note, "Ответ не отправлен") || !strings.Contains(note, "Вопрос Павлу не нужен") {
+	if !strings.Contains(note, "Ответ не отправлен") || !strings.Contains(note, "время зала есть в журнале") {
 		t.Errorf("the gate says %q", note)
 	}
 	if len(core.ends) != 1 || core.ends[0].Status != models.RunDone || core.runs[0].Thread != models.ThreadDialog || core.runs[0].Title != asked {
 		t.Errorf("run %+v %+v", core.runs, core.ends)
 	}
-	if len(core.orders) != 1 || core.orders[0].Status != models.OrderAnswered || core.orders[0].NextAt != nil || len(core.orders[0].Needs) != 1 {
+	if len(core.orders) != 1 || core.orders[0].Status != models.OrderAnswered || core.orders[0].NextAt != nil || len(core.orders[0].Needs) != 0 {
 		t.Errorf("order %+v", core.orders)
 	}
 	if len(bus.reactions(t)) != 0 {

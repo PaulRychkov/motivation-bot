@@ -273,6 +273,7 @@ func (a *App) HandleTgUpdate(ctx context.Context, value []byte) error {
 		return err
 	}
 	var reply string
+	var pressed models.DialogMessage
 	err = a.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var q models.BotQuestion
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -286,19 +287,24 @@ func (a *App) HandleTgUpdate(ctx context.Context, value []byte) error {
 		if answer == models.AnswerYes {
 			label = "Да, начал"
 		}
-		if err := tx.Create(&models.DialogMessage{ChatProfileID: p.ID, Role: models.RoleUser, Content: &label, Origin: models.OriginButton}).Error; err != nil {
+		pressed = models.DialogMessage{ChatProfileID: p.ID, Role: models.RoleUser, Content: &label, Origin: models.OriginButton}
+		if err := tx.Create(&pressed).Error; err != nil {
 			return fmt.Errorf("answer to dialog: %w", err)
 		}
 		var err error
 		reply, err = a.answerQuestion(tx, p, q, answer, at, models.EventRunSourceButton)
 		return err
 	})
+	fromApp := upd.Channel == contracts.ChannelApp
 	if errors.Is(err, errQuestionAnswered) {
+		a.dropButtons(ctx, p, rawID, fromApp)
 		return nil
 	}
 	if err != nil {
 		return err
 	}
+	a.publish(models.ChatEvent{Type: models.ChatEventMessage, ChatID: p.ChatID, Message: &pressed})
+	a.dropButtons(ctx, p, rawID, fromApp)
 	if reply != "" {
 		msgID := upd.MessageID
 		var replyTo *int64

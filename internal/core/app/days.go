@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -65,18 +66,55 @@ func (a *App) readDayStart(ctx context.Context, chatID int64, midnight, now time
 }
 
 func (a *App) awake(ctx context.Context, chatID int64, midnight time.Time) []logic.Awake {
+	from, to := midnight.Add(-logic.NightGap).UTC(), midnight.Add(logic.LatestDayStart).UTC()
+	var out []logic.Awake
 	var events []models.DeviceEvent
 	if err := a.DB.WithContext(ctx).Select("occurred_at").
 		Where("chat_id = ? AND kind IN ? AND occurred_at > ? AND occurred_at < ?", chatID,
-			[]string{logic.PhoneUnlocked, logic.PhoneAppResumed, logic.PhoneAppPaused},
-			midnight.Add(-logic.NightGap).UTC(), midnight.Add(logic.LatestDayStart).UTC()).
-		Order("occurred_at").Find(&events).Error; err != nil {
+			[]string{logic.PhoneUnlocked, logic.PhoneAppResumed, logic.PhoneAppPaused}, from, to).
+		Find(&events).Error; err != nil {
 		a.Log.Warn("активность телефона для границы дня недоступна", zap.Error(err))
-		return nil
 	}
-	out := make([]logic.Awake, 0, len(events))
 	for _, ev := range events {
 		out = append(out, logic.Awake{From: ev.OccurredAt, To: ev.OccurredAt})
+	}
+	var said []models.DialogMessage
+	if err := a.DB.WithContext(ctx).Select("dialog_messages.created_at").
+		Joins("JOIN chat_profiles ON chat_profiles.id = dialog_messages.chat_profile_id").
+		Where("chat_profiles.chat_id = ? AND dialog_messages.role = ? AND dialog_messages.created_at > ? AND dialog_messages.created_at < ?", chatID, models.RoleUser, from, to).
+		Find(&said).Error; err != nil {
+		a.Log.Warn("сообщения Павла для границы дня недоступны", zap.Error(err))
+	}
+	for _, m := range said {
+		out = append(out, logic.Awake{From: m.CreatedAt, To: m.CreatedAt})
+	}
+	out = append(out, a.laptopAwake(ctx, midnight, from, to)...)
+	slices.SortFunc(out, func(x, y logic.Awake) int { return x.From.Compare(y.From) })
+	return out
+}
+
+func (a *App) laptopAwake(ctx context.Context, midnight, from, to time.Time) []logic.Awake {
+	if a.PomoReport == nil {
+		return nil
+	}
+	loc := midnight.Location()
+	var out []logic.Awake
+	for _, day := range []time.Time{midnight.AddDate(0, 0, -1), midnight} {
+		raw, err := a.PomoReport.LaptopReport(ctx, day.Format("2006-01-02"), loc.String())
+		if err != nil {
+			a.Log.Debug("ноутбук для границы дня недоступен", zap.Error(err))
+			continue
+		}
+		report, err := logic.ParseLaptopReport(raw, loc)
+		if err != nil {
+			a.Log.Debug("отчёт ноутбука для границы дня не прочитан", zap.Error(err))
+			continue
+		}
+		for _, s := range report.Signs() {
+			if s.To.After(from) && s.From.Before(to) {
+				out = append(out, s)
+			}
+		}
 	}
 	return out
 }

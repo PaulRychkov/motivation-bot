@@ -75,7 +75,7 @@ sec "agent, last 2 h"
 $D logs --since 2h bot-agent-service 2>&1 | tail -n 15
 
 sec "model from inside the agent container (one short question, key stays in the container)"
-$D exec bot-agent-service sh -c 'env | grep -iE "^[a-z_]*proxy=" | cut -d= -f1; base=${BOT_OPENROUTER_BASE_URL:-https://ai-gateway.vercel.sh/v1}; model=${BOT_LLM_MODEL:-thinkingmachines/inkling-2-small}; echo "gateway ${base%%/v1*} model $model effort ${BOT_LLM_REASONING_EFFORT:-unset}"
+$D exec bot-agent-service sh -c 'env | grep -iE "^[a-z_]*proxy=" | cut -d= -f1; base=${BOT_OPENROUTER_BASE_URL:-https://ai-gateway.vercel.sh/v1}; model=${BOT_LLM_MODEL:-zai/glm-5.3}; echo "gateway ${base%%/v1*} model $model effort ${BOT_LLM_REASONING_EFFORT:-unset}"
 for extra in "" ",\"reasoning\":{\"effort\":\"low\"}" ",\"reasoning\":{\"effort\":\"none\"}"; do
   t=$(date +%s); out=$(wget -qO- -T 90 --header "Authorization: Bearer $OPENROUTER_API_KEY" --header "Content-Type: application/json" --post-data "{\"model\":\"$model\",\"max_tokens\":1000,\"messages\":[{\"role\":\"user\",\"content\":\"Ответь одним словом: готов\"}]$extra}" "$base/chat/completions" 2>&1)
   echo "-- request extra: ${extra:-none} ($(( $(date +%s) - t ))s)"

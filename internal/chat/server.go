@@ -170,6 +170,9 @@ func (s *Server) fileKey(id, name string) string {
 }
 
 func publicBase(c *gin.Context) string {
+	if given, err := url.Parse(c.Query("base")); err == nil && (given.Scheme == "https" || given.Scheme == "http") && given.Host != "" && given.RawQuery == "" {
+		return strings.TrimRight(given.String(), "/")
+	}
 	scheme := c.GetHeader("X-Forwarded-Proto")
 	if scheme == "" {
 		scheme = "http"

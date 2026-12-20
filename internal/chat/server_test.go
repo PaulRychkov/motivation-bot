@@ -232,7 +232,7 @@ func TestAFileReachesTheDialogAsALinkThatOnlyItsKeyOpens(t *testing.T) {
 
 func TestABigFileComesInPartsAndIsStoredWhole(t *testing.T) {
 	s := newStand(t)
-	base := "/api/files?name=pomodoro-1.0.16.apk&caption=x&upload=a1b2c3d4e5&parts=3&part="
+	base := "/api/files?name=pomodoro-1.0.16.apk&caption=x&base=https%3A%2F%2Fchat.example%2Fchat%2F&upload=a1b2c3d4e5&parts=3&part="
 	for _, part := range []string{"2", "0"} {
 		if status, body := s.do(t, http.MethodPost, base+part, testToken, "["+part+"]"); status != http.StatusAccepted {
 			t.Fatalf("part %s: %d %s", part, status, body)
@@ -241,7 +241,7 @@ func TestABigFileComesInPartsAndIsStoredWhole(t *testing.T) {
 	if len(s.core) != 0 {
 		t.Fatalf("a part reached the bot before the file was whole: %v", s.core)
 	}
-	if status, body := s.do(t, http.MethodPost, base+"1", testToken, "[1]"); status != http.StatusCreated || !strings.Contains(body, "/files/a1/pomodoro-1.0.16.apk?key=") {
+	if status, body := s.do(t, http.MethodPost, base+"1", testToken, "[1]"); status != http.StatusCreated || !strings.Contains(body, `"link":"https://chat.example/chat/files/a1/pomodoro-1.0.16.apk?key=`) {
 		t.Fatalf("last part: %d %s", status, body)
 	}
 	if !strings.HasPrefix(s.core[0], "POST /internal/v1/attachments/42 [0][1][2]") {

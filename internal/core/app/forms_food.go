@@ -322,7 +322,7 @@ func linesOf(items []models.MealItem) []portion.Line {
 	for _, it := range items {
 		out = append(out, portion.Line{
 			Name: strings.TrimSpace(it.Name), English: it.English, Brand: it.Brand, Amount: it.Amount, Addition: it.Addition, Label: portion.Label(it.Label), Grams: it.Grams, Count: it.Count, Group: it.Group, State: it.State,
-			Flags: it.Flags, Per100: portion.Nutrients(it.Per100), Guess: it.Guess, GuessLow: it.GuessLow, GuessHigh: it.GuessHigh,
+			Flags: it.Flags, Per100: portion.Nutrients(it.Per100), Guess: it.Guess, GuessLow: it.GuessLow, GuessHigh: it.GuessHigh, PieceGuess: it.PieceG,
 			Query: strings.TrimSpace(it.Food),
 		})
 	}

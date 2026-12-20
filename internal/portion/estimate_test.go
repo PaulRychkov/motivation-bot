@@ -278,6 +278,27 @@ func TestACountOfUnknownPiecesIsOnePortionNotSeveral(t *testing.T) {
 	}
 }
 
+func TestTheBotsGuessOfOnePieceIsUsedOnlyWhenNothingElseKnowsIt(t *testing.T) {
+	tables, err := DefaultTables()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &Estimator{Tables: tables}
+	per100 := Nutrients{Kcal: 130, Protein: 3, Fat: 1, Carbs: 28}
+	balls := e.One(Line{Name: "шарики из крупы", Amount: "2", Group: "whole_grains", Per100: per100, PieceGuess: 35}, nil)
+	if math.Abs(balls.Grams.Mid-70) > 1 || !strings.Contains(balls.Basis, "оценка бота") || balls.Evidence != EvidenceUsual {
+		t.Errorf("two balls of 35 g each became %v g (%s, %s)", balls.Grams.Mid, balls.Basis, balls.Evidence)
+	}
+	eggs := e.One(Line{Name: "яйцо с2", Amount: "2", Group: "eggs", Per100: Nutrients{Kcal: 150, Protein: 13, Fat: 11, Carbs: 1}, PieceGuess: 200}, nil)
+	if eggs.Grams.Mid > 150 || strings.Contains(eggs.Basis, "оценка бота") {
+		t.Errorf("the table weight of an egg lost to the guess: %v g (%s)", eggs.Grams.Mid, eggs.Basis)
+	}
+	portions := e.One(Line{Name: "гречка", Amount: "2 порции", Group: "whole_grains", Per100: per100, PieceGuess: 35}, nil)
+	if strings.Contains(portions.Basis, "оценка бота") {
+		t.Errorf("a piece guess was taken for portions: %s", portions.Basis)
+	}
+}
+
 func TestFixtureFirstEstimate(t *testing.T) {
 	items := dayItems(t, FactorSet{})
 	chips := itemNamed(t, items, "чипсы")

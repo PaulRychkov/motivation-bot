@@ -143,6 +143,34 @@ func TestAnAnswerTheCoreDidNotTakeIsTriedAgain(t *testing.T) {
 	}
 }
 
+func TestWhatTheToolsFoundInAnEarlierTurnIsKnownInTheNextOne(t *testing.T) {
+	meal := models.Order{
+		ID: uuid.New(), Status: models.OrderAnswered, Said: []string{"Кремобон 3 штуки"},
+		Effects: []models.OrderEffect{{
+			Tool: "log_meal", At: time.Date(2026, 12, 17, 5, 30, 0, 0, time.UTC),
+			Output: `{"answer":"768 ккал","brands":["Кремобон: пирог, упаковка 380 г, штука 64 г, источник https://shop.example/kremobon"]}`,
+		}},
+	}
+	core := &fakeCore{orders: []models.Order{meal}}
+	svc, llm, _ := stand(t, core, openrouter.Message{Content: "Упаковка весит 380 г."})
+	var judged string
+	llm.judge = func(matter string) string {
+		judged = matter
+		return approved
+	}
+	tell(t, svc, "сколько весит упаковка кремобона")
+	settle(t, svc)
+	system := llm.asked[0].Messages[0].Content
+	for name, text := range map[string]string{"prompt": system, "judge": judged} {
+		if !strings.Contains(text, "упаковка 380 г") || !strings.Contains(text, "на слова «Кремобон 3 штуки»") {
+			t.Errorf("the %s does not know what was found before:\n%s", name, text)
+		}
+	}
+	if len(core.sent) != 1 {
+		t.Fatalf("sent %+v", core.sent)
+	}
+}
+
 func TestAContinuedTaskTakesTheOldWordsAndWork(t *testing.T) {
 	older := models.Order{
 		ID: uuid.New(), Status: models.OrderOpen, Attempts: 0, Said: []string{"запомни: я не пью кофе"},

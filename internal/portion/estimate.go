@@ -27,6 +27,8 @@ const (
 	photoSigmaMost   = 0.7
 	packLeeway       = 1.5
 	howLast          = "как в прошлый раз"
+	howGuessed       = "вес штуки — оценка бота"
+	pieceGuessMost   = 2000
 
 	originSaid        = "цифра из твоих слов"
 	originGiven       = "состав передан с блюдом"
@@ -103,6 +105,7 @@ type Line struct {
 	Guess      float64    `json:"guess,omitempty"`
 	GuessLow   float64    `json:"guess_low,omitempty"`
 	GuessHigh  float64    `json:"guess_high,omitempty"`
+	PieceGuess float64    `json:"piece_guess,omitempty"`
 	Query      string     `json:"query,omitempty"`
 	Processing Processing `json:"processing,omitempty"`
 }
@@ -391,8 +394,11 @@ func (e *Estimator) grams(item *Item, r reading) {
 	if count > 0 || amount.OfPack {
 		if each, how, ok := e.pieceGrams(item, r); ok {
 			evidence, sigma := EvidenceCount, sigmaCount
-			if how == howLast {
+			switch how {
+			case howLast:
 				evidence, sigma = EvidenceLast, sigmaLast
+			case howGuessed:
+				evidence, sigma = EvidenceUsual, sigmaGroup
 			}
 			set(evidence, times*each*r.scale*r.share, sigma, countBasis(times*r.share, each*r.scale, amount.Sizing.Found, how))
 			item.Pieces = times * r.share
@@ -588,6 +594,9 @@ func (e *Estimator) pieceGrams(item *Item, r reading) (float64, string, bool) {
 	}
 	if r.same && r.last.Piece > 0 {
 		return r.last.Piece, howLast, true
+	}
+	if guess := r.line.PieceGuess; guess > 0 && guess <= pieceGuessMost && unit != UnitPortion && unit != UnitPack {
+		return guess, howGuessed, true
 	}
 	if r.portions || r.same && r.known {
 		return 0, "", false

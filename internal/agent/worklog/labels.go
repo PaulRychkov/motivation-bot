@@ -142,6 +142,7 @@ var argLabels = map[string]string{
 	"flags":                  "Особенности состава",
 	"guess":                  "Вес на глаз, г",
 	"photo":                  "Блок разбора фото",
+	"piece_g":                "Оценка бота: вес одной штуки, г",
 	"verdict":                "Итог",
 	"total_kcal":             "Итог, ккал",
 }

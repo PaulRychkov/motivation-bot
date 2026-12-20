@@ -79,6 +79,7 @@ type MealItem struct {
 	Guess     float64            `json:"guess,omitempty"`
 	GuessLow  float64            `json:"guess_low,omitempty"`
 	GuessHigh float64            `json:"guess_high,omitempty"`
+	PieceG    float64            `json:"piece_g,omitempty"`
 	Food      string             `json:"food,omitempty"`
 	Per100    map[string]float64 `json:"per_100,omitempty"`
 }

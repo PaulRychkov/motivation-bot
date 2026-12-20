@@ -103,7 +103,7 @@ func (s FormScope) eaten(ctx context.Context, items []mealItemArgs) ([]models.Me
 			unclear = append(unclear, fmt.Sprintf("«%s» (%s)", it.Name, strings.Join(unknown, ", ")))
 		}
 		out = append(out, models.MealItem{
-			Name: strings.TrimSpace(it.Name), English: it.English, Brand: strings.TrimSpace(it.Brand + " " + it.BrandSaid), Amount: it.Amount, Addition: it.Addition, Group: it.Group, State: it.State, Flags: it.Flags,
+			Name: strings.TrimSpace(it.Name), English: it.English, Brand: strings.TrimSpace(it.Brand + " " + it.BrandSaid), Amount: it.Amount, Addition: it.Addition, Group: it.Group, State: it.State, Flags: it.Flags, PieceG: it.PieceG,
 		})
 		if s.Brands != nil && strings.TrimSpace(it.Brand) != "" && strings.TrimSpace(it.BrandSaid) != "" {
 			size := tables.SizeNames(it.Amount)

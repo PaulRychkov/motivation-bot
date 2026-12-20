@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -105,6 +106,10 @@ func (f *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			out["order"] = f.orders[n-1]
 		}
 		reply(out)
+	case strings.HasSuffix(path, "/recent") && strings.Contains(path, "/orders/"):
+		recent := slices.Clone(f.orders)
+		slices.Reverse(recent)
+		reply(map[string]any{"orders": recent})
 	case strings.Contains(path, "/orders/"):
 		for _, o := range f.orders {
 			if strings.HasSuffix(path, o.ID.String()) {

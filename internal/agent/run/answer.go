@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -24,6 +25,9 @@ const (
 	outputKept      = 1500
 	inputKept       = 400
 	effectInPrompt  = 400
+	ordersRecalled  = 6
+	recalledKept    = 900
+	recalledBudget  = 6000
 	askedPrefix     = "Вопрос Павлу кнопками: "
 	doneWord        = "готово"
 )
@@ -56,6 +60,11 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 	if err != nil {
 		s.Log.Warn("заметки недоступны", zap.Error(err))
 	}
+	recent, err := s.Core.RecentOrders(ctx, a.chatID, ordersRecalled)
+	if err != nil {
+		s.Log.Warn("прошлые ходы недоступны", zap.Error(err))
+	}
+	earlier := recalled(recent, a.order, loc)
 	data := s.dayData(ctx, a.chatID)
 	now := listen(s.now(), asked, history)
 	matter := s.openMatter(ctx, a.chatID, loc)
@@ -81,14 +90,14 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 
 	plan, journal, body := renderDay(data.day, data.dayErr == nil), renderJournal(data.journal, data.jourErr), s.bodyContext(ctx, clock)
 	seen := body + plan + journal + matter + dateContext(clock())
-	system := s.buildSystemPrompt(a.profile, notes, a.created, open) + seen + alreadyDone(a.order.Effects)
+	system := s.buildSystemPrompt(a.profile, notes, a.created, open) + seen + foundEarlier(earlier) + alreadyDone(a.order.Effects)
 	msgs := append([]openrouter.Message{{Role: "system", Content: system}}, transcript.Messages(history, loc, historyLimit)...)
 	msgs[len(msgs)-1].Content += replyNote(history, a.order.ReplyTo) + photos
 
 	t.work.Effects = slices.Clone(a.order.Effects)
 	t.keeper = &gate.Keeper{
 		Ask: t.ask, Model: s.Cfg.LLMCheckModel, Prompt: s.Prompts.Get("judge"),
-		Order: a.order, Dialog: transcript.Text(history, loc, dialogInGate),
+		Order: a.order, Dialog: transcript.Text(history, loc, dialogInGate), Earlier: earlier,
 	}
 
 	engine := *s.Engine
@@ -102,6 +111,35 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 		Stale: func() bool { return s.lanes.interrupted(a.chatID) },
 	})
 	return t.reply, err
+}
+
+func recalled(orders []models.Order, current models.Order, loc *time.Location) string {
+	var b strings.Builder
+	left := recalledBudget
+	for _, o := range orders {
+		if o.ID == current.ID {
+			continue
+		}
+		asked := clipped(strings.Join(strings.Fields(strings.Join(o.Said, " ")), " "), inputKept)
+		for _, e := range o.Effects {
+			if slices.ContainsFunc(current.Effects, func(c models.OrderEffect) bool { return c.Tool == e.Tool && c.At.Equal(e.At) }) {
+				continue
+			}
+			line := fmt.Sprintf("- %s, на слова «%s», %s: %s\n", e.At.In(loc).Format("02.01 15:04"), asked, e.Tool, clipped(e.Output, recalledKept))
+			if left -= len([]rune(line)); left < 0 {
+				return b.String()
+			}
+			b.WriteString(line)
+		}
+	}
+	return b.String()
+}
+
+func foundEarlier(lines string) string {
+	if lines == "" {
+		return ""
+	}
+	return "\n\n## Найдено твоими инструментами раньше в этом разговоре\nЭто уже известные тебе данные: отвечай по ним, когда Павел спрашивает о том же, и не говори, что данных нет, если они здесь есть.\n" + lines
 }
 
 func alreadyDone(effects []models.OrderEffect) string {

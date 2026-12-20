@@ -36,6 +36,18 @@ func (a *App) LatestOrder(ctx context.Context, chatID int64) (models.Order, bool
 	return found[0], true, nil
 }
 
+func (a *App) RecentOrders(ctx context.Context, chatID int64, limit int) ([]models.Order, error) {
+	p, err := a.ProfileByChatID(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
+	var found []models.Order
+	if err := a.DB.WithContext(ctx).Where("chat_profile_id = ?", p.ID).Order("created_at DESC").Limit(limit).Find(&found).Error; err != nil {
+		return nil, fmt.Errorf("последние заказы: %w", err)
+	}
+	return found, nil
+}
+
 func (a *App) GetOrder(ctx context.Context, chatID int64, id uuid.UUID) (models.Order, error) {
 	p, err := a.ProfileByChatID(ctx, chatID)
 	if err != nil {

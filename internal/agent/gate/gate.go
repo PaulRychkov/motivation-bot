@@ -36,11 +36,12 @@ type Work struct {
 }
 
 type Keeper struct {
-	Ask    Ask
-	Model  string
-	Prompt string
-	Order  models.Order
-	Dialog string
+	Ask     Ask
+	Model   string
+	Prompt  string
+	Order   models.Order
+	Dialog  string
+	Earlier string
 }
 
 type Ruling struct {
@@ -77,7 +78,11 @@ func (k *Keeper) Rule(ctx context.Context, work Work, draft string) (Ruling, err
 
 func (k *Keeper) matter(work Work, draft string) string {
 	var b strings.Builder
-	b.WriteString("## Переписка\n" + k.Dialog + "\n\n## Новые слова Павла, на которые отвечает бот\n")
+	b.WriteString("## Переписка\n" + k.Dialog + "\n")
+	if k.Earlier != "" {
+		b.WriteString("\n## Найдено инструментами бота раньше в этом разговоре\n" + k.Earlier)
+	}
+	b.WriteString("\n## Новые слова Павла, на которые отвечает бот\n")
 	said := k.Order.Said
 	if len(said) > saidShown {
 		said = said[len(said)-saidShown:]

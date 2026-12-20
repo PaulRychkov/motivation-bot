@@ -39,6 +39,7 @@ type AgentStore interface {
 	ReviseMeal(ctx context.Context, chatID int64, in models.MealRevise) (models.MealRevision, error)
 	OpenEstimate(ctx context.Context, chatID int64) (models.OpenEstimate, bool, error)
 	LatestOrder(ctx context.Context, chatID int64) (models.Order, bool, error)
+	RecentOrders(ctx context.Context, chatID int64, limit int) ([]models.Order, error)
 	GetOrder(ctx context.Context, chatID int64, id uuid.UUID) (models.Order, error)
 	SaveOrder(ctx context.Context, chatID int64, in models.Order) (models.Order, error)
 	BrandFood(ctx context.Context, key string) (models.BrandFood, bool, error)
@@ -66,6 +67,7 @@ func (h *Handler) agentRoutes(in *gin.RouterGroup) {
 	in.POST("/meals/:chat_id/revise", h.reviseMeal)
 	in.GET("/estimates/:chat_id/open", h.openEstimate)
 	in.GET("/orders/:chat_id/latest", h.latestOrder)
+	in.GET("/orders/:chat_id/recent", h.recentOrders)
 	in.GET("/orders/:chat_id/:id", h.order)
 	in.PUT("/orders/:chat_id", h.saveOrder)
 	in.GET("/brands", h.brandFood)
@@ -384,6 +386,24 @@ func (h *Handler) latestOrder(c *gin.Context) {
 		shown = &order
 	}
 	h.answer(c, http.StatusOK, gin.H{"order": shown}, err)
+}
+
+const (
+	recentOrdersShown = 5
+	recentOrdersMax   = 20
+)
+
+func (h *Handler) recentOrders(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	limit, err := strconv.Atoi(c.DefaultQuery("limit", strconv.Itoa(recentOrdersShown)))
+	if err != nil || limit < 1 {
+		limit = recentOrdersShown
+	}
+	orders, err := h.svc.RecentOrders(c.Request.Context(), chatID, min(limit, recentOrdersMax))
+	h.answer(c, http.StatusOK, gin.H{"orders": orders}, err)
 }
 
 func (h *Handler) order(c *gin.Context) {

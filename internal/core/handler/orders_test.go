@@ -29,6 +29,17 @@ func (s *orderService) LatestOrder(_ context.Context, chatID int64) (models.Orde
 	return s.orders[len(s.orders)-1], true, nil
 }
 
+func (s *orderService) RecentOrders(_ context.Context, chatID int64, limit int) ([]models.Order, error) {
+	if chatID != 42 {
+		return nil, models.ErrNotFound
+	}
+	var out []models.Order
+	for i := len(s.orders) - 1; i >= 0 && len(out) < limit; i-- {
+		out = append(out, s.orders[i])
+	}
+	return out, nil
+}
+
 func (s *orderService) GetOrder(_ context.Context, chatID int64, id uuid.UUID) (models.Order, error) {
 	for _, o := range s.orders {
 		if chatID == 42 && o.ID == id {
@@ -85,6 +96,14 @@ func TestOrderEndpoints(t *testing.T) {
 		t.Fatalf("latest: %d %s %v", w.Code, w.Body.String(), err)
 	}
 
+	w = doRequest(r, http.MethodGet, "/internal/v1/orders/42/recent?limit=3", "")
+	var recent struct {
+		Orders []models.Order `json:"orders"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &recent); err != nil || w.Code != http.StatusOK || len(recent.Orders) != 1 || recent.Orders[0].ID != saved.ID {
+		t.Fatalf("recent: %d %s %v", w.Code, w.Body.String(), err)
+	}
+
 	w = doRequest(r, http.MethodGet, "/internal/v1/orders/42/"+saved.ID.String(), "")
 	var one models.Order
 	if err := json.Unmarshal(w.Body.Bytes(), &one); err != nil || w.Code != http.StatusOK || one.ID != saved.ID || one.Task != "узнать вес" {
@@ -102,6 +121,7 @@ func TestOrderEndpointsReportMistakes(t *testing.T) {
 		{"order id is not a UUID", http.MethodGet, "/internal/v1/orders/42/nope", "", http.StatusBadRequest},
 		{"chat id is not a number", http.MethodGet, "/internal/v1/orders/abc/latest", "", http.StatusBadRequest},
 		{"unknown chat on latest", http.MethodGet, "/internal/v1/orders/7/latest", "", http.StatusNotFound},
+		{"unknown chat on recent", http.MethodGet, "/internal/v1/orders/7/recent", "", http.StatusNotFound},
 		{"unknown chat on save", http.MethodPut, "/internal/v1/orders/7", `{"status":"open"}`, http.StatusNotFound},
 		{"invalid order", http.MethodPut, "/internal/v1/orders/42", `{"status":"waiting"}`, http.StatusBadRequest},
 		{"broken body", http.MethodPut, "/internal/v1/orders/42", `{"status":`, http.StatusBadRequest},

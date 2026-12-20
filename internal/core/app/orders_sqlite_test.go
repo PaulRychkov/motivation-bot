@@ -81,6 +81,10 @@ func TestANewOrderClosesOnlyTheOnesNobodyWillRetry(t *testing.T) {
 	if err != nil || !found || latest.ID != second.ID || latest.Status != models.OrderOpen || latest.ClosedAt != nil {
 		t.Errorf("the latest order is %+v %v %v", latest, found, err)
 	}
+	recent, err := a.RecentOrders(ctx, testChatID, 2)
+	if err != nil || len(recent) != 2 || recent[0].ID != second.ID || recent[1].ID != first.ID {
+		t.Errorf("the recent orders are %+v %v", recent, err)
+	}
 
 	if _, _, err := a.EnsureProfile(ctx, otherChatID); err != nil {
 		t.Fatal(err)

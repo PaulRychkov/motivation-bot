@@ -165,7 +165,7 @@ var unitAliases = map[string]Unit{
 	"стаканов": UnitGlass, "чашек": UnitCup, "кусков": UnitPiece, "кусочков": UnitPiece,
 	"стакан": UnitGlass, "стакана": UnitGlass, "glass": UnitGlass, "чашка": UnitCup, "чашки": UnitCup, "cup": UnitCup, "cups": UnitCup,
 	"упаковка": UnitPack, "пачка": UnitPack, "pack": UnitPack, "package": UnitPack, "банка": UnitPack,
-	"порция": UnitPortion, "portion": UnitPortion, "serving": UnitPortion,
+	"порция": UnitPortion, "порции": UnitPortion, "порций": UnitPortion, "порцию": UnitPortion, "порциями": UnitPortion, "portion": UnitPortion, "portions": UnitPortion, "serving": UnitPortion, "servings": UnitPortion,
 }
 
 var spoonAdjective = regexp.MustCompile(`^(чайн|десертн|столов)(?:ая|ой|ую|ые|ых|ыми|ое|ом)$`)

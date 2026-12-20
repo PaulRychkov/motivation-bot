@@ -148,8 +148,9 @@ func (s FormScope) eaten(ctx context.Context, items []mealItemArgs) ([]models.Me
 }
 
 func productName(name string, q brand.Query) string {
-	if strings.Contains(strings.ToLower(name), strings.ToLower(strings.TrimSpace(q.Said))) {
+	said := strings.TrimSpace(q.Said)
+	if strings.Contains(strings.ToLower(name), strings.ToLower(said)) {
 		return name
 	}
-	return strings.TrimSpace(name + " " + q.Said)
+	return strings.TrimSpace(said + " " + name)
 }

@@ -259,6 +259,25 @@ func TestCountTimesStatedGramsIsStated(t *testing.T) {
 	}
 }
 
+func TestACountOfUnknownPiecesIsOnePortionNotSeveral(t *testing.T) {
+	tables, err := DefaultTables()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &Estimator{Tables: tables}
+	per100 := Nutrients{Kcal: 130, Protein: 3, Fat: 1, Carbs: 28}
+	two := e.One(Line{Name: "шарики из крупы", Amount: "2", Group: "whole_grains", Per100: per100}, nil)
+	one := e.One(Line{Name: "шарики из крупы", Group: "whole_grains", Per100: per100}, nil)
+	if two.Grams.Mid > one.Grams.Mid*1.01 || !strings.Contains(two.Basis, "2 шт вместе") {
+		t.Errorf("two balls of an unknown weight became %v g (one portion %v g): %s", two.Grams.Mid, one.Grams.Mid, two.Basis)
+	}
+	portions := e.One(Line{Name: "гречка", Amount: "2 порции", Group: "whole_grains", Per100: per100}, nil)
+	single := e.One(Line{Name: "гречка", Amount: "порция", Group: "whole_grains", Per100: per100}, nil)
+	if math.Abs(portions.Grams.Mid-2*single.Grams.Mid) > 1 {
+		t.Errorf("two portions are %v g, one is %v g", portions.Grams.Mid, single.Grams.Mid)
+	}
+}
+
 func TestFixtureFirstEstimate(t *testing.T) {
 	items := dayItems(t, FactorSet{})
 	chips := itemNamed(t, items, "чипсы")

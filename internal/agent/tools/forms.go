@@ -375,7 +375,35 @@ func (s FormScope) openMeal(ctx context.Context, in models.FormOpening) (string,
 	if card.Answer == "" {
 		return fmt.Sprintf(formShown, card.Text), nil
 	}
-	return answerJSON(map[string]any{"answer": card.Answer, "card": card.Text, "rule": answerRule})
+	out := map[string]any{"answer": card.Answer, "card": card.Text, "rule": answerRule}
+	if in.Meal != nil {
+		if found := labelsOf(in.Meal.Items); len(found) > 0 {
+			out["brands"] = found
+		}
+	}
+	return answerJSON(out)
+}
+
+func labelsOf(items []models.MealItem) []string {
+	var out []string
+	for _, it := range items {
+		l := it.Label
+		if l.Source == "" {
+			continue
+		}
+		line := it.Name + ": " + l.Title
+		if l.Pack > 0 {
+			line += fmt.Sprintf(", упаковка %s г", fmt.Sprint(l.Pack))
+		}
+		if l.Piece > 0 {
+			line += fmt.Sprintf(", штука %s г", fmt.Sprint(l.Piece))
+		}
+		if l.Pieces > 1 {
+			line += fmt.Sprintf(", %s шт в упаковке", fmt.Sprint(l.Pieces))
+		}
+		out = append(out, line+", источник "+l.Source)
+	}
+	return out
 }
 
 func (s FormScope) block(number int) (foodphoto.Block, error) {
@@ -415,7 +443,7 @@ func rowsText(rows []models.MealRow) string {
 
 func (s FormScope) addMeal(to *Static) {
 	item := obj(map[string]any{
-		"name":       prop("string", "что это и как приготовлено, словами Павла, без количества и без марки: «рис отварной», «котлета в томатном соусе», «печенье овсяное»"),
+		"name":       prop("string", "что это и как приготовлено, словами Павла, без количества: «рис отварной», «котлета в томатном соусе», «печенье овсяное»; если еда названа маркой («Кремобон», «Бомбар»), его слово и есть название, не заменяй его своим описанием"),
 		"english":    prop("string", "то же коротко по-английски для поиска в таблице продуктов: «rice, cooked», «meat patty with tomato sauce»"),
 		"amount":     prop("string", "всё, что он сказал о количестве этой еды, дословно и целиком, со всеми числами: «250мл», «2», «чуть-чуть», «большой кусок», «упаковка 90г, половина», «1/4 от пачки», «60ккал 100мл выпито 0.5», «как вчера»; не сказал — пустая строка"),
 		"brand":      prop("string", "официальное название марки, сети или производителя латиницей или как на упаковке, только если Павел её назвал; у обычной еды пусто"),

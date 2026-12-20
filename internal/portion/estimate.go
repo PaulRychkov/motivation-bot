@@ -426,8 +426,15 @@ func (e *Estimator) grams(item *Item, r reading) {
 		set(EvidenceGuess, max(1, line.Guess), sigmaGuess, "порция неизвестна")
 		return
 	}
+	unknownPieces := times > 1 && amount.Unit != UnitPortion && amount.Unit != UnitPack && !amount.Unit.Volumetric()
+	if unknownPieces {
+		mult = r.scale * r.share
+	}
 	item.Scale = mult
 	item.Evidence, item.Basis = EvidenceUsual, usualBasis(usual, usual.Mid*mult, amount.Sizing.Found)
+	if unknownPieces {
+		item.Basis += fmt.Sprintf(": %s шт вместе, вес одной штуки неизвестен", number(times))
+	}
 	item.Grams = Interval{Low: usual.Low * mult, Mid: usual.Mid * mult, High: usual.High * mult, Sigma: sigma}
 }
 

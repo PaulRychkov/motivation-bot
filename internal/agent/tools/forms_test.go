@@ -267,7 +267,7 @@ func TestOnlyANamedBrandIsLookedUp(t *testing.T) {
 		t.Fatalf("looked up %+v", shelf.asked)
 	}
 	items := forms.meals()[0].Items
-	if items[0].Per100["kcal"] != 480 || items[0].Label.Pack != 90 || items[0].Label.Source == "" || items[0].Name != "чипсы сырные крокко" {
+	if items[0].Per100["kcal"] != 480 || items[0].Label.Pack != 90 || items[0].Label.Source == "" || items[0].Name != "крокко чипсы сырные" {
 		t.Errorf("chips %+v", items[0])
 	}
 	if len(items[1].Per100) != 0 || items[1].Label.Source != "" {

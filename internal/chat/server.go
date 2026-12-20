@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -38,6 +39,8 @@ const (
 	fileTimeout    = 3 * time.Minute
 	fileKeyLength  = 32
 	captionLimit   = 500
+	partsMost      = 16
+	uploadKept     = 15 * time.Minute
 	textLimit      = 8000
 	photosAtOnce   = 8
 	answerTimeout  = 30 * time.Second
@@ -55,6 +58,15 @@ type Server struct {
 	Log     *zap.Logger
 	HTTP    *http.Client
 	Origins []string
+
+	mu      sync.Mutex
+	uploads map[string]*upload
+}
+
+type upload struct {
+	parts   [][]byte
+	size    int
+	started time.Time
 }
 
 func (s *Server) Router() *gin.Engine {
@@ -83,7 +95,60 @@ func (s *Server) Router() *gin.Engine {
 	return r
 }
 
-var fileName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
+var (
+	fileName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
+	uploadID = regexp.MustCompile(`^[A-Za-z0-9-]{8,64}$`)
+)
+
+func (s *Server) gather(id, name string, part, parts int, raw []byte) ([]byte, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	for key, u := range s.uploads {
+		if now.Sub(u.started) > uploadKept {
+			delete(s.uploads, key)
+		}
+	}
+	if s.uploads == nil {
+		s.uploads = map[string]*upload{}
+	}
+	key := id + "/" + name
+	u := s.uploads[key]
+	if u == nil {
+		u = &upload{parts: make([][]byte, parts), started: now}
+		s.uploads[key] = u
+	}
+	if len(u.parts) != parts {
+		return nil, false, errors.New("число частей не совпадает с первой частью")
+	}
+	if u.parts[part] == nil {
+		u.size += len(raw)
+	}
+	u.parts[part] = raw
+	if u.size > fileLimit {
+		delete(s.uploads, key)
+		return nil, false, errors.New("файл больше 50 МБ")
+	}
+	for _, p := range u.parts {
+		if p == nil {
+			return nil, false, nil
+		}
+	}
+	delete(s.uploads, key)
+	return bytes.Join(u.parts, nil), true, nil
+}
+
+func partOf(c *gin.Context) (part, parts int, ok bool) {
+	if c.Query("parts") == "" {
+		return 0, 1, true
+	}
+	part, errPart := strconv.Atoi(c.Query("part"))
+	parts, errParts := strconv.Atoi(c.Query("parts"))
+	if errPart != nil || errParts != nil || parts < 1 || parts > partsMost || part < 0 || part >= parts || !uploadID.MatchString(c.Query("upload")) {
+		return 0, 0, false
+	}
+	return part, parts, true
+}
 
 var fileTypes = map[string]string{
 	".apk": "application/vnd.android.package-archive",
@@ -129,6 +194,11 @@ func (s *Server) uploadFile(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "нужна подпись до 500 знаков")
 		return
 	}
+	part, parts, ok := partOf(c)
+	if !ok {
+		fail(c, http.StatusBadRequest, "часть файла: part от 0, parts до 16 и upload из 8–64 знаков")
+		return
+	}
 	raw, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, fileLimit))
 	if err != nil {
 		fail(c, http.StatusRequestEntityTooLarge, "файл больше 50 МБ")
@@ -137,6 +207,18 @@ func (s *Server) uploadFile(c *gin.Context) {
 	if len(raw) == 0 {
 		fail(c, http.StatusBadRequest, "пустой файл")
 		return
+	}
+	if parts > 1 {
+		whole, done, err := s.gather(c.Query("upload"), name, part, parts, raw)
+		if err != nil {
+			fail(c, http.StatusBadRequest, err.Error())
+			return
+		}
+		if !done {
+			c.JSON(http.StatusAccepted, gin.H{"part": part, "parts": parts})
+			return
+		}
+		raw = whole
 	}
 	ctx, done := context.WithTimeout(c.Request.Context(), fileTimeout)
 	defer done()

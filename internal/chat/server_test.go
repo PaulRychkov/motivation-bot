@@ -35,13 +35,19 @@ func newStand(t *testing.T) *stand {
 		s.core = append(s.core, r.Method+" "+r.URL.String()+" "+string(raw))
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case strings.HasPrefix(r.URL.Path, "/internal/v1/messages/") && r.Method == http.MethodPost:
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"m2"}`))
 		case strings.HasPrefix(r.URL.Path, "/internal/v1/messages/"):
 			_, _ = w.Write([]byte(`{"messages":[{"id":"m1"}]}`))
 		case strings.HasPrefix(r.URL.Path, "/internal/v1/runs/"):
 			_, _ = w.Write([]byte(`{"runs":[{"id":"r1"}]}`))
-		case strings.HasPrefix(r.URL.Path, "/internal/v1/attachments/"):
+		case strings.HasPrefix(r.URL.Path, "/internal/v1/attachments/") && r.Method == http.MethodPost:
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"id":"a1"}`))
+		case strings.HasPrefix(r.URL.Path, "/internal/v1/attachments/"):
+			w.Header().Set("Content-Type", "application/octet-stream")
+			_, _ = w.Write([]byte("PK apk"))
 		default:
 			_, _ = w.Write([]byte(`{"ok":true}`))
 		}
@@ -172,6 +178,55 @@ func TestOnlyPicturesAreTaken(t *testing.T) {
 	}
 	if status, body := s.do(t, http.MethodPost, "/api/attachments", testToken, "\xff\xd8\xff\xe0 picture"); status != http.StatusCreated || body != `{"id":"a1"}` {
 		t.Errorf("a picture: %d %s", status, body)
+	}
+}
+
+func TestAFileReachesTheDialogAsALinkThatOnlyItsKeyOpens(t *testing.T) {
+	s := newStand(t)
+	status, body := s.do(t, http.MethodPost, "/chat/api/files?name=tasks-1.0.13.apk&caption=%D0%97%D0%B0%D0%B4%D0%B0%D1%87%D0%B8+1.0.13", testToken, "PK apk")
+	if status != http.StatusCreated {
+		t.Fatalf("upload: %d %s", status, body)
+	}
+	var out struct {
+		Link string `json:"link"`
+	}
+	if err := json.Unmarshal([]byte(body), &out); err != nil || !strings.HasPrefix(out.Link, s.url+"/chat/files/a1/tasks-1.0.13.apk?key=") {
+		t.Fatalf("link %q %v", out.Link, err)
+	}
+	stored, posted := s.core[len(s.core)-2], s.core[len(s.core)-1]
+	if !strings.HasPrefix(stored, "POST /internal/v1/attachments/42 PK apk") {
+		t.Errorf("stored %q", stored)
+	}
+	if !strings.HasPrefix(posted, "POST /internal/v1/messages/42 ") || !strings.Contains(posted, `"origin":"background"`) || !strings.Contains(posted, "Задачи 1.0.13\\n"+out.Link) {
+		t.Errorf("posted %q", posted)
+	}
+
+	resp, err := http.Get(out.Link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Disposition") != `attachment; filename="tasks-1.0.13.apk"` ||
+		resp.Header.Get("Content-Type") != "application/vnd.android.package-archive" || len(raw) == 0 {
+		t.Errorf("download: %d %v %q", resp.StatusCode, resp.Header, raw)
+	}
+	for _, wrong := range []string{
+		strings.Replace(out.Link, "key=", "key=0", 1),
+		strings.Replace(out.Link, "tasks-1.0.13.apk", "other.apk", 1),
+		strings.Replace(out.Link, "/a1/", "/a2/", 1),
+	} {
+		if status, _ := s.do(t, http.MethodGet, strings.TrimPrefix(wrong, s.url), "", ""); status != http.StatusNotFound {
+			t.Errorf("%s: %d", wrong, status)
+		}
+	}
+	for _, bad := range []string{"/api/files?name=../x.apk&caption=x", "/api/files?name=x.apk", "/api/files?name=x.apk&caption=x"} {
+		if status, _ := s.do(t, http.MethodPost, bad, testToken, ""); status != http.StatusBadRequest {
+			t.Errorf("%s: %d", bad, status)
+		}
+	}
+	if status, _ := s.do(t, http.MethodPost, "/api/files?name=x.apk&caption=x", "", "PK"); status != http.StatusUnauthorized {
+		t.Errorf("without the key: %d", status)
 	}
 }
 

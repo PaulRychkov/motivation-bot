@@ -3,7 +3,10 @@ package chat
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +14,8 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -29,6 +34,10 @@ const (
 	Prefix = "/chat"
 
 	photoLimit     = 16 << 20
+	fileLimit      = 50 << 20
+	fileTimeout    = 3 * time.Minute
+	fileKeyLength  = 32
+	captionLimit   = 500
 	textLimit      = 8000
 	photosAtOnce   = 8
 	answerTimeout  = 30 * time.Second
@@ -62,14 +71,139 @@ func (s *Server) Router() *gin.Engine {
 		api.POST("/messages", s.send)
 		api.POST("/buttons", s.press)
 		api.POST("/attachments", s.upload)
+		api.POST("/files", s.uploadFile)
 		api.GET("/attachments/:id", s.attachment)
 		api.GET("/runs/:id", s.pass(http.MethodGet, "/runs/{chat}/{id}"))
 		api.POST("/forms", s.openForm)
 		api.GET("/forms/:id", s.pass(http.MethodGet, "/forms/{chat}/{id}"))
 		api.POST("/forms/:id/press", s.pass(http.MethodPost, "/forms/{chat}/{id}/press?channel="+contracts.ChannelApp))
+		r.GET(root+"/files/:id/:name", s.download)
 	}
 	r.NoRoute(s.page)
 	return r
+}
+
+var fileName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
+
+var fileTypes = map[string]string{
+	".apk": "application/vnd.android.package-archive",
+	".exe": "application/vnd.microsoft.portable-executable",
+	".zip": "application/zip",
+}
+
+func fileMime(name string) string {
+	if mime, ok := fileTypes[strings.ToLower(path.Ext(name))]; ok {
+		return mime
+	}
+	return "application/octet-stream"
+}
+
+func (s *Server) fileKey(id, name string) string {
+	mac := hmac.New(sha256.New, []byte("file:"+s.Token))
+	mac.Write([]byte(id + "/" + name))
+	return hex.EncodeToString(mac.Sum(nil))[:fileKeyLength]
+}
+
+func publicBase(c *gin.Context) string {
+	scheme := c.GetHeader("X-Forwarded-Proto")
+	if scheme == "" {
+		scheme = "http"
+		if c.Request.TLS != nil {
+			scheme = "https"
+		}
+	}
+	base := scheme + "://" + c.Request.Host
+	if strings.HasPrefix(c.Request.URL.Path, Prefix+"/") {
+		base += Prefix
+	}
+	return base
+}
+
+func (s *Server) uploadFile(c *gin.Context) {
+	name, caption := c.Query("name"), strings.TrimSpace(c.Query("caption"))
+	if !fileName.MatchString(name) {
+		fail(c, http.StatusBadRequest, "имя файла: латиница, цифры, точка, дефис, подчёркивание")
+		return
+	}
+	if caption == "" || len([]rune(caption)) > captionLimit {
+		fail(c, http.StatusBadRequest, "нужна подпись до 500 знаков")
+		return
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, fileLimit))
+	if err != nil {
+		fail(c, http.StatusRequestEntityTooLarge, "файл больше 50 МБ")
+		return
+	}
+	if len(raw) == 0 {
+		fail(c, http.StatusBadRequest, "пустой файл")
+		return
+	}
+	ctx, done := context.WithTimeout(c.Request.Context(), fileTimeout)
+	defer done()
+	resp, err := s.ask(ctx, http.MethodPost, s.address(c, "/attachments/{chat}"), fileMime(name), bytes.NewReader(raw))
+	if err != nil {
+		s.unavailable(c, err)
+		return
+	}
+	if resp.StatusCode != http.StatusCreated {
+		relay(c, resp)
+		return
+	}
+	var saved struct {
+		ID string `json:"id"`
+	}
+	err = json.NewDecoder(resp.Body).Decode(&saved)
+	resp.Body.Close()
+	if err != nil || saved.ID == "" {
+		fail(c, http.StatusBadGateway, "бот не сохранил файл")
+		return
+	}
+	link := publicBase(c) + "/files/" + url.PathEscape(saved.ID) + "/" + name + "?key=" + s.fileKey(saved.ID, name)
+	body, err := json.Marshal(models.OutgoingMessage{Text: caption + "\n" + link, Origin: models.OriginBackground})
+	if err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	posted, err := s.ask(ctx, http.MethodPost, s.address(c, "/messages/{chat}"), gin.MIMEJSON, bytes.NewReader(body))
+	if err != nil {
+		s.unavailable(c, err)
+		return
+	}
+	posted.Body.Close()
+	if posted.StatusCode != http.StatusCreated {
+		fail(c, http.StatusBadGateway, "файл сохранён, но сообщение о нём не отправилось")
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"id": saved.ID, "link": link})
+}
+
+func (s *Server) download(c *gin.Context) {
+	id, name := c.Param("id"), c.Param("name")
+	given := c.Query("key")
+	if s.Token == "" || !fileName.MatchString(name) || len(given) != fileKeyLength || !hmac.Equal([]byte(given), []byte(s.fileKey(id, name))) {
+		fail(c, http.StatusNotFound, "такого файла нет")
+		return
+	}
+	ctx, done := context.WithTimeout(c.Request.Context(), fileTimeout)
+	defer done()
+	resp, err := s.ask(ctx, http.MethodGet, s.Core+"/internal/v1/attachments/"+url.PathEscape(id), "", nil)
+	if err != nil {
+		s.unavailable(c, err)
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		fail(c, http.StatusNotFound, "такого файла нет")
+		return
+	}
+	h := c.Writer.Header()
+	h.Set("Content-Type", fileMime(name))
+	h.Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	if size := resp.Header.Get("Content-Length"); size != "" {
+		h.Set("Content-Length", size)
+	}
+	c.Status(http.StatusOK)
+	_, _ = io.Copy(c.Writer, resp.Body)
 }
 
 func (s *Server) cors(c *gin.Context) {

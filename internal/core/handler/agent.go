@@ -15,7 +15,7 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
-const maxAttachmentBytes = 16 << 20
+const maxAttachmentBytes = 50 << 20
 
 type AgentStore interface {
 	StartRun(ctx context.Context, run models.AgentRun) (models.AgentRun, error)
@@ -305,7 +305,7 @@ func (h *Handler) saveAttachment(c *gin.Context) {
 		return
 	}
 	if len(raw) > maxAttachmentBytes {
-		errResp(c, http.StatusRequestEntityTooLarge, "too_large", "файл больше 16 МБ")
+		errResp(c, http.StatusRequestEntityTooLarge, "too_large", "файл больше 50 МБ")
 		return
 	}
 	saved, err := h.svc.SaveAttachment(c.Request.Context(), models.Attachment{ChatID: chatID, Mime: c.ContentType(), Body: raw})

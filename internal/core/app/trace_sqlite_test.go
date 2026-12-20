@@ -342,6 +342,23 @@ func pictureOf(t *testing.T, width, height int) []byte {
 	return out.Bytes()
 }
 
+func TestAFileIsKeptWholeWithoutAThumbnail(t *testing.T) {
+	a := sqliteApp(t, "")
+	ctx := context.Background()
+	body := []byte("PK\x03\x04 an android package")
+	saved, err := a.SaveAttachment(ctx, models.Attachment{ChatID: testChatID, Mime: "application/vnd.android.package-archive", Body: body})
+	if err != nil || len(saved.Thumb) != 0 {
+		t.Fatalf("the file was not kept as it is: %v", err)
+	}
+	kept, err := a.Attachment(ctx, saved.ID)
+	if err != nil || kept.Mime != "application/vnd.android.package-archive" || !bytes.Equal(kept.Body, body) {
+		t.Errorf("kept %q %v", kept.Mime, err)
+	}
+	if _, err := a.SaveAttachment(ctx, models.Attachment{ChatID: testChatID, Body: body}); !errors.Is(err, models.ErrInvalid) {
+		t.Errorf("a file without a type was taken: %v", err)
+	}
+}
+
 func TestAPictureGetsItsThumbnailOnceAndAnOldOneGetsItWhenAsked(t *testing.T) {
 	a := sqliteApp(t, "")
 	ctx := context.Background()

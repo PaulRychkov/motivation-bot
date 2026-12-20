@@ -287,13 +287,15 @@ func attachmentsJSON(ids []uuid.UUID) datatypes.JSON {
 }
 
 func (a *App) SaveAttachment(ctx context.Context, in models.Attachment) (models.Attachment, error) {
-	if in.ChatID == 0 || len(in.Body) == 0 || !strings.HasPrefix(in.Mime, "image/") {
-		return in, fmt.Errorf("%w: нужна картинка", models.ErrInvalid)
+	if in.ChatID == 0 || len(in.Body) == 0 || strings.TrimSpace(in.Mime) == "" {
+		return in, fmt.Errorf("%w: нужен файл и его тип", models.ErrInvalid)
 	}
-	if thumb, err := logic.Thumbnail(in.Body); err == nil {
-		in.Thumb = thumb
-	} else {
-		a.Log.Warn("превью картинки не сделано", zap.Error(err))
+	if strings.HasPrefix(in.Mime, "image/") {
+		if thumb, err := logic.Thumbnail(in.Body); err == nil {
+			in.Thumb = thumb
+		} else {
+			a.Log.Warn("превью картинки не сделано", zap.Error(err))
+		}
 	}
 	if err := a.DB.WithContext(ctx).Create(&in).Error; err != nil {
 		return in, fmt.Errorf("save attachment: %w", err)

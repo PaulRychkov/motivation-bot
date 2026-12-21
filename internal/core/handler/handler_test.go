@@ -476,8 +476,15 @@ func TestIngestPhoneUsage(t *testing.T) {
 			name:       "сервис отверг событие",
 			token:      testIngestToken,
 			body:       event,
-			serviceErr: errors.New("ожидался source=phone"),
+			serviceErr: fmt.Errorf("%w: ожидался source=phone", models.ErrInvalid),
 			status:     http.StatusBadRequest,
+		},
+		{
+			name:       "очередь событий сбоит: телефон повторит пакет",
+			token:      testIngestToken,
+			body:       event,
+			serviceErr: errors.New("kafka server: Tried to send a message to a replica that is not the leader for some partition"),
+			status:     http.StatusServiceUnavailable,
 		},
 	}
 

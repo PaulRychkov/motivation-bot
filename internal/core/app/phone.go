@@ -49,13 +49,13 @@ type phonePayload struct {
 func (a *App) IngestPhoneUsage(ctx context.Context, raw []byte) (models.IngestResult, error) {
 	var env cloudevents.Envelope
 	if err := json.Unmarshal(raw, &env); err != nil {
-		return models.IngestResult{}, fmt.Errorf("невалидный CloudEvent: %w", err)
+		return models.IngestResult{}, fmt.Errorf("%w: невалидный CloudEvent: %v", models.ErrInvalid, err)
 	}
 	if env.ID == "" || env.Source == "" || env.Type == "" {
-		return models.IngestResult{}, fmt.Errorf("CloudEvent без обязательных полей id/source/type")
+		return models.IngestResult{}, fmt.Errorf("%w: CloudEvent без обязательных полей id/source/type", models.ErrInvalid)
 	}
 	if env.Source != models.SourcePhone {
-		return models.IngestResult{}, fmt.Errorf("ожидался source=%s, получен %q", models.SourcePhone, env.Source)
+		return models.IngestResult{}, fmt.Errorf("%w: ожидался source=%s, получен %q", models.ErrInvalid, models.SourcePhone, env.Source)
 	}
 	switch env.Type {
 	case models.TypePhoneActivityEvents:
@@ -64,7 +64,7 @@ func (a *App) IngestPhoneUsage(ctx context.Context, raw []byte) (models.IngestRe
 		return a.storePhoneAppHeartbeat(ctx, env)
 	}
 	if err := a.Prod.Send(kafkax.TopicPhoneEvents, env.Subject, raw); err != nil {
-		return models.IngestResult{}, fmt.Errorf("публикация события телефона: %w", err)
+		return models.IngestResult{}, fmt.Errorf("%w: публикация события телефона: %v", models.ErrUnavailable, err)
 	}
 	return models.IngestResult{Status: models.IngestAccepted}, nil
 }

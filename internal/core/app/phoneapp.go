@@ -22,7 +22,7 @@ func phoneAppAlertsKey(chatID int64) string { return fmt.Sprintf("phone_app_aler
 func (a *App) storePhoneAppHeartbeat(ctx context.Context, env cloudevents.Envelope) (models.IngestResult, error) {
 	hb, err := logic.ParsePhoneAppHeartbeat(env.Data)
 	if err != nil {
-		return models.IngestResult{}, err
+		return models.IngestResult{}, fmt.Errorf("%w: %v", models.ErrInvalid, err)
 	}
 	if hb.DeviceID == "" {
 		hb.DeviceID = env.Subject
@@ -30,7 +30,7 @@ func (a *App) storePhoneAppHeartbeat(ctx context.Context, env cloudevents.Envelo
 	st := logic.PhoneAppState{Heartbeat: hb, ReceivedAt: time.Now().UTC()}
 	value, err := json.Marshal(st)
 	if err != nil {
-		return models.IngestResult{}, err
+		return models.IngestResult{}, fmt.Errorf("%w: сигнал приложения: %v", models.ErrUnavailable, err)
 	}
 	if err := a.UpsertNote(ctx, phoneAppKey(hb.ChatID), value, nil); err != nil {
 		return models.IngestResult{}, fmt.Errorf("%w: сохранение сигнала приложения: %v", models.ErrUnavailable, err)

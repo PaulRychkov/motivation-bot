@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -138,5 +139,31 @@ func TestPhoneAppWarningWaitsForQuietHoursOnSQLite(t *testing.T) {
 	}
 	if !strings.Contains(view.Message, "в приложении нет разрешения: Доступ к истории использования") {
 		t.Errorf("отчёт о дне не называет причину:\n%s", view.Message)
+	}
+}
+
+type brokenQueue struct{}
+
+func (brokenQueue) Send(string, string, []byte) error {
+	return errors.New("kafka server: Tried to send a message to a replica that is not the leader for some partition")
+}
+
+func TestAPhonePacketIsRejectedOnlyWhenThePacketItselfIsBad(t *testing.T) {
+	a := sqliteApp(t, "")
+	a.Prod = brokenQueue{}
+	ctx := context.Background()
+	snapshot := `{"specversion":"1.0","id":"s1","source":"phone","type":"phone.usage.snapshot","subject":"PKX110","data":{}}`
+	if _, err := a.IngestPhoneUsage(ctx, []byte(snapshot)); !errors.Is(err, models.ErrUnavailable) || errors.Is(err, models.ErrInvalid) {
+		t.Fatalf("a queue failure must be retried by the phone, got %v", err)
+	}
+	for _, bad := range []string{
+		`{"id":`,
+		`{"specversion":"1.0","source":"phone","type":"phone.usage.snapshot"}`,
+		`{"specversion":"1.0","id":"x","source":"laptop","type":"phone.usage.snapshot"}`,
+		`{"specversion":"1.0","id":"x","source":"phone","type":"phone.activity.events","data":"not an object"}`,
+	} {
+		if _, err := a.IngestPhoneUsage(ctx, []byte(bad)); !errors.Is(err, models.ErrInvalid) {
+			t.Fatalf("a malformed packet %s must be rejected for good, got %v", bad, err)
+		}
 	}
 }

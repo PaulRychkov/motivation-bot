@@ -257,7 +257,7 @@ Three more things are decided by code, not by the model:
 - Body figures: `body` carries the measure in `title` (`weight`, `height`, `fat`, `lean`, `water`, `bone`, `bmr`, `resting_hr`), its `value`, `record_id` and `modified_ms`. A background run groups the figures of one minute and one source into a `body` record of task-planner with that moment and source, so weight and body fat from Mi Fitness reach Sport, Nutrition and Goals.
 - Idempotency: the unique key is `(device_id, occurred_at, kind, package, title)` and inserts ignore conflicts, so resending a batch or a backfill never duplicates rows.
 - Answer `200 {"status":"stored","received":N,"stored":N,"duplicates":N,"skipped":N}`; events with an unparsable time or empty kind are skipped and counted. Up to 1000 events per batch.
-- Errors: `400 bad_event` (no chat_id, bad JSON, batch too large), `401`, `413 too_large`, `503 unavailable` when the database write fails (the phone should retry).
+- Errors: `400 bad_event` (no chat_id, bad JSON, batch too large), `401`, `413 too_large`, `503 unavailable` for any failure on the bot side, such as a database write or the event queue (the phone keeps the packet and retries).
 - `to` tells how far the log is complete. Core remembers it per chat (agent note `phone_coverage:<chat_id>`), so an app that is still in the foreground at the end of a batch extends to `to` instead of being cut or stretched forever.
 - Raw events are deleted after `BOT_DEVICE_EVENTS_RETENTION_DAYS`.
 

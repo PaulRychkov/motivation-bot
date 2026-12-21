@@ -27,7 +27,7 @@ type phoneCoverage struct {
 func (a *App) storeActivityEvents(ctx context.Context, env cloudevents.Envelope) (models.IngestResult, error) {
 	batch, err := logic.ParseActivityBatch(env.Data, env.Source, env.Subject)
 	if err != nil {
-		return models.IngestResult{}, err
+		return models.IngestResult{}, fmt.Errorf("%w: %v", models.ErrInvalid, err)
 	}
 	result := models.IngestResult{Status: models.IngestStored, Received: batch.Received, Skipped: batch.Skipped}
 	if len(batch.Events) > 0 {

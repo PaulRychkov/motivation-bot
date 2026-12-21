@@ -124,11 +124,11 @@ func (h *Handler) ingestPhoneUsage(c *gin.Context) {
 	res, err := h.svc.IngestPhoneUsage(c.Request.Context(), raw)
 	if err != nil {
 		h.log.Warn("приём данных телефона", zap.Error(err))
-		if errors.Is(err, models.ErrUnavailable) {
-			errResp(c, http.StatusServiceUnavailable, "unavailable", err.Error())
+		if errors.Is(err, models.ErrInvalid) {
+			errResp(c, http.StatusBadRequest, "bad_event", err.Error())
 			return
 		}
-		errResp(c, http.StatusBadRequest, "bad_event", err.Error())
+		errResp(c, http.StatusServiceUnavailable, "unavailable", err.Error())
 		return
 	}
 	if res.Status == models.IngestStored {

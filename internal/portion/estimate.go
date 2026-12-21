@@ -24,6 +24,7 @@ const (
 	alcoholKey       = "alcohol"
 	alcoholTrace     = 0.5
 	englishSizes     = "small medium large big little mini standard portion piece serving"
+	englishCuts      = "slice slices pieces chunk chunks cube cubes wedge wedges stick sticks strip strips fillet fillets filet half halves ring rings floret florets segment segments bite bites leaf leaves"
 	photoSigmaLeast  = 0.08
 	photoSigmaMost   = 0.7
 	packLeeway       = 1.5
@@ -164,14 +165,15 @@ func (e *Estimator) search(ctx context.Context, line Line) ([]Food, error) {
 	var found []Food
 	group := e.Tables.ParseGroup(line.Group)
 	state := ParseState(line.State)
+	dish := e.Tables.compoundOf(line.English, line.Brand)
 	for _, forms := range [][]wording{e.Tables.wordings(line.Name, line.Brand), e.Tables.heads(line.English, line.Brand+" "+englishSizes)} {
-		for _, form := range forms {
-			more, err := e.Foods.Search(ctx, form.text(), foodsCompared)
-			if err != nil {
-				return found, err
+		results, errs := e.searchForms(ctx, forms)
+		for i, form := range forms {
+			if errs[i] != nil {
+				return found, errs[i]
 			}
-			for _, f := range more {
-				if f.Per100[alcoholKey] > alcoholTrace && f.Match < foodSure || form.exact && f.Match < sameStem || e.Tables.dressing(f, group) {
+			for _, f := range results[i] {
+				if f.Per100[alcoholKey] > alcoholTrace && f.Match < foodSure || form.exact && f.Match < sameStem || e.Tables.dressing(f, group) || dish.partOnly(f) && !e.Tables.belongs(f, group) {
 					continue
 				}
 				f.Match = form.score(f.Match)
@@ -193,6 +195,21 @@ func (e *Estimator) search(ctx context.Context, line Line) ([]Food, error) {
 		}
 	}
 	return found, nil
+}
+
+func (e *Estimator) searchForms(ctx context.Context, forms []wording) ([][]Food, []error) {
+	results := make([][]Food, len(forms))
+	errs := make([]error, len(forms))
+	var wg sync.WaitGroup
+	for i, form := range forms {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[i], errs[i] = e.Foods.Search(ctx, form.text(), foodsCompared)
+		}()
+	}
+	wg.Wait()
+	return results, errs
 }
 
 func (e *Estimator) One(line Line, found []Food) Item {

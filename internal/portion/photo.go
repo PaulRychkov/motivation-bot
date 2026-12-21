@@ -228,9 +228,11 @@ func (t *Tables) pieceWeight(it SeenItem) (float64, bool) {
 	return 0, false
 }
 
-func fatFlags(it SeenItem, state State) []string {
+func fatFlags(it SeenItem, group Group, state State) []string {
 	fat := strings.ToLower(strings.TrimSpace(it.VisibleFat))
 	switch {
+	case group == ReadyDishes:
+		return nil
 	case state == StateDeepFried:
 		return []string{"во фритюре"}
 	case state == StateFried && (fat == "glossy" || fat == "pooled"):
@@ -248,7 +250,7 @@ func (t *Tables) reconcileItem(it SeenItem, env photoEnv, note PhotoNote) PhotoI
 		}
 	}
 	out := PhotoItem{
-		Name: it.NameRU, English: it.NameEN, Group: group, State: state, Count: float64(it.Count), Flags: fatFlags(it, state),
+		Name: it.NameRU, English: it.NameEN, Group: group, State: state, Count: float64(it.Count), Flags: fatFlags(it, group, state),
 		Confidence: float64(it.Confidence), Doubt: it.Doubt, Photos: []Index{it.Photo}, Occluded: float64(it.Occluded),
 		View: note.View, Role: note.Role, ID: it.ID,
 	}

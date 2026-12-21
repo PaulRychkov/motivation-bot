@@ -1,6 +1,7 @@
 package portion
 
 import (
+	"slices"
 	"sort"
 	"strings"
 )
@@ -322,6 +323,9 @@ func (t *Tables) addHidden(out *PhotoResult, v Vision, order []Index, mealOf map
 			}
 		}
 		if isOilLine(h) {
+			if readyDish(out.Meals[meal], h.For) {
+				continue
+			}
 			if flag := oilFlagFor(v, h.For); flag != "" && addFlag(&out.Meals[meal], h.For, flag) {
 				continue
 			}
@@ -337,6 +341,10 @@ func (t *Tables) addHidden(out *PhotoResult, v Vision, order []Index, mealOf map
 			Name: what, English: h.NameEN, Group: hiddenGroup(t, h), Likely: h.Grams.Likely, Low: low, High: high, Source: sourceHidden, Added: true,
 		})
 	}
+}
+
+func readyDish(m PhotoMeal, id string) bool {
+	return slices.ContainsFunc(m.Items, func(it PhotoItem) bool { return it.ID == id && it.Group == ReadyDishes })
 }
 
 func isOilLine(h HiddenLine) bool {

@@ -14,6 +14,9 @@ const (
 	foreignGroup = 0.7
 
 	adjectiveLeast = 5
+	rootLeast      = 4
+	rootSlack      = 2
+	prefixLeast    = 3
 )
 
 var adjectiveEndings = []string{"ый", "ий", "ой", "ая", "яя", "ые", "ие"}
@@ -93,6 +96,47 @@ func (t *Tables) heads(name, ignored string) []wording {
 	return out
 }
 
+type compound struct {
+	head  string
+	parts []string
+}
+
+func (t *Tables) compoundOf(english, ignored string) compound {
+	forms := t.heads(english, ignored+" "+englishSizes+" "+englishCuts)
+	if len(forms) == 0 {
+		return compound{}
+	}
+	tokens := forms[len(forms)-1].tokens
+	if len(tokens) < 2 {
+		return compound{}
+	}
+	return compound{head: tokens[len(tokens)-1], parts: tokens[:len(tokens)-1]}
+}
+
+func (c compound) partOnly(f Food) bool {
+	if c.head == "" || f.English == "" {
+		return false
+	}
+	name := words(f.English)
+	has := func(word string) bool {
+		return slices.ContainsFunc(name, func(w string) bool { return sameRoot(word, w) })
+	}
+	return !has(c.head) && slices.ContainsFunc(c.parts, has)
+}
+
+func sameRoot(a, b string) bool {
+	if closeness(a, b) > 0 {
+		return true
+	}
+	ra, rb := []rune(a), []rune(b)
+	shorter := min(len(ra), len(rb))
+	common := 0
+	for common < shorter && ra[common] == rb[common] {
+		common++
+	}
+	return common == shorter && shorter >= prefixLeast || common >= rootLeast && common >= shorter-rootSlack
+}
+
 func (w wording) shorter() []wording {
 	weight := w.weight * wordDropped
 	switch {
@@ -102,17 +146,21 @@ func (w wording) shorter() []wording {
 			out = append(out, wording{tokens: w.tokens[:n], weight: weight})
 			weight *= tailDropped
 		}
-		return out
+		return append(out, nouns(w.tokens[:2], weight)...)
 	case len(w.tokens) == 2:
-		var out []wording
-		for i, token := range w.tokens {
-			if !adjective(token) {
-				out = append(out, wording{tokens: w.tokens[i : i+1], weight: weight, exact: true})
-			}
-		}
-		return out
+		return nouns(w.tokens, weight)
 	}
 	return nil
+}
+
+func nouns(tokens []string, weight float64) []wording {
+	var out []wording
+	for i, token := range tokens {
+		if !adjective(token) {
+			out = append(out, wording{tokens: tokens[i : i+1], weight: weight, exact: true})
+		}
+	}
+	return out
 }
 
 func (w wording) nameless() bool {

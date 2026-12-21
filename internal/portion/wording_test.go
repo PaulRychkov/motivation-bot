@@ -143,3 +143,55 @@ func TestASizeSaidTwiceCountsOnce(t *testing.T) {
 		t.Errorf("%v g and %v g", items[0].Grams.Mid, items[1].Grams.Mid)
 	}
 }
+
+func TestAFoodNamedOnlyByTheModifierOfACompoundIsNotTheDish(t *testing.T) {
+	seeds := Food{ID: "12006", Name: "Семена чиа", English: "Seeds, chia seeds, dried", Per100: Nutrients{Kcal: 486, Protein: 17, Fat: 31, Carbs: 42}, Match: 1}
+	pudding := Food{ID: "13210", Name: "Пудинг", English: "Pudding, vanilla, ready-to-eat", Per100: Nutrients{Kcal: 130, Protein: 2.5, Fat: 3.5, Carbs: 22}, Match: 1}
+	e := &Estimator{Tables: loaded(t), Foods: fakeCatalogue{"чиа": {seeds}, "пудинг": {pudding}, "chia pudding": {seeds}}}
+	line := Line{Name: "чиа-пудинг", English: "chia pudding", Group: "ready_dishes", Guess: 90, GuessLow: 60, GuessHigh: 130}
+	if got := e.Estimate(context.Background(), []Line{line}).Items[0]; got.FoodName != "Пудинг" {
+		t.Errorf("chia pudding took %q", got.FoodName)
+	}
+	cantaloupe := Food{ID: "63109010", Name: "Дыня", English: "Cantaloupe, raw", Per100: Nutrients{Kcal: 34, Protein: 0.8, Fat: 0.2, Carbs: 8.2}, Match: 1}
+	e.Foods = fakeCatalogue{"дыня": {cantaloupe}}
+	melon := Line{Name: "дыня кусочками", English: "cantaloupe melon pieces", Group: "fruit", Guess: 90, GuessLow: 60, GuessHigh: 130}
+	if got := e.Estimate(context.Background(), []Line{melon}).Items[0]; got.FoodName != "Дыня" {
+		t.Errorf("a kind of melon of the same group took %q", got.FoodName)
+	}
+	for _, c := range []struct {
+		english, food string
+		part          bool
+	}{
+		{"chia pudding", "Seeds, chia seeds, dried", true},
+		{"chia pudding", "Pudding, vanilla, ready-to-eat", false},
+		{"egg whites", "Egg, whole, cooked, scrambled", true},
+		{"egg whites", "Egg, white, raw, fresh", false},
+		{"almond milk", "Nuts, almonds", true},
+		{"cherry tomatoes", "Cherries, sweet, raw", true},
+		{"cherry tomatoes", "Tomatoes, red, ripe, raw", false},
+		{"apple slices", "Apples, raw, with skin", false},
+		{"salmon fillet", "Fish, salmon, Atlantic, farmed, cooked", false},
+		{"spinach leaves", "Spinach, raw", false},
+		{"french fries", "Potatoes, french fried, frozen, oven-heated", false},
+		{"mixed vegetables", "Vegetables, mixed, frozen, cooked", false},
+		{"scrambled eggs", "Egg omelet or scrambled egg, made with oil", false},
+		{"pizza with ham", "Ham, sliced", false},
+		{"banana", "Bananas, raw", false},
+	} {
+		if got := e.Tables.compoundOf(c.english, "").partOnly(Food{English: c.food}); got != c.part {
+			t.Errorf("%q is only a part of %q: %v", c.food, c.english, got)
+		}
+	}
+}
+
+func TestTheNounOfALongNameIsSearchedAndBroccoliIsAnOtherVegetable(t *testing.T) {
+	onion := Food{ID: "75117020", Name: "Лук репчатый", English: "Onions, raw", Per100: Nutrients{Kcal: 40, Protein: 1.1, Fat: 0.1, Carbs: 9.3}, Match: 1}
+	broccoli := Food{ID: "72201211", Name: "Брокколи варёная", English: "Broccoli, fresh, cooked, no added fat", Per100: Nutrients{Kcal: 35, Protein: 2.4, Fat: 0.4, Carbs: 7.2}, Match: 1}
+	e := &Estimator{Tables: loaded(t), Foods: fakeCatalogue{"лук": {onion}, "брокколи": {broccoli}}}
+	for name, want := range map[string]string{"лук красный кольцами": "Лук репчатый", "брокколи запечённая": "Брокколи варёная"} {
+		line := Line{Name: name, Group: "vegetables_other", State: "baked", Guess: 40, GuessLow: 20, GuessHigh: 60}
+		if got := e.Estimate(context.Background(), []Line{line}).Items[0]; got.FoodName != want {
+			t.Errorf("%q took %q, want %q", name, got.FoodName, want)
+		}
+	}
+}

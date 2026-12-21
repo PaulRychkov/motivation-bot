@@ -410,3 +410,21 @@ func TestStatedPackWeightIsNotShiftedByPersonalFactors(t *testing.T) {
 		t.Errorf("item %+v", it)
 	}
 }
+
+func TestOilSeenOnAReadyDishIsPartOfItsRecipe(t *testing.T) {
+	items := `{"id":"a","name_ru":"пицца с ветчиной","group":"ready_dishes","state":"fried","photo":1,"grams":{"likely":270},"visible_fat":"glossy"},
+{"id":"b","name_ru":"брокколи жареная","group":"vegetables_other","state":"fried","photo":1,"grams":{"likely":90},"visible_fat":"glossy"}`
+	hidden := `,"hidden":[
+{"what":"масло на пицце","for":"a","topic":"oil","grams":{"likely":8},"p_present":0.8},
+{"what":"масло для жарки","for":"b","topic":"oil","grams":{"likely":8},"p_present":0.8}]`
+	r := reconcile(t, visionWith(items, hidden))
+	if len(r.Meals) != 1 || len(r.Meals[0].Items) != 2 {
+		t.Fatalf("items %+v", r.Meals)
+	}
+	if pizza := r.Meals[0].Items[0]; len(pizza.Flags) != 0 {
+		t.Errorf("pizza flags %v", pizza.Flags)
+	}
+	if broccoli := r.Meals[0].Items[1]; len(broccoli.Flags) != 1 || broccoli.Flags[0] != "на масле" {
+		t.Errorf("broccoli flags %v", broccoli.Flags)
+	}
+}

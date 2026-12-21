@@ -3,7 +3,7 @@ whole_grains	Цельные злаки	Whole grains	51,52,55,56,57	0.71	4.07	no
 refined_grains	Рафинированные злаки	Refined grains	51,52,55,56,57	0.71	4.07	no
 legumes	Бобовые	Legumes	41	0.58	3.83	no
 vegetables_leafy	Листовые овощи и зелень	Leafy vegetables	72	0.19	0.92	no
-vegetables_other	Овощи	Other vegetables	71,73,74,75	0.21	3.09	no
+vegetables_other	Овощи	Other vegetables	71,72,73,74,75	0.21	3.09	no
 fruit	Фрукты	Fruit	61,62,63	0.29	3.10	no
 berries	Ягоды	Berries	63	0.32	2.35	no
 nuts_seeds	Орехи и семена	Nuts and seeds	42,43,44	2.49	6.68	no

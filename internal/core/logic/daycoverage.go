@@ -105,7 +105,7 @@ func phoneBlindness(in DayReportInput) (reason, remedy string) {
 	case !app.Heartbeat.Enabled:
 		return "сбор выключен в Focus", "открой приложение, пропущенное догрузится"
 	case len(app.Heartbeat.MissingRequired()) > 0:
-		return phoneAppCause(app, aboutScreen), "доступ выдаётся в Focus, раздел «Разрешения и доступы»"
+		return phoneAppCause(app, aboutScreen), "доступ выдаётся в Focus, экран «Разрешения»"
 	case PhoneSilent(app, in.To, in.PhoneAppSilent):
 		return "Focus не на связи", "открой приложение, пропущенное догрузится"
 	}

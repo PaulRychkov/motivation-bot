@@ -47,6 +47,7 @@ func TestPhoneAppNotices(t *testing.T) {
 	since := now.Add(-3 * time.Hour)
 	usage := PhoneAppCheck{ID: "usage", Title: "Доступ к истории использования", State: PhoneCheckMissing, Detail: "без него нет экрана", Required: true}
 	sleep := PhoneAppCheck{ID: "health_sleep", Title: "Health Connect: сон", State: PhoneCheckMissing, Required: true}
+	night := PhoneAppCheck{ID: "night", Title: "Ночная оптимизация батареи", State: PhoneCheckMissing, Detail: "ночью телефон остановил сбор", Required: true}
 
 	tests := []struct {
 		name      string
@@ -76,6 +77,10 @@ func TestPhoneAppNotices(t *testing.T) {
 			name: "потеряло разрешение", st: heartbeatState(now.Add(-2*time.Minute), true, usage, sleep),
 			texts: []string{"потеряло доступ: Health Connect: сон; Доступ к истории использования — без него нет экрана"}, wantNext: true,
 			missing: "health_sleep,usage",
+		},
+		{
+			name: "настройка телефона — не потерянный доступ", st: heartbeatState(now.Add(-2*time.Minute), true, night),
+			texts: []string{"Настройки телефона мешают сбору: Ночная оптимизация батареи — ночью телефон остановил сбор. Открой Focus на телефоне, экран «Разрешения»"}, wantNext: true, missing: "night",
 		},
 		{
 			name: "о разрешении уже сказали", st: heartbeatState(now.Add(-2*time.Minute), true, usage),

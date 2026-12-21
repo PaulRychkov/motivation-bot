@@ -196,18 +196,32 @@ func silentText(st *PhoneAppState, now time.Time, loc *time.Location) string {
 		clockText(st.ReceivedAt, now, loc), DurationText(mins))
 }
 
+var phoneSettings = map[string]bool{"autostart": true, "night": true}
+
 func missingText(fresh []PhoneAppCheck) string {
-	parts := make([]string, 0, len(fresh))
+	var access, settings []string
 	for _, c := range fresh {
 		part := c.Title
 		if c.Detail != "" {
 			part += " — " + c.Detail
 		}
-		parts = append(parts, part)
+		if phoneSettings[c.ID] {
+			settings = append(settings, part)
+		} else {
+			access = append(access, part)
+		}
 	}
-	return "Приложение на телефоне потеряло доступ: " + strings.Join(parts, "; ") +
-		". Открой Focus на телефоне, в разделе «Разрешения и доступы» кнопка рядом ведёт в нужные настройки."
+	var said []string
+	if len(access) > 0 {
+		said = append(said, "Приложение на телефоне потеряло доступ: "+strings.Join(access, "; ")+".")
+	}
+	if len(settings) > 0 {
+		said = append(said, "Настройки телефона мешают сбору: "+strings.Join(settings, "; ")+".")
+	}
+	return strings.Join(said, " ") + " " + permissionsHint
 }
+
+const permissionsHint = "Открой Focus на телефоне, экран «Разрешения»: кнопки у каждой строки ведут в нужные настройки."
 
 func clockText(at, now time.Time, loc *time.Location) string {
 	at, now = at.In(loc), now.In(loc)

@@ -23,7 +23,7 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/portion"
 )
 
-const formShown = "Форма уже показана Павлу, он видит её целиком:\n%s\nНе пересказывай форму. Если он о чём-то спросил, ответь на это; если сказать сверх формы нечего — ответь одним словом ГОТОВО."
+const formShown = "Форма уже показана Павлу, он видит её целиком:\n%s\nНе пересказывай форму. Если в его сообщении есть вопрос или сведения, которых в форме нет (например, почему так вышло), ответь на это коротко; если сказать сверх формы нечего — ответь одним словом ГОТОВО."
 
 type Desk struct {
 	mu    sync.Mutex
@@ -296,11 +296,20 @@ func (s FormScope) addWorkout(to *Static) {
 			if err := decodeArgs(args, &in); err != nil {
 				return "", err
 			}
-			if err := s.ask(ctx, "ask_workout", "форма тренировки: отметь группы мышц, подходы и веса"); err != nil {
+			if err := s.ask(ctx, "ask_workout", workoutQuestion(in.Date, s.Now())); err != nil {
 				return "", err
 			}
 			return s.report(ctx, in, true)
 		})
+}
+
+func workoutQuestion(date string, now time.Time) string {
+	const ask = "отметь группы мышц, подходы и веса"
+	day, err := parsePastDay(date, now)
+	if err != nil || day == "" {
+		return "форма тренировки: " + ask
+	}
+	return "форма тренировки за " + dayWords(day) + ": " + ask
 }
 
 type mealItemArgs struct {

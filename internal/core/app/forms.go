@@ -59,7 +59,7 @@ func (a *App) openForm(ctx context.Context, p models.ChatProfile, in formRequest
 	if err != nil {
 		return models.FormCard{}, err
 	}
-	if known && a.cardOnScreen(ctx, row) {
+	if known && a.cardOnScreen(ctx, row) && (in.Origin != models.OriginDialog || a.cardIsLast(ctx, row)) {
 		a.showForm(ctx, p, row, view)
 		return cardOf(row, view), nil
 	}
@@ -93,6 +93,18 @@ func (a *App) cardOnScreen(ctx context.Context, row models.Form) bool {
 	var shown int64
 	err := a.DB.WithContext(ctx).Model(&models.DialogMessage{}).Where("id = ? AND deleted_at IS NULL", *row.DialogMessageID).Count(&shown).Error
 	return err == nil && shown > 0
+}
+
+func (a *App) cardIsLast(ctx context.Context, row models.Form) bool {
+	var shown models.DialogMessage
+	if err := a.DB.WithContext(ctx).Where("id = ? AND deleted_at IS NULL", *row.DialogMessageID).First(&shown).Error; err != nil {
+		return false
+	}
+	var later int64
+	err := a.DB.WithContext(ctx).Model(&models.DialogMessage{}).
+		Where("chat_profile_id = ? AND created_at > ? AND deleted_at IS NULL", shown.ChatProfileID, shown.CreatedAt).
+		Count(&later).Error
+	return err == nil && later == 0
 }
 
 func (a *App) formBySubject(ctx context.Context, chatID int64, kind, subject string) (models.Form, bool, error) {

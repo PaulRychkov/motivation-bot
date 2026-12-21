@@ -338,3 +338,12 @@ func TestTheMessageCompletesWhatTheModelLeftOut(t *testing.T) {
 		t.Errorf("items %+v", items)
 	}
 }
+
+func TestTheWorkoutQuestionNamesTheDayOfTheForm(t *testing.T) {
+	now := time.Date(2026, 12, 21, 20, 25, 0, 0, time.FixedZone("Asia/Qyzylorda", 5*3600))
+	for date, want := range map[string]string{"вчера": "за 20.12 (вс)", "сегодня": "за 21.12 (пн)", "": "за 21.12 (пн)"} {
+		if got := workoutQuestion(date, now); !strings.Contains(got, want) {
+			t.Errorf("%q: %q has no %q", date, got, want)
+		}
+	}
+}

@@ -515,3 +515,43 @@ func TestACallerThatGaveUpDoesNotBreakTheForm(t *testing.T) {
 	}
 	tasks.only(t, tasksclient.RecordMeal, &m)
 }
+
+func TestAFormToldAgainAfterPavelWroteComesBelowHisMessage(t *testing.T) {
+	a, sender, _ := formsApp(t)
+	ctx := context.Background()
+	start := time.Now().UTC().Add(-3 * time.Hour)
+	in := models.FormOpening{Kind: forms.KindWorkout, Workout: &models.WorkoutReport{StartedAt: &start, AsPlanned: true}}
+	card, err := a.OpenForm(ctx, testChatID, contracts.ChannelTelegram, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var first models.DialogMessage
+	if err := a.DB.Where("form_id = ?", card.ID).First(&first).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := a.DB.Model(&first).Update("created_at", time.Now().UTC().Add(-2*time.Minute)).Error; err != nil {
+		t.Fatal(err)
+	}
+	said := "сегодня была грудь"
+	pavel := models.DialogMessage{ID: uuid.New(), ChatProfileID: first.ChatProfileID, Role: models.RoleUser, Content: &said, CreatedAt: time.Now().UTC().Add(-time.Minute)}
+	if err := a.DB.Create(&pavel).Error; err != nil {
+		t.Fatal(err)
+	}
+	again, err := a.OpenForm(ctx, testChatID, contracts.ChannelTelegram, models.FormOpening{Kind: forms.KindWorkout, Workout: &models.WorkoutReport{StartedAt: &start, Groups: []tasksclient.DoneGroup{{Name: "грудь", Sets: 3}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.ID != card.ID {
+		t.Errorf("a second form %s for the same workout %s", again.ID, card.ID)
+	}
+	if got := len(sender.outgoing(t)); got != 2 {
+		t.Errorf("%d messages to Telegram, want the form posted again under Pavel's message", got)
+	}
+	var shown []models.DialogMessage
+	if err := a.DB.Where("form_id IS NOT NULL AND deleted_at IS NULL").Find(&shown).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(shown) != 1 || !shown[0].CreatedAt.After(pavel.CreatedAt) || shown[0].ID == first.ID {
+		t.Errorf("the form on screen is not the one under Pavel's message: %+v", shown)
+	}
+}

@@ -428,3 +428,14 @@ func TestOilSeenOnAReadyDishIsPartOfItsRecipe(t *testing.T) {
 		t.Errorf("broccoli flags %v", broccoli.Flags)
 	}
 }
+
+func TestTheModelsOwnGuessIsNoSurerThanItProvedOnWeighedDishes(t *testing.T) {
+	guess, ok := directEstimate(SeenItem{Grams: Range{Low: 140, Likely: 150, High: 160}})
+	if !ok || guess.sigma < 0.5 {
+		t.Fatalf("a narrow range from the model keeps sigma %v, want at least 0.5", guess.sigma)
+	}
+	fused, _, _, _ := fuse(guess, estimate{mid: 100, sigma: 0.5})
+	if math.Abs(fused.mid-math.Sqrt(150*100)) > 1 {
+		t.Errorf("equally sure guess and volume fuse to %v, want their geometric middle", fused.mid)
+	}
+}

@@ -9,8 +9,8 @@ import (
 )
 
 const (
-	directSigmaLeast = 0.35
-	directSigmaMost  = 0.6
+	directSigmaLeast = 0.5
+	directSigmaMost  = 0.75
 	lowConfidence    = 0.5
 	lowConfidenceAdd = 0.1
 	lengthSigma      = 0.08

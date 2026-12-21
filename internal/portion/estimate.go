@@ -15,6 +15,7 @@ const (
 	foodsCompared    = 5
 	foodLikely       = 0.45
 	foodSure         = 0.95
+	otherState       = 0.7
 	sameEnergyShare  = 0.25
 	bandLeeway       = 0.15
 	searchParallel   = 16
@@ -162,6 +163,7 @@ func (e *Estimator) search(ctx context.Context, line Line) ([]Food, error) {
 	}
 	var found []Food
 	group := e.Tables.ParseGroup(line.Group)
+	state := ParseState(line.State)
 	for _, forms := range [][]wording{e.Tables.wordings(line.Name, line.Brand), e.Tables.heads(line.English, line.Brand+" "+englishSizes)} {
 		for _, form := range forms {
 			more, err := e.Foods.Search(ctx, form.text(), foodsCompared)
@@ -173,6 +175,9 @@ func (e *Estimator) search(ctx context.Context, line Line) ([]Food, error) {
 					continue
 				}
 				f.Match = form.score(f.Match)
+				if !state.Fits(f.English) {
+					f.Match *= otherState
+				}
 				if e.Tables.foreign(f, group) {
 					if form.weight < whole {
 						continue
@@ -662,7 +667,7 @@ func (e *Estimator) per100(item *Item, r reading, info GroupInfo) {
 		}
 	case table != nil:
 		chosen, sigma, item.Origin = table.Per100.Clone(), sigmaTable, originTableUSDA+table.Name
-		mods = apart(mods, table.Name)
+		mods = withoutNamedFat(apart(mods, table.Name), table.English)
 		item.FoodID, item.FoodName, item.Table = table.ID, table.Name, table.Per100.Clone()
 		if table.Match < foodSure {
 			sigma, item.Approx = sigmaMatch, true
@@ -687,6 +692,26 @@ func (e *Estimator) per100(item *Item, r reading, info GroupInfo) {
 	}
 	item.Per100, item.Per100Sigma = chosen, sigma
 	item.band(info)
+}
+
+var addedFatWords = []string{"oil", "butter", "margarine", "lard", "shortening", "fried"}
+
+func withoutNamedFat(mods []ModifierRow, english string) []ModifierRow {
+	name := words(english)
+	none := slices.Contains(name, "no") && slices.Contains(name, "fat") || slices.Contains(name, "nonfat") || containsAll(name, "fat", "free")
+	added := !none && (slices.ContainsFunc(addedFatWords, func(w string) bool { return slices.Contains(name, w) }) || containsAll(name, "fat", "added"))
+	return slices.DeleteFunc(slices.Clone(mods), func(m ModifierRow) bool {
+		return added && m.FatFactor > 1 || none && m.FatFactor < 1
+	})
+}
+
+func containsAll(list []string, want ...string) bool {
+	for _, w := range want {
+		if !slices.Contains(list, w) {
+			return false
+		}
+	}
+	return true
 }
 
 func apart(mods []ModifierRow, name string) []ModifierRow {

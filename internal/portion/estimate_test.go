@@ -703,3 +703,58 @@ func TestSimulationConverges(t *testing.T) {
 		t.Errorf("the tenth day is not twice as close: first %.3f, tenth %.3f", firstErr/owners, tenthErr/owners)
 	}
 }
+
+func TestAFoodNamedInAnotherStateGivesWayToTheSameState(t *testing.T) {
+	tables, err := DefaultTables()
+	if err != nil {
+		t.Fatal(err)
+	}
+	peaches := fakeCatalogue{"peach": {
+		{ID: "63135140", Name: "Peach, dried", English: "Peach, dried", Per100: Nutrients{Kcal: 239, Protein: 3.6, Fat: 0.8, Carbs: 61}, Match: 0.99},
+		{ID: "63135010", Name: "Персик", English: "Peach, raw", Per100: Nutrients{Kcal: 42, Protein: 0.9, Fat: 0.3, Carbs: 10}, Match: 0.99},
+	}}
+	e := &Estimator{Tables: tables, Foods: peaches}
+	for state, want := range map[string]string{"raw": "Персик", "dry": "Peach, dried", "": "Peach, dried"} {
+		line := Line{Name: "кусок персика", English: "peach", Group: "fruit", State: state, Guess: 100, GuessLow: 70, GuessHigh: 140}
+		if got := e.Estimate(context.Background(), []Line{line}).Items[0]; got.FoodName != want {
+			t.Errorf("state %q took %q, want %q", state, got.FoodName, want)
+		}
+	}
+}
+
+func TestAStateFitsTheFoodNamesThatSayTheSame(t *testing.T) {
+	for _, c := range []struct {
+		state State
+		food  string
+		fits  bool
+	}{
+		{StateRaw, "Peach, raw", true}, {StateRaw, "Peach, dried", false}, {StateRaw, "Spinach, cooked", false},
+		{StateBaked, "Chicken breast, cooked", true}, {StateBaked, "Potato, roasted", true}, {StateBaked, "Potato, fried", false},
+		{StateFried, "Egg, whole, fried with oil", true}, {StateDry, "Rice, white, uncooked", true}, {StateDry, "Rice, white, cooked", false},
+		{StateUnknown, "Peach, dried", true}, {StateRaw, "Peach nectar", true},
+		{StateBoiled, "Cauliflower, fresh, cooked, no added fat", true}, {StateRaw, "Cauliflower, fresh, cooked, no added fat", false},
+	} {
+		if got := c.state.Fits(c.food); got != c.fits {
+			t.Errorf("%s fits %q: %v", c.state, c.food, got)
+		}
+	}
+}
+
+func TestOilTheFoodRowAlreadyHasIsNotAddedAgain(t *testing.T) {
+	tables, err := DefaultTables()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fat := func(english string) float64 {
+		eggs := fakeCatalogue{"scrambled eggs": {{ID: "32105000", Name: english, English: english, Per100: Nutrients{Kcal: 190, Protein: 12, Fat: 15, Carbs: 1.5}, Match: 0.99}}}
+		e := &Estimator{Tables: tables, Foods: eggs}
+		line := Line{Name: "яичница-болтунья", English: "scrambled eggs", Group: "eggs", State: "fried", Flags: []string{"на масле"}, Guess: 120, GuessLow: 90, GuessHigh: 160}
+		return e.Estimate(context.Background(), []Line{line}).Items[0].Per100[Fat]
+	}
+	if got := fat("Egg omelet or scrambled egg, made with oil"); !near(got, 15, 0.01) {
+		t.Errorf("a row made with oil got fat %v, want the row's 15", got)
+	}
+	if got := fat("Egg omelet or scrambled egg, NS as to fat"); got <= 15 {
+		t.Errorf("a row silent about fat kept fat %v for eggs fried in oil", got)
+	}
+}

@@ -3,6 +3,7 @@ package portion
 import (
 	_ "embed"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -117,6 +118,41 @@ func (s State) Cooked() bool {
 }
 
 func (s State) AddsFat() bool { return s == StateFried || s == StateDeepFried }
+
+var foodNameStates = map[string]State{
+	"raw": StateRaw, "dried": StateDry, "dehydrated": StateDry, "canned": StateCanned,
+	"fried": StateFried, "boiled": StateBoiled, "steamed": StateSteamed, "stewed": StateStewed, "braised": StateStewed,
+	"baked": StateBaked, "roasted": StateBaked, "grilled": StateGrilled, "broiled": StateGrilled, "smoked": StateCured,
+}
+
+func (s State) Fits(foodName string) bool {
+	if s == StateUnknown {
+		return true
+	}
+	var named []State
+	cooked, uncooked := false, false
+	for _, w := range words(foodName) {
+		switch w {
+		case "cooked":
+			cooked = true
+		case "uncooked":
+			uncooked = true
+		default:
+			if st, ok := foodNameStates[w]; ok {
+				named = append(named, st)
+			}
+		}
+	}
+	switch {
+	case len(named) > 0:
+		return slices.ContainsFunc(named, s.Compatible)
+	case cooked:
+		return s.Cooked()
+	case uncooked:
+		return s == StateRaw || s == StateDry
+	}
+	return true
+}
 
 func (s State) Compatible(other State) bool {
 	if s == other || s == StateUnknown || other == StateUnknown {

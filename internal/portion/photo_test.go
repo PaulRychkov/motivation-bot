@@ -72,6 +72,34 @@ func TestDisagreementAboveTwoWidensTheRangeInsteadOfPickingOne(t *testing.T) {
 	}
 }
 
+func TestEstimatesFromOneViewOfThePhotoNarrowTheRangeLessThanIndependentOnes(t *testing.T) {
+	a, b := estimate{mid: 200, sigma: 0.35}, estimate{mid: 180, sigma: 0.35}
+	fused, _, _, disagree := fuse(a, b)
+	if disagree {
+		t.Fatal("estimates within 2x are reported as disagreeing")
+	}
+	if !near(fused.mid, math.Sqrt(200*180), 1e-6) {
+		t.Errorf("equal certainty gives %v instead of the geometric mean", fused.mid)
+	}
+	if independent := 0.35 / math.Sqrt2; fused.sigma <= independent*1.1 || fused.sigma >= 0.35 {
+		t.Errorf("fused sigma %v is not between the independent %v and one estimate 0.35", fused.sigma, independent)
+	}
+}
+
+func TestAFarLessCertainEstimateDoesNotPushTheResultPastTheSurerOne(t *testing.T) {
+	sure, vague := estimate{mid: 200, sigma: 0.2}, estimate{mid: 150, sigma: 0.6}
+	fused, low, high, _ := fuse(sure, vague)
+	if fused.mid > sure.mid+1e-9 || fused.mid < vague.mid {
+		t.Errorf("fused %v is outside %v-%v", fused.mid, vague.mid, sure.mid)
+	}
+	if fused.sigma > sure.sigma+1e-9 {
+		t.Errorf("fused sigma %v is wider than the surer estimate %v", fused.sigma, sure.sigma)
+	}
+	if low > fused.mid || high < fused.mid {
+		t.Errorf("the range %v-%v does not hold %v", low, high, fused.mid)
+	}
+}
+
 func TestPrintedPackWeightBeatsBothEstimates(t *testing.T) {
 	item := `{"id":"a","name_ru":"йогурт","group":"dairy","photo":1,"shape":"cylinder","dims_cm":{"a":7,"h":9},"grams":{"likely":250},"pack":{"net_g":330,"text":"330 г"}}`
 	it := onlyItem(t, reconcile(t, visionWith(item)))
@@ -88,18 +116,44 @@ func TestPrintedPackWeightBeatsBothEstimates(t *testing.T) {
 	}
 }
 
-func TestPieceWeightBeatsBothEstimates(t *testing.T) {
+func TestCountedPiecesPullThePhotoEstimateTowardTheirTableWeight(t *testing.T) {
 	item := `{"id":"a","name_ru":"яйцо варёное","group":"eggs","state":"boiled","count":3,"count_unit":"шт","photo":1,"shape":"ellipsoid","dims_cm":{"a":5,"b":4,"h":4},"grams":{"likely":120}}`
+	it := onlyItem(t, reconcile(t, visionWith(item)))
+	if !it.Piece || it.Source != sourcePieceToo {
+		t.Fatalf("item %+v", it)
+	}
+	if photo := max(it.Direct.Likely, it.Volume.Likely); it.Likely <= photo || it.Likely >= 150 {
+		t.Errorf("three eggs of 50 g and a photo of at most %v g give %v", photo, it.Likely)
+	}
+	if limit := math.Exp(2 * intervalZ * pieceSigma); spread(it) >= limit {
+		t.Errorf("the photo did not narrow the range of the counted pieces: %v against %v", spread(it), limit)
+	}
+	line := it.Line()
+	if line.Guess != roundGrams(it.Likely) || line.GuessLow >= line.Guess || line.GuessHigh <= line.Guess {
+		t.Errorf("line %+v", line)
+	}
+}
+
+func TestCountedPiecesWithoutAnyPhotoSizeGiveTheTableWeight(t *testing.T) {
+	item := `{"id":"a","name_ru":"яйцо варёное","group":"eggs","state":"boiled","count":3,"count_unit":"шт","photo":1}`
 	it := onlyItem(t, reconcile(t, visionWith(item)))
 	if !it.Piece || it.Source != sourcePiece || !near(it.Likely, 150, 0.5) {
 		t.Fatalf("item %+v", it)
 	}
-	if want := math.Exp(2 * intervalZ * sigmaCount); !near(spread(it), want, 0.02) {
+	if want := math.Exp(2 * intervalZ * pieceSigma); !near(spread(it), want, 0.02) {
 		t.Errorf("spread %v, want %v", spread(it), want)
 	}
-	line := it.Line()
-	if line.Guess != 150 || line.GuessLow != 130 || line.GuessHigh != 175 {
-		t.Errorf("line %+v", line)
+}
+
+func TestASmallSideBothEstimatesAgreeOnIsNotRaisedToAPortion(t *testing.T) {
+	berries := `{"id":"a","name_ru":"малина","group":"berries","state":"raw","photo":1,"shape":"sphere","dims_cm":{"a":2},"count":2,"count_unit":"шт","grams":{"likely":8}}`
+	it := onlyItem(t, reconcile(t, visionWith(berries)))
+	if it.Source == sourceClamped || it.Likely > 12 {
+		t.Errorf("two raspberries weigh %v by %q", it.Likely, it.Source)
+	}
+	alone := `{"id":"a","name_ru":"рис","group":"refined_grains","photo":1,"grams":{"likely":5}}`
+	if it := onlyItem(t, reconcile(t, visionWith(alone))); it.Source != sourceClamped || it.Likely <= 5 {
+		t.Errorf("a lone guess of 5 g of rice stays %v by %q", it.Likely, it.Source)
 	}
 }
 
@@ -110,11 +164,11 @@ func TestAPieceWeightThePhotoContradictsIsDropped(t *testing.T) {
 		t.Errorf("three bits of a tomato weigh %v by %q", it.Likely, it.Source)
 	}
 	whole := `{"id":"a","name_ru":"помидор","group":"vegetables_other","state":"raw","count":3,"count_unit":"шт","photo":1,"grams":{"low":250,"likely":320,"high":420}}`
-	if it := onlyItem(t, reconcile(t, visionWith(whole))); !it.Piece || it.Likely != 369 {
+	if it := onlyItem(t, reconcile(t, visionWith(whole))); !it.Piece || it.Likely <= 320 || it.Likely >= 369 {
 		t.Errorf("three whole tomatoes weigh %v by %q", it.Likely, it.Source)
 	}
 	cherry := `{"id":"a","name_ru":"томаты черри","group":"vegetables_other","state":"raw","count":7,"count_unit":"шт","photo":1,"grams":{"low":90,"likely":120,"high":150}}`
-	if it := onlyItem(t, reconcile(t, visionWith(cherry))); !it.Piece || it.Likely != 119 {
+	if it := onlyItem(t, reconcile(t, visionWith(cherry))); !it.Piece || !near(it.Likely, 119.5, 1) {
 		t.Errorf("seven cherry tomatoes weigh %v by %q", it.Likely, it.Source)
 	}
 }

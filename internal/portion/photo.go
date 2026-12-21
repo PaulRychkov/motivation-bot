@@ -19,6 +19,8 @@ const (
 	volumeBaseSigma  = 0.12
 	occludedSigma    = 0.3
 	disagreeRatio    = 2.0
+	armCorrelation   = 0.5
+	pieceSigma       = 0.3
 	capacityLeeway   = 1.1
 	plausibleLow     = 0.25
 	plausibleHigh    = 4.0
@@ -31,6 +33,7 @@ const (
 const (
 	sourcePack     = "вес на упаковке"
 	sourcePiece    = "штучный вес"
+	sourcePieceToo = "снимок и штучный вес"
 	sourceBoth     = "объём с плотностью и оценка модели"
 	sourceDisagree = "объём с плотностью и оценка модели расходятся больше чем вдвое"
 	sourceDirect   = "оценка модели по снимку"
@@ -192,10 +195,14 @@ func (e estimate) contradictedBy(seen []estimate) bool {
 }
 
 func fuse(a, b estimate) (estimate, float64, float64, bool) {
-	la, lb := math.Log(a.mid), math.Log(b.mid)
-	wa, wb := 1/sq(a.sigma), 1/sq(b.sigma)
-	mid := math.Exp((wa*la + wb*lb) / (wa + wb))
-	sigma := math.Sqrt(1 / (wa + wb))
+	va, vb, shared := sq(a.sigma), sq(b.sigma), armCorrelation*a.sigma*b.sigma
+	wa := 0.5
+	if den := va + vb - 2*shared; den > 0 {
+		wa = min(max((vb-shared)/den, 0), 1)
+	}
+	wb := 1 - wa
+	mid := math.Exp(wa*math.Log(a.mid) + wb*math.Log(b.mid))
+	sigma := math.Sqrt(sq(wa)*va + sq(wb)*vb + 2*wa*wb*shared)
 	if a.agrees(b) {
 		out := estimate{mid: mid, sigma: sigma}
 		return out, out.low(), out.high(), false
@@ -264,14 +271,17 @@ func (t *Tables) reconcileItem(it SeenItem, env photoEnv, note PhotoNote) PhotoI
 		out.Low, out.High, out.Stated, out.Source = out.Likely, out.Likely, true, sourcePack
 		return out
 	}
+	var piece estimate
 	if each, ok := t.pieceWeight(it); ok {
-		if e := (estimate{mid: each * float64(it.Count), sigma: sigmaCount}); !e.contradictedBy(seen) {
-			out.Likely, out.Low, out.High, out.Piece, out.Source = e.mid, e.low(), e.high(), true, sourcePiece
-			return out
+		if e := (estimate{mid: each * float64(it.Count), sigma: pieceSigma}); !e.contradictedBy(seen) {
+			piece, out.Piece = e, true
 		}
 	}
 	var fused estimate
 	switch {
+	case out.Piece && !hasDirect && !hasVolume:
+		out.Likely, out.Low, out.High, out.Source = piece.mid, piece.low(), piece.high(), sourcePiece
+		return out
 	case hasDirect && hasVolume:
 		var low, high float64
 		fused, low, high, out.Disagree = fuse(direct, volume)
@@ -293,18 +303,33 @@ func (t *Tables) reconcileItem(it SeenItem, env photoEnv, note PhotoNote) PhotoI
 		}
 		return out
 	}
-	t.clampPlausible(&out, group)
+	if out.Piece {
+		withPiece := combineIndependent(fused, piece)
+		out.Likely, out.Source = withPiece.mid, sourcePieceToo
+		out.Low, out.High = withPiece.low(), withPiece.high()
+		if out.Disagree {
+			out.Low, out.High = min(out.Low, fused.low()), max(out.High, fused.high())
+		}
+	}
+	corroborated := out.Piece || (hasDirect && hasVolume && !out.Disagree)
+	t.clampPlausible(&out, group, corroborated)
 	return out
 }
 
-func (t *Tables) clampPlausible(p *PhotoItem, group Group) {
+func combineIndependent(a, b estimate) estimate {
+	wa, wb := 1/sq(a.sigma), 1/sq(b.sigma)
+	mid := math.Exp((wa*math.Log(a.mid) + wb*math.Log(b.mid)) / (wa + wb))
+	return estimate{mid: mid, sigma: math.Sqrt(1 / (wa + wb))}
+}
+
+func (t *Tables) clampPlausible(p *PhotoItem, group Group, corroborated bool) {
 	row, ok := t.GroupPortion(group)
 	if !ok || row.Low <= 0 || row.High <= 0 {
 		return
 	}
 	low, high := plausibleLow*row.Low, plausibleHigh*row.High
 	switch {
-	case p.Likely < low:
+	case p.Likely < low && !corroborated:
 		p.Likely, p.Source = low, sourceClamped
 	case p.Likely > high:
 		p.Likely, p.Source = high, sourceClamped

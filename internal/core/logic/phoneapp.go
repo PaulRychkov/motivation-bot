@@ -26,7 +26,7 @@ type PhoneAppCheck struct {
 }
 
 // Health reports whether the check is about Health Connect, so the band data depends on it.
-func (c PhoneAppCheck) Health() bool { return strings.HasPrefix(c.ID, "health") }
+func (c PhoneAppCheck) Health() bool { return strings.HasPrefix(c.ID, "health") || c.ID == "band_sync" }
 
 type PhoneAppExit struct {
 	At         string `json:"at"`

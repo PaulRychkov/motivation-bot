@@ -172,6 +172,14 @@ func TestDayFactsAndDataStatus(t *testing.T) {
 	if strings.Contains(text, "тренировок не было") {
 		t.Errorf("the sleep line is about sleep only:\n%s", text)
 	}
+	in.Phone.Heartbeat.Checks = []PhoneAppCheck{
+		{ID: "health_sleep_data", Title: "Сон с браслета", State: PhoneCheckOK, Detail: "последний: 09.12 23:10–06:40"},
+		{ID: "band_sync", Title: "Передача с браслета", State: PhoneCheckWarn, Detail: "Mi Fitness не передавал данные браслета с 09.12 22:00: он передаёт их, только пока открыт"},
+	}
+	text = strings.Join(DataStatus(in), "\n")
+	if !strings.Contains(text, "сон: за эту ночь данных с браслета нет, Mi Fitness не передавал данные браслета с 09.12 22:00: он передаёт их, только пока открыт") {
+		t.Errorf("a band app that has not passed data on is the cause of the missing night:\n%s", text)
+	}
 	until := evAt(10, 32)
 	in.Health, in.Phone.ReceivedAt, in.LaptopTracking, in.LaptopUntil = []HealthSession{sleep}, evAt(11, 50), false, &until
 	text = strings.Join(DataStatus(in), "\n")

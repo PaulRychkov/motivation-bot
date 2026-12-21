@@ -32,6 +32,8 @@ const draftMark = "## Ответ, который собираются отпра
 func approval(in openrouter.ChatRequest) (string, bool) {
 	matter := in.Messages[len(in.Messages)-1].Content
 	switch system := in.Messages[0].Content; {
+	case strings.HasPrefix(system, "Ты проверяешь одно"):
+		return `{"done":true,"missing":""}`, true
 	case strings.HasPrefix(system, "Ты разбираешь, чего Павел хочет"):
 		return `{"task":"выполнить просьбу","needs":[{"must":"просьба выполнена","check":"text"}]}`, true
 	case strings.HasPrefix(system, "Бот хочет задать"):
@@ -149,7 +151,7 @@ func fieldAnswer(field, prefix string) func(string, []string) string {
 		if json.Unmarshal([]byte(results[len(results)-1]), &v) != nil {
 			return "Нет данных."
 		}
-		return fmt.Sprintf("%s %v.", prefix, v[field])
+		return strings.TrimSpace(fmt.Sprintf("%s %v", prefix, v[field]))
 	}
 }
 

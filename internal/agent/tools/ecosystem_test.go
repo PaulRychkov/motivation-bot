@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
 type call struct {
@@ -123,7 +124,7 @@ func TestParseClock(t *testing.T) {
 }
 
 func TestProfilePatch(t *testing.T) {
-	got, err := ProfilePatch(json.RawMessage(`{"morning_plan":"08:30","quiet_start":"нет","default_tone":"soft"}`), "Europe/Moscow")
+	got, err := ProfilePatch(json.RawMessage(`{"morning_plan":"08:30","quiet_start":"нет","default_tone":"soft"}`), models.ChatProfile{Timezone: "Europe/Moscow"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,14 +134,31 @@ func TestProfilePatch(t *testing.T) {
 	if v, ok := got["quiet_end_min"]; !ok || v != nil {
 		t.Fatalf("тихие часы убираются целиком: %+v", got)
 	}
-	if _, err := ProfilePatch(json.RawMessage(`{"morning_plan":"нет"}`), "UTC"); err == nil {
+	if _, err := ProfilePatch(json.RawMessage(`{"morning_plan":"нет"}`), models.ChatProfile{Timezone: "UTC"}); err == nil {
 		t.Fatal("утренний план нельзя убрать")
 	}
-	if _, err := ProfilePatch(json.RawMessage(`{"timezone":"Mars/Base"}`), "UTC"); err == nil {
+	if _, err := ProfilePatch(json.RawMessage(`{"timezone":"Mars/Base"}`), models.ChatProfile{Timezone: "UTC"}); err == nil {
 		t.Fatal("неизвестная таймзона должна давать ошибку")
 	}
-	if _, err := ProfilePatch(json.RawMessage(`{}`), "UTC"); err == nil {
+	if _, err := ProfilePatch(json.RawMessage(`{}`), models.ChatProfile{Timezone: "UTC"}); err == nil {
 		t.Fatal("пустой патч должен давать ошибку")
+	}
+}
+
+func TestOneBoundOfQuietHoursKeepsTheOtherAndTheSameZoneIsNoChange(t *testing.T) {
+	end := 420
+	got, err := ProfilePatch(json.RawMessage(`{"quiet_start":"22:00","timezone":"Asia/Qyzylorda"}`), models.ChatProfile{Timezone: "Asia/Qyzylorda", QuietEndMin: &end})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["quiet_start_min"] != 1320 || got["quiet_end_min"] != 420 {
+		t.Fatalf("патч: %+v", got)
+	}
+	if _, moved := got["timezone"]; moved {
+		t.Fatalf("тот же часовой пояс попал в патч: %+v", got)
+	}
+	if _, err := ProfilePatch(json.RawMessage(`{"quiet_start":"23:00"}`), models.ChatProfile{Timezone: "UTC"}); err == nil {
+		t.Fatal("одна граница без прежних тихих часов должна давать ошибку")
 	}
 }
 

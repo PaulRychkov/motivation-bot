@@ -26,9 +26,9 @@ func NewCoreTools(core *coreclient.Client, chatID int64) *Static {
 		})
 
 	s.Add("update_profile",
-		"Изменить настройки бота. Передавай только то, что меняется. Время — HH:MM, «нет» убирает тихие часы, отчёт по своему времени или паузу. Пауза: pause_until=YYYY-MM-DD (или «завтра») — до какого дня включительно бот молчит сам.",
+		"Изменить настройки бота. Передавай только то, что меняется: тихие часы «с 23 до 7» — quiet_start и quiet_end, часовой пояс не трогай. Время — HH:MM, «нет» убирает тихие часы, отчёт по своему времени или паузу. Пауза: pause_until=YYYY-MM-DD (или «завтра») — до какого дня включительно бот молчит сам.",
 		obj(map[string]any{
-			"timezone":               prop("string", "IANA-таймзона, например Europe/Moscow"),
+			"timezone":               prop("string", "IANA-таймзона Area/City; только когда Павел сказал, что сменил часовой пояс"),
 			"morning_plan":           prop("string", "время утреннего плана HH:MM"),
 			"evening_review":         prop("string", "время вечернего итога HH:MM"),
 			"day_report":             prop("string", "время отчёта о дне HH:MM"),
@@ -44,7 +44,7 @@ func NewCoreTools(core *coreclient.Client, chatID int64) *Static {
 			if err != nil {
 				return "", err
 			}
-			patch, err := ProfilePatch(args, current.Timezone)
+			patch, err := ProfilePatch(args, current)
 			if err != nil {
 				return "", err
 			}

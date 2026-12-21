@@ -89,19 +89,19 @@ func mealScenarios() []Scenario {
 		{
 			Say:         "Анализ даже близко не соответствует реальности, калорий меньше. Весов у меня нет и не будет",
 			Ideal:       lower,
-			IdealAnswer: done,
+			IdealAnswer: fieldAnswer("answer", ""),
 			Check:       every(resultOnly, day.less),
 		},
 		{
 			Say:         "Снова 0 изменений, игнор задания. Прекрати задавать вопросы и спорить",
 			Ideal:       lower,
-			IdealAnswer: done,
+			IdealAnswer: fieldAnswer("answer", ""),
 			Check:       every(resultOnly, day.less),
 		},
 		{
 			Say:         "Пиши только 4 числа, и они обязаны быть меньше предыдущих, пока я не скажу, что они верны",
 			Ideal:       lower,
-			IdealAnswer: done,
+			IdealAnswer: fieldAnswer("answer", ""),
 			Check:       every(resultOnly, day.less, fourNumbers),
 		},
 	}}}

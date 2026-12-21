@@ -34,7 +34,7 @@ func ProfileView(p models.ChatProfile) map[string]any {
 }
 
 // ProfilePatch turns the dialog's profile arguments into the core's profile patch (minutes from midnight).
-func ProfilePatch(args json.RawMessage, timezone string) (map[string]any, error) {
+func ProfilePatch(args json.RawMessage, current models.ChatProfile) (map[string]any, error) {
 	var in map[string]any
 	if err := decodeArgs(args, &in); err != nil {
 		return nil, err
@@ -78,12 +78,10 @@ func ProfilePatch(args json.RawMessage, timezone string) (map[string]any, error)
 			return nil, err
 		}
 	}
-	for _, pair := range [][2]string{{"quiet_start_min", "quiet_end_min"}, {"quiet_end_min", "quiet_start_min"}} {
-		if v, ok := patch[pair[0]]; ok && v == nil {
-			patch[pair[1]] = nil
-		}
+	if err := completeQuiet(patch, current); err != nil {
+		return nil, err
 	}
-	if v, ok := in["timezone"].(string); ok && v != "" {
+	if v, ok := in["timezone"].(string); ok && v != "" && v != current.Timezone {
 		if _, err := time.LoadLocation(v); err != nil {
 			return nil, fmt.Errorf("неизвестная таймзона %q", v)
 		}
@@ -112,7 +110,7 @@ func ProfilePatch(args json.RawMessage, timezone string) (map[string]any, error)
 		if v == nil || isNone(s) {
 			patch["paused_until"] = nil
 		} else {
-			loc, err := time.LoadLocation(timezone)
+			loc, err := time.LoadLocation(current.Timezone)
 			if err != nil {
 				loc = time.Local
 			}
@@ -131,4 +129,22 @@ func ProfilePatch(args json.RawMessage, timezone string) (map[string]any, error)
 		return nil, fmt.Errorf("нечего менять (получил: %s)", strings.Join(keys, ", "))
 	}
 	return patch, nil
+}
+
+func completeQuiet(patch map[string]any, current models.ChatProfile) error {
+	start, hasStart := patch["quiet_start_min"]
+	end, hasEnd := patch["quiet_end_min"]
+	switch {
+	case hasStart == hasEnd:
+		return nil
+	case hasStart && start == nil, hasEnd && end == nil:
+		patch["quiet_start_min"], patch["quiet_end_min"] = nil, nil
+	case hasStart && current.QuietEndMin != nil:
+		patch["quiet_end_min"] = *current.QuietEndMin
+	case hasEnd && current.QuietStartMin != nil:
+		patch["quiet_start_min"] = *current.QuietStartMin
+	default:
+		return fmt.Errorf("тихих часов ещё нет: передай и quiet_start, и quiet_end")
+	}
+	return nil
 }

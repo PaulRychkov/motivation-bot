@@ -62,6 +62,8 @@ type PhoneAppHeartbeat struct {
 	LastErrorAt    string            `json:"last_error_at"`
 	Exits          []PhoneAppExit    `json:"exits,omitempty"`
 	Journal        []PhoneAppLine    `json:"journal,omitempty"`
+	SettingsPages  []string          `json:"settings_pages,omitempty"`
+	OpenedPages    map[string]string `json:"opened_pages,omitempty"`
 }
 
 func (h PhoneAppHeartbeat) LastExit() string {

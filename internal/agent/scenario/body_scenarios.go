@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 )
 
 var recordKinds = []string{"program", "workout", "meal", "body", "goal"}
@@ -105,8 +106,65 @@ func oneForm(_ context.Context, _ *Stack, t Turn) error {
 
 func done(string, []string) string { return "ГОТОВО" }
 
+func postedHas(parts ...string) func(context.Context, *Stack, Turn) error {
+	return func(_ context.Context, _ *Stack, t Turn) error {
+		for _, p := range parts {
+			if !strings.Contains(strings.ToLower(t.Posted), strings.ToLower(p)) {
+				return fmt.Errorf("под словами Павла нет «%s»: %s", p, oneLine(t.Posted, 300))
+			}
+		}
+		return nil
+	}
+}
+
+func programKept(ctx context.Context, s *Stack, _ Turn) error {
+	return recordCheck("program", func(data Obj, _ *Stack, _ Turn) error {
+		days := listed(data, "days")
+		if len(days) != 2 || days[0]["title"] != "Бицепс, квадрицепс, задние дельты" || days[1]["title"] != "Грудь, бицепс бедра" {
+			return fmt.Errorf("программу переписали без просьбы: %v", days)
+		}
+		return nil
+	})(ctx, s, Turn{})
+}
+
+func workoutAfterwards() Scenario {
+	ended := halfAnHourAgo()
+	started := ended.Add(-48 * time.Minute)
+	yesterday := ended.AddDate(0, 0, -1)
+	logged := fmt.Sprintf(`{"started":"%s","ended":"%s","groups":[{"name":"Грудь","sets":3}]}`, started.Format("15:04"), ended.Format("15:04"))
+	return Scenario{Name: "тренировка: пояснение и вчерашняя", Turns: []TurnSpec{
+		{
+			Say:         fmt.Sprintf("был в зале с %s до %s, грудь 3 подхода", started.Format("15:04"), ended.Format("15:04")),
+			Ideal:       [][]IdealCall{C("log_workout", logged)},
+			IdealAnswer: done,
+			Check: every(oneForm, recordCheck("workout", func(data Obj, _ *Stack, t Turn) error {
+				if strings.Contains(t.Reply, "Квадрицепс") {
+					return fmt.Errorf("в форме день программы, который не делал: %s", oneLine(t.Reply, 200))
+				}
+				return eq("день программы", data["program_day"], 1.0)
+			})),
+		},
+		{
+			Say: "тренировки сместились из-за пропусков во вторник и четверг, сегодня была грудь",
+			IdealAnswer: func(string, []string) string {
+				return "Понял: из-за пропусков круг сдвинулся, сегодня была грудь, так и записано."
+			},
+			Check: every(programKept, recordCheck("workout", func(data Obj, _ *Stack, _ Turn) error {
+				return all(eq("первая группа", listed(data, "groups")[0]["name"], "Грудь"), eq("день программы", data["program_day"], 1.0))
+			})),
+		},
+		{
+			Say:         "ты не спросил, что я делал вчера",
+			Ideal:       [][]IdealCall{C("ask_workout", fmt.Sprintf(`{"date":"%s"}`, yesterday.Format("2006-01-02")))},
+			IdealAnswer: done,
+			Check:       postedHas("Тренировка " + yesterday.Format("02.01")),
+		},
+	}}
+}
+
 func bodyScenarios() []Scenario {
 	return []Scenario{
+		workoutAfterwards(),
 		{Name: "тренировка словами", Turns: []TurnSpec{{
 			Say:         "был в зале с 9:45 до 10:21, бицепс 6 подходов, квадры 6, задние дельты пропустил. молотки 3 подхода по 14 кг на 12",
 			Ideal:       [][]IdealCall{C("log_workout", `{"started":"9:45","ended":"10:21","groups":[{"name":"Бицепс","sets":6,"exercises":[{"name":"Молотки","sets":3,"weight":14,"reps":12}]},{"name":"Квадрицепс","sets":6}]}`)},

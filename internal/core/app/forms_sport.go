@@ -64,7 +64,7 @@ func decodeWorkout(r tasksclient.Record) (tasksclient.Workout, error) {
 	return w, nil
 }
 
-func (a *App) workoutForm(ctx context.Context, loc *time.Location, date, id string, w tasksclient.Workout) (*forms.Workout, error) {
+func (a *App) workoutForm(ctx context.Context, loc *time.Location, date, id string, w tasksclient.Workout, named []tasksclient.DoneGroup) (*forms.Workout, error) {
 	features, err := a.Tasks.Features(ctx)
 	if err != nil {
 		return nil, err
@@ -82,7 +82,7 @@ func (a *App) workoutForm(ctx context.Context, loc *time.Location, date, id stri
 	for _, g := range known {
 		shelf[strings.ToLower(g.Group)] = exercisesOf(g)
 	}
-	day, title, program, index := plannedDay(summary, date, w)
+	day, title, program, index := plannedDay(summary, date, w, named)
 	if day != nil {
 		f.Title, f.ProgramID, f.ProgramDay = title, program, index
 		for _, g := range day.Groups {
@@ -103,7 +103,7 @@ func (a *App) workoutForm(ctx context.Context, loc *time.Location, date, id stri
 	return f, nil
 }
 
-func plannedDay(summary tasksclient.SportSummary, date string, w tasksclient.Workout) (*tasksclient.ProgramDay, string, string, *int) {
+func plannedDay(summary tasksclient.SportSummary, date string, w tasksclient.Workout, named []tasksclient.DoneGroup) (*tasksclient.ProgramDay, string, string, *int) {
 	if summary.Program == nil {
 		return nil, "", "", nil
 	}
@@ -122,10 +122,42 @@ func plannedDay(summary tasksclient.SportSummary, date string, w tasksclient.Wor
 			}
 		}
 	}
+	if w.Type == "" || w.Type == typeStrength {
+		index = fittingDay(program.Days, index, named)
+	}
 	if index < 0 || index >= len(program.Days) {
 		return nil, "", "", nil
 	}
 	return &program.Days[index], program.Days[index].Title, summary.Program.ID, &index
+}
+
+func fittingDay(days []tasksclient.ProgramDay, planned int, named []tasksclient.DoneGroup) int {
+	best, most := planned, dayFits(days, planned, named)
+	for i := range days {
+		if n := dayFits(days, i, named); n > most {
+			best, most = i, n
+		}
+	}
+	return best
+}
+
+func dayFits(days []tasksclient.ProgramDay, index int, named []tasksclient.DoneGroup) int {
+	if index < 0 || index >= len(days) {
+		return 0
+	}
+	fits := 0
+	for _, g := range named {
+		if g.Skipped {
+			continue
+		}
+		for _, p := range days[index].Groups {
+			if strings.EqualFold(strings.TrimSpace(p.Name), strings.TrimSpace(g.Name)) {
+				fits++
+				break
+			}
+		}
+	}
+	return fits
 }
 
 func exercisesOf(g tasksclient.ExerciseGroup) []forms.Exercise {
@@ -288,7 +320,7 @@ func (a *App) reportedWorkout(ctx context.Context, p models.ChatProfile, in mode
 	if in.EndedAt != nil {
 		w.EndedAt = in.EndedAt
 	}
-	f, err := a.workoutForm(ctx, loc, date, id, w)
+	f, err := a.workoutForm(ctx, loc, date, id, w, in.Groups)
 	if err != nil {
 		return nil, err
 	}

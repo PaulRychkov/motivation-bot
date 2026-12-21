@@ -347,3 +347,11 @@ func TestTheWorkoutQuestionNamesTheDayOfTheForm(t *testing.T) {
 		}
 	}
 }
+
+func TestTheChoiceQuestionSaysHowManyMayBePicked(t *testing.T) {
+	several := choiceQuestion(models.ChoiceRequest{Question: "Чем займёшься?", Options: []string{"Кино", "Книга"}, Multiple: true})
+	one := choiceQuestion(models.ChoiceRequest{Question: "Чем займёшься?", Options: []string{"Кино", "Книга"}})
+	if !strings.Contains(several, "несколько") || strings.Contains(one, "несколько") || !strings.Contains(one, "Кино; Книга") {
+		t.Errorf("%q / %q", several, one)
+	}
+}

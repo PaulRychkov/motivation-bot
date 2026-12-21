@@ -142,7 +142,7 @@ func (a *App) surveyWorkout(ctx context.Context, p models.ChatProfile, loc *time
 		if err != nil || len(w.Groups) > 0 || w.Status == tasksclient.WorkoutSkipped || w.Type != typeStrength {
 			return
 		}
-		form, err := a.workoutForm(ctx, loc, r.Date, r.ID, w)
+		form, err := a.workoutForm(ctx, loc, r.Date, r.ID, w, nil)
 		if err != nil {
 			a.Log.Warn("опрос о тренировке", zap.Error(err))
 			return

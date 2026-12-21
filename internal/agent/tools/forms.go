@@ -201,7 +201,7 @@ func (s FormScope) addChoice(to *Static) {
 			if err := decodeArgs(args, &in); err != nil {
 				return "", err
 			}
-			if err := s.ask(ctx, "ask_choice", in.Question+" Варианты: "+strings.Join(in.Options, "; ")); err != nil {
+			if err := s.ask(ctx, "ask_choice", choiceQuestion(in)); err != nil {
 				return "", err
 			}
 			return s.open(ctx, models.FormOpening{Kind: forms.KindChoice, Choice: &in})
@@ -289,7 +289,7 @@ func (s FormScope) addWorkout(to *Static) {
 			return s.report(ctx, in, false)
 		})
 	to.Add("ask_workout",
-		"Показать форму тренировки с группами по программе, чтобы Павел отметил кнопками группы, упражнения, подходы и веса. Когда он сказал, что позанимался, но без подробностей, или хочет поправить запись.",
+		"Показать форму тренировки с группами по программе, чтобы Павел отметил кнопками группы, упражнения, подходы и веса. Когда он сказал, что позанимался, но без подробностей, хочет поправить запись или нужно узнать, что он делал в любой день: вместо вопроса текстом.",
 		obj(map[string]any{"date": day}),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			var in workoutArgs
@@ -303,13 +303,21 @@ func (s FormScope) addWorkout(to *Static) {
 		})
 }
 
+func choiceQuestion(in models.ChoiceRequest) string {
+	pick := "Павел выберет один кнопкой"
+	if in.Multiple {
+		pick = "Павел может отметить кнопками несколько"
+	}
+	return in.Question + " Варианты: " + strings.Join(in.Options, "; ") + ". " + pick + "."
+}
+
 func workoutQuestion(date string, now time.Time) string {
-	const ask = "отметь группы мышц, подходы и веса"
+	const ask = "Павел отметит в ней группы мышц, подходы и веса, и тренировка запишется"
 	day, err := parsePastDay(date, now)
 	if err != nil || day == "" {
-		return "форма тренировки: " + ask
+		return "форма записи тренировки: " + ask
 	}
-	return "форма тренировки за " + dayWords(day) + ": " + ask
+	return "форма записи тренировки за " + dayWords(day) + ": " + ask
 }
 
 type mealItemArgs struct {
@@ -572,7 +580,7 @@ func (s FormScope) addMeal(to *Static) {
 			if err != nil {
 				return "", fmt.Errorf("date: %w", err)
 			}
-			if err := s.ask(ctx, "show_dishes", "карточки частых блюд: выбери, что ел"); err != nil {
+			if err := s.ask(ctx, "show_dishes", "карточки частых блюд: Павел выберет, что ел, и еда запишется"); err != nil {
 				return "", err
 			}
 			return s.open(ctx, models.FormOpening{Kind: forms.KindMeal, Meal: &models.MealReport{At: at, Date: day}})

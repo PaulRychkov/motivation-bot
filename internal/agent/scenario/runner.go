@@ -73,6 +73,8 @@ func turnProblems(spec TurnSpec, t Turn) []string {
 	reply := strings.TrimSpace(t.Reply)
 	if reply == "" {
 		p = append(p, "бот ничего не ответил: "+heldBack(t))
+	} else if strings.TrimSpace(t.Posted) == "" {
+		p = append(p, "бот только поправил сообщение выше, под словами Павла ничего нового: "+oneLine(reply, 300))
 	}
 	if !spec.ToolErrorsOK {
 		for _, c := range t.Calls {

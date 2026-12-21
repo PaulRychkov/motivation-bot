@@ -272,6 +272,25 @@ func TestWorkoutToldInWordsIsShownFilled(t *testing.T) {
 	}
 }
 
+func TestGroupsOfAnotherProgramDayMakeTheWorkoutThatDay(t *testing.T) {
+	a, _, tasks := formsApp(t)
+	ctx := context.Background()
+	start := time.Now().UTC().Add(-3 * time.Hour)
+	in := models.FormOpening{Kind: forms.KindWorkout, Workout: &models.WorkoutReport{StartedAt: &start, Groups: []tasksclient.DoneGroup{{Name: "спина", Sets: 5}}}}
+	card, err := a.OpenForm(ctx, testChatID, contracts.ChannelTelegram, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(card.Text, "Бицепс") || !strings.Contains(card.Text, "Спина — 5 подходов") {
+		t.Errorf("the form keeps the planned day instead of the one done:\n%s", card.Text)
+	}
+	var w tasksclient.Workout
+	tasks.only(t, tasksclient.RecordWorkout, &w)
+	if w.ProgramDay == nil || *w.ProgramDay != 0 || w.Title != "Спина" || len(w.Groups) != 1 {
+		t.Errorf("the workout is not the back day of the program: day %v, %q, %+v", w.ProgramDay, w.Title, w.Groups)
+	}
+}
+
 func TestMealIsCountedByTheEngine(t *testing.T) {
 	a, _, tasks := formsApp(t)
 	ctx := context.Background()

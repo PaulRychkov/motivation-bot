@@ -245,6 +245,7 @@ func (s *Stack) SetLLM(l react.LLM) { s.llm.set(l) }
 type Turn struct {
 	Say     string
 	Reply   string
+	Posted  string
 	Calls   []Call
 	Order   models.Order
 	Elapsed time.Duration
@@ -286,6 +287,7 @@ func (s *Stack) Say(ctx context.Context, text string) Turn {
 	}
 	t := Turn{Say: text, Elapsed: time.Since(start), Err: err}
 	t.Reply = s.out.text(s.chatID)
+	t.Posted = s.out.posted(s.chatID)
 	t.Calls = s.llm.calls()
 	s.coreDB.WithContext(ctx).Order("created_at DESC").Limit(1).Find(&t.Order)
 	return t
@@ -313,11 +315,19 @@ func (o *outbox) Send(topic, _ string, value []byte) error {
 func (o *outbox) reset() { o.mu.Lock(); o.msgs = nil; o.mu.Unlock() }
 
 func (o *outbox) text(chatID int64) string {
+	return o.joined(func(m contracts.TgOutgoing) bool { return m.ChatID == chatID })
+}
+
+func (o *outbox) posted(chatID int64) string {
+	return o.joined(func(m contracts.TgOutgoing) bool { return m.ChatID == chatID && m.EditMessageID == 0 })
+}
+
+func (o *outbox) joined(keep func(contracts.TgOutgoing) bool) string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	var parts []string
 	for _, m := range o.msgs {
-		if m.ChatID == chatID {
+		if keep(m) {
 			parts = append(parts, m.Text)
 		}
 	}

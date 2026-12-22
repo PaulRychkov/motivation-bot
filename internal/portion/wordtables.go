@@ -370,6 +370,7 @@ type Sizing struct {
 	Same   bool
 	Found  []string
 	Remain []string
+	Rows   []SizeRow
 }
 
 func (t *Tables) ReadSizes(tokens []string) Sizing {
@@ -415,6 +416,7 @@ func (t *Tables) ReadSizes(tokens []string) Sizing {
 			used[k] = true
 		}
 		out.Found = append(out.Found, strings.Join(tokens[h.start:h.start+h.width], " "))
+		out.Rows = append(out.Rows, h.row)
 		switch h.row.Kind {
 		case sizeScaleKind:
 			out.Scale *= h.row.Factor

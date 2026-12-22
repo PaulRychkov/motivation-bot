@@ -14,6 +14,8 @@ import (
 const (
 	kcalAgreement      = 0.08
 	kcalAgreementFloor = 2
+	grossRatio         = 1.5
+	grossKcal          = 10
 	titleRunesAtMost   = 100
 )
 
@@ -56,6 +58,20 @@ func (g group) trusted() bool {
 	return len(g.confirmed()) > 0 || g.sites() >= 2
 }
 
+func grossly(a, b float64) bool {
+	return math.Abs(a-b) > grossKcal && max(a, b) > grossRatio*min(a, b)
+}
+
+func (g group) fetched() group {
+	var out group
+	for _, c := range g {
+		if c.Fetched {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 func outranks(a, b group) bool {
 	if (len(a.confirmed()) > 0) != (len(b.confirmed()) > 0) {
 		return len(a.confirmed()) > 0
@@ -66,7 +82,7 @@ func outranks(a, b group) bool {
 	return len(a) > len(b)
 }
 
-func bestGroup(pool []candidate) (group, bool) {
+func bestGroup(pool []candidate, accepted func(group) bool) (group, bool) {
 	var best group
 	for mask := 1; mask < 1<<len(pool); mask++ {
 		var g group
@@ -75,7 +91,7 @@ func bestGroup(pool []candidate) (group, bool) {
 				g = append(g, c)
 			}
 		}
-		if !g.agree() || !g.trusted() {
+		if !g.agree() || !accepted(g) {
 			continue
 		}
 		if best == nil || outranks(g, best) {
@@ -85,7 +101,35 @@ func bestGroup(pool []candidate) (group, bool) {
 	return best, best != nil
 }
 
-func settle(key string, q Query, candidates []candidate, at time.Time) (models.BrandFood, bool) {
+func seconded(g group) bool { return g.sites() >= 2 && len(g.fetched()) > 0 }
+
+func crossChecked(g group, pool []candidate) (group, bool) {
+	if g.sites() >= 2 {
+		return g, true
+	}
+	claimed := medianNutrition(g).Kcal
+	if confirmed := g.confirmed(); len(confirmed) > 0 {
+		claimed = confirmed[0].Per100.Kcal
+	}
+	var against []candidate
+	for _, c := range pool {
+		if c.Site == g[0].Site {
+			continue
+		}
+		if kcalAgree(c.Per100.Kcal, claimed) {
+			return g, true
+		}
+		if grossly(c.Per100.Kcal, claimed) {
+			against = append(against, c)
+		}
+	}
+	if len(against) == 0 {
+		return g, true
+	}
+	return bestGroup(against, seconded)
+}
+
+func settle(key string, q Query, candidates []candidate, at time.Time) (food models.BrandFood, found, contested bool) {
 	var exact, variants []candidate
 	for _, c := range candidates {
 		if c.Variant {
@@ -94,13 +138,18 @@ func settle(key string, q Query, candidates []candidate, at time.Time) (models.B
 			exact = append(exact, c)
 		}
 	}
-	if g, ok := bestGroup(exact); ok {
-		return foodOf(key, q, g, at), true
+	missing := models.BrandFood{Key: key, Brand: q.Brand, Product: q.Product, Title: productName(q), Missing: true, FoundAt: at}
+	for _, pool := range []group{exact, variants} {
+		g, ok := bestGroup(pool.fetched(), group.trusted)
+		if !ok {
+			continue
+		}
+		if g, ok = crossChecked(g, pool); !ok {
+			return missing, false, true
+		}
+		return foodOf(key, q, g, at), true, false
 	}
-	if g, ok := bestGroup(variants); ok {
-		return foodOf(key, q, g, at), true
-	}
-	return models.BrandFood{Key: key, Brand: q.Brand, Product: q.Product, Title: productName(q), Missing: true, FoundAt: at}, false
+	return missing, false, false
 }
 
 func productName(q Query) string {

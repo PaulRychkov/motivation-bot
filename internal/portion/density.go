@@ -88,6 +88,9 @@ func (t *Tables) Density(names []string, group Group, state State, want DensityK
 	bestScore := 0.0
 	for i := range t.Densities {
 		row := &t.Densities[i]
+		if group == Drinks && row.Kind != KindLiquid {
+			continue
+		}
 		score := nameScore(query, row.phrases)
 		if score < densityMatchLeast {
 			continue

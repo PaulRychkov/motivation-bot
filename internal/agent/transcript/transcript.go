@@ -12,7 +12,7 @@ import (
 
 const opening = "(переписка началась раньше)"
 
-var labelRe = regexp.MustCompile(`^\s*\[\d{2}\.\d{2} \d{2}:\d{2}[^\]\n]*\]:?\s*`)
+var labelRe = regexp.MustCompile(`^\s*\[(?:\d{2}\.\d{2} )?\d{2}:\d{2}[^\]\n]*\]:?\s*`)
 
 func Label(m models.DialogMessage, loc *time.Location) string {
 	parts := []string{m.CreatedAt.In(loc).Format("02.01 15:04"), "#" + m.Ref()}

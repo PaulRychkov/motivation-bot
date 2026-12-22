@@ -217,6 +217,9 @@ func (t *Tables) readVocabulary() {
 	for _, r := range t.Densities {
 		t.vocabulary.add(r.phrases)
 	}
+	for _, r := range t.Powders {
+		t.vocabulary.add(r.phrases)
+	}
 	for _, g := range t.Groups {
 		t.vocabulary.add([][]string{contentWords(g.Title)})
 	}

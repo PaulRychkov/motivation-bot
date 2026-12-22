@@ -125,6 +125,7 @@ type candidate struct {
 	Confirmed   bool
 	Fetched     bool
 	Unreachable bool
+	Checked     bool
 }
 
 const (

@@ -59,7 +59,7 @@ const (
 	defaultPageTimeout   = 10 * time.Second
 	defaultMissingTTL    = 24 * time.Hour
 	defaultFoundTTL      = 180 * 24 * time.Hour
-	productsPerRequest   = 6
+	productsPerRequest   = 3
 	pagesInParallel      = 4
 	searchAttempts       = 2
 	storeMargin          = 10 * time.Second
@@ -77,9 +77,11 @@ type flight struct {
 }
 
 type job struct {
-	key    string
-	query  Query
-	flight *flight
+	key     string
+	query   Query
+	flight  *flight
+	seen    []candidate
+	retried bool
 }
 
 func (f *Finder) searchTimeout() time.Duration {
@@ -254,6 +256,9 @@ func (f *Finder) attempt(ctx context.Context, batch []job, again bool) []job {
 	answers, err := f.ask(ctx, queries)
 	if err != nil {
 		f.logger().Warn("поиск продуктов бренда не удался", zap.Int("products", len(batch)), zap.Error(err))
+		if again && ctx.Err() == nil {
+			return batch
+		}
 		for _, j := range batch {
 			f.finish(j, models.BrandFood{}, false, err)
 		}
@@ -261,8 +266,8 @@ func (f *Finder) attempt(ctx context.Context, batch []job, again bool) []job {
 	}
 	done := make([]bool, len(batch))
 	var wg sync.WaitGroup
-	for i, j := range batch {
-		wg.Go(func() { done[i] = f.conclude(ctx, j, answers[i], again) })
+	for i := range batch {
+		wg.Go(func() { done[i] = f.conclude(ctx, &batch[i], answers[i], again) })
 	}
 	wg.Wait()
 	var missed []job
@@ -274,29 +279,41 @@ func (f *Finder) attempt(ctx context.Context, batch []job, again bool) []job {
 	return missed
 }
 
-func (f *Finder) conclude(ctx context.Context, j job, answer productPages, again bool) bool {
+func gathered(seen, fresh []candidate) []candidate {
+	out := slices.Clone(seen)
+	for _, c := range fresh {
+		if !slices.ContainsFunc(out, func(known candidate) bool { return known.URL == c.URL }) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func (f *Finder) conclude(ctx context.Context, j *job, answer productPages, again bool) bool {
 	if !answer.Answered {
 		if !again {
-			f.finish(j, models.BrandFood{}, false, ErrNoAnswer)
+			f.finish(*j, models.BrandFood{}, false, ErrNoAnswer)
 		}
 		return !again
 	}
-	candidates := screenAll(answer.Claims)
-	f.confirm(ctx, j.query, candidates)
-	unreachable := slices.ContainsFunc(candidates, func(c candidate) bool { return c.Unreachable })
-	fetched := slices.DeleteFunc(slices.Clone(candidates), func(c candidate) bool { return !c.Fetched })
-	food, ok := settle(j.key, j.query, fetched, f.now())
+	j.seen = gathered(j.seen, screenAll(answer.Claims))
+	f.confirm(ctx, j.query, j.seen)
+	unreachable := slices.ContainsFunc(j.seen, func(c candidate) bool { return c.Unreachable })
+	food, ok, contested := settle(j.key, j.query, j.seen, f.now())
+	fetched := len(group(j.seen).fetched())
 	f.logger().Info("продукт бренда",
-		zap.String("key", j.key), zap.Int("claimed", len(answer.Claims)), zap.Int("checked", len(candidates)), zap.Int("fetched", len(fetched)), zap.Bool("found", ok))
-	if !ok && again {
+		zap.String("key", j.key), zap.Int("claimed", len(answer.Claims)), zap.Int("checked", len(j.seen)), zap.Int("fetched", fetched),
+		zap.Bool("found", ok), zap.Bool("contested", contested))
+	if !ok && (again || contested && !j.retried) {
+		j.retried = true
 		return false
 	}
 	if !ok && unreachable {
-		f.finish(j, models.BrandFood{}, false, errPagesUnreachable)
+		f.finish(*j, models.BrandFood{}, false, errPagesUnreachable)
 		return true
 	}
 	f.remember(ctx, food)
-	f.finish(j, food, ok, nil)
+	f.finish(*j, food, ok, nil)
 	return true
 }
 
@@ -313,6 +330,9 @@ func (f *Finder) confirm(ctx context.Context, q Query, candidates []candidate) {
 	slots := make(chan struct{}, pagesInParallel)
 	var wg sync.WaitGroup
 	for i := range candidates {
+		if candidates[i].Checked {
+			continue
+		}
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
@@ -323,6 +343,7 @@ func (f *Finder) confirm(ctx context.Context, q Query, candidates []candidate) {
 }
 
 func (f *Finder) check(ctx context.Context, q Query, c *candidate) {
+	c.Checked = true
 	text, err := f.fetchText(ctx, c.URL)
 	if err != nil {
 		f.logger().Debug("страница не подтверждена", zap.String("url", c.URL), zap.Error(err))

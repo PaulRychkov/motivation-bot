@@ -3,6 +3,7 @@ package gate
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
@@ -11,17 +12,24 @@ import (
 const (
 	PurposeJudge = "Проверяю, выполнена ли просьба"
 
-	effectShown = 600
+	effectShown = 3000
 	readShown   = 500
 	readsShown  = 6
 	cardShown   = 1500
 	saidShown   = 6
 
-	emptyReply  = "Ответа нет: ни текста, ни карточки."
-	notDone     = "Просьба Павла не выполнена."
-	fulfilled   = "просьба Павла выполнена"
-	nothingDone = "Инструменты ничего не меняли."
+	emptyReply   = "Ответа нет: ни текста, ни карточки."
+	wordlessFood = "К таблице еды нужен ответ словами: что записано или что изменилось, итог, где взята обычная порция вместо его слов, какие марки не нашлись в интернете."
+	notDone      = "Просьба Павла не выполнена."
+	fulfilled    = "просьба Павла выполнена"
+	nothingDone  = "Инструменты ничего не меняли."
 )
+
+var foodTools = map[string]bool{"log_meal": true, "revise_meal": true}
+
+func (w Work) touchedFood() bool {
+	return slices.ContainsFunc(w.Effects, func(e models.OrderEffect) bool { return foodTools[e.Tool] })
+}
 
 type Failure struct {
 	Title string
@@ -42,6 +50,7 @@ type Keeper struct {
 	Order   models.Order
 	Dialog  string
 	Earlier string
+	Food    string
 }
 
 type Ruling struct {
@@ -60,6 +69,9 @@ func (k *Keeper) Rule(ctx context.Context, work Work, draft string) (Ruling, err
 	draft = strings.TrimSpace(draft)
 	if draft == "" && len(work.Shown) == 0 {
 		return Ruling{Reasons: []string{emptyReply}}, nil
+	}
+	if draft == "" && work.touchedFood() {
+		return Ruling{Reasons: []string{wordlessFood}}, nil
 	}
 	got, err := askObject[verdict](ctx, k.Ask, k.Model, PurposeJudge, k.Prompt, k.matter(work, draft))
 	if err != nil {
@@ -81,6 +93,9 @@ func (k *Keeper) matter(work Work, draft string) string {
 	b.WriteString("## Переписка\n" + k.Dialog + "\n")
 	if k.Earlier != "" {
 		b.WriteString("\n## Найдено инструментами бота раньше в этом разговоре\n" + k.Earlier)
+	}
+	if k.Food != "" {
+		b.WriteString("\n" + strings.TrimSpace(k.Food) + "\n(состояние до этого ответа; что изменилось — в разделе «Сделано инструментами»)\n")
 	}
 	b.WriteString("\n## Новые слова Павла, на которые отвечает бот\n")
 	said := k.Order.Said

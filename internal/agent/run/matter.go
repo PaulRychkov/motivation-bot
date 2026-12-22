@@ -43,6 +43,9 @@ func matterText(e models.OpenEstimate, now time.Time, loc *time.Location) string
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n\n## Последняя записанная еда\n%s, %s, запись #%s: %.0f ккал · Б %.0f · Ж %.0f · У %.0f.", texts.Capitalize(e.Title), texts.DateRuISO(e.Date), e.Number, e.Kcal, e.Protein, e.Fat, e.Carbs)
+	if len(e.Lines) > 0 {
+		b.WriteString("\nСостав записи прямо сейчас, по нему и отвечай, откуда каждое число:\n" + linesText(e.Lines))
+	}
 	if len(e.Verdicts) > 0 {
 		said := make([]string, 0, len(e.Verdicts))
 		for _, v := range e.Verdicts {
@@ -57,6 +60,6 @@ func matterText(e models.OpenEstimate, now time.Time, loc *time.Location) string
 	if e.Closed {
 		b.WriteString(" Эту оценку он подтвердил.")
 	}
-	fmt.Fprintf(&b, "\nЕсли он пишет, что это много, мало, верно, называет общую калорийность или поправляет продукт, вызови %s с meal=%s. Сам ничего не пересчитывай, весов не проси и не спорь.", reviseTool, e.Number)
+	fmt.Fprintf(&b, "\nЕсли он пишет, что это много, мало, верно, называет общую калорийность или поправляет продукт, открой навык nutrition и вызови %s с meal=%s. Сам ничего не пересчитывай, весов не проси и не спорь.", reviseTool, e.Number)
 	return b.String()
 }

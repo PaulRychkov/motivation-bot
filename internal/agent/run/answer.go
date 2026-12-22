@@ -23,6 +23,7 @@ const (
 	stepsPerAttempt = 14
 	dialogInGate    = 12
 	outputKept      = 1500
+	effectKept      = 4000
 	inputKept       = 400
 	effectInPrompt  = 400
 	ordersRecalled  = 6
@@ -66,38 +67,30 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 	}
 	earlier := recalled(recent, a.order, loc)
 	data := s.dayData(ctx, a.chatID)
-	now := listen(s.now(), asked, history)
 	matter := s.openMatter(ctx, a.chatID, loc)
 
 	t := &turn{service: s, attempt: a, desk: &tools.Desk{}}
 	source := s.dialogTools(tools.FormScope{
 		Core: s.Core, Tasks: s.TasksBase, ChatID: a.chatID, Channel: a.order.Channel, RunID: a.run.ID(), Photos: a.order.Attachments,
-		Now: clock, Desk: t.desk, MayAsk: t.mayAsk,
+		Now: clock, Desk: t.desk, MayAsk: t.mayAsk, CheckMeal: t.checkMeal,
 		Said: saidBy(history, asked), Asked: asked, Brands: s.Brands, Log: s.Log,
 	}, a.profile.Timezone, editing(wrote(history)))
 
-	open, spoken := s.Skills.Match(now.about(photos)...), s.Skills.Match(now.spoken(photos)...)
-	if matter != "" {
-		open = s.Skills.With(open, reviseTool)
-	}
-	for _, name := range open {
-		a.run.Step(skillStep(name, "подобран по словам сообщения"))
-	}
-	box := s.Skills.Box(source, open, spoken)
+	box := s.Skills.Box(source)
 	box.OnOpen = func(skill, tool string) {
 		a.run.Step(skillStep(skill, "открылся сам, когда понадобился инструмент «"+worklog.Tool(tool, "", "", "").Title+"»"))
 	}
 
 	plan, journal, body := renderDay(data.day, data.dayErr == nil), renderJournal(data.journal, data.jourErr), s.bodyContext(ctx, clock)
 	seen := body + plan + journal + matter + dateContext(clock())
-	system := s.buildSystemPrompt(a.profile, notes, a.created, open) + seen + foundEarlier(earlier) + alreadyDone(a.order.Effects)
+	system := s.buildSystemPrompt(a.profile, notes, a.created) + seen + foundEarlier(earlier) + alreadyDone(a.order.Effects)
 	msgs := append([]openrouter.Message{{Role: "system", Content: system}}, transcript.Messages(history, loc, historyLimit)...)
 	msgs[len(msgs)-1].Content += replyNote(history, a.order.ReplyTo) + photos
 
 	t.work.Effects = slices.Clone(a.order.Effects)
 	t.keeper = &gate.Keeper{
 		Ask: t.ask, Model: s.Cfg.LLMCheckModel, Prompt: s.Prompts.Get("judge"),
-		Order: a.order, Dialog: transcript.Text(history, loc, dialogInGate), Earlier: earlier,
+		Order: a.order, Dialog: transcript.Text(history, loc, dialogInGate), Earlier: earlier, Food: matter,
 	}
 
 	engine := *s.Engine
@@ -206,7 +199,7 @@ func (t *turn) take(ctx context.Context, step react.Step) {
 }
 
 func (t *turn) changed(ctx context.Context, step react.Step) {
-	effect := models.OrderEffect{Tool: step.Name, Input: clipped(step.Input, inputKept), Output: clipped(step.Output, outputKept), At: step.Started.UTC()}
+	effect := models.OrderEffect{Tool: step.Name, Input: clipped(step.Input, inputKept), Output: clipped(step.Output, effectKept), At: step.Started.UTC()}
 	t.work.Effects = append(t.work.Effects, effect)
 	t.attempt.order.Effects = append(t.attempt.order.Effects, effect)
 	t.service.keep(context.WithoutCancel(ctx), t.attempt)

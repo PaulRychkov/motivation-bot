@@ -20,7 +20,7 @@ const (
 const (
 	decimalText  = `\d+(?:[.,]\d+)?`
 	perHundred   = `100\s*(?:г|гр|мл|грамм\p{L}*|миллил\p{L}*)`
-	energyWord   = `к?кал\p{L}*`
+	energyWord   = `(?:к?кал\p{L}*|кк)(?:$|[^\p{L}])`
 	containerRaw = `(?:упаков|пачк|пачек|банк|банок|бутыл|короб|пакет|плитк|плиток|батончик|стаканчик)\p{L}*`
 )
 
@@ -68,6 +68,8 @@ type Amount struct {
 	Kcal    float64
 	Kcal100 float64
 	Like    []string
+
+	Nutrient StatedNutrient
 }
 
 func (a Amount) Stated() bool { return a.Grams > 0 || a.ML > 0 }
@@ -265,6 +267,7 @@ func (t *Tables) ParseAmount(text string) Amount {
 		out.Kcal100, lower = cutNumber(lower, hundredOfEnergy)
 	}
 	out.Kcal, lower = cutNumber(lower, energyTotal)
+	out.Nutrient, lower = cutNutrient(lower)
 	eaten, container := quantity{}, quantity{}
 	if at := eatenPattern.FindStringIndex(lower); at != nil {
 		container, eaten = t.readQuantity(lower[:at[0]]), t.readQuantity(lower[at[1]:])

@@ -6,11 +6,9 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
-	"unicode"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/tools"
@@ -19,17 +17,13 @@ import (
 const OpenTool = "open_skill"
 
 type Skill struct {
-	Name     string
-	About    string
-	Triggers []string
-	Tools    []string
-	Spoken   []string
-	Body     string
+	Name  string
+	About string
+	Tools []string
+	Body  string
 }
 
 func (s Skill) owns(tool string) bool { return covers(s.Tools, tool) }
-
-func (s Skill) needsWords(tool string) bool { return covers(s.Spoken, tool) }
 
 func covers(patterns []string, tool string) bool {
 	for _, pattern := range patterns {
@@ -39,24 +33,6 @@ func covers(patterns []string, tool string) bool {
 			}
 		} else if pattern == tool {
 			return true
-		}
-	}
-	return false
-}
-
-func (s Skill) matches(words []string, text string) bool {
-	for _, trigger := range s.Triggers {
-		if strings.Contains(trigger, " ") {
-			if strings.Contains(text, trigger) {
-				return true
-			}
-			continue
-		}
-		whole, exact := strings.CutSuffix(trigger, "=")
-		for _, w := range words {
-			if w == whole || !exact && strings.HasPrefix(w, trigger) {
-				return true
-			}
 		}
 	}
 	return false
@@ -100,12 +76,8 @@ func parse(name, raw string) (Skill, error) {
 		switch strings.TrimSpace(key) {
 		case "about":
 			s.About = value
-		case "triggers":
-			s.Triggers = list(strings.ReplaceAll(strings.ToLower(value), "ё", "е"))
 		case "tools":
 			s.Tools = list(value)
-		case "spoken":
-			s.Spoken = list(value)
 		}
 	}
 	if s.About == "" || s.Body == "" {
@@ -124,30 +96,6 @@ func list(value string) []string {
 	return out
 }
 
-func (l *Library) Match(texts ...string) []string {
-	var out []string
-	for _, s := range l.skills {
-		for _, text := range texts {
-			text = strings.ReplaceAll(strings.ToLower(text), "ё", "е")
-			words := strings.FieldsFunc(text, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
-			if s.matches(words, text) {
-				out = append(out, s.Name)
-				break
-			}
-		}
-	}
-	return out
-}
-
-func (l *Library) With(open []string, tool string) []string {
-	for _, s := range l.skills {
-		if s.owns(tool) && !slices.Contains(open, s.Name) {
-			open = append(open, s.Name)
-		}
-	}
-	return open
-}
-
 func (l *Library) find(name string) (Skill, bool) {
 	for _, s := range l.skills {
 		if s.Name == name {
@@ -155,16 +103,6 @@ func (l *Library) find(name string) (Skill, bool) {
 		}
 	}
 	return Skill{}, false
-}
-
-func (l *Library) Text(names []string) string {
-	var b strings.Builder
-	for _, name := range names {
-		if s, ok := l.find(name); ok {
-			b.WriteString("\n\n" + s.Body)
-		}
-	}
-	return b.String()
 }
 
 func (l *Library) Catalog(open []string) string {
@@ -185,11 +123,10 @@ type Box struct {
 	src    tools.Source
 	mu     sync.Mutex
 	opened map[string]bool
-	spoken map[string]bool
 }
 
-func (l *Library) Box(src tools.Source, open, spoken []string) *Box {
-	return &Box{lib: l, src: src, opened: set(open), spoken: set(spoken)}
+func (l *Library) Box(src tools.Source) *Box {
+	return &Box{lib: l, src: src, opened: map[string]bool{}}
 }
 
 func set(names []string) map[string]bool {
@@ -270,10 +207,6 @@ func (b *Box) Execute(ctx context.Context, name string, args json.RawMessage) (s
 	b.mu.Lock()
 	var opened string
 	s, owned := b.owner(name)
-	if owned && s.needsWords(name) && !b.spoken[s.Name] {
-		b.mu.Unlock()
-		return "", true, fmt.Errorf("в последних сообщениях Павла нет речи про «%s», форма не показана: ответь на то, о чём он написал", s.Name)
-	}
 	if owned && !b.opened[s.Name] {
 		b.opened[s.Name] = true
 		opened = s.Name

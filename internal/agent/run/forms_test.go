@@ -52,7 +52,7 @@ func TestAFormNeedsNoExtraMessage(t *testing.T) {
 		t.Errorf("workout %+v", w)
 	}
 	system := llm.asked[0].Messages[0].Content
-	for _, want := range []string{"вес 80 кг (14.12)", "Цель дня: 2200 ккал, белок 150 г", "15.12 (вт) — Грудь", "Снизить жир до 15%: сейчас 20%, нужно 15%", "## Спорт"} {
+	for _, want := range []string{"вес 80 кг (14.12)", "Цель дня: 2200 ккал, белок 150 г", "15.12 (вт) — Грудь", "Снизить жир до 15%: сейчас 20%, нужно 15%", "- sport — "} {
 		if !strings.Contains(system, want) {
 			t.Errorf("no %q in the prompt", want)
 		}

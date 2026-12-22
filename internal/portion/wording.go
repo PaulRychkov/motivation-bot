@@ -194,7 +194,7 @@ func mentions(name, ignored string) bool {
 }
 
 func (t *Tables) akin(a, b Group) bool {
-	if a == b || a == OtherFood || b == OtherFood || a == ReadyDishes || b == ReadyDishes {
+	if a == b || a == OtherFood || b == OtherFood || a == ReadyDishes || b == ReadyDishes || baked(a) && baked(b) {
 		return true
 	}
 	return slices.ContainsFunc(t.byGroup[a].Families, func(code string) bool { return slices.Contains(t.byGroup[b].Families, code) })

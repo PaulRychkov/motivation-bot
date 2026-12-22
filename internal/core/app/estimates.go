@@ -262,7 +262,20 @@ func (a *App) saveMealForm(ctx context.Context, db *gorm.DB, p models.ChatProfil
 func revisionFrom(in models.MealRevise) portion.Revision {
 	out := portion.Revision{Verdict: portion.Verdict(in.Verdict), TotalKcal: in.TotalKcal}
 	for _, it := range in.Items {
+		if it.Reread() {
+			continue
+		}
 		out.Items = append(out.Items, portion.ItemRevision{Name: it.Name, Verdict: portion.Verdict(it.Verdict), Grams: it.Grams})
+	}
+	return out
+}
+
+func rereadOf(in models.MealRevise) []models.MealReviseItem {
+	var out []models.MealReviseItem
+	for _, it := range in.Items {
+		if it.Reread() {
+			out = append(out, it)
+		}
 	}
 	return out
 }
@@ -271,7 +284,55 @@ func macrosOf(t portion.Totals) models.Macros {
 	return models.Macros{Kcal: t.Kcal, Protein: t.Protein, Fat: t.Fat, Carbs: t.Carbs}
 }
 
-func (a *App) reviseMealForm(ctx context.Context, db *gorm.DB, p models.ChatProfile, f *forms.Meal, rev portion.Revision) (portion.Change, *portion.Estimate, error) {
+func mealLines(items []portion.Item) []models.MealLine {
+	out := make([]models.MealLine, 0, len(items))
+	for _, it := range items {
+		n := it.Nutrients()
+		out = append(out, models.MealLine{
+			Name: it.Name, Grams: math.Round(it.Grams.Mid), Kcal: math.Round(n[portion.Kcal]), Protein: math.Round(n[portion.Protein]),
+			Fat: math.Round(n[portion.Fat]), Carbs: math.Round(n[portion.Carbs]), Basis: basisOf(it),
+		})
+	}
+	return out
+}
+
+func possible(tables *portion.Tables, items []portion.Item) error {
+	if wrong := portion.Impossible(tables, items); len(wrong) > 0 {
+		return fmt.Errorf("%w: так не бывает, не записано: %s", models.ErrInvalid, strings.Join(wrong, "; "))
+	}
+	return nil
+}
+
+func (a *App) DraftMeal(ctx context.Context, chatID int64, in models.MealReport) ([]models.MealLine, error) {
+	est, err := a.estimator(ctx, chatID, in.Record, time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	res := est.Estimate(ctx, est.Tables.SplitAll(linesOf(in.Items)))
+	return mealLines(res.Items), possible(est.Tables, res.Items)
+}
+
+func (a *App) rereadItems(ctx context.Context, chatID int64, est *portion.Estimate, record string, items []models.MealReviseItem, now time.Time) error {
+	for _, it := range items {
+		i, err := est.Find(it.Name)
+		if err != nil {
+			return fmt.Errorf("%w: %v", models.ErrInvalid, err)
+		}
+		if it.Remove {
+			est.Forget(i)
+			continue
+		}
+		reader, err := a.estimator(ctx, chatID, record, now)
+		if err != nil {
+			return err
+		}
+		read := reader.Estimate(ctx, []portion.Line{est.Items[i].Line(it.Amount, it.Generic)})
+		est.Replace(i, read.Items[0], now)
+	}
+	return nil
+}
+
+func (a *App) reviseMealForm(ctx context.Context, db *gorm.DB, p models.ChatProfile, f *forms.Meal, rev portion.Revision, reread []models.MealReviseItem) (portion.Change, *portion.Estimate, error) {
 	tables, err := portion.DefaultTables()
 	if err != nil {
 		return portion.Change{}, nil, fmt.Errorf("таблицы порций: %w", err)
@@ -289,9 +350,19 @@ func (a *App) reviseMealForm(ctx context.Context, db *gorm.DB, p models.ChatProf
 	} else {
 		est = estimateOfMeal(tables, f)
 	}
-	change, err := est.Revise(rev, now)
-	if err != nil {
-		return portion.Change{}, nil, fmt.Errorf("%w: %v", models.ErrInvalid, err)
+	before := est.Totals()
+	if err := a.rereadItems(ctx, p.ChatID, est, f.Record, reread, now); err != nil {
+		return portion.Change{}, nil, err
+	}
+	change := portion.Change{Before: before, After: est.Totals()}
+	if len(reread) == 0 || rev.Verdict != "" || rev.TotalKcal > 0 || len(rev.Items) > 0 {
+		if change, err = est.Revise(rev, now); err != nil {
+			return portion.Change{}, nil, fmt.Errorf("%w: %v", models.ErrInvalid, err)
+		}
+		change.Before = before
+	}
+	if err := possible(tables, est.Items); err != nil {
+		return portion.Change{}, nil, err
 	}
 	f.Items, f.Confirmed = mealItems(est.Items), rev.Verdict == portion.VerdictRight
 	if err := a.saveMeal(ctx, f); err != nil {
@@ -304,7 +375,7 @@ func (a *App) reviseMealForm(ctx context.Context, db *gorm.DB, p models.ChatProf
 }
 
 func (a *App) reviseFromButton(ctx context.Context, db *gorm.DB, p models.ChatProfile, f *forms.Meal) error {
-	_, _, err := a.reviseMealForm(ctx, db, p, f, portion.Revision{Verdict: portion.Verdict(f.Verdict)})
+	_, _, err := a.reviseMealForm(ctx, db, p, f, portion.Revision{Verdict: portion.Verdict(f.Verdict)}, nil)
 	return err
 }
 
@@ -359,7 +430,7 @@ func (a *App) ReviseMeal(ctx context.Context, chatID int64, in models.MealRevise
 			return fmt.Errorf("%w: это не запись о еде", models.ErrInvalid)
 		}
 		meal.Show()
-		change, est, err := a.reviseMealForm(ctx, tx, p, meal, revisionFrom(in))
+		change, est, err := a.reviseMealForm(ctx, tx, p, meal, revisionFrom(in), rereadOf(in))
 		if err != nil {
 			return err
 		}
@@ -419,7 +490,7 @@ func (a *App) OpenEstimate(ctx context.Context, chatID int64) (models.OpenEstima
 	out := models.OpenEstimate{
 		Record: row.Record, Number: mealNumber(row.Record), Date: row.Date, RecordedAt: row.RecordedAt, RevisedAt: row.UpdatedAt,
 		Title: row.Title, Kcal: totals.Kcal, Protein: totals.Protein, Fat: totals.Fat, Carbs: totals.Carbs,
-		FirstKcal: row.FirstKcal, Closed: row.Closed, Verdicts: []models.EstimateVerdict{},
+		FirstKcal: row.FirstKcal, Closed: row.Closed, Verdicts: []models.EstimateVerdict{}, Lines: mealLines(est.Items),
 	}
 	if out.Title == "" {
 		out.Title = est.Names()

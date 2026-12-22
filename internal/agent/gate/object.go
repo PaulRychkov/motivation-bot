@@ -57,6 +57,24 @@ func askObject[T any](ctx context.Context, ask Ask, model, purpose, system, user
 	return out, failure
 }
 
+type mistakes struct {
+	Wrong []string `json:"wrong"`
+}
+
+func Mistakes(ctx context.Context, ask Ask, model, purpose, prompt, matter string) ([]string, error) {
+	got, err := askObject[mistakes](ctx, ask, model, purpose, prompt, matter)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, w := range got.Wrong {
+		if w = strings.TrimSpace(w); w != "" {
+			out = append(out, w)
+		}
+	}
+	return out, nil
+}
+
 func clip(text string, limit int) string {
 	r := []rune(strings.TrimSpace(text))
 	if len(r) <= limit {

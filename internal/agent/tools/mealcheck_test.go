@@ -1,0 +1,142 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/PaulRychkov/motivation-bot/internal/agent/brand"
+	"github.com/PaulRychkov/motivation-bot/internal/agent/coreclient"
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
+)
+
+type draftCore struct {
+	drafts  int
+	opened  int
+	refused bool
+}
+
+func (d *draftCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if strings.HasSuffix(r.URL.Path, "/draft") {
+		d.drafts++
+		if d.refused {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"code":"invalid","message":"так не бывает: 525 г белка"}}`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode([]models.MealLine{{Name: "протеин", Grams: 45, Protein: 35}})
+		return
+	}
+	d.opened++
+	_ = json.NewEncoder(w).Encode(models.FormCard{ID: uuid.New(), Kind: "meal", Text: "card", Answer: "200 ккал"})
+}
+
+func checkedTool(t *testing.T, core *draftCore, check func(context.Context, []models.MealLine) ([]string, error)) *Static {
+	t.Helper()
+	srv := httptest.NewServer(core)
+	t.Cleanup(srv.Close)
+	tool := NewStatic()
+	const words = "протеин 45 белка"
+	FormScope{Core: coreclient.New(srv.URL), ChatID: 7, Desk: &Desk{}, Said: words, Asked: words, CheckMeal: check}.addMeal(tool)
+	return tool
+}
+
+const proteinMeal = `{"items":[{"name":"протеин","english":"whey protein powder","amount":"45 белка","group":"other"}]}`
+
+func TestATableThatDisagreesWithHisWordsIsNotRecorded(t *testing.T) {
+	core := &draftCore{}
+	var saw string
+	tool := checkedTool(t, core, func(_ context.Context, lines []models.MealLine) ([]string, error) {
+		saw = lines[0].Said
+		return []string{"протеин: сказал 45 г белка, в таблице 35"}, nil
+	})
+	for range len(mealCheckRounds) {
+		if _, err := logMeal(t, tool, proteinMeal); err == nil || !strings.Contains(err.Error(), "45 г белка") || core.opened != 0 {
+			t.Fatalf("a wrong table was recorded: %v, opened %d", err, core.opened)
+		}
+	}
+	if !strings.Contains(saw, "45 белка") {
+		t.Errorf("the check did not see his words: %q", saw)
+	}
+	out, err := logMeal(t, tool, proteinMeal)
+	if err != nil || core.opened != 1 || !strings.Contains(out, "doubts") {
+		t.Errorf("after the retries the doubt must be told: %v, opened %d, %s", err, core.opened, out)
+	}
+}
+
+func TestAnImpossibleMealStopsBeforeTheRecord(t *testing.T) {
+	core := &draftCore{refused: true}
+	tool := checkedTool(t, core, func(context.Context, []models.MealLine) ([]string, error) { return nil, nil })
+	if _, err := logMeal(t, tool, proteinMeal); err == nil || !strings.Contains(err.Error(), "525") || core.opened != 0 {
+		t.Errorf("an impossible meal was recorded: %v, opened %d", err, core.opened)
+	}
+}
+
+func TestRewritingOneLineDoesNotEraseTheRest(t *testing.T) {
+	id := uuid.NewString()
+	tasks := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[{"id":"` + id + `","date":"2026-12-22","data":{"title":"Еда","items":[{"name":"протеин","grams":45,"nutrients":{"kcal":170}},{"name":"лапша со вкусом сыра","grams":200,"nutrients":{"kcal":500}}]}}]`))
+	}))
+	t.Cleanup(tasks.Close)
+	core := &draftCore{}
+	srv := httptest.NewServer(core)
+	t.Cleanup(srv.Close)
+	tool := NewStatic()
+	FormScope{Core: coreclient.New(srv.URL), Tasks: tasks.URL, ChatID: 7, Desk: &Desk{}, Now: time.Now}.addMeal(tool)
+	_, err := logMeal(t, tool, strings.Replace(proteinMeal, `{"items"`, `{"meal":"`+id[:8]+`","items"`, 1))
+	if err == nil || !strings.Contains(err.Error(), "лапша") || core.opened != 0 {
+		t.Errorf("the rest of the day was erased: %v, opened %d", err, core.opened)
+	}
+}
+
+type slowBrands struct{ asked int }
+
+func (b *slowBrands) FindAll(_ context.Context, queries []brand.Query) []brand.Found {
+	b.asked += len(queries)
+	return make([]brand.Found, len(queries))
+}
+
+func TestABrandIsSearchedOnceATurn(t *testing.T) {
+	brands, desk := &slowBrands{}, &Desk{}
+	for _, product := range []string{"бургер с халапеньо маленький", "маленький бургер с халапеньо", "бургер халапеньо маленький"} {
+		desk.lookup(context.Background(), brands, []brand.Query{{Brand: "Hardee's", Said: "Хардис", Product: product}})
+	}
+	desk.lookup(context.Background(), brands, []brand.Query{{Brand: "Hardee's", Said: "Хардис", Product: "картошка фри маленькая"}})
+	if brands.asked != 2 {
+		t.Errorf("%d searches for a burger and fries", brands.asked)
+	}
+}
+
+func TestAFigureInTheNameIsTheAmount(t *testing.T) {
+	for _, tc := range [][4]string{
+		{"капучино 0.3", "", "капучино", "0.3"}, {"доритос 15г", "", "доритос", "15г"}, {"стрипсы 2", "2", "стрипсы", "2"},
+		{"батончик 7 days", "", "батончик 7 days", ""}, {"кола", "0.5", "кола", "0.5"},
+	} {
+		if name, amount := figureOutOfName(tc[0], tc[1], ""); name != tc[2] || amount != tc[3] {
+			t.Errorf("%q + %q: %q + %q", tc[0], tc[1], name, amount)
+		}
+	}
+}
+
+func TestAnUnfoundBrandAsksForTheOrdinaryProduct(t *testing.T) {
+	core := &draftCore{}
+	srv := httptest.NewServer(core)
+	t.Cleanup(srv.Close)
+	tool := NewStatic()
+	const words = "Хардис бургер"
+	FormScope{Core: coreclient.New(srv.URL), ChatID: 7, Desk: &Desk{}, Said: words, Asked: words, Brands: &slowBrands{}}.addMeal(tool)
+	meal := `{"items":[{"name":"бургер","english":"burger","amount":"","brand":"Hardee's","brand_said":"Хардис","group":"ready_dishes"%s}]}`
+	if _, err := logMeal(t, tool, strings.Replace(meal, "%s", "", 1)); err == nil || !strings.Contains(err.Error(), "generic") || core.opened != 0 {
+		t.Fatalf("an unknown brand without an ordinary product: %v, opened %d", err, core.opened)
+	}
+	out, err := logMeal(t, tool, strings.Replace(meal, "%s", `,"generic":"бургер с говядиной"`, 1))
+	if err != nil || core.opened != 1 || !strings.Contains(out, "brands_not_found") {
+		t.Errorf("with an ordinary product: %v, opened %d, %s", err, core.opened, out)
+	}
+}

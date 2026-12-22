@@ -1,17 +1,20 @@
 package portion
 
 import (
+	"math"
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 const (
-	heardLeast    = 0.5
-	heardAround   = 3
-	heardPrecise  = 0.1
-	samePortion   = "как вчера"
-	amountDivider = ", "
+	heardLeast     = 0.5
+	heardAround    = 3
+	heardPrecise   = 0.1
+	shareTolerance = 0.01
+	samePortion    = "как вчера"
+	amountDivider  = ", "
 )
 
 var (
@@ -32,9 +35,123 @@ type hearing struct {
 	rivals []string
 }
 
+func spokenText(message string) string {
+	return decimalComma.ReplaceAllString(withoutSchedule(message), "${1}.${2}")
+}
+
+func (t *Tables) Spoken(amount, name, brand string, others []string, messages ...string) string {
+	read := t.ParseAmount(amount)
+	if !read.told() || read.Stated() || read.Kcal > 0 || read.Kcal100 > 0 || read.Nutrient.Grams > 0 || len(read.Like) > 0 {
+		return amount
+	}
+	about := spokenAbout(name, brand, others, messages)
+	if about == "" {
+		return amount
+	}
+	unsaid := t.unsaidWords(amount, about)
+	if len(unsaid) == 0 {
+		return amount
+	}
+	spans := slices.DeleteFunc(spokenPattern.FindAllString(amount, -1), func(span string) bool {
+		return slices.Contains(unsaid, strings.Join(words(span), " "))
+	})
+	left := strings.Join(spans, " ")
+	if !t.ParseAmount(left).told() {
+		return ""
+	}
+	return left
+}
+
+func withoutNameFigures(fragment, name, brand string) string {
+	spans := spokenPattern.FindAllString(fragment, -1)
+	marks := words(brand)
+	foreign := slices.DeleteFunc(words(name), func(word string) bool { return !latin(word) })
+	var kept []string
+	for i, span := range spans {
+		if !strings.ContainsFunc(span, unicode.IsDigit) {
+			kept = append(kept, span)
+			continue
+		}
+		var next string
+		if i+1 < len(spans) {
+			next = strings.ToLower(spans[i+1])
+		}
+		_, _, measure := measureWord(next)
+		_, unit := knownUnit(next)
+		named := slices.Contains(marks, strings.ToLower(span)) || slices.Contains(foreign, next)
+		if !named || measure || unit {
+			kept = append(kept, span)
+		}
+	}
+	return strings.Join(kept, " ")
+}
+
+func spokenAbout(name, brand string, others, messages []string) string {
+	for _, message := range messages {
+		if _, part := fragmentAbout(spokenText(message), name, brand, others); part != "" {
+			return withoutNameFigures(part, name, brand)
+		}
+	}
+	for _, message := range messages {
+		if strings.TrimSpace(message) != "" {
+			return spokenText(message)
+		}
+	}
+	return ""
+}
+
+func (t *Tables) unsaidWords(amount, about string) []string {
+	said := words(spokenSpoons(halfPattern.ReplaceAllString(strings.ToLower(about), "${1}0,5 $2")))
+	unitSaid := func(unit Unit) bool {
+		return slices.ContainsFunc(said, func(word string) bool {
+			other, ok := knownUnit(word)
+			return ok && other == unit
+		})
+	}
+	tokens := words(amount)
+	measured := slices.ContainsFunc(tokens, func(word string) bool {
+		unit, ok := knownUnit(word)
+		return ok && unitSaid(unit)
+	})
+	heard := t.Numbers(about)
+	near := func(value float64) bool {
+		return slices.ContainsFunc(heard, func(h float64) bool { return math.Abs(h-value) < shareTolerance })
+	}
+	one := near(whole) || measured
+	var out []string
+	sizing := t.ReadSizes(tokens)
+	for i, row := range sizing.Rows {
+		backed := false
+		switch {
+		case row.Kind == sizeSameKind:
+			backed = t.ReadSizes(said).Same
+		case row.Kind == sizeScaleKind && row.Factor == whole:
+			backed = true
+		case row.Kind == sizeNumberKind && row.Factor == whole:
+			backed = one
+		default:
+			backed = near(row.Factor)
+		}
+		if !backed {
+			out = append(out, sizing.Found[i])
+			out = append(out, strings.Fields(sizing.Found[i])...)
+		}
+	}
+	for _, word := range tokens {
+		if word == "1" && !one {
+			out = append(out, word)
+		}
+		if unit, ok := knownUnit(word); ok && !unitSaid(unit) {
+			out = append(out, word)
+		}
+	}
+	return out
+}
+
 func (t *Tables) Heard(message, name, brand, amount string, others []string) Heard {
-	message = decimalComma.ReplaceAllString(withoutSchedule(message), "${1}.${2}")
-	fragment := fragmentAbout(message, name, brand, others)
+	message = spokenText(message)
+	fragment, _ := fragmentAbout(message, name, brand, others)
+	fragment = withoutNameFigures(fragment, name, brand)
 	if fragment == "" {
 		return Heard{Amount: amount}
 	}
@@ -58,13 +175,12 @@ func (t *Tables) Heard(message, name, brand, amount string, others []string) Hea
 }
 
 func (a Amount) told() bool {
-	return a.Stated() || a.Count > 0 || a.OfPack || a.Share != whole || a.Sizing.Same || a.Sizing.Scale != whole || a.Kcal > 0 || a.Kcal100 > 0
+	return a.Stated() || a.Count > 0 || a.OfPack || a.Share != whole || a.Sizing.Same || a.Sizing.Scale != whole || a.Kcal > 0 || a.Kcal100 > 0 || a.Nutrient.Grams > 0
 }
 
-func fragmentAbout(message, name, brand string, others []string) string {
+func fragmentAbout(message, name, brand string, others []string) (around, segment string) {
 	h := hearing{wanted: contentWords(name), brand: words(brand)}
 	h.rivals = rivalsOf(h.wanted, others)
-	var found string
 	best := 0.0
 	for _, part := range partPattern.Split(message, -1) {
 		tokens := words(part)
@@ -73,10 +189,10 @@ func fragmentAbout(message, name, brand string, others []string) string {
 			continue
 		}
 		if rank := covered + heardPrecise*coverage(h.wanted, tokens); rank > best {
-			found, best = h.around(part), rank
+			around, segment, best = h.around(part), part, rank
 		}
 	}
-	return found
+	return around, segment
 }
 
 func rivalsOf(wanted, others []string) []string {

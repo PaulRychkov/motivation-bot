@@ -148,6 +148,9 @@ func (a *App) reportedMeal(ctx context.Context, p models.ChatProfile, in models.
 	for _, failure := range res.SearchErrors {
 		a.Log.Warn("поиск продукта", zap.Error(failure))
 	}
+	if err := possible(est.Tables, res.Items); err != nil {
+		return nil, err
+	}
 	f.Items = mealItems(res.Items)
 	if f.Title == "" {
 		f.Title = itemNames(f.Items)
@@ -323,7 +326,7 @@ func linesOf(items []models.MealItem) []portion.Line {
 		out = append(out, portion.Line{
 			Name: strings.TrimSpace(it.Name), English: it.English, Brand: it.Brand, Amount: it.Amount, Addition: it.Addition, Label: portion.Label(it.Label), Grams: it.Grams, Count: it.Count, Group: it.Group, State: it.State,
 			Flags: it.Flags, Per100: portion.Nutrients(it.Per100), Guess: it.Guess, GuessLow: it.GuessLow, GuessHigh: it.GuessHigh, PieceGuess: it.PieceG,
-			Query: strings.TrimSpace(it.Food),
+			Query: strings.TrimSpace(it.Food), Generic: it.Generic,
 		})
 	}
 	return out

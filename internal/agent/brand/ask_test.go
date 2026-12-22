@@ -199,7 +199,7 @@ func TestModelFailureFailsEveryProductOfTheRequest(t *testing.T) {
 	}
 }
 
-func TestMoreThanSixProductsAreSplitIntoRequests(t *testing.T) {
+func TestManyProductsAreSplitIntoRequests(t *testing.T) {
 	llm := &fakeLLM{answer: emptyForEveryProduct}
 	w := newWorld(t, llm)
 	var queries []Query
@@ -217,15 +217,15 @@ func TestMoreThanSixProductsAreSplitIntoRequests(t *testing.T) {
 			t.Errorf("[%d]: %+v", i, f)
 		}
 	}
-	if llm.calls() != 4 {
-		t.Fatalf("%d requests, want two and a second try of each", llm.calls())
+	if llm.calls() != 6 {
+		t.Fatalf("%d requests, want three and a second try of each", llm.calls())
 	}
 	var sizes []int
 	for i := range llm.calls() {
 		sizes = append(sizes, productCount(llm.request(i)))
 	}
 	slices.Sort(sizes)
-	if !slices.Equal(sizes, []int{2, 2, 6, 6}) {
+	if !slices.Equal(sizes, []int{2, 2, 3, 3, 3, 3}) {
 		t.Fatalf("request sizes %v", sizes)
 	}
 }

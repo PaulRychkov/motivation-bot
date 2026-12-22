@@ -22,7 +22,7 @@ func TestAPhotoMealReachesTheFormWithoutTheModelRewritingIt(t *testing.T) {
 	svc, llm, _ := stand(t, core,
 		openrouter.Message{Content: platePhotoReply},
 		toolCall("log_meal", `{"photo":1}`),
-		openrouter.Message{Content: "ГОТОВО"})
+		openrouter.Message{Content: "Записал обед."})
 	svc.TasksBase = fakeTasks(t)
 	raw, _ := json.Marshal(contracts.TgUpdate{ChatID: testChat, MessageID: 5, Text: "обед " + uuid.NewString(), Attachments: []string{"att1"}})
 	if err := svc.handleUpdate(context.Background(), raw); err != nil {

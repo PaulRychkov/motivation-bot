@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	turnTimeout  = 4 * time.Minute
+	turnTimeout  = 6 * time.Minute
 	orderLease   = turnTimeout + 2*time.Minute
 	resumeSoon   = 30 * time.Second
 	outageLasts  = 24 * time.Hour

@@ -37,6 +37,7 @@ type AgentStore interface {
 	PressForm(ctx context.Context, chatID int64, id uuid.UUID, act, channel string) (models.FormCard, error)
 	FormByID(ctx context.Context, chatID int64, id uuid.UUID) (models.FormCard, error)
 	ReviseMeal(ctx context.Context, chatID int64, in models.MealRevise) (models.MealRevision, error)
+	DraftMeal(ctx context.Context, chatID int64, in models.MealReport) ([]models.MealLine, error)
 	OpenEstimate(ctx context.Context, chatID int64) (models.OpenEstimate, bool, error)
 	LatestOrder(ctx context.Context, chatID int64) (models.Order, bool, error)
 	RecentOrders(ctx context.Context, chatID int64, limit int) ([]models.Order, error)
@@ -65,6 +66,7 @@ func (h *Handler) agentRoutes(in *gin.RouterGroup) {
 	in.GET("/forms/:chat_id/:id", h.form)
 	in.POST("/forms/:chat_id/:id/press", h.pressForm)
 	in.POST("/meals/:chat_id/revise", h.reviseMeal)
+	in.POST("/meals/:chat_id/draft", h.draftMeal)
 	in.GET("/estimates/:chat_id/open", h.openEstimate)
 	in.GET("/orders/:chat_id/latest", h.latestOrder)
 	in.GET("/orders/:chat_id/recent", h.recentOrders)
@@ -247,6 +249,19 @@ func (h *Handler) deleteMessage(c *gin.Context) {
 	}
 	msg, err := h.svc.DeleteMessage(c.Request.Context(), chatID, c.Param("ref"))
 	h.answer(c, http.StatusOK, msg, err)
+}
+
+func (h *Handler) draftMeal(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	in, ok := body[models.MealReport](c)
+	if !ok {
+		return
+	}
+	lines, err := h.svc.DraftMeal(c.Request.Context(), chatID, in)
+	h.answer(c, http.StatusOK, lines, err)
 }
 
 func (h *Handler) openForm(c *gin.Context) {

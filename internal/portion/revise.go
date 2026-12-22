@@ -119,29 +119,17 @@ func (e *Estimate) Revise(r Revision, now time.Time) (Change, error) {
 	return change, nil
 }
 
-func (e *Estimate) find(name string) (int, bool) {
-	query := contentWords(name)
-	best, bestScore := -1, 0.0
+func (e *Estimate) find(name string) (int, bool) { return Named(e.titles(), name) }
+
+func (e *Estimate) titles() []string {
+	titles := make([]string, len(e.Items))
 	for i, it := range e.Items {
-		phrase := contentWords(it.Name)
-		named := coverage(phrase, query)
-		if named <= itemMatchMoreThan {
-			continue
-		}
-		if score := named + ownShare*coverage(query, phrase); score > bestScore {
-			best, bestScore = i, score
-		}
+		titles[i] = it.Name
 	}
-	return best, best >= 0
+	return titles
 }
 
-func (e *Estimate) names() string {
-	names := make([]string, len(e.Items))
-	for i, it := range e.Items {
-		names[i] = it.Name
-	}
-	return strings.Join(names, "; ")
-}
+func (e *Estimate) names() string { return strings.Join(e.titles(), "; ") }
 
 func (e *Estimate) reviseItem(r ItemRevision, now time.Time) error {
 	i, ok := e.find(r.Name)
@@ -178,6 +166,42 @@ func (e *Estimate) EditGrams(index int, grams float64, now time.Time) {
 	e.Items[index].SetGrams(grams)
 	e.Lower, e.Upper, e.Closed = 0, 0, false
 	e.History = append(e.History, Step{Verdict: VerdictEdit, Item: e.Items[index].Name, Before: before, After: e.Kcal(), At: now})
+}
+
+func (e *Estimate) Replace(index int, item Item, now time.Time) {
+	if index < 0 || index >= len(e.Items) {
+		return
+	}
+	before := e.Kcal()
+	e.Items[index] = item
+	e.Lower, e.Upper, e.Closed = 0, 0, false
+	e.History = append(e.History, Step{Verdict: VerdictItem, Item: item.Name, Before: before, After: e.Kcal(), At: now})
+}
+
+func (e *Estimate) Find(name string) (int, error) {
+	i, ok := e.find(name)
+	if !ok {
+		return 0, fmt.Errorf("%w: «%s», есть: %s", ErrUnknownItem, name, e.names())
+	}
+	return i, nil
+}
+
+func (i Item) Line(amount, generic string) Line {
+	out := Line{Name: i.Name, Group: string(i.Group), State: string(i.State), Flags: i.Flags, Amount: amount, Processing: i.Processing, Generic: generic}
+	if amount == "" {
+		out.Grams = i.Grams.Mid
+	}
+	if generic != "" {
+		out.Group, out.State = "", ""
+		return out
+	}
+	if source, labelled := strings.CutPrefix(i.Origin, originLabel); labelled {
+		out.Per100, out.Label = i.Per100.Clone(), Label{Source: source}
+		if i.Pieces > 0 {
+			out.Label.Piece = i.Grams.Mid / i.Pieces
+		}
+	}
+	return out
 }
 
 func (e *Estimate) Forget(index int) {

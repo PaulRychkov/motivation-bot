@@ -178,6 +178,7 @@ type Tables struct {
 	Units      []UnitRow
 	References []ReferenceRow
 	Dishes     []DishRow
+	Powders    []PowderRow
 	byGroup    map[Group]GroupInfo
 	words      *wordTables
 	vocabulary vocabulary
@@ -209,6 +210,9 @@ func readTables() (*Tables, error) {
 	}
 	if err := t.readDishes(cafeData, false); err != nil {
 		return nil, fmt.Errorf("cafe.tsv: %w", err)
+	}
+	if err := t.readPowders(powdersData); err != nil {
+		return nil, fmt.Errorf("powders.tsv: %w", err)
 	}
 	t.readVocabulary()
 	return t, nil

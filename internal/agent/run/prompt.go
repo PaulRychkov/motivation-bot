@@ -13,13 +13,10 @@ import (
 
 const journalLinesShown = 70
 
-func (s *Service) buildSystemPrompt(p models.ChatProfile, notes []models.AgentNote, created bool, open []string) string {
+func (s *Service) buildSystemPrompt(p models.ChatProfile, notes []models.AgentNote, created bool) string {
 	var b strings.Builder
 	b.WriteString(s.Prompts.Get("dialog"))
-	b.WriteString(s.Skills.Text(open))
-	if rest := s.Skills.Catalog(open); rest != "" {
-		b.WriteString("\n\n## Ещё есть скиллы\nИх правила и инструменты открывает open_skill:\n" + rest)
-	}
+	b.WriteString("\n\n## Навыки\nНавык — правила и инструменты для одного дела. Прочитай сообщение Павла и сам реши, нужен ли навык. Нужен — открой через open_skill только тот, без которого его просьбу не выполнить. Нужен всегда, когда он просит изменить что-то в плане, записать, посчитать или посоветовать о еде, добавках, теле и тренировках: без навыка у тебя нет ни нужного инструмента, ни источников, а отвечать по памяти нельзя. На разговор, указание, как отвечать, и вопрос, ответ на который уже есть выше, навыки не нужны.\n" + s.Skills.Catalog(nil))
 	b.WriteString("\n## Профиль Павла\n")
 	fmt.Fprintf(&b, "- Часовой пояс: %s\n", p.Timezone)
 	fmt.Fprintf(&b, "- Утренний план: %s, вечерний итог: %s\n", minutesToHHMM(p.MorningPlanMin), minutesToHHMM(p.EveningReviewMin))

@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"encoding/json"
 	"io/fs"
 	"strings"
 	"testing"
@@ -100,9 +101,14 @@ func TestEveryToolAndSkillIsDescribedInRussianInTheWorkLog(t *testing.T) {
 	accept := func(string) error { return nil }
 	source := s.dialogTools(tools.FormScope{ChatID: 1}, "Europe/Moscow", accept)
 	var defs []openrouter.Tool
-	for _, open := range [][]string{nil, skillNames} {
-		defs = append(defs, library.Box(source, open, nil).Definitions(context.Background())...)
+	box := library.Box(source)
+	defs = append(defs, box.Definitions(context.Background())...)
+	for _, name := range skillNames {
+		if _, _, err := box.Execute(context.Background(), skills.OpenTool, json.RawMessage(`{"name":"`+name+`"}`)); err != nil {
+			t.Fatal(err)
+		}
 	}
+	defs = append(defs, box.Definitions(context.Background())...)
 	seen := map[string]bool{}
 	for _, d := range defs {
 		seen[d.Function.Name] = true

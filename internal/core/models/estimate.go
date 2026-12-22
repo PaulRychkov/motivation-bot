@@ -50,6 +50,22 @@ type MealReviseItem struct {
 	Name    string  `json:"name"`
 	Verdict string  `json:"verdict,omitempty"`
 	Grams   float64 `json:"grams,omitempty"`
+	Amount  string  `json:"amount,omitempty"`
+	Generic string  `json:"generic,omitempty"`
+	Remove  bool    `json:"remove,omitempty"`
+}
+
+func (i MealReviseItem) Reread() bool { return i.Remove || i.Amount != "" || i.Generic != "" }
+
+type MealLine struct {
+	Name    string  `json:"name"`
+	Said    string  `json:"said,omitempty"`
+	Grams   float64 `json:"grams"`
+	Kcal    float64 `json:"kcal"`
+	Protein float64 `json:"protein"`
+	Fat     float64 `json:"fat"`
+	Carbs   float64 `json:"carbs"`
+	Basis   string  `json:"basis"`
 }
 
 type MealRevise struct {
@@ -92,4 +108,5 @@ type OpenEstimate struct {
 	FirstKcal  float64           `json:"first_kcal"`
 	Verdicts   []EstimateVerdict `json:"verdicts"`
 	Closed     bool              `json:"closed"`
+	Lines      []MealLine        `json:"lines,omitempty"`
 }

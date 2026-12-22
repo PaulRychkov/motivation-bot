@@ -136,6 +136,7 @@ var argLabels = map[string]string{
 	"english":                "Название для таблицы продуктов",
 	"brand":                  "Марка",
 	"brand_said":             "Марка, как написал Павел",
+	"generic":                "Обычный аналог",
 	"addition":               "Добавка внутри блюда",
 	"group":                  "Группа продукта",
 	"state":                  "Как приготовлено",
@@ -165,7 +166,7 @@ var toolLabels = map[string]map[string]string{
 	"pomodoro_set_slot":        {"label": "Метка"},
 	"pomodoro_relabel_session": {"label": "Новая метка", "task": "Новая задача"},
 	"set_intervention_outcome": {"outcome": "Реакция"},
-	"revise_meal":              {"meal": "Запись о еде", "items": "Продукты", "grams": "Вес продукта, г", "name": "Продукт из таблицы"},
+	"revise_meal":              {"meal": "Запись о еде", "items": "Продукты", "grams": "Вес продукта, г", "name": "Продукт из таблицы", "amount": "Сколько, словами", "generic": "Обычный аналог", "remove": "Убрать", "like": "Сравнил с", "pieces": "Штук для сравнения", "times": "Во сколько раз", "volume": "Сравнил объём"},
 }
 
 var enumArgs = map[string]bool{

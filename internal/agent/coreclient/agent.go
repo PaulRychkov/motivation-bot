@@ -146,6 +146,12 @@ func (c *Client) ReviseMeal(ctx context.Context, chatID int64, in models.MealRev
 	return out, err
 }
 
+func (c *Client) DraftMeal(ctx context.Context, chatID int64, in models.MealReport) ([]models.MealLine, error) {
+	var out []models.MealLine
+	err := c.ask(ctx, c.patient, http.MethodPost, fmt.Sprintf("/internal/v1/meals/%d/draft", chatID), in, &out)
+	return out, err
+}
+
 func (c *Client) OpenEstimate(ctx context.Context, chatID int64) (models.OpenEstimate, bool, error) {
 	var out struct {
 		Found    bool                `json:"found"`

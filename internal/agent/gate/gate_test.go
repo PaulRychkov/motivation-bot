@@ -123,3 +123,12 @@ func TestAnAnswerThatIsNotJSONIsAskedAgain(t *testing.T) {
 		t.Fatalf("ruling %+v, %v, asked %d", r, err, len(o.asked))
 	}
 }
+
+func TestATableOfFoodNeedsWords(t *testing.T) {
+	o := &oracle{}
+	work := Work{Shown: []string{"Еда за 22.12"}, Effects: []models.OrderEffect{{Tool: "log_meal"}}}
+	r, err := keeper(o, "Сегодня торт и капучино").Rule(context.Background(), work, "")
+	if err != nil || r.Passed() || len(o.asked) != 0 {
+		t.Fatalf("a table without a word passed: %+v, %v", r, err)
+	}
+}

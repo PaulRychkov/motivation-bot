@@ -65,7 +65,7 @@ func searchRequest(model string, batch []Query) openrouter.ChatRequest {
 
 func searchPrompt(batch []Query) string {
 	var b strings.Builder
-	b.WriteString("Найди пищевую ценность продуктов. Для каждого продукта верни до 4 страниц из результатов поиска.\n\nПродукты:\n")
+	b.WriteString("Найди пищевую ценность продуктов. Для каждого продукта верни до 4 страниц с разных сайтов из результатов поиска.\n\nПродукты:\n")
 	for i, q := range batch {
 		product := strings.TrimSpace(q.Product)
 		if product == "" {

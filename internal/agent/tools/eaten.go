@@ -2,6 +2,8 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -12,7 +14,9 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/brand"
+	"github.com/PaulRychkov/motivation-bot/internal/core/forms"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
+	"github.com/PaulRychkov/motivation-bot/internal/core/tasksclient"
 	"github.com/PaulRychkov/motivation-bot/internal/portion"
 )
 
@@ -21,7 +25,7 @@ type Brands interface {
 }
 
 const (
-	brandLookupTimeout = 45 * time.Second
+	brandLookupTimeout = 90 * time.Second
 	oneOfIt            = 1
 	unclearWords       = "unclear words"
 	unclearRule        = "ещё не записано: в базе блюд нет слов у строк: %s. Если это марка, сеть или название с упаковки — добавь этой строке brand и brand_said; если в слове опечатка — исправь name; если это обычная еда — оставь как есть. Остальные строки не меняй и вызови log_meal ещё раз со всеми строками"
@@ -54,6 +58,14 @@ func (s FormScope) unsaid(tables *portion.Tables, amount string) string {
 	return ""
 }
 
+func (s FormScope) unsaidIn(amount string) string {
+	tables, err := portion.DefaultTables()
+	if err != nil {
+		return ""
+	}
+	return s.unsaid(tables, amount)
+}
+
 func (s FormScope) revisionSaid(in reviseArgs) error {
 	if strings.TrimSpace(s.Said) == "" {
 		return nil
@@ -63,33 +75,207 @@ func (s FormScope) revisionSaid(in reviseArgs) error {
 		return err
 	}
 	figures := []float64{in.TotalKcal}
+	var multiples []float64
 	for _, it := range in.Items {
+		if it.Like != nil {
+			multiples = append(multiples, it.Like.Pieces, it.Like.Times)
+			continue
+		}
 		figures = append(figures, it.Grams)
 	}
 	said := tables.Numbers(s.Said)
 	for _, v := range figures {
 		if v > 0 && !slices.Contains(said, v) {
-			return fmt.Errorf("в словах Павла нет числа %s: grams и total_kcal — только числа, которые он назвал; без них передай verdict", strconv.FormatFloat(v, 'f', -1, 64))
+			return fmt.Errorf("в словах Павла нет числа %s: grams и total_kcal — только числа, которые он назвал. Сравнил с другой едой — передай like с тем, что он сказал, граммы посчитает код; без чисел и сравнения — verdict", strconv.FormatFloat(v, 'f', -1, 64))
+		}
+	}
+	for _, v := range multiples {
+		if v > 0 && !multipleSaid(said, v) {
+			return fmt.Errorf("в словах Павла нет числа %s: в like.pieces и like.times идёт только то, что он сказал («как четыре», «вдвое», «половина», «на треть больше»)", strconv.FormatFloat(v, 'f', -1, 64))
 		}
 	}
 	return nil
 }
 
-func (s FormScope) eaten(ctx context.Context, items []mealItemArgs) ([]models.MealItem, error) {
+const (
+	multipleTolerance = 0.01
+	movedAtLeast      = 0.5
+	recordRefLength   = 8
+)
+
+func multipleSaid(said []float64, v float64) bool {
+	near := func(x float64) bool {
+		return slices.ContainsFunc(said, func(s float64) bool { return math.Abs(s-x) < multipleTolerance })
+	}
+	part := math.Abs(v - 1)
+	return v == 1 || near(v) || part > 0 && part < 1 && near(part)
+}
+
+type likeArgs struct {
+	Name   string  `json:"name"`
+	Pieces float64 `json:"pieces"`
+	Times  float64 `json:"times"`
+	Volume bool    `json:"volume"`
+}
+
+type recordedMeal struct {
+	id        string
+	positions []portion.Position
+	kcal      []float64
+}
+
+func (s FormScope) recorded(ctx context.Context, ref string) (recordedMeal, error) {
+	if s.Tasks == "" {
+		return recordedMeal{}, errors.New("записи о еде недоступны")
+	}
+	client := tasksclient.New(s.Tasks)
+	var record tasksclient.Record
+	var err error
+	if strings.TrimSpace(ref) != "" {
+		now := time.Now()
+		if s.Now != nil {
+			now = s.Now()
+		}
+		record, err = findRecord(ctx, client, tasksclient.RecordMeal, ref, now)
+	} else {
+		open, found, openErr := s.Core.OpenEstimate(ctx, s.ChatID)
+		switch {
+		case openErr != nil:
+			return recordedMeal{}, openErr
+		case !found:
+			return recordedMeal{}, errors.New("за последние сутки записанной еды нет, назови номер записи в meal")
+		}
+		record, err = client.Record(ctx, tasksclient.RecordMeal, open.Record)
+	}
+	if err != nil {
+		return recordedMeal{}, err
+	}
+	var meal tasksclient.Meal
+	if err := json.Unmarshal(record.Data, &meal); err != nil {
+		return recordedMeal{}, fmt.Errorf("запись %s: %w", record.ID, err)
+	}
+	out := recordedMeal{id: record.ID}
+	for _, it := range meal.Items {
+		out.positions = append(out.positions, portion.Position{Name: it.Name, Grams: it.Grams, Basis: it.Basis})
+		out.kcal = append(out.kcal, math.Round(it.Nutrients[portion.Kcal]))
+	}
+	return out, nil
+}
+
+func (m recordedMeal) names() []string {
+	names := make([]string, len(m.positions))
+	for i, p := range m.positions {
+		names[i] = p.Name
+	}
+	return names
+}
+
+func (m recordedMeal) compare(name string, like likeArgs) (string, portion.Compared, error) {
+	target, ok := portion.Named(m.names(), name)
+	if !ok {
+		return "", portion.Compared{}, fmt.Errorf("в записи нет «%s», там: %s", name, strings.Join(m.names(), "; "))
+	}
 	tables, err := portion.DefaultTables()
 	if err != nil {
-		return nil, err
+		return "", portion.Compared{}, err
+	}
+	compared, err := tables.Compare(m.positions, target, portion.Comparison{Name: like.Name, Pieces: like.Pieces, Times: like.Times, Volume: like.Volume})
+	if err != nil {
+		return "", portion.Compared{}, fmt.Errorf("%s не пересчитано: %w", m.positions[target].Name, err)
+	}
+	return m.positions[target].Name, compared, nil
+}
+
+func (m recordedMeal) changes(rows []models.MealRow, how map[string]string, verdict string) string {
+	var lines []string
+	taken := make([]bool, len(m.positions))
+	for _, row := range rows {
+		for i, was := range m.positions {
+			if taken[i] || was.Name != row.Name {
+				continue
+			}
+			taken[i] = true
+			note := how[row.Name]
+			switch {
+			case math.Abs(row.Grams-was.Grams) >= movedAtLeast || math.Abs(row.Kcal-m.kcal[i]) >= movedAtLeast:
+				line := fmt.Sprintf("%s: было %s г, %s ккал → стало %s г, %s ккал", row.Name, figure(was.Grams), figure(m.kcal[i]), figure(row.Grams), figure(row.Kcal))
+				if note != "" {
+					line += " (" + note + ")"
+				}
+				lines = append(lines, line)
+			case note != "":
+				lines = append(lines, fmt.Sprintf("%s: осталось %s г, %s ккал — по сравнению выходит столько же (%s)", row.Name, figure(row.Grams), figure(row.Kcal), note))
+			}
+			break
+		}
+	}
+	if len(lines) == 0 && verdict != forms.VerdictRight {
+		return "Граммы и калории позиций не изменились."
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (s FormScope) revise(ctx context.Context, in reviseArgs) (models.MealRevision, error) {
+	if err := s.revisionSaid(in); err != nil {
+		return models.MealRevision{}, err
+	}
+	before, unread := s.recorded(ctx, in.Meal)
+	req := models.MealRevise{Meal: in.Meal, Verdict: in.Verdict, TotalKcal: in.TotalKcal}
+	how := map[string]string{}
+	for _, it := range in.Items {
+		item := models.MealReviseItem{Name: it.Name, Verdict: it.Verdict, Grams: it.Grams, Amount: strings.TrimSpace(it.Amount), Generic: strings.TrimSpace(it.Generic), Remove: it.Remove}
+		if figure := s.unsaidIn(it.Amount); figure != "" {
+			return models.MealRevision{}, fmt.Errorf("%s: в словах Павла нет числа %s; в amount идут только его слова", it.Name, figure)
+		}
+		if item.Reread() {
+			item.Verdict, item.Grams = "", 0
+		}
+		if it.Like != nil {
+			if unread != nil {
+				return models.MealRevision{}, fmt.Errorf("сравнение не посчитано, запись о еде не прочиталась: %w", unread)
+			}
+			name, compared, err := before.compare(it.Name, *it.Like)
+			if err != nil {
+				return models.MealRevision{}, err
+			}
+			item = models.MealReviseItem{Name: name, Grams: compared.Grams}
+			how[name] = compared.Words
+		}
+		req.Items = append(req.Items, item)
+	}
+	if unread == nil {
+		req.Meal = before.id[:min(len(before.id), recordRefLength)]
+	}
+	done, err := s.Core.ReviseMeal(ctx, s.ChatID, req)
+	if err != nil {
+		return models.MealRevision{}, err
+	}
+	if unread == nil && before.id == done.Record {
+		if report := before.changes(done.Rows, how, in.Verdict); report != "" {
+			done.Answer += "\n" + report
+		}
+	}
+	return done, nil
+}
+
+func (s FormScope) eaten(ctx context.Context, items []mealItemArgs) ([]models.MealItem, []string, error) {
+	tables, err := portion.DefaultTables()
+	if err != nil {
+		return nil, nil, err
 	}
 	out := make([]models.MealItem, 0, len(items))
 	var queries []brand.Query
 	var branded []int
 	var unclear []string
 	names := make([]string, len(items))
-	for i, it := range items {
-		names[i] = it.Name
+	for i := range items {
+		items[i].Name, items[i].Amount = figureOutOfName(items[i].Name, items[i].Amount, items[i].Brand+" "+items[i].BrandSaid)
+		names[i] = items[i].Name
 	}
 	for i, it := range items {
-		heard := tables.Heard(s.Asked, it.Name, it.Brand+" "+it.BrandSaid, it.Amount, slices.Delete(slices.Clone(names), i, i+1))
+		brandWords, others := it.Brand+" "+it.BrandSaid, slices.Delete(slices.Clone(names), i, i+1)
+		it.Amount = tables.Spoken(it.Amount, it.Name, brandWords, others, s.Asked, s.Said)
+		heard := tables.Heard(s.Asked, it.Name, brandWords, it.Amount, others)
 		it.Amount = heard.Amount
 		for _, flag := range heard.Flags {
 			if !slices.Contains(it.Flags, flag) {
@@ -97,7 +283,7 @@ func (s FormScope) eaten(ctx context.Context, items []mealItemArgs) ([]models.Me
 			}
 		}
 		if figure := s.unsaid(tables, it.Amount); figure != "" {
-			return nil, fmt.Errorf("%s: в словах Павла нет числа %s; в amount идут только его слова о количестве, дословно", it.Name, figure)
+			return nil, nil, fmt.Errorf("%s: в словах Павла нет числа %s; в amount идут только его слова о количестве, дословно", it.Name, figure)
 		}
 		if unknown := tables.Unknown(it.Name); strings.TrimSpace(it.Brand) == "" && len(unknown) > 0 {
 			unclear = append(unclear, fmt.Sprintf("«%s» (%s)", it.Name, strings.Join(unknown, ", ")))
@@ -117,19 +303,25 @@ func (s FormScope) eaten(ctx context.Context, items []mealItemArgs) ([]models.Me
 		}
 	}
 	if s.Brands != nil && len(unclear) > 0 && s.Desk.first(unclearWords) {
-		return nil, fmt.Errorf(unclearRule, strings.Join(unclear, "; "))
+		return nil, nil, fmt.Errorf(unclearRule, strings.Join(unclear, "; "))
 	}
 	if len(queries) == 0 {
-		return out, nil
+		return out, nil, nil
 	}
+	var gaps, nameless []string
 	lookup, cancel := context.WithTimeout(ctx, s.brandTimeout())
 	defer cancel()
-	for k, found := range s.Brands.FindAll(lookup, queries) {
+	for k, found := range s.Desk.lookup(lookup, s.Brands, queries) {
 		it := &out[branded[k]]
 		if found.Err != nil {
 			s.logger().Warn("марка не найдена из-за ошибки поиска", zap.String("brand", queries[k].Brand), zap.String("product", queries[k].Product), zap.Error(found.Err))
 		}
 		if !found.OK {
+			it.Generic = strings.TrimSpace(items[branded[k]].Generic)
+			if it.Generic == "" {
+				nameless = append(nameless, it.Name)
+			}
+			gaps = append(gaps, brandGap(*it, queries[k].Said))
 			continue
 		}
 		it.Name = productName(it.Name, queries[k])
@@ -144,7 +336,10 @@ func (s FormScope) eaten(ctx context.Context, items []mealItemArgs) ([]models.Me
 			Pieces: math.Max(0, float64(found.Food.Pieces)), Source: found.Food.Source, Sized: it.Label.Sized,
 		}
 	}
-	return out, nil
+	if len(nameless) > 0 {
+		return nil, nil, fmt.Errorf("ещё не записано: состав этих марок в интернете не нашёлся: %s. Добавь этим строкам generic — что это за обычный продукт без марки («бургер с говядиной», «кола») — и вызови log_meal ещё раз со всеми строками", strings.Join(nameless, "; "))
+	}
+	return out, gaps, nil
 }
 
 func productName(name string, q brand.Query) string {

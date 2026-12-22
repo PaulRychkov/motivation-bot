@@ -30,6 +30,7 @@ const (
 	packLeeway       = 1.5
 	howLast          = "как в прошлый раз"
 	howGuessed       = "вес штуки — оценка бота"
+	howWholePiece    = "штука не меньше обычной порции"
 	pieceGuessMost   = 2000
 
 	originSaid        = "цифра из твоих слов"
@@ -110,6 +111,14 @@ type Line struct {
 	PieceGuess float64    `json:"piece_guess,omitempty"`
 	Query      string     `json:"query,omitempty"`
 	Processing Processing `json:"processing,omitempty"`
+	Generic    string     `json:"generic,omitempty"`
+}
+
+func (l Line) known() (name, brand string) {
+	if generic := strings.TrimSpace(l.Generic); generic != "" && !l.Label.Known() {
+		return generic, ""
+	}
+	return l.Name, l.Brand
 }
 
 type Estimator struct {
@@ -166,7 +175,7 @@ func (e *Estimator) search(ctx context.Context, line Line) ([]Food, error) {
 	group := e.Tables.ParseGroup(line.Group)
 	state := ParseState(line.State)
 	dish := e.Tables.compoundOf(line.English, line.Brand)
-	for _, forms := range [][]wording{e.Tables.wordings(line.Name, line.Brand), e.Tables.heads(line.English, line.Brand+" "+englishSizes)} {
+	for _, forms := range [][]wording{e.Tables.wordings(line.known()), e.Tables.heads(line.English, line.Brand+" "+englishSizes)} {
 		results, errs := e.searchForms(ctx, forms)
 		for i, form := range forms {
 			if errs[i] != nil {
@@ -246,6 +255,10 @@ type reading struct {
 	last     LastPortion
 	known    bool
 	poured   bool
+	powder   PowderRow
+	dry      bool
+	drunk    bool
+	left     float64
 }
 
 func (e *Estimator) read(line Line, found []Food, history History) (reading, Item) {
@@ -254,7 +267,7 @@ func (e *Estimator) read(line Line, found []Food, history History) (reading, Ite
 	nameSizing := t.ReadSizes(nameRest)
 	amount := t.ParseAmount(line.Amount)
 	mods, rest := t.FindModifiers(append(append(append([]string{}, nameSizing.Remain...), words(line.Amount)...), words(strings.Join(line.Flags, " "))...))
-	forms := t.wordings(line.Name, line.Brand)
+	forms := t.wordings(line.known())
 	if left := dropStop(rest); len(forms) == 0 && len(left) > 0 && !mentions(line.Name, line.Brand) {
 		forms = []wording{{tokens: left, weight: whole}}
 	}
@@ -265,29 +278,44 @@ func (e *Estimator) read(line Line, found []Food, history History) (reading, Ite
 	if !nameSizing.repeats(amount.Sizing) {
 		r.scale, r.share = r.scale*nameSizing.Scale, r.share*nameSizing.Share
 	}
+	r.readLeftLiquid()
 	item := Item{
 		Name: strings.TrimSpace(line.Name), Dish: DishKey(t, line.Name), Group: t.ParseGroup(line.Group), State: ParseState(line.State),
 		Processing: line.Processing, Flags: line.Flags, Factor: 1,
 	}
-	r.dish, r.match = t.compositionOf(forms, item.Group)
-	portion, score := t.portionOf(forms, item.Group)
-	if served, fit := t.dishOf(forms, item.Group, DishRow.Served); fit > 0 && fit >= score {
-		portion, score = served.portion(), fit
+	r.powder, r.dry, r.drunk = t.formOf(line, amount)
+	switch {
+	case r.dry:
+		item.Group = r.powder.Group
+		r.found = slices.DeleteFunc(slices.Clone(found), func(f Food) bool { return !dryFood(f) })
+	case r.drunk:
+		r.found = slices.DeleteFunc(slices.Clone(found), dryFood)
 	}
+	r.dish, r.match = t.compositionOf(forms, item.Group)
+	portion, score := t.usualOf(forms, item.Group)
 	if single, fit := t.dishOf(forms, item.Group, DishRow.Single); fit > score {
 		portion, score = single.portion(), fit
 	}
 	r.portion, r.portions = portion, score > 0
 	switch {
-	case item.Group != OtherFood:
+	case r.dry || item.Group != OtherFood:
 	case r.match > 0:
 		item.Group = r.dish.Group
 	case r.portions:
 		item.Group = r.portion.Group
 	}
 	r.last, r.known = lastOf(history, item.Dish, r.same)
-	r.poured = e.poured(item)
+	r.known = r.known && (!r.last.Per100.Known() || r.sameForm(r.last.Per100))
+	r.poured = e.poured(item) || !r.dry && r.match >= dishMatchSure && r.dish.Group == Drinks
 	return r, item
+}
+
+func (t *Tables) usualOf(forms []wording, group Group) (PortionRow, float64) {
+	portion, score := t.portionOf(forms, group)
+	if served, fit := t.dishOf(forms, group, DishRow.Served); fit > 0 && fit >= score {
+		return served.portion(), fit
+	}
+	return portion, score
 }
 
 func (e *Estimator) poured(item Item) bool {
@@ -322,12 +350,15 @@ func (e *Estimator) build(line Line, found []Food, history History) Item {
 	info, _ := e.Tables.Group(item.Group)
 	e.per100(&item, r, info)
 	e.grams(&item, r)
-	if last := r.last.Per100; r.known && (r.same || item.Evidence == EvidenceLast) && !line.Per100.Known() && last.Known() && info.holds(last[Kcal]) {
+	if last := r.last.Per100; r.known && !r.dry && (r.same || item.Evidence == EvidenceLast) && !line.Per100.Known() && last.Known() && info.holds(last[Kcal]) {
 		item.Per100, item.Per100Sigma = last.Clone(), sigmaLast
 		item.band(info)
 	}
 	if r.amount.Kcal > 0 || r.amount.Kcal100 > 0 {
 		item.say(r)
+	}
+	if r.left > 0 {
+		item.Basis += fmt.Sprintf(", без несъеденного соуса или бульона: −%.0f %%", r.left*100)
 	}
 	return item
 }
@@ -391,6 +422,10 @@ func (e *Estimator) grams(item *Item, r reading) {
 	if count == 0 && line.Count > 0 {
 		count = line.Count
 	}
+	if grams, basis, ok := r.byNutrient(item); ok {
+		set(EvidenceStated, grams, sigmaStated, basis)
+		return
+	}
 	ml := r.millilitres()
 	switch {
 	case line.Grams > 0:
@@ -412,6 +447,20 @@ func (e *Estimator) grams(item *Item, r reading) {
 		set(EvidenceStated, mid, sigmaStated, basis)
 		return
 	}
+	if r.dry {
+		if mid, evidence, basis, ok := e.dryGrams(r, count); ok {
+			sigma := sigmaGroup
+			if evidence == EvidenceCount {
+				sigma = sigmaCount
+				item.Pieces = count * r.share
+			}
+			set(evidence, mid, sigma, basis)
+			if evidence == EvidenceUsual {
+				item.Scale = r.scale * r.share
+			}
+			return
+		}
+	}
 	times := countOrOne(count)
 	if count > 0 || amount.OfPack {
 		if each, how, ok := e.pieceGrams(item, r); ok {
@@ -419,7 +468,7 @@ func (e *Estimator) grams(item *Item, r reading) {
 			switch how {
 			case howLast:
 				evidence, sigma = EvidenceLast, sigmaLast
-			case howGuessed:
+			case howGuessed, howWholePiece:
 				evidence, sigma = EvidenceUsual, sigmaGroup
 			}
 			set(evidence, times*each*r.scale*r.share, sigma, countBasis(times*r.share, each*r.scale, amount.Sizing.Found, how))
@@ -599,26 +648,26 @@ func (e *Estimator) pieceGrams(item *Item, r reading) (float64, string, bool) {
 	piece, fit := t.pieceOf(forms, unit)
 	dish, score := t.dishOf(forms, group, func(row DishRow) bool { return dishUnitFits(row, unit) })
 	if score > 0 && score >= fit {
-		return dish.Mid, "", true
+		return t.wholePiece(r, forms, group, dish.Mid, "", score)
 	}
 	if fit > 0 {
 		how := ""
 		if piece.Edible {
 			how = "съедобная часть"
 		}
-		return piece.Grams, how, true
+		return t.wholePiece(r, forms, group, piece.Grams, how, fit)
 	}
 	if len(r.amount.Like) > 0 {
 		return 0, "", false
 	}
 	if grams, ok := t.unitGramsOf(forms, unit); ok {
-		return grams, "", true
+		return t.wholePiece(r, forms, group, grams, "", dishMatchLeast)
 	}
 	if r.same && r.last.Piece > 0 {
 		return r.last.Piece, howLast, true
 	}
 	if guess := r.line.PieceGuess; guess > 0 && guess <= pieceGuessMost && unit != UnitPortion && unit != UnitPack {
-		return guess, howGuessed, true
+		return t.wholePiece(r, forms, group, guess, howGuessed, dishMatchLeast)
 	}
 	if r.portions || r.same && r.known {
 		return 0, "", false
@@ -633,6 +682,18 @@ func (e *Estimator) pieceGrams(item *Item, r reading) (float64, string, bool) {
 		}
 	}
 	return 0, "", false
+}
+
+var partStems = []string{"кусоч", "дольк", "ломт", "квадрат"}
+
+func baked(group Group) bool { return group == Sweets || group == RefinedGrains }
+
+func (t *Tables) wholePiece(r reading, forms []wording, group Group, grams float64, how string, match float64) (float64, string, bool) {
+	usual, fit := t.usualOf(forms, group)
+	if fit < match || !baked(usual.Group) || grams >= usual.Low || r.amount.Unit == UnitSlice || startsAny(words(r.line.Name+" "+r.line.Amount), partStems) {
+		return grams, how, true
+	}
+	return usual.Mid, howWholePiece, true
 }
 
 var volumetricLabels = []string{"cup", "tablespoon", "teaspoon", "fl oz", "cubic", "guideline", "oz", "pint", "quart", "liter", "ml"}
@@ -674,11 +735,17 @@ func (e *Estimator) per100(item *Item, r reading, info GroupInfo) {
 	case givenOK && r.line.Label.Known():
 		chosen, sigma, item.Origin = given.Clone(), sigmaStated, originLabel+r.line.Label.Source
 		lo, hi, mods = 0, 0, nil
+	case r.dry:
+		chosen, sigma, item.Origin = r.powder.Per100.Clone(), sigmaTable, powderOrigin(r.powder)
+		lo, hi = 0, 0
 	case givenOK:
 		chosen, sigma, item.Origin = given.Clone(), sigmaTable, originGiven
 	case r.match > 0 && (table == nil || r.match >= dishMatchSure || r.match >= table.Match):
 		chosen, sigma, item.Origin = r.dish.Per100.Clone(), sigmaTable, originBase+r.dish.NameRU
 		mods = apart(mods, r.dish.NameRU)
+		if own, ok := e.Tables.Group(r.dish.Group); ok {
+			lo, hi = own.KcalPerGram[0]*100, own.KcalPerGram[1]*100
+		}
 		if r.match < dishMatchSure {
 			sigma, item.Approx = sigmaMatch, true
 		}
@@ -700,10 +767,15 @@ func (e *Estimator) per100(item *Item, r reading, info GroupInfo) {
 	if table != nil && withinShare(table.Per100[Kcal], chosen[Kcal], sameEnergyShare) {
 		filler = table.Per100
 	}
-	if filler == nil && !chosen.hasMicros() {
+	if filler == nil && !chosen.hasMicros() && !r.dry {
 		filler = e.profileFor(item, r.found)
 	}
-	chosen = applyModifiers(fillMicros(chosen, filler), mods)
+	own := chosen.Clone()
+	chosen = fillMicros(chosen, filler)
+	if _, watery := r.powder.Per100[waterKey]; r.dry && !watery {
+		delete(chosen, waterKey)
+	}
+	chosen = applyModifiers(chosen, own, mods)
 	if hi > 0 {
 		chosen = clampEnergy(chosen, lo, hi)
 	}
@@ -779,7 +851,7 @@ func fillMicros(chosen, source Nutrients) Nutrients {
 
 func withinShare(a, b, share float64) bool { return math.Abs(a-b) <= b*share }
 
-func applyModifiers(n Nutrients, mods []ModifierRow) Nutrients {
+func applyModifiers(n, own Nutrients, mods []ModifierRow) Nutrients {
 	out := n.Clone()
 	for _, m := range mods {
 		if m.Energy != 1 {
@@ -792,10 +864,10 @@ func applyModifiers(n Nutrients, mods []ModifierRow) Nutrients {
 		}
 		if m.SugarFactor != 1 && out[Carbs] > 0 {
 			share := defaultSugarPart
-			if s, ok := out[AddedSugar]; ok {
-				share = min(1, s/out[Carbs])
-			} else if s, ok := out[Sugar]; ok {
-				share = min(1, s/out[Carbs])
+			if s, ok := own[AddedSugar]; ok && own[Carbs] > 0 {
+				share = min(1, s/own[Carbs])
+			} else if s, ok := own[Sugar]; ok && own[Carbs] > 0 {
+				share = min(1, s/own[Carbs])
 			}
 			delta := -out[Carbs] * share * (1 - m.SugarFactor)
 			out[Carbs] += delta

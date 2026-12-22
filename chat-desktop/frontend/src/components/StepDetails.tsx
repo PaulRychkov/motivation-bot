@@ -5,7 +5,7 @@ import { stepRow, stepTitle } from '../model/steps'
 import { errorText, labelled } from '../model/readable'
 import { hasCyrillic } from '../model/names'
 import type { LabelledValue, Run, Step } from '../types'
-import Button from '../ui/Button'
+import Chip from '../ui/Chip'
 import Mark from '../ui/Mark'
 import RichText from '../ui/RichText'
 
@@ -14,7 +14,7 @@ export function Facts({ lines }: { lines: LabelledValue[] }) {
   return (
     <dl className="space-y-1">
       {lines.map((line, i) => (
-        <div key={i} className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 text-sub md:grid-cols-[120px_minmax(0,1fr)]">
+        <div key={i} className="grid grid-cols-[112px_minmax(0,1fr)] gap-x-3 text-sub md:grid-cols-[120px_minmax(0,1fr)]">
           <dt className="text-muted">{line.label}</dt>
           <dd className="min-w-0 whitespace-pre-line break-words">{line.value}</dd>
         </div>
@@ -25,8 +25,8 @@ export function Facts({ lines }: { lines: LabelledValue[] }) {
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="space-y-2">
-      <h3 className="text-cap font-medium text-muted">{title}</h3>
+    <section className="space-y-2 rounded-pop border border-line bg-surface p-4">
+      <h3 className="text-sub font-semibold">{title}</h3>
       {children}
     </section>
   )
@@ -78,8 +78,8 @@ export default function StepDetails({ step, run }: { step: Step; run: Run }) {
   const hasRaw = [step.input, step.output, step.raw_error, step.error].some((text) => text?.trim())
   const toggle = (what: 'thinking' | 'raw') => setShown(shown === what ? null : what)
   return (
-    <div data-testid="step-details" className="space-y-6 px-4 py-4 md:px-6">
-      <div className="flex items-start gap-3">
+    <div data-testid="step-details" className="space-y-3 p-3">
+      <div className="flex items-start gap-3 px-1 pb-1 pt-2">
         <Mark mark={row.mark} />
         <div className="min-w-0 flex-1">
           <h2 className="break-words text-body font-semibold">{stepTitle(step)}</h2>
@@ -88,12 +88,14 @@ export default function StepDetails({ step, run }: { step: Step; run: Run }) {
         </div>
       </div>
       {step.error?.trim() && (
-        <div className="flex items-start gap-3 rounded-ctl bg-fill p-3">
+        <div className="flex items-start gap-3 rounded-pop border border-danger/30 bg-danger/10 p-4">
           <TriangleAlert size={20} className="mt-0.5 shrink-0 text-danger" aria-hidden />
           <p className="min-w-0 break-words text-sub text-ink">{errorText(step.error)}</p>
         </div>
       )}
-      <Facts lines={factsOf(step)} />
+      <Section title="Сведения">
+        <Facts lines={factsOf(step)} />
+      </Section>
       {request.length > 0 && (
         <Section title="Запрос">
           <Facts lines={request} />
@@ -105,20 +107,28 @@ export default function StepDetails({ step, run }: { step: Step; run: Run }) {
           {answer && <RichText text={answer} lines={10} className="text-sub" />}
         </Section>
       )}
-      <div className="-mx-4 flex flex-wrap gap-1">
+      <div className="flex flex-wrap gap-2">
         {step.thinking?.trim() && (
-          <Button aria-pressed={shown === 'thinking'} onClick={() => toggle('thinking')}>
+          <Chip tone="outline" selected={shown === 'thinking'} aria-pressed={shown === 'thinking'} onClick={() => toggle('thinking')}>
             Размышления
-          </Button>
+          </Chip>
         )}
         {hasRaw && (
-          <Button aria-pressed={shown === 'raw'} onClick={() => toggle('raw')}>
+          <Chip tone="outline" selected={shown === 'raw'} aria-pressed={shown === 'raw'} onClick={() => toggle('raw')}>
             Как есть
-          </Button>
+          </Chip>
         )}
       </div>
-      {shown === 'thinking' && <pre lang="en" className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-ctl bg-fill p-3 text-sub">{step.thinking}</pre>}
-      {shown === 'raw' && <Raw step={step} />}
+      {shown === 'thinking' && (
+        <section className="rounded-pop border border-line bg-surface p-4">
+          <pre lang="en" className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-sub">{step.thinking}</pre>
+        </section>
+      )}
+      {shown === 'raw' && (
+        <section className="rounded-pop border border-line bg-surface p-4">
+          <Raw step={step} />
+        </section>
+      )}
     </div>
   )
 }

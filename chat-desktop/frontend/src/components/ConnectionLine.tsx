@@ -15,8 +15,8 @@ export default function ConnectionLine({ live }: { live: boolean }) {
   }, [live])
   if (!lost) return null
   return (
-    <p role="status" className="flex h-6 shrink-0 items-center justify-center gap-2 bg-fill text-cap text-ink">
-      <LoaderCircle size={14} className="animate-spin text-accent" aria-hidden />
+    <p role="status" className="flex h-8 shrink-0 items-center justify-center gap-2 border-b border-line bg-fill text-sub text-ink">
+      <LoaderCircle size={16} className="animate-spin text-accent" aria-hidden />
       Нет связи, подключаюсь заново
     </p>
   )

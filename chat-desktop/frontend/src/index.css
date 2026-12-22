@@ -61,6 +61,11 @@ button {
     display: none;
   }
 
+  .fade-end {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+  }
+
   .press {
     @apply transition-colors duration-100 active:bg-pressed;
   }

@@ -4,7 +4,7 @@ import { journalDays } from '../../frontend/src/model/journal'
 import { labelled } from '../../frontend/src/model/readable'
 import { reportView } from '../../frontend/src/model/report'
 import { stepRow, stepTitle } from '../../frontend/src/model/steps'
-import { clampBlocks, parseBlocks, plainText } from '../../frontend/src/model/text'
+import { clampBlocks, glueUnits, parseBlocks, plainText } from '../../frontend/src/model/text'
 import { threadRow } from '../../frontend/src/model/threads'
 import { runTitle, turnView, visibleRows } from '../../frontend/src/model/turns'
 import type { Run, Step, Thread } from '../../frontend/src/types'
@@ -186,6 +186,12 @@ test('long text is clamped at a block edge', () => {
 
 test('plain text drops markdown marks', () => {
   expect(plainText('**Итог**\n- пункт\n[ссылка](https://example.com)')).toBe('Итог\nпункт\nссылка')
+})
+
+test('a number stays on one line with its unit', () => {
+  expect(glueUnits('белки 42 г, жиры 14 г, 36 минут, 540 ккал')).toBe('белки 42\u00a0г, жиры 14\u00a0г, 36\u00a0минут, 540\u00a0ккал')
+  expect(glueUnits('10:00 Английский, 5 задач')).toBe('10:00 Английский, 5\u00a0задач')
+  expect(glueUnits('Всего 3 из 5')).toBe('Всего 3 из 5')
 })
 
 test('a day report becomes rows in words', () => {

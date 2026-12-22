@@ -1,10 +1,10 @@
 import type { ProgressRow } from '../model/report'
-import { SectionTitle } from './ReportBars'
+import { Card, SectionTitle } from './ReportBars'
 
 export default function ProgressList({ title, rows }: { title: string; rows: ProgressRow[] }) {
   if (rows.length === 0) return null
   return (
-    <section>
+    <Card>
       <SectionTitle>{title}</SectionTitle>
       <ul className="space-y-3">
         {rows.map((row, i) => (
@@ -20,6 +20,6 @@ export default function ProgressList({ title, rows }: { title: string; rows: Pro
           </li>
         ))}
       </ul>
-    </section>
+    </Card>
   )
 }

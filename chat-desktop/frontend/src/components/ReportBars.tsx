@@ -1,18 +1,23 @@
+import type { ReactNode } from 'react'
 import { classFill, classRing, type ClassKey, type ReportView } from '../model/report'
 
 export function ClassDot({ kind }: { kind: ClassKey }) {
   return <span className={`h-2 w-2 shrink-0 rounded-full ${classFill[kind]} ${classRing[kind]}`} aria-hidden />
 }
 
+export function Card({ children }: { children: ReactNode }) {
+  return <section className="rounded-pop border border-line bg-surface p-4">{children}</section>
+}
+
 export function SectionTitle({ children }: { children: string }) {
-  return <h3 className="mb-2 text-cap font-medium text-muted">{children}</h3>
+  return <h3 className="mb-3 text-sub font-semibold">{children}</h3>
 }
 
 export function DayBar({ report }: { report: ReportView }) {
   const total = report.classes.reduce((sum, c) => sum + c.minutes, 0)
   if (total === 0) return null
   return (
-    <section>
+    <Card>
       <SectionTitle>День по классам</SectionTitle>
       <div role="img" aria-label="Распределение дня" className="flex h-3 w-full overflow-hidden rounded-ctl bg-fill">
         {report.classes.map((c) => (
@@ -29,14 +34,14 @@ export function DayBar({ report }: { report: ReportView }) {
           </li>
         ))}
       </ul>
-    </section>
+    </Card>
   )
 }
 
 export function HoursStrip({ report }: { report: ReportView }) {
   if (report.hours.length === 0) return null
   return (
-    <section>
+    <Card>
       <SectionTitle>По часам</SectionTitle>
       <div className="flex h-10 items-end gap-0.5" role="img" aria-label="Часы дня">
         {report.hours.map((h, i) => (
@@ -54,6 +59,6 @@ export function HoursStrip({ report }: { report: ReportView }) {
           </span>
         ))}
       </div>
-    </section>
+    </Card>
   )
 }

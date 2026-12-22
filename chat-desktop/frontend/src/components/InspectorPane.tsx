@@ -19,7 +19,7 @@ export const stepBack = (target: InspectorTarget): InspectorTarget | null => (ta
 export default function InspectorPane({ api, target, known, onTarget }: InspectorPaneProps) {
   useBack(true, () => onTarget(stepBack(target)))
   return (
-    <aside data-testid="inspector" aria-label="Подробности" className="flex w-[360px] shrink-0 flex-col border-l border-line bg-surface">
+    <aside data-testid="inspector" aria-label="Подробности" className="flex w-[360px] shrink-0 flex-col border-l border-line bg-canvas">
       <header className="flex h-14 shrink-0 items-center gap-1 border-b border-line px-2">
         {target.back && <IconButton icon={ArrowLeft} label="Назад" onClick={() => onTarget(stepBack(target))} />}
         <h2 className="min-w-0 flex-1 truncate px-2 text-body font-semibold">{inspectorTitle(target)}</h2>

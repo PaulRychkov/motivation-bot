@@ -12,7 +12,7 @@ export default function CameraStrip({ photos, onOpen, onRemove, onRetry }: Strip
   if (photos.length === 0) return null
   return (
     <div className="flex items-center gap-3 pl-4">
-      <span data-testid="buffer-count" className="shrink-0 text-sub font-medium">
+      <span data-testid="buffer-count" className="shrink-0 rounded-full bg-white/15 px-3 py-1 text-sub font-medium tabular-nums">
         {photos.length} из {photoLimit}
       </span>
       <ul aria-label="Снимки" className="no-bar flex min-w-0 flex-1 gap-3 overflow-x-auto py-2 pr-4">
@@ -22,7 +22,7 @@ export default function CameraStrip({ photos, onOpen, onRemove, onRetry }: Strip
               type="button"
               aria-label={photo.state === 'failed' ? 'Повторить загрузку фото' : 'Открыть снимок'}
               onClick={() => (photo.state === 'failed' ? onRetry(photo.key) : onOpen(photo.key))}
-              className={`focus-ring relative block h-14 w-14 overflow-hidden rounded-ctl ${photo.state === 'failed' ? 'ring-2 ring-danger' : ''}`}
+              className={`focus-ring relative block h-16 w-16 overflow-hidden rounded-ctl ${photo.state === 'failed' ? 'ring-2 ring-danger' : ''}`}
             >
               <img src={photo.preview} alt="" className="h-full w-full object-cover" />
               {photo.state === 'loading' && <span className="absolute inset-0 flex items-center justify-center bg-ink/40"><span className="h-5 w-5 animate-spin rounded-full border-2 border-white border-t-transparent" /></span>}

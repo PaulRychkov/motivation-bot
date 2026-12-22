@@ -8,6 +8,7 @@ import type { Run } from '../types'
 import Mark from '../ui/Mark'
 import RichText from '../ui/RichText'
 import DayReport from './DayReport'
+import { Card } from './ReportBars'
 import { Facts } from './StepDetails'
 import StepList from './StepRows'
 
@@ -23,24 +24,38 @@ export default function RunDetails({ run, onOpenStep }: { run: Run; onOpenStep: 
     ...(run.cost_usd > 0 ? [{ label: 'Стоимость', value: cost(run.cost_usd) }] : []),
   ]
   return (
-    <div data-testid="run-details" className="pb-6">
-      <div className="flex items-start gap-3 px-4 py-4 md:px-6">
+    <div data-testid="run-details" className="pb-3">
+      <div className="flex items-start gap-3 px-4 py-4">
         <Mark mark={markOf(run.status)} />
         <div className="min-w-0 flex-1">
           <h2 className="break-words text-body font-semibold">{runTitle(run)}</h2>
           <p className="text-sub text-muted">{statusWord(run)}</p>
         </div>
       </div>
-      {report ? <DayReport report={report} /> : run.result && <RichText text={run.result} lines={12} perLine={44} className="px-4 pb-4 text-sub md:px-6" />}
-      <div className="px-4 pb-4 md:px-6">
-        <Facts lines={facts} />
-      </div>
-      {rows.length > 0 && (
-        <>
-          <h3 className="px-4 pb-1 text-cap font-medium text-muted md:px-6">Шаги</h3>
-          <StepList rows={rows} onOpen={onOpenStep} />
-        </>
+      {report ? (
+        <DayReport report={report} />
+      ) : (
+        run.result && (
+          <div className="px-3 pb-3">
+            <Card>
+              <RichText text={run.result} lines={12} perLine={44} className="text-sub" />
+            </Card>
+          </div>
+        )
       )}
+      <div className="space-y-3 px-3">
+        <Card>
+          <Facts lines={facts} />
+        </Card>
+        {rows.length > 0 && (
+          <section>
+            <h3 className="px-1 pb-2 text-sub font-semibold">Шаги</h3>
+            <div className="overflow-hidden rounded-pop border border-line bg-surface">
+              <StepList rows={rows} onOpen={onOpenStep} />
+            </div>
+          </section>
+        )}
+      </div>
     </div>
   )
 }

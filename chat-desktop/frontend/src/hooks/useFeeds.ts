@@ -65,5 +65,5 @@ export function useFeeds(api: Api, onDenied: () => void, current: string) {
     }
   }, [api, loadSummary, refresh])
 
-  return { threads, usage, feeds, setFeeds, waiting, setWaiting, live, problem, setProblem, failed, loadThread }
+  return { threads, usage, feeds, setFeeds, waiting, setWaiting, live, problem, setProblem, failed, loadThread, refresh }
 }

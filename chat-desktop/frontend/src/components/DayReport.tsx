@@ -2,28 +2,30 @@ import { useState } from 'react'
 import type { BlindRow, ReportView, Verdict } from '../model/report'
 import Button from '../ui/Button'
 import ProgressList from './ProgressList'
-import { ClassDot, DayBar, HoursStrip, SectionTitle } from './ReportBars'
+import { Card, ClassDot, DayBar, HoursStrip, SectionTitle } from './ReportBars'
 
 function Lead({ report }: { report: ReportView }) {
   const { lead } = report
   return (
-    <section className="space-y-2">
+    <Card>
       {report.headline && <p className="text-body font-semibold">{report.headline}</p>}
-      <div>
-        <p className="text-cap text-muted">{lead.label}</p>
-        <p className="flex flex-wrap items-baseline gap-x-2">
-          <span className="text-big font-semibold tabular-nums">{lead.value}</span>
-          {lead.unit && <span className="text-sub text-muted">{lead.unit}</span>}
-        </p>
+      <div className={`flex items-end justify-between gap-4 ${report.headline ? 'mt-3' : ''}`}>
+        <div>
+          <p className="text-cap text-muted">{lead.label}</p>
+          <p className="flex flex-wrap items-baseline gap-x-2">
+            <span className="text-big font-semibold tabular-nums">{lead.value}</span>
+            {lead.unit && <span className="text-sub text-muted">{lead.unit}</span>}
+          </p>
+        </div>
       </div>
       {report.facts.length > 0 && (
-        <ul className="text-sub text-muted">
+        <ul className="mt-3 space-y-1 border-t border-line pt-3 text-sub text-soft">
           {report.facts.map((fact) => (
             <li key={fact}>{fact}</li>
           ))}
         </ul>
       )}
-    </section>
+    </Card>
   )
 }
 
@@ -35,7 +37,7 @@ function Activities({ report }: { report: ReportView }) {
   const rows = all ? report.activities : report.activities.slice(0, shownActivities)
   const hidden = report.activities.length - shownActivities
   return (
-    <section>
+    <Card>
       <SectionTitle>Чем занимался</SectionTitle>
       <ul>
         {rows.map((a, i) => (
@@ -50,25 +52,22 @@ function Activities({ report }: { report: ReportView }) {
         ))}
       </ul>
       {hidden > 0 && (
-        <Button className="-ml-4" onClick={() => setAll(!all)}>
+        <Button className="-mb-2 -ml-4 mt-1" onClick={() => setAll(!all)}>
           {all ? 'Свернуть' : `Показать ещё ${hidden}`}
         </Button>
       )}
-    </section>
+    </Card>
   )
 }
 
-const verdictDot: Record<Verdict['key'], string> = { good: 'bg-success', bad: 'bg-danger', tomorrow: 'bg-bright' }
+const verdictRail: Record<Verdict['key'], string> = { good: 'border-l-success', bad: 'border-l-danger', tomorrow: 'border-l-bright' }
 
 function Verdicts({ verdicts }: { verdicts: Verdict[] }) {
   return (
     <>
       {verdicts.map((v) => (
-        <section key={v.key}>
-          <h3 className="mb-1 flex items-center gap-2 text-sub font-semibold">
-            <span className={`h-2 w-2 rounded-full ${verdictDot[v.key]}`} aria-hidden />
-            {v.title}
-          </h3>
+        <section key={v.key} className={`rounded-pop border border-l-4 border-line bg-surface p-4 ${verdictRail[v.key]}`}>
+          <h3 className="mb-1 text-sub font-semibold">{v.title}</h3>
           {v.lines.length === 1 && <p className="break-words text-body">{v.lines[0]}</p>}
           {v.lines.length > 1 && (
             <ul className="list-disc space-y-1 pl-5 text-body marker:text-muted">
@@ -88,7 +87,7 @@ function Verdicts({ verdicts }: { verdicts: Verdict[] }) {
 function Blind({ rows }: { rows: BlindRow[] }) {
   if (rows.length === 0) return null
   return (
-    <section>
+    <Card>
       <SectionTitle>Чего не видно</SectionTitle>
       <ul className="space-y-3">
         {rows.map((row, i) => (
@@ -99,13 +98,13 @@ function Blind({ rows }: { rows: BlindRow[] }) {
           </li>
         ))}
       </ul>
-    </section>
+    </Card>
   )
 }
 
 export default function DayReport({ report }: { report: ReportView }) {
   return (
-    <div data-testid="day-report" className="space-y-6 px-4 pb-4 pt-2">
+    <div data-testid="day-report" className="space-y-3 p-3">
       <Lead report={report} />
       <DayBar report={report} />
       <HoursStrip report={report} />

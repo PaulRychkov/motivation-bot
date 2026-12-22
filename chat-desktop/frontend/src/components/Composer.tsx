@@ -1,12 +1,13 @@
-import { Camera, LoaderCircle, Plus, SendHorizontal } from 'lucide-react'
-import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
+import { Camera, Dumbbell, LoaderCircle, Plus, SendHorizontal, Utensils } from 'lucide-react'
+import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react'
 import type { Draft } from '../hooks/useDraft'
 import { IconButton } from '../ui/Button'
+import Chip from '../ui/Chip'
 import AddSheet from './AddSheet'
 import Attachments from './Attachments'
 import CameraPage from './CameraPage'
 
-const tallest = 152
+const tallest = 128
 
 interface ComposerProps {
   draft: Draft
@@ -14,9 +15,12 @@ interface ComposerProps {
   onForm: (kind: 'meal' | 'workout') => Promise<void>
 }
 
+const keepFocus = (e: MouseEvent) => e.preventDefault()
+
 export default function Composer({ draft, onSend, onForm }: ComposerProps) {
   const [adding, setAdding] = useState(false)
   const [camera, setCamera] = useState(false)
+  const [focused, setFocused] = useState(false)
   const area = useRef<HTMLTextAreaElement>(null)
   const files = useRef<HTMLInputElement>(null)
   const { text, setText, photos, busy } = draft
@@ -28,6 +32,7 @@ export default function Composer({ draft, onSend, onForm }: ComposerProps) {
   }, [text])
 
   const ready = (text.trim() !== '' || photos.length > 0) && !busy
+  const quick = !focused && text === '' && photos.length === 0
   const send = async () => {
     if (ready && (await draft.submit(onSend))) area.current?.focus()
   }
@@ -60,29 +65,45 @@ export default function Composer({ draft, onSend, onForm }: ComposerProps) {
           </p>
         )}
         {photos.length > 0 && <Attachments photos={photos} onRemove={draft.remove} onRetry={draft.retry} />}
-        <div className="flex items-end gap-1 px-2 pt-2 md:px-4">
-          <IconButton icon={Plus} label="Добавить" onClick={() => setAdding(true)} className="h-12 w-12 md:h-10 md:w-10" />
-          <div className="relative min-w-0 flex-1">
+        {quick && (
+          <div role="group" aria-label="Быстрые действия" className="no-bar flex gap-2 overflow-x-auto px-3 pt-1">
+            <Chip tone="outline" icon={Utensils} onClick={() => void onForm('meal')}>
+              Частые блюда
+            </Chip>
+            <Chip tone="outline" icon={Dumbbell} onClick={() => void onForm('workout')}>
+              Тренировка
+            </Chip>
+            <Chip tone="outline" icon={Camera} onClick={() => setCamera(true)}>
+              Снять еду
+            </Chip>
+          </div>
+        )}
+        <div className="flex items-end gap-1 px-2 pt-1 md:px-4">
+          <IconButton icon={Plus} label="Добавить" onMouseDown={keepFocus} onClick={() => setAdding(true)} className="h-12 w-12 md:h-10 md:w-10" />
+          <div className="relative min-w-0 flex-1 rounded-sheet border border-line bg-fill transition-colors duration-100 focus-within:border-accent focus-within:bg-surface focus-within:ring-1 focus-within:ring-accent">
             <textarea
               ref={area}
               rows={1}
               value={text}
-              placeholder="Сообщение"
+              placeholder="Напиши боту"
               aria-label="Сообщение"
               onChange={(e) => setText(e.target.value)}
               onKeyDown={onKey}
               onPaste={onPaste}
-              className="block min-h-12 w-full resize-none rounded-ctl border border-muted bg-surface py-[11px] pl-3 pr-12 text-body text-ink outline-none placeholder:text-muted focus:border-accent focus:ring-2 focus:ring-accent md:min-h-10 md:py-[7px] md:text-chat"
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              className="block min-h-[46px] w-full resize-none bg-transparent py-[11px] pl-4 pr-12 text-body text-ink outline-none placeholder:text-muted md:min-h-10 md:py-[9px] md:text-chat"
             />
-            <IconButton icon={Camera} label="Сфотографировать" onClick={() => setCamera(true)} className="absolute bottom-0 right-0" />
+            <IconButton icon={Camera} label="Сфотографировать" onMouseDown={keepFocus} onClick={() => setCamera(true)} className="absolute bottom-0 right-0 rounded-full" />
           </div>
           <IconButton
             icon={busy ? LoaderCircle : SendHorizontal}
             label="Отправить"
             tone="filled"
             disabled={!ready}
+            onMouseDown={keepFocus}
             onClick={() => void send()}
-            className={`h-12 w-12 md:h-10 md:w-10 ${busy ? '[&_svg]:animate-spin' : ''}`}
+            className={`h-12 w-12 rounded-full md:h-10 md:w-10 ${busy ? '[&_svg]:animate-spin' : ''}`}
           />
         </div>
       </div>

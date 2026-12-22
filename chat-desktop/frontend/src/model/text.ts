@@ -159,6 +159,10 @@ export function clampBlocks(blocks: Block[], maxLines: number, perLine = 40): { 
   return { blocks: shown, clipped: true }
 }
 
+const unitGap = /(\d) (?=(?:кг|ккал|мин|мс|шт|раз|г|ч|с|час|сек|подход|шаг|задач|помидор|порци)[а-яё]*(?![а-яё]))/g
+
+export const glueUnits = (text: string): string => text.replace(unitGap, '$1\u00a0')
+
 export function plainText(text: string): string {
   return text
     .replace(/\r\n?/g, '\n')

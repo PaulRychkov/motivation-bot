@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { openLink } from '../api'
-import { clampBlocks, parseBlocks, type Block, type Span } from '../model/text'
+import { clampBlocks, glueUnits, parseBlocks, type Block, type Span } from '../model/text'
 import Button from './Button'
 import DataTable from './DataTable'
 
@@ -17,7 +17,7 @@ function Spans({ spans }: { spans: Span[] }) {
             </button>
           )
         }
-        return span.text
+        return glueUnits(span.text)
       })}
     </>
   )

@@ -114,8 +114,10 @@ export function journalDays(runs: Run[], filter: JournalFilter, now = new Date()
   return days
 }
 
-export function countByStatus(runs: Run[]): Record<JournalFilter, number> {
-  const counts: Record<JournalFilter, number> = { all: runs.length, done: 0, skipped: 0, failed: 0 }
-  for (const run of runs) if (run.status !== 'running') counts[run.status] += 1
+export function countEntries(runs: Run[]): Record<JournalFilter, number> {
+  const counts = {} as Record<JournalFilter, number>
+  for (const filter of Object.keys(filterTitles) as JournalFilter[]) {
+    counts[filter] = journalDays(runs, filter).reduce((sum, day) => sum + day.entries.length, 0)
+  }
   return counts
 }

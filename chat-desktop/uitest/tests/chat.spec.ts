@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { join } from 'node:path'
 import { picture } from '../fixtures.mjs'
 
-const isPhone = () => test.info().project.name === 'mobile'
+const isPhone = () => test.info().project.name.startsWith('mobile')
 
 async function shot(page: Page, name: string) {
   if (!process.env.UITEST_SHOTS) return
@@ -34,10 +34,13 @@ const message = (page: Page) => page.getByLabel('Сообщение', { exact: t
 const turnLines = (page: Page) => page.getByTestId('turn-line')
 const steps = (page: Page) => page.getByTestId('step')
 
+const tabsOf = (page: Page) => page.getByRole('tablist', { name: 'Потоки' })
+const tabOf = (page: Page, title: string) => tabsOf(page).getByRole('tab', { name: title })
+const filtersOf = (page: Page) => page.getByRole('tablist', { name: 'Показывать записи' })
+
 async function openThread(page: Page, title: string) {
   if (isPhone()) {
-    await page.getByRole('button', { name: /: потоки$/ }).click()
-    await page.getByRole('dialog', { name: 'Потоки' }).getByRole('button', { name: title, exact: true }).click()
+    await tabOf(page, title).click()
   } else {
     await page.getByRole('navigation', { name: 'Потоки' }).getByRole('button', { name: title, exact: true }).click()
   }
@@ -56,8 +59,7 @@ async function closeDetails(page: Page) {
 }
 
 async function pickFilter(page: Page, title: string) {
-  if (isPhone()) await openMenu(page, title)
-  else await page.getByRole('tab', { name: title }).click()
+  await filtersOf(page).getByRole('tab', { name: title }).click()
 }
 
 async function addAction(page: Page, action: string) {
@@ -236,12 +238,26 @@ test('long answers are clamped, formatted and can be opened', async ({ page }) =
   await expect(answer.getByText('Загляни в раздел')).toHaveCount(0)
 })
 
-test('the time of a message comes on tap', async ({ page }) => {
+test('every message shows its time without a tap', async ({ page }) => {
   await enter(page)
   const mine = page.getByTestId('mine').filter({ hasText: 'Привет, что у меня на сегодня?' })
-  await expect(mine.getByText(/^\d\d:\d\d$/)).toHaveCount(0)
-  await mine.getByRole('button', { name: 'Привет, что у меня на сегодня?' }).click()
   await expect(mine.getByText(/^\d\d:\d\d$/)).toBeVisible()
+  const bot = page.getByTestId('bot').filter({ hasText: 'Тренировка записана: 36 минут.' })
+  await expect(bot.getByText(/\d\d:\d\d$/)).toBeVisible()
+})
+
+test('messages of one sender in a row are grouped and the time is shown once', async ({ page }) => {
+  await enter(page)
+  await page.request.get('/test/say?text=Первое подряд')
+  await page.request.get('/test/say?text=Второе подряд')
+  const first = page.getByTestId('bot').filter({ hasText: 'Первое подряд' })
+  const second = page.getByTestId('bot').filter({ hasText: 'Второе подряд' })
+  await expect(second).toBeVisible()
+  await expect(first.getByText(/^\d\d:\d\d$/)).toHaveCount(0)
+  await expect(second.getByText(/^\d\d:\d\d$/)).toBeVisible()
+  const a = (await first.boundingBox())!
+  const b = (await second.boundingBox())!
+  expect(b.y - (a.y + a.height)).toBeLessThan(8)
 })
 
 test('a message shows the work live and then the answer', async ({ page }) => {
@@ -265,12 +281,91 @@ test('a refused message stays in the field', async ({ page }) => {
   await expect(page.getByRole('alert')).toContainText('сообщение не передано')
   await expect(message(page)).toHaveValue('сломайся')
   await expect(page.getByTestId('mine').filter({ hasText: 'сломайся' })).toHaveCount(0)
+  await shot(page, 'send-failed')
+  await page.getByRole('button', { name: 'Скрыть ошибку' }).click()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(message(page)).toHaveValue('сломайся')
+})
+
+test('a chat that did not open says so and opens on retry', async ({ page }) => {
+  await page.request.get('/test/reset')
+  await page.addInitScript(() => window.localStorage.setItem('chat_token', 'test-key'))
+  let down = true
+  await page.route('**/api/threads**', async (route) => {
+    if (down) await route.abort('connectionrefused')
+    else await route.continue()
+  })
+  await page.goto('/')
+  const failed = page.getByRole('alert')
+  await expect(failed).toContainText('Чат не открылся')
+  await expect(failed).toContainText('Нет связи с ботом')
+  await shot(page, 'load-failed')
+  down = false
+  await failed.getByRole('button', { name: 'Повторить' }).click()
+  await expect(page.getByTestId('mine').first()).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+test('quick actions wait above the field while it is empty and give way to typing', async ({ page }) => {
+  await enter(page)
+  const group = page.getByRole('group', { name: 'Быстрые действия' })
+  await expect(group).toBeVisible()
+  for (const title of ['Частые блюда', 'Тренировка', 'Снять еду']) {
+    await expect(group.getByRole('button', { name: title })).toBeVisible()
+    if (isPhone()) expect((await group.getByRole('button', { name: title }).boundingBox())!.height).toBeGreaterThanOrEqual(48)
+  }
+  await message(page).focus()
+  await expect(group).toHaveCount(0)
+  await message(page).fill('что-то')
+  await message(page).blur()
+  await expect(group).toHaveCount(0)
+  await message(page).fill('')
+  await message(page).blur()
+  await expect(group).toBeVisible()
+  await group.getByRole('button', { name: 'Частые блюда' }).click()
+  await expect(page.getByTestId('form')).toContainText('Гречка варёная с маслом')
+})
+
+test('the jump to the end is a centered button that shows only when far from the end', async ({ page }) => {
+  await enter(page)
+  const jump = page.getByRole('button', { name: 'Вниз' })
+  await expect(jump).toHaveCount(0)
+  await page.getByTestId('timeline').evaluate((box) => (box.scrollTop = 0))
+  await expect(jump).toBeVisible()
+  const button = (await jump.boundingBox())!
+  const feed = (await page.getByTestId('timeline').boundingBox())!
+  expect(Math.abs(button.x + button.width / 2 - (feed.x + feed.width / 2))).toBeLessThan(2)
+  expect(button.width).toBeGreaterThanOrEqual(48)
+  await shot(page, 'jump')
+  await jump.click()
+  await expect(jump).toHaveCount(0)
+})
+
+test('the sheet closes when pulled down by its handle', async ({ page }) => {
+  await enter(page)
+  await page.getByRole('button', { name: 'Добавить' }).click()
+  const sheet = page.getByRole('dialog', { name: 'Добавить' })
+  await page.waitForTimeout(450)
+  const handle = (await sheet.getByTestId('sheet-handle').boundingBox())!
+  const x = handle.x + handle.width / 2
+  const y = handle.y + 8
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x, y + 50, { steps: 4 })
+  await page.mouse.move(x, y + 170, { steps: 6 })
+  await page.mouse.up()
+  await expect(sheet).toHaveCount(0)
+  await page.getByRole('button', { name: 'Добавить' }).click()
+  await expect(sheet).toBeVisible()
+  await sheet.getByRole('button', { name: 'Закрыть' }).click()
+  await expect(sheet).toHaveCount(0)
 })
 
 test('the plus button opens the actions in a sheet with big rows', async ({ page }) => {
   await enter(page)
   await page.getByRole('button', { name: 'Добавить' }).click()
   const sheet = page.getByRole('dialog', { name: 'Добавить' })
+  await page.waitForTimeout(450)
   for (const title of ['Снять фото', 'Выбрать из галереи', 'Частые блюда', 'Записать тренировку']) {
     const row = sheet.getByRole('button', { name: title })
     await expect(row).toBeVisible()
@@ -412,22 +507,36 @@ test('back closes the layers one by one: details, camera, thread, then leaves', 
   expect(await back(page)).toBe(true)
 })
 
-test('the sheet of threads closes with back', async ({ page }) => {
-  test.skip(!isPhone(), 'шторка потоков только на телефоне')
+test('the spending page of a phone opens from the menu and closes with back', async ({ page }) => {
+  test.skip(!isPhone(), 'расходы отдельной страницей только на телефоне')
   await enter(page)
-  await page.getByRole('button', { name: /: потоки$/ }).click()
-  await expect(page.getByRole('dialog', { name: 'Потоки' })).toBeVisible()
+  await page.getByRole('button', { name: 'Ещё', exact: true }).click()
+  await page.getByTestId('usage-line').click()
+  await expect(page.getByRole('dialog', { name: 'Расходы' })).toBeVisible()
+  await expect(page.getByTestId('usage')).toContainText('За месяц')
   expect(await back(page)).toBe(false)
-  await expect(page.getByRole('dialog', { name: 'Потоки' })).toHaveCount(0)
+  await expect(page.getByRole('dialog', { name: 'Расходы' })).toHaveCount(0)
+})
+
+test('on a phone the threads are tabs under the title and the open one is selected', async ({ page }) => {
+  test.skip(!isPhone(), 'вкладки потоков только на телефоне')
+  await enter(page)
+  const tabs = tabsOf(page)
+  await expect(tabs.getByRole('tab')).toHaveCount(5)
+  await expect(tabOf(page, 'Чат')).toHaveAttribute('aria-selected', 'true')
+  await expect(tabOf(page, 'Наблюдение')).toHaveAttribute('aria-selected', 'false')
+  await expect(tabOf(page, 'Наблюдение').getByTestId('fresh')).toBeVisible()
+  for (const title of ['Чат', 'План дня', 'Наблюдение', 'Спорт и питание', 'Данные']) expect((await tabOf(page, title).boundingBox())!.height).toBeGreaterThanOrEqual(48)
+  await tabOf(page, 'Данные').click()
+  await expect(tabOf(page, 'Данные')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('heading', { name: 'Данные', level: 1 })).toBeVisible()
+  await shot(page, 'tabs-data')
 })
 
 test('threads show what happened last, unread marks and the spending', async ({ page }) => {
+  test.skip(isPhone(), 'список с последними строками только на широком экране')
   await enter(page)
-  if (isPhone()) {
-    await expect(page.getByTestId('other-fresh')).toBeVisible()
-    await page.getByRole('button', { name: /: потоки$/ }).click()
-  }
-  const list = isPhone() ? page.getByRole('dialog', { name: 'Потоки' }) : page.getByRole('navigation', { name: 'Потоки' })
+  const list = page.getByRole('navigation', { name: 'Потоки' })
   for (const title of ['Чат', 'План дня', 'Наблюдение', 'Спорт и питание', 'Данные']) await expect(list.getByRole('button', { name: title, exact: true })).toBeVisible()
   const watch = list.getByRole('button', { name: 'Наблюдение', exact: true })
   await expect(watch).toContainText('Проверка своих сообщений')
@@ -435,17 +544,27 @@ test('threads show what happened last, unread marks and the spending', async ({ 
   await expect(list.getByRole('button', { name: 'План дня', exact: true })).toContainText('Отчёт о дне: 15 декабря')
   await expect(list.getByRole('button', { name: 'Чат', exact: true })).toContainText('Тренировка записана: 36 минут.')
   await shot(page, 'threads')
-  await list.getByRole('button', { name: /Потрачено сегодня/ }).or(page.getByTestId('usage-line')).click()
+  await page.getByRole('button', { name: /Потрачено сегодня/ }).click()
   const usage = page.getByTestId('usage')
   await expect(usage).toContainText('За месяц')
   await expect(usage).toContainText('inkling-2-small')
   await expect(usage).toContainText('muse-ember')
   await expect(usage).not.toContainText('thinkingmachines')
   await shot(page, 'usage')
-  if (isPhone()) {
-    await page.getByRole('dialog', { name: 'Расходы' }).getByRole('button', { name: 'Назад' }).click()
-    await expect(page.getByRole('dialog', { name: 'Потоки' })).toBeVisible()
-  }
+})
+
+test('the spending shows the models and hides the technical names', async ({ page }) => {
+  test.skip(!isPhone(), 'на широком экране расходы в списке потоков')
+  await enter(page)
+  await page.getByRole('button', { name: 'Ещё', exact: true }).click()
+  await expect(page.getByTestId('usage-line')).toContainText('$0,021')
+  await page.getByTestId('usage-line').click()
+  const usage = page.getByTestId('usage')
+  await expect(usage).toContainText('За месяц')
+  await expect(usage).toContainText('inkling-2-small')
+  await expect(usage).toContainText('muse-ember')
+  await expect(usage).not.toContainText('thinkingmachines')
+  await shot(page, 'usage')
 })
 
 test('a background thread is a readable journal, not cards', async ({ page }) => {
@@ -633,19 +752,18 @@ test('unread marks follow the changes of a thread', async ({ page }) => {
   await openThread(page, 'Наблюдение')
   await openThread(page, 'Чат')
   await page.request.get('/test/background')
-  if (isPhone()) await expect(page.getByTestId('other-fresh')).toBeVisible()
+  if (isPhone()) await expect(tabOf(page, 'Наблюдение').getByTestId('fresh')).toBeVisible()
   else await expect(page.getByRole('navigation', { name: 'Потоки' }).getByRole('button', { name: 'Наблюдение', exact: true }).getByTestId('fresh')).toBeVisible()
   await openThread(page, 'Наблюдение')
   await expect(page.getByText('Нашёл неточность в сообщении про тренировку и исправил')).toBeVisible()
-  if (isPhone()) await expect(page.getByTestId('other-fresh')).toHaveCount(0)
+  if (isPhone()) await expect(tabsOf(page).getByTestId('fresh')).toHaveCount(0)
 })
 
 test('a running run is marked in the list of threads', async ({ page }) => {
   await enter(page)
   await page.request.get('/test/running')
-  if (isPhone()) await page.getByRole('button', { name: /: потоки$/ }).click()
-  const list = isPhone() ? page.getByRole('dialog', { name: 'Потоки' }) : page.getByRole('navigation', { name: 'Потоки' })
-  await expect(list.getByRole('button', { name: 'Наблюдение', exact: true }).getByLabel('работает')).toBeVisible()
+  if (isPhone()) await expect(tabOf(page, 'Наблюдение').getByLabel('работает')).toBeVisible()
+  else await expect(page.getByRole('navigation', { name: 'Потоки' }).getByRole('button', { name: 'Наблюдение', exact: true }).getByLabel('работает')).toBeVisible()
 })
 
 test('a form is filled with buttons and its table fits', async ({ page }) => {
@@ -714,7 +832,7 @@ test('the end of the dialog stays in sight when the keyboard takes the screen', 
   await page.setViewportSize({ width: size.width, height: size.height - keyboard })
   await expect.poll(left).toBeLessThan(2)
   const height = (await page.getByTestId('timeline').boundingBox())!.height
-  expect(height).toBeGreaterThan(size.height - keyboard - 56 - 90)
+  expect(height).toBeGreaterThan(size.height - keyboard - 260)
   const field = (await message(page).boundingBox())!
   expect(field.y + field.height).toBeLessThanOrEqual(size.height - keyboard)
   await shot(page, 'keyboard')
@@ -760,8 +878,8 @@ test('an old server without the new fields still reads in Russian', async ({ pag
 test('nothing is wider than the screen at every width', async ({ page }) => {
   test.setTimeout(150_000)
   await enter(page)
-  const widths = isPhone() ? [360, 390, 412] : [1180, 900]
-  const height = isPhone() ? 780 : 860
+  const widths = isPhone() ? [360, 393, 412] : [1280, 1024, 900]
+  const height = isPhone() ? 800 : 800
   for (const width of widths) {
     await page.setViewportSize({ width, height })
     const label = `${width}`
@@ -780,10 +898,10 @@ test('nothing is wider than the screen at every width', async ({ page }) => {
     await turnLines(page).nth(0).click()
 
     if (isPhone()) {
-      await page.getByRole('button', { name: /: потоки$/ }).click()
-      await assertFits(page, `шторка ${label}`)
-      await shot(page, `w${label}-threads`)
-      await page.getByRole('dialog', { name: 'Потоки' }).getByRole('button', { name: 'Закрыть' }).click()
+      await assertFits(page, `вкладки ${label}`)
+      await tabOf(page, 'Данные').click()
+      await shot(page, `w${label}-tabs`)
+      await tabOf(page, 'Чат').click()
     }
 
     await openThread(page, 'Наблюдение')

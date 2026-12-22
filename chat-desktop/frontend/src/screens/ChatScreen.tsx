@@ -1,4 +1,4 @@
-import { LoaderCircle, TriangleAlert } from 'lucide-react'
+import { CloudOff, LoaderCircle, TriangleAlert, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { Api } from '../api'
 import AppBar from '../components/AppBar'
@@ -9,19 +9,35 @@ import Inspector, { type InspectorTarget } from '../components/Inspector'
 import InspectorPane, { inspectorTitle, stepBack } from '../components/InspectorPane'
 import Journal from '../components/Journal'
 import ThreadPane from '../components/ThreadPane'
-import ThreadsSheet from '../components/ThreadsSheet'
+import ThreadTabs from '../components/ThreadTabs'
 import Timeline from '../components/Timeline'
+import UsagePanel from '../components/UsagePanel'
+import { cost } from '../format'
 import { dialog, useChat } from '../hooks/useChat'
 import { useWide, useWider } from '../hooks/useMedia'
 import type { JournalFilter } from '../model/journal'
 import { threadRow } from '../model/threads'
 import type { Run } from '../types'
+import Button, { IconButton } from '../ui/Button'
 import Page from '../ui/Page'
 
 function Loading() {
   return (
-    <div className="flex flex-1 items-center justify-center bg-surface">
+    <div className="flex flex-1 items-center justify-center bg-canvas">
       <LoaderCircle className="animate-[fade-in_150ms_ease_1s_both,spin_1s_linear_infinite] text-accent" aria-label="загрузка" />
+    </div>
+  )
+}
+
+function LoadError({ problem, onRetry }: { problem: string; onRetry: () => void }) {
+  return (
+    <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 bg-canvas px-8 text-center">
+      <CloudOff size={40} className="text-muted" aria-hidden />
+      <h2 className="text-body font-semibold">Чат не открылся</h2>
+      <p className="max-w-xs text-sub text-soft">{problem}</p>
+      <Button variant="primary" onClick={onRetry}>
+        Повторить
+      </Button>
     </div>
   )
 }
@@ -30,9 +46,9 @@ export default function ChatScreen({ api, onDenied }: { api: Api; onDenied: () =
   const chat = useChat(api, onDenied)
   const wide = useWide()
   const wider = useWider()
-  const [sheet, setSheet] = useState(false)
   const [filter, setFilter] = useState<JournalFilter>('all')
   const [target, setTarget] = useState<InspectorTarget | null>(null)
+  const [usageOpen, setUsageOpen] = useState(false)
   const { threads, current, feeds, fresh, draft } = chat
 
   const thread = threads.find((t) => t.id === current)
@@ -57,22 +73,21 @@ export default function ChatScreen({ api, onDenied }: { api: Api; onDenied: () =
   const older = () => chat.loadThread(current, feed?.since ?? undefined).catch(chat.failed)
 
   return (
-    <div className="flex h-dvh bg-surface">
+    <div className="flex h-dvh bg-canvas">
       {wide && <ThreadPane rows={rows} current={current} usage={chat.usage} onOpen={openThread} />}
       <main className="flex min-w-0 flex-1 flex-col">
         <AppBar
           title={thread?.title ?? 'Чат'}
           about={thread?.about ?? ''}
-          otherUnread={rows.some((r) => r.unread)}
-          background={background}
-          density={chat.density}
-          filter={filter}
+          density={background ? null : chat.density}
+          spent={!wide && chat.usage ? cost(chat.usage.today.cost_usd) : null}
           onDensity={chat.chooseDensity}
-          onFilter={setFilter}
-          onThreads={() => setSheet(true)}
-        />
+          onSpent={() => setUsageOpen(true)}
+        >
+          {!wide && <ThreadTabs rows={rows} current={current} onOpen={openThread} />}
+        </AppBar>
         <ConnectionLine live={chat.live} />
-        {!feed && <Loading />}
+        {!feed && (chat.problem ? <LoadError problem={chat.problem} onRetry={chat.refresh} /> : <Loading />)}
         {feed && background && <Journal key={current} feed={feed} filter={filter} onFilter={setFilter} onOlder={older} onOpenStep={openStep} />}
         {feed && !background && (
           <Timeline
@@ -88,11 +103,12 @@ export default function ChatScreen({ api, onDenied }: { api: Api; onDenied: () =
             onWhy={(runId) => setTarget({ runId })}
           />
         )}
-        {chat.problem && (
-          <p role="alert" className="flex shrink-0 items-start gap-2 border-t border-line bg-fill px-4 py-2 text-sub text-ink">
-            <TriangleAlert size={18} className="mt-0.5 shrink-0 text-danger" aria-hidden />
-            {chat.problem}
-          </p>
+        {feed && chat.problem && (
+          <div role="alert" className="flex shrink-0 items-center gap-3 border-t border-danger/30 bg-danger/10 py-2 pl-4 pr-1 text-sub text-ink">
+            <TriangleAlert size={20} className="shrink-0 text-danger" aria-hidden />
+            <p className="min-w-0 flex-1">{chat.problem}</p>
+            <IconButton icon={X} label="Скрыть ошибку" onClick={() => chat.setProblem('')} />
+          </div>
         )}
         {background ? <BackgroundBar onDiscuss={discuss} /> : <Composer draft={draft} onSend={chat.send} onForm={chat.openForm} />}
       </main>
@@ -102,7 +118,11 @@ export default function ChatScreen({ api, onDenied }: { api: Api; onDenied: () =
           <Inspector api={api} target={target} known={known[target.runId]} onTarget={setTarget} />
         </Page>
       )}
-      {sheet && !wide && <ThreadsSheet rows={rows} current={current} usage={chat.usage} onOpen={openThread} onClose={() => setSheet(false)} />}
+      {usageOpen && chat.usage && !wide && (
+        <Page title="Расходы" onClose={() => setUsageOpen(false)}>
+          <UsagePanel usage={chat.usage} />
+        </Page>
+      )}
     </div>
   )
 }

@@ -22,11 +22,16 @@ export default defineConfig({
   },
   projects: [
     { name: 'unit', testMatch: /model\.spec\.ts/ },
-    { name: 'desktop', testIgnore: /model\.spec\.ts/, use: { ...devices['Desktop Chrome'], viewport: { width: 1180, height: 860 } } },
+    { name: 'desktop', testIgnore: /model\.spec\.ts/, use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 } } },
     {
       name: 'mobile',
       testIgnore: /model\.spec\.ts/,
-      use: { browserName: 'chromium', viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
+      use: { browserName: 'chromium', viewport: { width: 393, height: 852 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
+    },
+    {
+      name: 'mobile-small',
+      testIgnore: /model\.spec\.ts/,
+      use: { browserName: 'chromium', viewport: { width: 360, height: 800 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
     },
   ],
   webServer: {

@@ -2,7 +2,7 @@ import { ArrowDown, LoaderCircle } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { plural } from '../format'
 import { useFollow } from '../hooks/useFollow'
-import Button, { IconButton } from '../ui/Button'
+import Button from '../ui/Button'
 
 interface ScrollFeedProps {
   signal: unknown
@@ -14,7 +14,7 @@ interface ScrollFeedProps {
 }
 
 export default function ScrollFeed({ signal, count, more, onOlder, flush, children }: ScrollFeedProps) {
-  const { box, inner, away, fresh, onScroll, toEnd, keepPosition } = useFollow(signal, count)
+  const { box, inner, away, far, fresh, onScroll, toEnd, keepPosition } = useFollow(signal, count)
   const [loading, setLoading] = useState(false)
   const older = async () => {
     keepPosition()
@@ -23,12 +23,13 @@ export default function ScrollFeed({ signal, count, more, onOlder, flush, childr
     setLoading(false)
   }
   const freshLabel = `${fresh} ${plural(fresh, ['новое', 'новых', 'новых'])}`
+  const jump = 'absolute bottom-3 left-1/2 -translate-x-1/2 shadow-float'
   return (
-    <div className="relative min-h-0 flex-1 bg-surface">
-      <div ref={box} onScroll={onScroll} data-testid="timeline" className={`h-full overflow-y-auto overscroll-contain py-4 ${flush ? '' : 'px-4 md:px-6'}`}>
-        <div ref={inner} className={`mx-auto max-w-[760px] ${flush ? '' : 'space-y-3'}`}>
+    <div className="relative min-h-0 flex-1 bg-canvas">
+      <div ref={box} onScroll={onScroll} data-testid="timeline" className={`h-full overflow-y-auto overscroll-contain ${flush ? 'pb-4' : 'px-3 pb-4 md:px-6'}`}>
+        <div ref={inner} className="mx-auto max-w-[760px]">
           {more && (
-            <div className="text-center">
+            <div className="py-3 text-center">
               <Button disabled={loading} onClick={() => void older()}>
                 {loading && <LoaderCircle size={16} className="animate-spin" aria-hidden />} Раньше
               </Button>
@@ -37,9 +38,13 @@ export default function ScrollFeed({ signal, count, more, onOlder, flush, childr
           {children}
         </div>
       </div>
-      {away && fresh === 0 && <IconButton icon={ArrowDown} label="Вниз" tone="tonal" onClick={toEnd} className="absolute bottom-3 right-3 shadow-float" />}
+      {far && fresh === 0 && (
+        <button type="button" aria-label="Вниз" onClick={toEnd} className={`focus-ring flex h-12 w-12 items-center justify-center rounded-full bg-surface text-ink ring-1 ring-line ${jump}`}>
+          <ArrowDown size={22} aria-hidden />
+        </button>
+      )}
       {away && fresh > 0 && (
-        <Button variant="tonal" icon={ArrowDown} onClick={toEnd} className="absolute bottom-3 right-3 shadow-float">
+        <Button variant="tonal" icon={ArrowDown} onClick={toEnd} className={`rounded-full ring-1 ring-bright ${jump}`}>
           {freshLabel}
         </Button>
       )}

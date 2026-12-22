@@ -22,6 +22,7 @@ type Scenario struct {
 // TurnSpec is one user message: what the ideal model does with it and what must hold afterwards.
 type TurnSpec struct {
 	Say         string
+	Before      func(ctx context.Context, s *Stack) error
 	Ideal       [][]IdealCall
 	IdealAnswer func(system string, results []string) string
 	// ToolErrorsOK allows failed tool calls in this turn (the scenario is about an error).

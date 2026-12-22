@@ -34,6 +34,10 @@ func (w wording) score(raw float64) float64 {
 	return raw * w.weight
 }
 
+func (w wording) sameName(match float64) bool {
+	return w.weight == whole && len(w.tokens) > 1 && match >= foodSure
+}
+
 func (w wording) text() string { return strings.Join(w.tokens, " ") }
 
 var tailPattern = regexp.MustCompile(`[,;:()+/]|(?:^|\s)(?:с|со|и|или|под|в|во|из|на|без|к|для|наподобие|типа|вроде|with|and|or|in|of|on|from|like|without)(?:\s|$)`)
@@ -244,6 +248,11 @@ func (t *Tables) dishOf(forms []wording, group Group, fits func(DishRow) bool) (
 }
 
 func (t *Tables) compositionOf(forms []wording, group Group) (DishRow, float64) {
+	if len(forms) > 0 {
+		if dish, score := t.FindDish(forms[0].tokens, group, nil); forms[0].sameName(score) {
+			return dish, score
+		}
+	}
 	dish, score := t.dishOf(forms, group, func(row DishRow) bool { return t.akin(row.Group, group) })
 	if score > 0 || len(forms) == 0 {
 		return dish, score

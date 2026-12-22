@@ -55,18 +55,18 @@ func said(name string, items []models.MealItem) string {
 	return ""
 }
 
-func (s FormScope) comparedWithWords(ctx context.Context, in models.MealReport) ([]string, error) {
+func (s FormScope) comparedWithWords(ctx context.Context, in models.MealReport) (doubts []string, agreed bool, err error) {
 	if s.CheckMeal == nil || len(in.Items) == 0 {
-		return nil, nil
+		return nil, false, nil
 	}
 	lines, err := s.Core.DraftMeal(ctx, s.ChatID, in)
 	var refused *coreclient.StatusError
 	if errors.As(err, &refused) && refused.Status == http.StatusBadRequest {
-		return nil, err
+		return nil, false, err
 	}
 	if err != nil {
 		s.logger().Warn("черновик еды не посчитан", zap.Error(err))
-		return nil, nil
+		return nil, false, nil
 	}
 	for i := range lines {
 		lines[i].Said = said(lines[i].Name, in.Items)
@@ -74,26 +74,45 @@ func (s FormScope) comparedWithWords(ctx context.Context, in models.MealReport) 
 	wrong, err := s.CheckMeal(ctx, lines)
 	if err != nil {
 		s.logger().Warn("таблица еды не сверена со словами", zap.Error(err))
-		return nil, nil
+		return nil, false, nil
 	}
 	if len(wrong) == 0 {
-		return nil, nil
+		return nil, true, nil
 	}
 	if slices.ContainsFunc(mealCheckRounds, s.Desk.first) {
-		return nil, fmt.Errorf("ещё не записано, таблица расходится со словами Павла: %s. Исправь эти строки в amount, name, brand или flags его словами и вызови log_meal ещё раз со всеми строками", strings.Join(wrong, "; "))
+		return nil, false, fmt.Errorf("ещё не записано, таблица расходится со словами Павла: %s. Исправь эти строки в amount, name, brand или flags его словами и вызови log_meal ещё раз со всеми строками", strings.Join(wrong, "; "))
 	}
-	return wrong, nil
+	return wrong, false, nil
 }
 
-func (s FormScope) stillWrong(ctx context.Context, record string) string {
-	if s.CheckMeal == nil || !slices.ContainsFunc(reviseCheckRounds, s.Desk.first) {
-		return ""
+const (
+	agreedPrefix = "agreed "
+	agreedAnswer = "Ничего не изменено: запись только что посчитана и сверена с его словами, строки верны. Больше её не правь, ответь Павлу."
+)
+
+func (s FormScope) agreedOn(in reviseArgs) bool {
+	if in.Verdict != "" || in.TotalKcal > 0 {
+		return false
 	}
+	return s.Desk.any(func(what string) bool {
+		record, agreed := strings.CutPrefix(what, agreedPrefix)
+		return agreed && strings.HasPrefix(record, strings.TrimPrefix(strings.TrimSpace(in.Meal), "#"))
+	})
+}
+
+func (s FormScope) lines(ctx context.Context, record string) (string, []models.MealLine) {
 	open, found, err := s.Core.OpenEstimate(ctx, s.ChatID)
-	if err != nil || !found || open.Record != record {
+	if err != nil || !found || record != "" && open.Record != record {
+		return "", nil
+	}
+	return open.Record, open.Lines
+}
+
+func (s FormScope) stillWrong(ctx context.Context, lines []models.MealLine) string {
+	if s.CheckMeal == nil || len(lines) == 0 || !slices.ContainsFunc(reviseCheckRounds, s.Desk.first) {
 		return ""
 	}
-	wrong, err := s.CheckMeal(ctx, open.Lines)
+	wrong, err := s.CheckMeal(ctx, lines)
 	if err != nil {
 		s.logger().Warn("запись о еде не сверена со словами", zap.Error(err))
 		return ""
@@ -106,4 +125,22 @@ func brandGap(it models.MealItem, brand string) string {
 		return fmt.Sprintf("%s (%s), взят состав обычного: %s", it.Name, brand, it.Generic)
 	}
 	return fmt.Sprintf("%s (%s)", it.Name, brand)
+}
+
+func LinesText(lines []models.MealLine) string {
+	var b strings.Builder
+	var kcal, protein, fat, carbs float64
+	for _, l := range lines {
+		fmt.Fprintf(&b, "- %s", l.Name)
+		if l.Said != "" {
+			fmt.Fprintf(&b, " [слова о количестве: %s]", l.Said)
+		}
+		if len(l.Flags) > 0 {
+			fmt.Fprintf(&b, " [учтено: %s]", strings.Join(l.Flags, ", "))
+		}
+		fmt.Fprintf(&b, ": %.0f г, %.0f ккал, Б %.0f, Ж %.0f, У %.0f; %s\n", l.Grams, l.Kcal, l.Protein, l.Fat, l.Carbs, l.Basis)
+		kcal, protein, fat, carbs = kcal+l.Kcal, protein+l.Protein, fat+l.Fat, carbs+l.Carbs
+	}
+	fmt.Fprintf(&b, "Итого: %.0f ккал, Б %.0f, Ж %.0f, У %.0f\n", kcal, protein, fat, carbs)
+	return b.String()
 }

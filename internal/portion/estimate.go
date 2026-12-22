@@ -174,6 +174,9 @@ func (e *Estimator) search(ctx context.Context, line Line) ([]Food, error) {
 	var found []Food
 	group := e.Tables.ParseGroup(line.Group)
 	state := ParseState(line.State)
+	if state == StateUnknown {
+		state = StateNamed(line.Name)
+	}
 	dish := e.Tables.compoundOf(line.English, line.Brand)
 	for _, forms := range [][]wording{e.Tables.wordings(line.known()), e.Tables.heads(line.English, line.Brand+" "+englishSizes)} {
 		results, errs := e.searchForms(ctx, forms)
@@ -189,7 +192,7 @@ func (e *Estimator) search(ctx context.Context, line Line) ([]Food, error) {
 				if !state.Fits(f.English) {
 					f.Match *= otherState
 				}
-				if e.Tables.foreign(f, group) {
+				if e.Tables.foreign(f, group) && !form.sameName(f.Match) {
 					if form.weight < whole {
 						continue
 					}

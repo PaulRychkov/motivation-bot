@@ -235,6 +235,19 @@ func TestTheOtherModelAnswersWhileOneIsClosedForTheRegion(t *testing.T) {
 	}
 }
 
+func TestASpentLimitSaysWhenItComesBack(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "9870")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+	_, err := New("k", srv.URL).Chat(context.Background(), ChatRequest{Model: "m"})
+	var refused *HTTPError
+	if !errors.As(err, &refused) || refused.Again < 9860*time.Second || refused.Again > 9870*time.Second {
+		t.Fatalf("err = %+v", err)
+	}
+}
+
 func TestRetryAfterHeader(t *testing.T) {
 	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
 	for header, want := range map[string]time.Duration{"": 0, "7": 7 * time.Second, "-1": 0, "soon": 0, "Sun, 13 Dec 2026 12:00:09 GMT": 9 * time.Second} {

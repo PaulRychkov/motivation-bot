@@ -34,14 +34,19 @@ type script struct {
 	answers []openrouter.Message
 	asked   []openrouter.ChatRequest
 	judge   func(matter string) string
+	table   func(matter string) string
 	checks  []string
 	during  func()
+	refuse  error
 }
 
 const approved = `{"done":true,"missing":""}`
 
 func (s *script) gate(in openrouter.ChatRequest) (string, bool) {
 	matter := in.Messages[len(in.Messages)-1].Content
+	if s.table != nil && strings.HasPrefix(in.Messages[0].Content, "Ты сверяешь таблицу еды") {
+		return s.table(matter), true
+	}
 	if !strings.HasPrefix(in.Messages[0].Content, "Ты проверяешь одно") {
 		return "", false
 	}
@@ -61,6 +66,9 @@ func (s *script) Chat(_ context.Context, in openrouter.ChatRequest) (openrouter.
 	s.asked = append(s.asked, in)
 	if s.during != nil {
 		s.during()
+	}
+	if s.refuse != nil {
+		return openrouter.Message{}, s.refuse
 	}
 	if len(s.answers) == 0 {
 		return openrouter.Message{}, context.DeadlineExceeded
@@ -86,6 +94,7 @@ type fakeCore struct {
 	edits   map[string]string
 	forms   []models.FormOpening
 	orders  []models.Order
+	meal    *models.OpenEstimate
 	deaf    bool
 }
 
@@ -116,6 +125,8 @@ func (f *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				reply(o)
 			}
 		}
+	case strings.HasSuffix(path, "/open") && strings.Contains(path, "/estimates/") && f.meal != nil:
+		reply(map[string]any{"found": true, "estimate": f.meal})
 	case strings.HasSuffix(path, "/profiles/ensure"):
 		reply(map[string]any{"profile": models.ChatProfile{ChatID: testChat, Timezone: "Asia/Qyzylorda", DefaultTone: "neutral"}})
 	case strings.Contains(path, "/profiles/"):

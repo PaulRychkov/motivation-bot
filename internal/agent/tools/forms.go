@@ -45,6 +45,17 @@ func (d *Desk) first(what string) bool {
 	return true
 }
 
+func (d *Desk) any(fits func(string) bool) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for what := range d.told {
+		if fits(what) {
+			return true
+		}
+	}
+	return false
+}
+
 func (d *Desk) Cards() []string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -367,7 +378,7 @@ type reviseArgs struct {
 const (
 	mealToldAhead = time.Hour
 	wholeDay      = "day"
-	answerRule    = "Павлу уже показана карточка, не пересказывай её. Если он только рассказал, что ел, скажи одной фразой, что записано и сколько ккал. Если он пояснил или поправил, скажи, что именно изменилось: было и стало. Если он о чём-то спросил или сказал, как отвечать, ответь на это и так, как он велел. brands_not_found — состав этих марок в интернете не нашёлся, взят обычный продукт: скажи это прямо. doubts — что в таблице сомнительно: тоже скажи."
+	answerRule    = "Павлу уже показана карточка, не пересказывай её. Если он только рассказал, что ел, скажи одной фразой, что записано и сколько ккал. Если он пояснил или поправил, скажи, что именно изменилось: было и стало. Если он о чём-то спросил или сказал, как отвечать, ответь на это и так, как он велел. brands_not_found — состав этих марок в интернете не нашёлся, взят обычный продукт: скажи это прямо. doubts — что в таблице сомнительно: тоже скажи. rows — строки записи и откуда каждое число: объясняй по ним и не приписывай себе ошибок, которых в них нет."
 	itemStates    = "raw dry boiled steamed stewed fried deep_fried baked grilled canned cured"
 )
 
@@ -392,7 +403,7 @@ func (s FormScope) token(args json.RawMessage) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (s FormScope) openMeal(ctx context.Context, in models.FormOpening, gaps, doubts []string) (string, error) {
+func (s FormScope) openMeal(ctx context.Context, in models.FormOpening, gaps, doubts []string, agreed bool) (string, error) {
 	in.RunID = s.RunID
 	card, err := s.Core.OpenForm(ctx, s.ChatID, s.Channel, in)
 	if err != nil {
@@ -403,6 +414,12 @@ func (s FormScope) openMeal(ctx context.Context, in models.FormOpening, gaps, do
 		return fmt.Sprintf(formShown, card.Text), nil
 	}
 	out := map[string]any{"answer": card.Answer, "card": card.Text, "rule": answerRule}
+	if record, lines := s.lines(ctx, ""); len(lines) > 0 {
+		out["rows"] = LinesText(lines)
+		if agreed {
+			s.Desk.first(agreedPrefix + record)
+		}
+	}
 	if in.Meal != nil {
 		if found := labelsOf(in.Meal.Items); len(found) > 0 {
 			out["brands"] = found
@@ -542,11 +559,11 @@ func (s FormScope) addMeal(to *Static) {
 			if err := s.keepsRecorded(ctx, out.Record, out.Items); err != nil {
 				return "", err
 			}
-			doubts, err := s.comparedWithWords(ctx, out)
+			doubts, agreed, err := s.comparedWithWords(ctx, out)
 			if err != nil {
 				return "", err
 			}
-			return s.openMeal(ctx, models.FormOpening{Kind: forms.KindMeal, Meal: &out}, gaps, doubts)
+			return s.openMeal(ctx, models.FormOpening{Kind: forms.KindMeal, Meal: &out}, gaps, doubts, agreed)
 		})
 	to.Add("revise_meal",
 		"Пересчитать записанную еду по словам Павла о итоге: «меньше», «больше», «верно», «всего было 1500», «гречки было меньше». Не спрашивай и не торгуйся: вызови и скажи, что изменилось. Без meal берётся последняя записанная еда.",
@@ -577,6 +594,9 @@ func (s FormScope) addMeal(to *Static) {
 			if in.Verdict == "" && in.TotalKcal <= 0 && len(in.Items) == 0 {
 				return "", fmt.Errorf("нужен verdict, total_kcal или items")
 			}
+			if s.agreedOn(in) {
+				return answerJSON(map[string]any{"answer": agreedAnswer})
+			}
 			done, err := s.revise(ctx, in)
 			if err != nil {
 				return "", err
@@ -586,7 +606,12 @@ func (s FormScope) addMeal(to *Static) {
 				"answer": done.Answer, "before": macrosLine(done.Before), "after": macrosLine(done.After),
 				"table": rowsText(done.Rows), "card": done.Card, "rule": answerRule,
 			}
-			if wrong := s.stillWrong(ctx, done.Record); wrong != "" {
+			_, lines := s.lines(ctx, done.Record)
+			if len(lines) > 0 {
+				out["rows"] = LinesText(lines)
+				delete(out, "table")
+			}
+			if wrong := s.stillWrong(ctx, lines); wrong != "" {
 				out["still_wrong"] = "В записи остались расхождения с его словами, исправь их сейчас через revise_meal одним вызовом: " + wrong
 			}
 			return answerJSON(out)

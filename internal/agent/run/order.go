@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 
+	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/react"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/trace"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/worklog"
@@ -24,6 +25,7 @@ const (
 	orderLease   = turnTimeout + 2*time.Minute
 	resumeSoon   = 30 * time.Second
 	outageLasts  = 24 * time.Hour
+	limitSettles = 5 * time.Second
 	sendTries    = 3
 	corePatience = 10 * time.Minute
 	titleLength  = 80
@@ -264,6 +266,10 @@ func (s *Service) conclude(ctx context.Context, a *attempt, done reply, err erro
 }
 
 func nextTry(failed int, err error, age time.Duration) (time.Duration, bool) {
+	var limited *openrouter.HTTPError
+	if errors.As(err, &limited) && limited.Again > retryAfter[0] && age <= outageLasts {
+		return min(limited.Again+limitSettles, outageLasts), true
+	}
 	var unfulfilled *react.Unfulfilled
 	if failed < len(retryAfter) {
 		return retryAfter[failed], true

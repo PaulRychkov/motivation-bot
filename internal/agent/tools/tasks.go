@@ -501,6 +501,8 @@ func (t *tasksAPI) input(ctx context.Context, in taskArgs, current map[string]an
 	}
 
 	start, hasStart := currentInt(body["start_time_minutes"])
+	lasts, _ := currentInt(body["estimated_duration_minutes"])
+	endedAt := start + lasts
 	switch {
 	case isNone(in.StartTime):
 		set("start_time_minutes", nil)
@@ -525,10 +527,13 @@ func (t *tasksAPI) input(ctx context.Context, in taskArgs, current map[string]an
 		if err != nil {
 			return nil, err
 		}
-		if end <= start {
+		movedWhole := lasts > 0 && in.StartTime != "" && end == endedAt
+		switch {
+		case end > start:
+			set("estimated_duration_minutes", end-start)
+		case !movedWhole:
 			return nil, fmt.Errorf("время конца %s не позже начала %s", in.EndTime, clockText(start))
 		}
-		set("estimated_duration_minutes", end-start)
 	}
 	if in.DurationMinutes != nil {
 		if *in.DurationMinutes <= 0 {

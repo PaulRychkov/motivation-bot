@@ -24,7 +24,7 @@ const (
 	dialogInGate    = 20
 	saidInCheck     = 40
 	outputKept      = 1500
-	effectKept      = 4000
+	effectKept      = 5000
 	inputKept       = 400
 	effectInPrompt  = 400
 	ordersRecalled  = 6
@@ -32,6 +32,7 @@ const (
 	recalledBudget  = 6000
 	askedPrefix     = "Вопрос Павлу кнопками: "
 	doneWord        = "готово"
+	stillUnanswered = "[ответа на эти слова Павла ещё не было, ответь на них сейчас, с учётом всего, что написано выше]\n"
 )
 
 var asking = map[string]bool{"ask_choice": true, "ask_workout": true, "show_dishes": true}
@@ -44,6 +45,9 @@ type turn struct {
 	work    gate.Work
 	reply   reply
 	said    string
+
+	recordAudit *audit
+	fed         bool
 }
 
 func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
@@ -69,9 +73,14 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 	}
 	earlier := recalled(recent, a.order, loc)
 	data := s.dayData(ctx, a.chatID)
-	matter := s.openMatter(ctx, a.chatID, loc)
+	matter, recorded := s.openMatter(ctx, a.chatID, loc)
 
 	t := &turn{service: s, attempt: a, desk: &tools.Desk{}, said: transcript.Text(hisOwn(history), loc, saidInCheck)}
+	if len(recorded) > 0 {
+		aside, stop := context.WithCancel(ctx)
+		defer stop()
+		t.recordAudit = t.audit(aside, recorded)
+	}
 	source := s.dialogTools(tools.FormScope{
 		Core: s.Core, Tasks: s.TasksBase, ChatID: a.chatID, Channel: a.order.Channel, RunID: a.run.ID(), Photos: a.order.Attachments,
 		Now: clock, Desk: t.desk, MayAsk: t.mayAsk, CheckMeal: t.checkMeal,
@@ -87,6 +96,9 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 	seen := body + plan + journal + matter + dateContext(clock())
 	system := s.buildSystemPrompt(a.profile, notes, a.created) + seen + foundEarlier(earlier) + alreadyDone(a.order.Effects)
 	msgs := append([]openrouter.Message{{Role: "system", Content: system}}, transcript.Messages(history, loc, historyLimit)...)
+	if msgs[len(msgs)-1].Role != models.RoleUser {
+		msgs = append(msgs, openrouter.Message{Role: models.RoleUser, Content: stillUnanswered + asked})
+	}
 	msgs[len(msgs)-1].Content += replyNote(history, a.order.ReplyTo) + photos
 
 	t.work.Effects = slices.Clone(a.order.Effects)
@@ -161,6 +173,7 @@ func (t *turn) ask(ctx context.Context, purpose string, req openrouter.ChatReque
 }
 
 func (t *turn) mayAsk(ctx context.Context, _, question string) error {
+	t.keeper.Gaps = t.unsettled(ctx)
 	ruling, err := t.keeper.Rule(ctx, t.work, askedPrefix+question)
 	if err != nil {
 		return fmt.Errorf("вопрос не показан: %w", err)
@@ -203,6 +216,7 @@ func (t *turn) take(ctx context.Context, step react.Step) {
 func (t *turn) changed(ctx context.Context, step react.Step) {
 	effect := models.OrderEffect{Tool: step.Name, Input: clipped(step.Input, inputKept), Output: clipped(step.Output, effectKept), At: step.Started.UTC()}
 	t.work.Effects = append(t.work.Effects, effect)
+	t.fed = t.fed || gate.AboutFood(step.Name)
 	t.attempt.order.Effects = append(t.attempt.order.Effects, effect)
 	t.service.keep(context.WithoutCancel(ctx), t.attempt)
 }
@@ -211,10 +225,11 @@ func (t *turn) rule(ctx context.Context, draft string) (react.Ruling, error) {
 	if t.reply.waiting {
 		return react.Ruling{Pass: true}, nil
 	}
-	text := strings.TrimSpace(transcript.Strip(draft))
+	text := transcript.Once(transcript.Strip(draft))
 	if len(t.work.Shown) > 0 && saysDone(text) {
 		text = ""
 	}
+	t.keeper.Gaps = t.unsettled(ctx)
 	ruling, err := t.keeper.Rule(ctx, t.work, text)
 	if err != nil {
 		return react.Ruling{}, err

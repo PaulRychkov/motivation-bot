@@ -33,6 +33,10 @@ func (d *draftCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode([]models.MealLine{{Name: "протеин", Grams: 45, Protein: 35}})
 		return
 	}
+	if strings.HasSuffix(r.URL.Path, "/open") {
+		_, _ = w.Write([]byte(`{"found":false}`))
+		return
+	}
 	d.opened++
 	_ = json.NewEncoder(w).Encode(models.FormCard{ID: uuid.New(), Kind: "meal", Text: "card", Answer: "200 ккал"})
 }
@@ -192,5 +196,45 @@ func TestACorrectionOfOneRowChecksTheOthersToo(t *testing.T) {
 	out, _, err := tool.Execute(context.Background(), "revise_meal", json.RawMessage(`{"meal":"7d4c50f7","items":[{"name":"протеин","amount":"45 белка"}]}`))
 	if err != nil || !strings.Contains(out, "still_wrong") || !strings.Contains(out, "капучино") {
 		t.Errorf("the other rows were not checked: %v, %s", err, out)
+	}
+}
+
+func TestARowAgreedWithHisWordsIsNotReworkedInTheSameTurn(t *testing.T) {
+	const record = "7d4c50f7-c9dc-52c5-977f-1738a14b17fe"
+	revisions := 0
+	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lines := []models.MealLine{{Name: "картофель фри", Flags: []string{"маленькая"}, Grams: 105, Kcal: 282, Basis: "обычная порция, 105 г"}}
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/draft"):
+			_ = json.NewEncoder(w).Encode(lines)
+		case strings.HasSuffix(r.URL.Path, "/open"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"found": true, "estimate": models.OpenEstimate{Record: record, Lines: lines}})
+		case strings.Contains(r.URL.Path, "/forms/"):
+			_ = json.NewEncoder(w).Encode(models.FormCard{ID: uuid.New(), Kind: "meal", Text: "card", Answer: "282 ккал"})
+		default:
+			revisions++
+			_ = json.NewEncoder(w).Encode(models.MealRevision{Record: record, Answer: "200 ккал", Card: "card"})
+		}
+	}))
+	t.Cleanup(core.Close)
+	tool := NewStatic()
+	const words = "маленькая картошка фри"
+	FormScope{Core: coreclient.New(core.URL), ChatID: 7, Desk: &Desk{}, Said: words, Asked: words, CheckMeal: func(context.Context, []models.MealLine) ([]string, error) {
+		return nil, nil
+	}}.addMeal(tool)
+	out, err := logMeal(t, tool, `{"items":[{"name":"картофель фри","english":"french fries","amount":"маленькая","group":"refined_grains"}]}`)
+	if err != nil || !strings.Contains(out, "обычная порция, 105 г") || !strings.Contains(out, "учтено: маленькая") {
+		t.Fatalf("the reply must be written from the rows: %v, %s", err, out)
+	}
+	for args, want := range map[string]int{
+		`{"items":[{"name":"картофель фри","generic":"картофель жареный"}]}`:                    0,
+		`{"meal":"#7d4c50f7","items":[{"name":"картофель фри","generic":"картофель жареный"}]}`: 0,
+		`{"meal":"0000aaaa","items":[{"name":"пирог","amount":"маленькая"}]}`:                   1,
+		`{"verdict":"lower"}`: 1,
+	} {
+		revisions = 0
+		if _, _, err := tool.Execute(context.Background(), "revise_meal", json.RawMessage(args)); err != nil || revisions != want {
+			t.Errorf("%s: %d revisions, want %d, %v", args, revisions, want, err)
+		}
 	}
 }

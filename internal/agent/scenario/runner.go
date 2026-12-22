@@ -46,6 +46,12 @@ func runOne(ctx context.Context, s *Stack, sc Scenario, ideal bool) Result {
 	s.SetPomodoroDown(sc.PomodoroDown)
 	defer s.SetPomodoroDown(false)
 	for _, spec := range sc.Turns {
+		if spec.Before != nil {
+			if err := spec.Before(ctx, s); err != nil {
+				r.Problems = append(r.Problems, "подготовка: "+err.Error())
+				return r
+			}
+		}
 		turnCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 		t := s.Say(turnCtx, spec.Say)
 		cancel()
@@ -113,7 +119,7 @@ func Report(results []Result) string {
 		for _, t := range r.Turns {
 			var calls []string
 			for _, c := range t.Calls {
-				calls = append(calls, c.shown(!r.Passed()))
+				calls = append(calls, c.shown())
 			}
 			b.WriteString(fmt.Sprintf("     > %s\n     < %s\n     tools: [%s], %.1fs\n", t.Say, oneLine(t.Reply, 300), strings.Join(calls, ", "), t.Elapsed.Seconds()))
 		}

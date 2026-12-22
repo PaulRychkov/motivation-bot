@@ -259,10 +259,7 @@ type Call struct {
 	Result string
 }
 
-func (c Call) shown(withArgs bool) string {
-	if !withArgs {
-		return c.Name
-	}
+func (c Call) shown() string {
 	args, _ := json.Marshal(c.Args)
 	return c.Name + truncate(string(args), 300) + " → " + oneLine(c.Result, 200)
 }

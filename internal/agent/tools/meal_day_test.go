@@ -202,9 +202,9 @@ func TestTheDigitsOfABrandNameAreNotAQuantity(t *testing.T) {
 		name, brandName, written string
 		grams                    float64
 	}{
-		"7 days батончик":         {"батончик 7 Days", "7Days", "7 days", 32},
-		"батончик 7days":          {"батончик", "7Days", "7days", 32},
-		"2 батончика 7 days":      {"батончик 7 Days", "7Days", "7 days", 64},
+		"7 days батончик":          {"батончик 7 Days", "7Days", "7 days", 32},
+		"батончик 7days":           {"батончик", "7Days", "7days", 32},
+		"2 батончика 7 days":       {"батончик 7 Days", "7Days", "7 days", 64},
 		"7 штук батончиков 7 days": {"батончик 7 Days", "7Days", "7 days", 224},
 	} {
 		raw, err := json.Marshal(map[string]any{"items": []map[string]any{{"name": tc.name, "brand": tc.brandName, "brand_said": tc.written, "amount": "", "group": "sweets"}}})
@@ -304,6 +304,11 @@ func (d *recordedDay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func newRecordedDay(t *testing.T, said string) (*Static, *recordedDay) {
 	t.Helper()
+	return newSpokenDay(t, said, said)
+}
+
+func newSpokenDay(t *testing.T, said, asked string) (*Static, *recordedDay) {
+	t.Helper()
 	day := &recordedDay{items: []map[string]any{
 		recordedItem("батончик 7 Days", 32, 139, "1 уп. по 32 г; состав от производителя: https://shop.example/7days"),
 		recordedItem("пп пирог-кекс с орехами", 29, 95, "1 шт по 28 г; состав из базы блюд: кекс"),
@@ -314,7 +319,7 @@ func newRecordedDay(t *testing.T, said string) (*Static, *recordedDay) {
 	t.Cleanup(srv.Close)
 	tool := NewStatic()
 	FormScope{
-		Core: coreclient.New(srv.URL), Tasks: srv.URL, ChatID: 7, Desk: &Desk{}, Said: said, Asked: said,
+		Core: coreclient.New(srv.URL), Tasks: srv.URL, ChatID: 7, Desk: &Desk{}, Said: said, Asked: asked,
 		Now: func() time.Time { return time.Date(2026, 12, 22, 19, 31, 0, 0, time.UTC) },
 	}.addMeal(tool)
 	return tool, day
@@ -396,6 +401,34 @@ func TestEveryRevisionSaysWhatItChanged(t *testing.T) {
 	out, err = revise(t, tool, `{"items":[{"name":"пп пирог-кекс с орехами","verdict":"higher"}]}`)
 	if err != nil || !strings.Contains(out, "не изменились") {
 		t.Errorf("a step that moved nothing must be said: %s %v", out, err)
+	}
+	tool, _ = newRecordedDay(t, "пирога было 29 г")
+	out, err = revise(t, tool, `{"items":[{"name":"пирог-кекс","amount":"29 г"}]}`)
+	if err != nil || !strings.Contains(out, "по его словам «29 г» выходит столько же, строка уже верна") {
+		t.Errorf("a row that already follows his words must be called right: %s %v", out, err)
+	}
+}
+
+func TestARevisionTakesOnlyTheWordsHeSaidAboutThatFood(t *testing.T) {
+	const told = "Пп пирог кекс с орехами\n\nНебольшая котлета\n\nКруасан миндальный"
+	for name, tc := range map[string]struct{ asked, args, amount, refused string }{
+		"a size said about another food":   {"Нереалистичный бред", `{"items":[{"name":"пп пирог-кекс с орехами","amount":"небольшой кусок"}]}`, "", "небольшой"},
+		"a size said about this food":      {"Нереалистичный бред", `{"items":[{"name":"котлета","amount":"небольшая"}]}`, "небольшая", ""},
+		"a size said just now":             {"пирог был маленький", `{"items":[{"name":"пп пирог-кекс с орехами","amount":"маленький"}]}`, "маленький", ""},
+		"a figure he never said":           {"пирог был маленький", `{"items":[{"name":"пп пирог-кекс с орехами","amount":"50 г"}]}`, "", "50"},
+		"a size in a message with no name": {"нет, он был маленький", `{"items":[{"name":"пп пирог-кекс с орехами","amount":"маленький"}]}`, "маленький", ""},
+	} {
+		tool, day := newSpokenDay(t, told+"\n"+tc.asked, tc.asked)
+		_, err := revise(t, tool, tc.args)
+		if tc.refused != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.refused) || len(day.revised) != 0 {
+				t.Errorf("%s: error %v, revised %+v", name, err, day.revised)
+			}
+			continue
+		}
+		if err != nil || len(day.revised) != 1 || day.revised[0].Items[0].Amount != tc.amount {
+			t.Errorf("%s: error %v, revised %+v", name, err, day.revised)
+		}
 	}
 }
 

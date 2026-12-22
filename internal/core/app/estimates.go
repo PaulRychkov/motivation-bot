@@ -290,7 +290,7 @@ func mealLines(items []portion.Item) []models.MealLine {
 		n := it.Nutrients()
 		out = append(out, models.MealLine{
 			Name: it.Name, Grams: math.Round(it.Grams.Mid), Kcal: math.Round(n[portion.Kcal]), Protein: math.Round(n[portion.Protein]),
-			Fat: math.Round(n[portion.Fat]), Carbs: math.Round(n[portion.Carbs]), Basis: basisOf(it),
+			Fat: math.Round(n[portion.Fat]), Carbs: math.Round(n[portion.Carbs]), Basis: basisOf(it), Flags: it.Flags,
 		})
 	}
 	return out

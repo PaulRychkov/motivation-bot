@@ -181,6 +181,8 @@ const (
 	restartEvery = 2
 	resultsShown = 8000
 	resultShown  = 1500
+
+	closingNote = "Больше инструменты по этому сообщению не вызываются. Напиши ответ Павлу: что сделано, а если что-то не получилось — что именно и почему."
 )
 
 type turn struct {
@@ -253,11 +255,19 @@ func (t *turn) act(ctx context.Context, resp openrouter.Message) (fresh int) {
 func (t *turn) deliver(ctx context.Context) (string, error) {
 	var reasons []string
 	held := 0
-	for i := 0; i < t.engine.maxIter() && !t.engine.lowOnTime(ctx); i++ {
+	for i, last := 0, false; i < t.engine.maxIter() && !last; i++ {
 		if t.hooks.stale() {
 			return "", ErrStale
 		}
+		last = i == t.engine.maxIter()-1 || t.engine.lowOnTime(ctx)
+		if last && t.choice != choiceRequired {
+			t.choice = choiceNone
+			t.msgs = append(t.msgs, openrouter.Message{Role: "system", Content: closingNote})
+		}
 		resp, err := t.think(ctx, i)
+		if last && errors.Is(err, context.DeadlineExceeded) {
+			break
+		}
 		if err != nil {
 			return "", err
 		}

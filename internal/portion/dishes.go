@@ -109,7 +109,7 @@ func (t *Tables) FindDish(query []string, group Group, fits func(DishRow) bool) 
 		if score < dishMatchLeast {
 			continue
 		}
-		if !t.akin(r.Group, group) {
+		if !t.akin(r.Group, group) && (len(query) < 2 || score < foodSure) {
 			score *= foreignGroup
 		}
 		rank := score

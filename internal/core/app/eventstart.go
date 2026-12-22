@@ -504,6 +504,9 @@ func (a *App) reportedEvent(ctx context.Context, p models.ChatProfile, loc *time
 	day := a.eventDay(ctx, p, loc, now, localDate, byID, planOccs)
 	event, ok := day.FindEvent(strings.TrimSpace(in.TaskID), in.Title)
 	if !ok {
+		if len(day.Events) == 0 {
+			return day, event, fmt.Errorf("%w: событие %q на %s не найдено: в плане этого дня событий нет, отмечать нечего. Расписание ради этого не меняй", models.ErrInvalid, strings.TrimSpace(in.TaskID+" "+in.Title), localDate)
+		}
 		titles := make([]string, 0, len(day.Events))
 		for _, e := range day.Events {
 			titles = append(titles, "«"+e.Title+"»")

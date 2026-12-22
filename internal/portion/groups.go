@@ -3,6 +3,7 @@ package portion
 import (
 	_ "embed"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -123,6 +124,33 @@ var foodNameStates = map[string]State{
 	"raw": StateRaw, "dried": StateDry, "dehydrated": StateDry, "canned": StateCanned,
 	"fried": StateFried, "boiled": StateBoiled, "steamed": StateSteamed, "stewed": StateStewed, "braised": StateStewed,
 	"baked": StateBaked, "roasted": StateBaked, "grilled": StateGrilled, "broiled": StateGrilled, "smoked": StateCured,
+}
+
+const participleEnding = `(?:ый|ий|ой|ая|ое|ые|ого|ую|ых|ым)$`
+
+var spokenStates = []struct {
+	said  *regexp.Regexp
+	state State
+}{
+	{regexp.MustCompile(`^(?:фри|фритюр\p{L}*)$`), StateDeepFried},
+	{regexp.MustCompile(`^(?:об|под|за|про)?жар[её]н+` + participleEnding), StateFried},
+	{regexp.MustCompile(`^(?:(?:от|с)?вар[её]н+|отварн)` + participleEnding), StateBoiled},
+	{regexp.MustCompile(`^(?:за|вы|ис)?печ[её]н+` + participleEnding), StateBaked},
+	{regexp.MustCompile(`^(?:по)?туш[её]н+` + participleEnding), StateStewed},
+	{regexp.MustCompile(`^гриль$`), StateGrilled},
+	{regexp.MustCompile(`^копч[её]н+` + participleEnding), StateCured},
+	{regexp.MustCompile(`^сыр` + participleEnding), StateRaw},
+}
+
+func StateNamed(name string) State {
+	for _, word := range words(name) {
+		for _, spoken := range spokenStates {
+			if spoken.said.MatchString(word) {
+				return spoken.state
+			}
+		}
+	}
+	return StateUnknown
 }
 
 func (s State) Fits(foodName string) bool {

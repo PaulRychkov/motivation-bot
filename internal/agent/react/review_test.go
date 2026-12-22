@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -81,6 +82,24 @@ func TestNothingLeavesWithoutThePassOfTheGate(t *testing.T) {
 		if got != tc.want || (err != nil) != tc.fails || !slices.Equal(checks, tc.checks) {
 			t.Errorf("%s: %q, %v, checks %q", name, got, err, checks)
 		}
+	}
+}
+
+func TestTheLastStepIsKeptForAnAnswer(t *testing.T) {
+	const honest = "Не записал: в плане этого дня нет события."
+	var answers []openrouter.Message
+	for i := range 3 {
+		answers = append(answers, openrouter.Message{ToolCalls: []openrouter.ToolCall{{Type: "function", Function: openrouter.ToolCallFunction{Name: "look", Arguments: `{"n":` + strconv.Itoa(i) + `}`}}}})
+	}
+	looked := 0
+	llm := &scripted{answers: append(answers, said(honest))}
+	got, err := (&Engine{LLM: llm, MaxIterations: 4}).RunHooked(context.Background(), looking(&looked), []openrouter.Message{{Role: "user", Content: "?"}}, Hooks{Gate: only(honest)})
+	if err != nil || got != honest || looked != 3 {
+		t.Fatalf("%q, %v, looked %d", got, err, looked)
+	}
+	final := llm.asked[len(llm.asked)-1]
+	if final.ToolChoice != choiceNone || final.Messages[len(final.Messages)-1].Content != closingNote {
+		t.Errorf("the last step still lets the model call tools: %v, %q", final.ToolChoice, final.Messages[len(final.Messages)-1].Content)
 	}
 }
 

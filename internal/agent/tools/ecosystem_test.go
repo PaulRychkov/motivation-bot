@@ -200,6 +200,13 @@ func TestTasksUpdateKeepsOtherFields(t *testing.T) {
 	if _, ok := b["id"]; ok {
 		t.Fatalf("служебные поля не уходят в PUT: %+v", b)
 	}
+	run(t, s, "tasks_update_task", `{"task":"зал","start_time":"09:00","end_time":"08:30"}`)
+	if b := f.last("PUT").Body; b["start_time_minutes"] != 540.0 || b["estimated_duration_minutes"] != 90.0 {
+		t.Fatalf("прежний конец при переносе начала не мешает перенести событие целиком: %+v", b)
+	}
+	if _, _, err := s.Execute(context.Background(), "tasks_update_task", json.RawMessage(`{"task":"зал","start_time":"09:00","end_time":"08:45"}`)); err == nil {
+		t.Fatal("конец раньше начала должен быть ошибкой")
+	}
 }
 
 func TestTasksResolveAmbiguous(t *testing.T) {

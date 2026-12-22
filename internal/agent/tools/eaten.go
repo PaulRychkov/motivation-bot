@@ -58,12 +58,35 @@ func (s FormScope) unsaid(tables *portion.Tables, amount string) string {
 	return ""
 }
 
-func (s FormScope) unsaidIn(amount string) string {
+func (s FormScope) amountSaid(name, amount string, recorded []string) (string, error) {
+	amount = strings.TrimSpace(amount)
+	if amount == "" || strings.TrimSpace(s.Said) == "" {
+		return amount, nil
+	}
 	tables, err := portion.DefaultTables()
 	if err != nil {
-		return ""
+		return "", err
 	}
-	return s.unsaid(tables, amount)
+	if figure := s.unsaid(tables, amount); figure != "" {
+		return "", fmt.Errorf("%s: в словах Павла нет числа %s; в amount идут только его слова", name, figure)
+	}
+	others := slices.Clone(recorded)
+	if at, ok := portion.Named(recorded, name); ok {
+		others = slices.Delete(others, at, at+1)
+	}
+	var kept string
+	for _, message := range []string{s.Asked, s.Said} {
+		if strings.TrimSpace(message) == "" {
+			continue
+		}
+		if spoken := tables.Spoken(amount, name, "", others, message); len(spoken) > len(kept) {
+			kept = spoken
+		}
+	}
+	if kept == "" {
+		return "", fmt.Errorf("%s: про эту еду Павел не говорил «%s»; в amount идут только его слова о ней, дословно. Сам сказал «меньше» или «больше» — передай verdict, иначе эту строку не трогай", name, amount)
+	}
+	return kept, nil
 }
 
 func (s FormScope) revisionSaid(in reviseArgs) error {
@@ -204,7 +227,7 @@ func (m recordedMeal) changes(rows []models.MealRow, how map[string]string, verd
 				}
 				lines = append(lines, line)
 			case note != "":
-				lines = append(lines, fmt.Sprintf("%s: осталось %s г, %s ккал — по сравнению выходит столько же (%s)", row.Name, figure(row.Grams), figure(row.Kcal), note))
+				lines = append(lines, fmt.Sprintf("%s: осталось %s г, %s ккал — %s выходит столько же, строка уже верна", row.Name, figure(row.Grams), figure(row.Kcal), note))
 			}
 			break
 		}
@@ -223,12 +246,16 @@ func (s FormScope) revise(ctx context.Context, in reviseArgs) (models.MealRevisi
 	req := models.MealRevise{Meal: in.Meal, Verdict: in.Verdict, TotalKcal: in.TotalKcal}
 	how := map[string]string{}
 	for _, it := range in.Items {
-		item := models.MealReviseItem{Name: it.Name, Verdict: it.Verdict, Grams: it.Grams, Amount: strings.TrimSpace(it.Amount), Generic: strings.TrimSpace(it.Generic), Remove: it.Remove}
-		if figure := s.unsaidIn(it.Amount); figure != "" {
-			return models.MealRevision{}, fmt.Errorf("%s: в словах Павла нет числа %s; в amount идут только его слова", it.Name, figure)
+		amount, err := s.amountSaid(it.Name, it.Amount, before.names())
+		if err != nil {
+			return models.MealRevision{}, err
 		}
+		item := models.MealReviseItem{Name: it.Name, Verdict: it.Verdict, Grams: it.Grams, Amount: amount, Generic: strings.TrimSpace(it.Generic), Remove: it.Remove}
 		if item.Reread() {
 			item.Verdict, item.Grams = "", 0
+		}
+		if at, ok := portion.Named(before.names(), item.Name); ok && item.Amount != "" {
+			how[before.positions[at].Name] = "по его словам «" + item.Amount + "»"
 		}
 		if it.Like != nil {
 			if unread != nil {

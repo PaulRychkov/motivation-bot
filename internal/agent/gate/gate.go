@@ -12,7 +12,7 @@ import (
 const (
 	PurposeJudge = "Проверяю, выполнена ли просьба"
 
-	effectShown = 3000
+	effectShown = 5000
 	readShown   = 500
 	readsShown  = 6
 	cardShown   = 1500
@@ -27,8 +27,10 @@ const (
 
 var foodTools = map[string]bool{"log_meal": true, "revise_meal": true}
 
+func AboutFood(tool string) bool { return foodTools[tool] }
+
 func (w Work) touchedFood() bool {
-	return slices.ContainsFunc(w.Effects, func(e models.OrderEffect) bool { return foodTools[e.Tool] })
+	return slices.ContainsFunc(w.Effects, func(e models.OrderEffect) bool { return AboutFood(e.Tool) })
 }
 
 type Failure struct {
@@ -51,6 +53,7 @@ type Keeper struct {
 	Dialog  string
 	Earlier string
 	Food    string
+	Gaps    []string
 }
 
 type Ruling struct {
@@ -96,6 +99,9 @@ func (k *Keeper) matter(work Work, draft string) string {
 	}
 	if k.Food != "" {
 		b.WriteString("\n" + strings.TrimSpace(k.Food) + "\n(состояние до этого ответа; что изменилось — в разделе «Сделано инструментами»)\n")
+	}
+	if len(k.Gaps) > 0 {
+		b.WriteString("\n## Запись расходится с его словами\n- " + strings.Join(k.Gaps, "\n- ") + "\n")
 	}
 	b.WriteString("\n## Новые слова Павла, на которые отвечает бот\n")
 	said := k.Order.Said

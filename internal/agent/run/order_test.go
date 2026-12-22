@@ -3,6 +3,7 @@ package run
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -61,6 +62,26 @@ func TestAnAnswerThatDoesNotDoTheTaskIsNeverSent(t *testing.T) {
 	}
 	if got := bus.reactions(t); !slices.Equal(got, []string{"✍", "✍", "✍", "✍", "🤷"}) {
 		t.Errorf("reactions %q", got)
+	}
+}
+
+func TestASpentLimitIsWaitedOutUntilTheTimeTheGatewayNamed(t *testing.T) {
+	core := &fakeCore{}
+	svc, llm, _ := stand(t, core)
+	llm.refuse = &openrouter.HTTPError{Status: http.StatusTooManyRequests, Again: 2*time.Hour + 44*time.Minute}
+	tell(t, svc, "сколько я съел?")
+	settle(t, svc)
+	order := core.orders[0]
+	if len(core.sent) != 0 || order.Status != models.OrderOpen || order.NextAt == nil || !order.NextAt.Equal(svc.now().Add(2*time.Hour+44*time.Minute+limitSettles)) {
+		t.Fatalf("sent %+v, order %+v", core.sent, order)
+	}
+	if end := core.ends[0]; !strings.HasSuffix(end.Result, "Превышен лимит запросов к модели. Следующая попытка в 13:44.") {
+		t.Errorf("end %+v", end)
+	}
+	llm.refuse, llm.answers = nil, []openrouter.Message{{Content: "Сегодня 1200 ккал."}}
+	retry(t, svc, order.ID)
+	if len(core.sent) != 1 || core.orders[0].Status != models.OrderAnswered {
+		t.Fatalf("sent %+v, order %+v", core.sent, core.orders[0])
 	}
 }
 

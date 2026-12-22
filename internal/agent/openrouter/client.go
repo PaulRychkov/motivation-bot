@@ -252,7 +252,11 @@ func (c *Client) once(ctx context.Context, in ChatRequest) (Message, error) {
 		return failed, err
 	}
 	if status != http.StatusOK {
-		return failed, &HTTPError{Status: status, Body: truncate(string(raw), 500)}
+		refused := &HTTPError{Status: status, Body: truncate(string(raw), 500)}
+		if status == http.StatusTooManyRequests {
+			_, refused.Again = c.open(c.options(in))
+		}
+		return failed, refused
 	}
 	var cr chatResponse
 	if err := json.Unmarshal(raw, &cr); err != nil {
@@ -342,6 +346,7 @@ func retryAfter(header string, now time.Time) time.Duration {
 type HTTPError struct {
 	Status int
 	Body   string
+	Again  time.Duration
 }
 
 func (e *HTTPError) Error() string {

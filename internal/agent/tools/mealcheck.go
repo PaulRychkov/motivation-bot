@@ -15,7 +15,10 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/portion"
 )
 
-var mealCheckRounds = []string{"meal check 1", "meal check 2"}
+var (
+	mealCheckRounds   = []string{"meal check 1", "meal check 2"}
+	reviseCheckRounds = []string{"revise check 1", "revise check 2", "revise check 3"}
+)
 
 func (s FormScope) keepsRecorded(ctx context.Context, record string, items []models.MealItem) error {
 	if record == "" || len(items) == 0 {
@@ -80,6 +83,22 @@ func (s FormScope) comparedWithWords(ctx context.Context, in models.MealReport) 
 		return nil, fmt.Errorf("ещё не записано, таблица расходится со словами Павла: %s. Исправь эти строки в amount, name, brand или flags его словами и вызови log_meal ещё раз со всеми строками", strings.Join(wrong, "; "))
 	}
 	return wrong, nil
+}
+
+func (s FormScope) stillWrong(ctx context.Context, record string) string {
+	if s.CheckMeal == nil || !slices.ContainsFunc(reviseCheckRounds, s.Desk.first) {
+		return ""
+	}
+	open, found, err := s.Core.OpenEstimate(ctx, s.ChatID)
+	if err != nil || !found || open.Record != record {
+		return ""
+	}
+	wrong, err := s.CheckMeal(ctx, open.Lines)
+	if err != nil {
+		s.logger().Warn("запись о еде не сверена со словами", zap.Error(err))
+		return ""
+	}
+	return strings.Join(wrong, "; ")
 }
 
 func brandGap(it models.MealItem, brand string) string {

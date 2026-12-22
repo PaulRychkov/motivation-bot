@@ -21,7 +21,8 @@ import (
 
 const (
 	stepsPerAttempt = 14
-	dialogInGate    = 12
+	dialogInGate    = 20
+	saidInCheck     = 40
 	outputKept      = 1500
 	effectKept      = 4000
 	inputKept       = 400
@@ -42,6 +43,7 @@ type turn struct {
 	keeper  *gate.Keeper
 	work    gate.Work
 	reply   reply
+	said    string
 }
 
 func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
@@ -69,7 +71,7 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 	data := s.dayData(ctx, a.chatID)
 	matter := s.openMatter(ctx, a.chatID, loc)
 
-	t := &turn{service: s, attempt: a, desk: &tools.Desk{}}
+	t := &turn{service: s, attempt: a, desk: &tools.Desk{}, said: transcript.Text(hisOwn(history), loc, saidInCheck)}
 	source := s.dialogTools(tools.FormScope{
 		Core: s.Core, Tasks: s.TasksBase, ChatID: a.chatID, Channel: a.order.Channel, RunID: a.run.ID(), Photos: a.order.Attachments,
 		Now: clock, Desk: t.desk, MayAsk: t.mayAsk, CheckMeal: t.checkMeal,

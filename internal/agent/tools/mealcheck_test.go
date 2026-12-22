@@ -173,3 +173,24 @@ func TestABrandFoundLateIsStillUsed(t *testing.T) {
 		t.Errorf("%d searches", brands.asked)
 	}
 }
+
+func TestACorrectionOfOneRowChecksTheOthersToo(t *testing.T) {
+	const record = "7d4c50f7-c9dc-52c5-977f-1738a14b17fe"
+	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/open") {
+			_ = json.NewEncoder(w).Encode(map[string]any{"found": true, "estimate": models.OpenEstimate{Record: record, Lines: []models.MealLine{{Name: "капучино", Grams: 93}}}})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(models.MealRevision{Record: record, Answer: "2753 ккал", Card: "card"})
+	}))
+	t.Cleanup(core.Close)
+	tool := NewStatic()
+	const words = "капучино 0.3, протеин 45 белка"
+	FormScope{Core: coreclient.New(core.URL), ChatID: 7, Desk: &Desk{}, Said: words, Asked: words, CheckMeal: func(_ context.Context, lines []models.MealLine) ([]string, error) {
+		return []string{lines[0].Name + ": сказал 0.3, записано 93 г"}, nil
+	}}.addMeal(tool)
+	out, _, err := tool.Execute(context.Background(), "revise_meal", json.RawMessage(`{"meal":"7d4c50f7","items":[{"name":"протеин","amount":"45 белка"}]}`))
+	if err != nil || !strings.Contains(out, "still_wrong") || !strings.Contains(out, "капучино") {
+		t.Errorf("the other rows were not checked: %v, %s", err, out)
+	}
+}

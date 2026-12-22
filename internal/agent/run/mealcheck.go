@@ -13,9 +13,19 @@ const purposeMealCheck = "Сверяю таблицу еды со словами
 
 func (t *turn) checkMeal(ctx context.Context, lines []models.MealLine) ([]string, error) {
 	var b strings.Builder
-	b.WriteString("## Переписка\n" + t.keeper.Dialog + "\n\n## Новые слова Павла\n" + strings.Join(t.attempt.order.Said, "\n") + "\n\n## Таблица, которую посчитал код, ещё не записана\n")
+	b.WriteString("## Сообщения Павла, последнее внизу\n" + t.said + "\n\n## На что бот отвечает сейчас\n" + strings.Join(t.attempt.order.Said, "\n") + "\n\n## Таблица, которую посчитал код\n")
 	b.WriteString(linesText(lines))
 	return gate.Mistakes(ctx, t.ask, t.service.Cfg.LLMCheckModel, purposeMealCheck, t.service.Prompts.Get("meal_check"), b.String())
+}
+
+func hisOwn(history []models.DialogMessage) []models.DialogMessage {
+	var out []models.DialogMessage
+	for _, m := range history {
+		if m.Role == models.RoleUser && m.DeletedAt == nil {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 func linesText(lines []models.MealLine) string {

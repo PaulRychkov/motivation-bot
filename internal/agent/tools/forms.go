@@ -582,10 +582,14 @@ func (s FormScope) addMeal(to *Static) {
 				return "", err
 			}
 			s.Desk.put(done.Card)
-			return answerJSON(map[string]any{
+			out := map[string]any{
 				"answer": done.Answer, "before": macrosLine(done.Before), "after": macrosLine(done.After),
 				"table": rowsText(done.Rows), "card": done.Card, "rule": answerRule,
-			})
+			}
+			if wrong := s.stillWrong(ctx, done.Record); wrong != "" {
+				out["still_wrong"] = "В записи остались расхождения с его словами, исправь их сейчас через revise_meal одним вызовом: " + wrong
+			}
+			return answerJSON(out)
 		})
 	to.Add("show_dishes",
 		"Показать карточки частых блюд: Павел нажимает блюдо, и оно записано. Когда он хочет записать еду, но не сказал какую.",

@@ -142,6 +142,10 @@ func PhoneAppNotices(st *PhoneAppState, alerts PhoneAppAlerts, now time.Time, si
 		return nil
 	}
 	silent := silentAfter > 0 && now.Sub(st.ReceivedAt) > silentAfter
+	told := map[string]bool{}
+	for _, id := range cur.Missing {
+		told[id] = true
+	}
 	switch {
 	case silent && cur.SilentSent == nil:
 		since := st.ReceivedAt
@@ -154,11 +158,11 @@ func PhoneAppNotices(st *PhoneAppState, alerts PhoneAppAlerts, now time.Time, si
 	case !silent && cur.SilentSent != nil:
 		next := cur
 		next.SilentSince, next.SilentSent = nil, nil
-		text := "Приложение на телефоне снова на связи"
-		if cur.SilentSince != nil {
-			text += ", молчало с " + clockText(*cur.SilentSince, now, loc)
+		text, covered := recoveryText(st, cur.SilentSince, now, loc)
+		for _, id := range covered {
+			told[id] = true
 		}
-		out = append(out, PhoneAppNotice{Text: text + ".", Next: next})
+		out = append(out, PhoneAppNotice{Text: text, Next: next})
 		cur = next
 	}
 	if silent {
@@ -167,10 +171,6 @@ func PhoneAppNotices(st *PhoneAppState, alerts PhoneAppAlerts, now time.Time, si
 	missing := st.Heartbeat.MissingRequired()
 	ids := make([]string, 0, len(missing))
 	var fresh []PhoneAppCheck
-	told := map[string]bool{}
-	for _, id := range cur.Missing {
-		told[id] = true
-	}
 	for _, c := range missing {
 		ids = append(ids, c.ID)
 		if !told[c.ID] {
@@ -191,9 +191,12 @@ func PhoneAppNotices(st *PhoneAppState, alerts PhoneAppAlerts, now time.Time, si
 
 func silentText(st *PhoneAppState, now time.Time, loc *time.Location) string {
 	mins := int(now.Sub(st.ReceivedAt).Minutes())
-	return fmt.Sprintf("Приложение на телефоне не выходило на связь с %s (%s). Пока оно молчит, бот не видит экран, сон и тренировки. "+
-		"Открой приложение Focus на телефоне: если сбор остановлен, там видно, какого разрешения не хватает, а в журнале работы — что случилось.",
+	facts := fmt.Sprintf("Приложение на телефоне не выходило на связь с %s (%s). Пока оно молчит, бот не видит экран, сон и тренировки.",
 		clockText(st.ReceivedAt, now, loc), DurationText(mins))
+	if cause := silenceCause(st.Heartbeat); cause != "" {
+		return facts + "\n" + cause
+	}
+	return facts + " Открой приложение Focus на телефоне: если сбор остановлен, там видно, какого разрешения не хватает, а в журнале работы — что случилось."
 }
 
 var phoneSettings = map[string]bool{"autostart": true, "night": true}

@@ -132,6 +132,208 @@ func TestPhoneAppNotices(t *testing.T) {
 	}
 }
 
+const (
+	autostartFix = "Автозапуск: Настройки → Приложения → Focus → Использование батареи → включи «Разрешить автозапуск» и «Разрешить фоновую активность»."
+	nightFix     = "Ночная оптимизация батареи: Настройки → Батарея → Дополнительные настройки → выключи «Оптимизация в режиме сна»."
+	silentFacts  = "Приложение на телефоне не выходило на связь с 01:35 (1 ч 01 мин). Пока оно молчит, бот не видит экран, сон и тренировки."
+	reopenHint   = "Открой Focus — сбор продолжится и догонит пропущенное."
+	repeatHint   = "Чтобы не повторилось, поправь настройки телефона:"
+)
+
+func switchCheck(id, title, state string) PhoneAppCheck {
+	return PhoneAppCheck{ID: id, Title: title, State: state, Required: true}
+}
+
+func autostartIs(state string) PhoneAppCheck {
+	return switchCheck("autostart", "Автозапуск", state)
+}
+
+func nightIs(state string) PhoneAppCheck {
+	return switchCheck("night", "Ночная оптимизация батареи", state)
+}
+
+func withHeartbeat(st *PhoneAppState, change func(hb *PhoneAppHeartbeat)) *PhoneAppState {
+	change(&st.Heartbeat)
+	return st
+}
+
+func TestPhoneAppNoticesNameCauseAndFix(t *testing.T) {
+	loc := time.FixedZone("UTC+5", 5*3600)
+	silent := 60 * time.Minute
+	silenceFrom := time.Date(2026, 12, 21, 20, 35, 20, 0, time.UTC)
+	silenceNow := time.Date(2026, 12, 21, 21, 36, 30, 0, time.UTC)
+	backAt := time.Date(2026, 12, 22, 6, 17, 0, 0, time.UTC)
+	backNow := backAt.Add(time.Minute)
+	told := silenceNow
+	killed := PhoneAppExit{At: "2026-12-21T20:36:12.345Z", Reason: "остановлено системой", Text: "остановлено системой, [UNKNOWN] o-kill(2)"}
+	crashed := PhoneAppExit{At: "2026-12-21T20:36:12Z", Reason: "сбой", Text: "сбой, java.lang.IllegalStateException"}
+	longAgo := PhoneAppExit{At: "2026-12-20T10:00:00Z", Reason: "остановлено системой", Text: "остановлено системой, [UNKNOWN] o-kill(2)"}
+	caught := func(pending int) func(hb *PhoneAppHeartbeat) {
+		return func(hb *PhoneAppHeartbeat) {
+			hb.Collected = map[string]string{"events": "2026-12-22T06:16:50Z"}
+			hb.Delivered = map[string]string{"phone.activity.events": "2026-12-22T06:16:55Z"}
+			hb.Pending = pending
+		}
+	}
+	exits := func(list ...PhoneAppExit) func(hb *PhoneAppHeartbeat) {
+		return func(hb *PhoneAppHeartbeat) { hb.Exits = list }
+	}
+	both := func(changes ...func(hb *PhoneAppHeartbeat)) func(hb *PhoneAppHeartbeat) {
+		return func(hb *PhoneAppHeartbeat) {
+			for _, change := range changes {
+				change(hb)
+			}
+		}
+	}
+	silenceAlerts := PhoneAppAlerts{SilentSince: &silenceFrom, SilentSent: &told}
+	otherDayFrom := time.Date(2026, 12, 21, 16, 50, 0, 0, time.UTC)
+	otherDayAlerts := PhoneAppAlerts{SilentSince: &otherDayFrom, SilentSent: &told}
+	otherDayExit := PhoneAppExit{At: "2026-12-21T17:00:00Z", Reason: "остановлено системой", Text: "остановлено системой, [UNKNOWN] o-kill(2)"}
+
+	tests := []struct {
+		name      string
+		now       time.Time
+		st        *PhoneAppState
+		alerts    PhoneAppAlerts
+		want      []string
+		silentSet bool
+		missing   string
+		notices   int
+	}{
+		{
+			name: "молчит, автозапуск не работает", now: silenceNow,
+			st:        heartbeatState(silenceFrom, true, autostartIs(PhoneCheckMissing), nightIs(PhoneCheckOK)),
+			want:      []string{silentFacts + "\nСкорее всего, телефон остановил Focus, потому что ему не разрешён автозапуск.\n" + autostartFix + "\n" + reopenHint},
+			silentSet: true, notices: 1,
+		},
+		{
+			name: "молчит, настройки в порядке", now: silenceNow,
+			st:        heartbeatState(silenceFrom, true, autostartIs(PhoneCheckOK), nightIs(PhoneCheckOK)),
+			want:      []string{silentFacts + " Открой приложение Focus на телефоне: если сбор остановлен, там видно, какого разрешения не хватает, а в журнале работы — что случилось."},
+			silentSet: true, notices: 1,
+		},
+		{
+			name: "молчит, в сигнале нет проверок", now: silenceNow,
+			st:        heartbeatState(silenceFrom, true),
+			want:      []string{silentFacts + " Открой приложение Focus на телефоне: если сбор остановлен, там видно, какого разрешения не хватает, а в журнале работы — что случилось."},
+			silentSet: true, notices: 1,
+		},
+		{
+			name: "молчит, ночная оптимизация мешает", now: silenceNow,
+			st:        heartbeatState(silenceFrom, true, autostartIs(PhoneCheckOK), nightIs(PhoneCheckMissing)),
+			want:      []string{silentFacts + "\nСкорее всего, телефон остановил Focus, потому что включена оптимизация в режиме сна.\n" + nightFix + "\n" + reopenHint},
+			silentSet: true, notices: 1,
+		},
+		{
+			name: "молчит, мешают обе настройки", now: silenceNow,
+			st:        heartbeatState(silenceFrom, true, autostartIs(PhoneCheckMissing), nightIs(PhoneCheckMissing)),
+			want:      []string{silentFacts + "\nСкорее всего, телефон остановил Focus, потому что ему не разрешён автозапуск и включена оптимизация в режиме сна.\n" + autostartFix + "\n" + nightFix + "\n" + reopenHint},
+			silentSet: true, notices: 1,
+		},
+		{
+			name: "молчит, автозапуск не проверен", now: silenceNow,
+			st:        heartbeatState(silenceFrom, true, autostartIs(PhoneCheckUnknown)),
+			want:      []string{silentFacts + "\nВозможно, телефон остановил Focus, потому что ему не разрешён автозапуск.\n" + autostartFix + "\n" + reopenHint},
+			silentSet: true, notices: 1,
+		},
+		{
+			name: "молчит, доказана одна настройка, другая не проверена", now: silenceNow,
+			st:        heartbeatState(silenceFrom, true, autostartIs(PhoneCheckMissing), nightIs(PhoneCheckUnknown)),
+			want:      []string{silentFacts + "\nСкорее всего, телефон остановил Focus, потому что ему не разрешён автозапуск.\n" + autostartFix + "\n" + reopenHint},
+			silentSet: true, notices: 1,
+		},
+		{
+			name: "вернулось после остановки системой", now: backNow, alerts: silenceAlerts,
+			st: withHeartbeat(heartbeatState(backAt, true, autostartIs(PhoneCheckMissing), nightIs(PhoneCheckMissing)),
+				both(exits(killed), caught(0))),
+			want: []string{"Приложение на телефоне снова на связи, молчало с 01:35. Телефон остановил Focus в 01:36 и не давал ему запуститься 9 ч 40 мин. Пропущенное за это время догнано.\n" +
+				repeatHint + "\n" + autostartFix + "\n" + nightFix},
+			missing: "autostart,night", notices: 2,
+		},
+		{
+			name: "вернулось, об автозапуске уже говорили", now: backNow,
+			alerts: PhoneAppAlerts{SilentSince: &silenceFrom, SilentSent: &told, Missing: []string{"autostart"}},
+			st: withHeartbeat(heartbeatState(backAt, true, autostartIs(PhoneCheckMissing)),
+				both(exits(killed), caught(0))),
+			want: []string{"Приложение на телефоне снова на связи, молчало с 01:35. Телефон остановил Focus в 01:36 и не давал ему запуститься 9 ч 40 мин. Пропущенное за это время догнано.\n" +
+				repeatHint + "\n" + autostartFix},
+			missing: "autostart", notices: 1,
+		},
+		{
+			name: "вернулось без записи выхода", now: backNow, alerts: silenceAlerts,
+			st:      heartbeatState(backAt, true, autostartIs(PhoneCheckOK), nightIs(PhoneCheckOK)),
+			want:    []string{"Приложение на телефоне снова на связи, молчало с 01:35."},
+			notices: 1,
+		},
+		{
+			name: "запись выхода до молчания не в счёт", now: backNow, alerts: silenceAlerts,
+			st:      withHeartbeat(heartbeatState(backAt, true), exits(longAgo)),
+			want:    []string{"Приложение на телефоне снова на связи, молчало с 01:35."},
+			notices: 1,
+		},
+		{
+			name: "вернулось, автозапуск не проверен — без настроек", now: backNow, alerts: silenceAlerts,
+			st:      withHeartbeat(heartbeatState(backAt, true, autostartIs(PhoneCheckUnknown)), exits(killed)),
+			want:    []string{"Приложение на телефоне снова на связи, молчало с 01:35. Телефон остановил Focus в 01:36 и не давал ему запуститься 9 ч 40 мин."},
+			notices: 1,
+		},
+		{
+			name: "вернулось после сбоя", now: backNow, alerts: silenceAlerts,
+			st:      withHeartbeat(heartbeatState(backAt, true), exits(crashed)),
+			want:    []string{"Приложение на телефоне снова на связи, молчало с 01:35. Focus упал в 01:36 и не работал 9 ч 40 мин."},
+			notices: 1,
+		},
+		{
+			name: "очередь не пуста — «догнано» не говорим", now: backNow, alerts: silenceAlerts,
+			st:      withHeartbeat(heartbeatState(backAt, true), both(exits(killed), caught(4))),
+			want:    []string{"Приложение на телефоне снова на связи, молчало с 01:35. Телефон остановил Focus в 01:36 и не давал ему запуститься 9 ч 40 мин."},
+			notices: 1,
+		},
+		{
+			name: "данные собраны до молчания — «догнано» не говорим", now: backNow, alerts: silenceAlerts,
+			st: withHeartbeat(heartbeatState(backAt, true), func(hb *PhoneAppHeartbeat) {
+				hb.Collected = map[string]string{"events": "2026-12-21T20:35:00Z"}
+				hb.Delivered = map[string]string{"phone.activity.events": "2026-12-21T20:35:05Z"}
+			}),
+			want:    []string{"Приложение на телефоне снова на связи, молчало с 01:35."},
+			notices: 1,
+		},
+		{
+			name: "остановка накануне называется с датой", now: backNow, alerts: otherDayAlerts,
+			st:      withHeartbeat(heartbeatState(backAt, true), exits(otherDayExit)),
+			want:    []string{"Приложение на телефоне снова на связи, молчало с 21.12 21:50. Телефон остановил Focus 21.12 в 22:00 и не давал ему запуститься 13 ч 17 мин."},
+			notices: 1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			notices := PhoneAppNotices(tt.st, tt.alerts, tt.now, silent, loc)
+			var texts []string
+			for _, n := range notices {
+				if n.Text != "" {
+					texts = append(texts, n.Text)
+				}
+			}
+			if strings.Join(texts, "\n---\n") != strings.Join(tt.want, "\n---\n") {
+				t.Fatalf("сообщения:\n%q\nожидалось:\n%q", texts, tt.want)
+			}
+			if tt.notices == 0 {
+				tt.notices = len(tt.want)
+			}
+			if len(notices) != tt.notices {
+				t.Fatalf("уведомлений %d, ожидалось %d", len(notices), tt.notices)
+			}
+			next := notices[len(notices)-1].Next
+			if (next.SilentSent != nil) != tt.silentSet {
+				t.Errorf("отметка о молчании: %v", next.SilentSent)
+			}
+			if strings.Join(next.Missing, ",") != tt.missing {
+				t.Errorf("отмеченные разрешения: %v, ожидалось %q", next.Missing, tt.missing)
+			}
+		})
+	}
+}
+
 func TestPhoneAppInDayReportSources(t *testing.T) {
 	loc := time.FixedZone("UTC+5", 5*3600)
 	to := time.Date(2026, 12, 12, 17, 0, 0, 0, time.UTC)

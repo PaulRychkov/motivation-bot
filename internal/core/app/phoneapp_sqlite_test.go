@@ -15,11 +15,17 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/kafkax"
 )
 
+const quietHeartbeatTail = `"delivered":{"phone.usage.snapshot":"2026-12-12T10:00:00Z"},"pending":0`
+
 func heartbeatEvent(id string, checks string) []byte {
+	return heartbeatEventWith(id, checks, quietHeartbeatTail)
+}
+
+func heartbeatEventWith(id string, checks string, tail string) []byte {
 	return []byte(fmt.Sprintf(`{"specversion":"1.0","id":%q,"source":"phone","type":"phone.app.heartbeat","subject":"PKX110",
 		"time":"2026-12-12T10:00:00Z","datacontenttype":"application/json","data":{
 		"device_id":"PKX110","chat_id":%d,"app_version":"1.0.12","trigger":"alarm","enabled":true,"service_running":true,
-		"checks":[%s],"delivered":{"phone.usage.snapshot":"2026-12-12T10:00:00Z"},"pending":0}}`, id, testChatID, checks))
+		"checks":[%s],%s}}`, id, testChatID, checks, tail))
 }
 
 func sentTexts(s *recordingSender) []string {
@@ -47,6 +53,7 @@ func TestPhoneAppHeartbeatWarnsOnceOnSQLite(t *testing.T) {
 
 	res, err := a.IngestPhoneUsage(ctx, heartbeatEvent("h1",
 		`{"id":"usage","title":"Доступ к истории использования","state":"ok","required":true},
+		 {"id":"autostart","title":"Автозапуск","state":"missing","required":true},
 		 {"id":"health_sleep","title":"Health Connect: сон","state":"missing","detail":"сна в отчёте не будет","required":true}`))
 	if err != nil || res.Status != models.IngestStored {
 		t.Fatalf("приём сигнала: %+v %v", res, err)
@@ -89,9 +96,23 @@ func TestPhoneAppHeartbeatWarnsOnceOnSQLite(t *testing.T) {
 	if len(texts) != 2 || !strings.Contains(texts[1], "не выходило на связь") {
 		t.Fatalf("предупреждение о молчании должно уйти один раз: %q", texts)
 	}
+	for _, want := range []string{
+		"Скорее всего, телефон остановил Focus, потому что ему не разрешён автозапуск.",
+		"Автозапуск: Настройки → Приложения → Focus → Использование батареи → включи «Разрешить автозапуск» и «Разрешить фоновую активность».",
+		"Открой Focus — сбор продолжится и догонит пропущенное.",
+	} {
+		if !strings.Contains(texts[1], want) {
+			t.Errorf("в сообщении о молчании нет %q:\n%s", want, texts[1])
+		}
+	}
 
-	if _, err := a.IngestPhoneUsage(ctx, heartbeatEvent("h2",
-		`{"id":"health_sleep","title":"Health Connect: сон","state":"ok","required":true}`)); err != nil {
+	back := time.Now().UTC()
+	tail := fmt.Sprintf(`"exits":[{"at":%q,"reason":"остановлено системой","text":"остановлено системой, [UNKNOWN] o-kill(2)","importance":400}],
+		"collected":{"events":%q},"delivered":{"phone.activity.events":%q},"pending":0`,
+		back.Add(-160*time.Minute).Format(time.RFC3339), back.Add(-time.Minute).Format(time.RFC3339), back.Add(-time.Minute).Format(time.RFC3339))
+	if _, err := a.IngestPhoneUsage(ctx, heartbeatEventWith("h2",
+		`{"id":"autostart","title":"Автозапуск","state":"missing","required":true},
+		 {"id":"health_sleep","title":"Health Connect: сон","state":"ok","required":true}`, tail)); err != nil {
 		t.Fatal(err)
 	}
 	a.checkPhoneApps(ctx, profiles())
@@ -99,9 +120,19 @@ func TestPhoneAppHeartbeatWarnsOnceOnSQLite(t *testing.T) {
 	if len(texts) != 3 || !strings.Contains(texts[2], "снова на связи") {
 		t.Fatalf("после молчания должно уйти «снова на связи»: %q", texts)
 	}
+	for _, want := range []string{
+		"Телефон остановил Focus в ",
+		" и не давал ему запуститься 2 ч 40 мин.",
+		"Пропущенное за это время догнано.",
+		"Автозапуск: Настройки → Приложения → Focus",
+	} {
+		if !strings.Contains(texts[2], want) {
+			t.Errorf("в сообщении о возвращении нет %q:\n%s", want, texts[2])
+		}
+	}
 	alerts := a.phoneAppAlerts(ctx, testChatID)
-	if alerts.SilentSent != nil || len(alerts.Missing) != 0 {
-		t.Errorf("предупреждения не сброшены: %+v", alerts)
+	if alerts.SilentSent != nil || strings.Join(alerts.Missing, ",") != "autostart" {
+		t.Errorf("отметка о молчании не сброшена или потеряна отметка об автозапуске: %+v", alerts)
 	}
 }
 

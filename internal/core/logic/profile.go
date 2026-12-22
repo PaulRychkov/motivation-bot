@@ -46,6 +46,16 @@ func ValidateProfilePatch(patch map[string]any) (map[string]any, error) {
 				return nil, err
 			}
 			updates[key] = m
+		case "phone_limit_min":
+			if val == nil {
+				updates[key] = nil
+				continue
+			}
+			n, ok := toInt(val)
+			if !ok || n < 1 || n > 1440 {
+				return nil, fmt.Errorf("phone_limit_min: ожидались минуты 1..1440")
+			}
+			updates[key] = n
 		case "morning_plan_min", "evening_review_min":
 			m, err := toMinutes(key, val)
 			if err != nil {

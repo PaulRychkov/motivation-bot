@@ -87,10 +87,10 @@ type phoneNudge struct {
 }
 
 type phoneState struct {
-	Date         string         `json:"date"`
-	DayWatermark int            `json:"day_watermark"`
-	History      []logic.Sample `json:"history"`
-	LastNudge    phoneNudge     `json:"last_nudge"`
+	Date      string         `json:"date"`
+	LimitTold int            `json:"limit_told"`
+	History   []logic.Sample `json:"history"`
+	LastNudge phoneNudge     `json:"last_nudge"`
 }
 
 func (a *App) evaluateDistraction(ctx context.Context, value []byte) {
@@ -133,9 +133,35 @@ func (a *App) evaluateDistraction(ctx context.Context, value []byte) {
 	}
 
 	a.evaluatePhoneEffect(ctx, &state, cur, windowEnd)
-	a.recommendRecent(ctx, profile, loc, &state, payload, cur, windowEnd, labels, cats)
+	if !a.warnPhoneLimit(ctx, profile, loc, &state, payload, cur, windowEnd) {
+		a.recommendRecent(ctx, profile, loc, &state, payload, cur, windowEnd, labels, cats)
+	}
 
 	a.savePhoneState(ctx, payload.ChatID, appendPhoneSample(state, cur, a.Cfg.PhoneRecentWindowMin))
+}
+
+func (a *App) warnPhoneLimit(ctx context.Context, profile models.ChatProfile, loc *time.Location, state *phoneState, payload phonePayload, cur logic.Sample, windowEnd time.Time) bool {
+	if profile.PhoneLimitMin == nil {
+		return false
+	}
+	limit := *profile.PhoneLimitMin
+	day := logic.AnalyzeDay(dayApps(payload.Today.Apps))
+	if day.DistractingMinutes < limit || state.LimitTold >= limit {
+		return false
+	}
+	iv := a.emitPhoneNudge(ctx, profile, loc, map[string]any{
+		"reason":                    "phone_limit",
+		"limit_minutes":             limit,
+		"today_distracting_minutes": day.DistractingMinutes,
+		"top_apps":                  day.TopDistracting,
+	})
+	if iv == nil {
+		return false
+	}
+	state.LimitTold = limit
+	state.LastNudge = phoneNudge{At: windowEnd, DistrSec: cur.DistrSec, IV: iv.ID.String(), Kind: "limit"}
+	a.Log.Info("дневной лимит отвлечений исчерпан", zap.Int("limit_min", limit), zap.Int("today_min", day.DistractingMinutes))
+	return true
 }
 
 func (a *App) recommendRecent(ctx context.Context, profile models.ChatProfile, loc *time.Location, state *phoneState, payload phonePayload, cur logic.Sample, windowEnd time.Time, labels, cats map[string]string) bool {

@@ -31,6 +31,12 @@ func Nudge(context map[string]any) string {
 			return ""
 		}
 		return fmt.Sprintf("Уже %s без помидоров. %sНачни с одного помидора.", Minutes(minutes), plan)
+	case "phone_limit":
+		minutes, limit := intValue(context["today_distracting_minutes"]), intValue(context["limit_minutes"])
+		if minutes <= 0 || limit <= 0 {
+			return ""
+		}
+		return fmt.Sprintf("Твой дневной лимит отвлечений в телефоне исчерпан: %s из %s%s. На сегодня хватит.", Minutes(minutes), Minutes(limit), apps)
 	case "activity_recent":
 		minutes := intValue(context["recent_minutes"])
 		window := intValue(context["window_minutes"])

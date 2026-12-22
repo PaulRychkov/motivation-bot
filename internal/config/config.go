@@ -36,6 +36,8 @@ type Config struct {
 	PomodoroURL        string
 	PomodoroReportURL  string
 	PomodoroReportKey  string
+	StudyURL           string
+	StudyToken         string
 	TasksMCPURL        string
 	PomodoroMCPURL     string
 	PromptDir          string
@@ -190,6 +192,8 @@ func Load() Config {
 		PomodoroURL:        strings.TrimRight(v.GetString("POMODORO_URL"), "/"),
 		PomodoroReportURL:  strings.TrimRight(firstNonEmpty(v.GetString("POMODORO_REPORT_URL"), v.GetString("POMODORO_URL")), "/"),
 		PomodoroReportKey:  strings.TrimSpace(v.GetString("POMODORO_REPORT_TOKEN")),
+		StudyURL:           strings.TrimRight(strings.TrimSpace(v.GetString("STUDY_URL")), "/"),
+		StudyToken:         strings.TrimSpace(v.GetString("STUDY_TOKEN")),
 		TasksMCPURL:        v.GetString("TASKS_MCP_URL"),
 		PomodoroMCPURL:     v.GetString("POMODORO_MCP_URL"),
 		PromptDir:          v.GetString("PROMPT_DIR"),

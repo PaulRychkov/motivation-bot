@@ -61,6 +61,7 @@ type ChatProfile struct {
 	DayReportMin        *int       `json:"day_report_min"`
 	FreePingDailyBudget int        `gorm:"not null;default:3" json:"free_ping_daily_budget"`
 	DefaultTone         string     `gorm:"type:tone;not null;default:'neutral'" json:"default_tone"`
+	PhoneLimitMin       *int       `json:"phone_limit_min"`
 	Persona             *string    `json:"persona"`
 	PausedUntil         *Date      `gorm:"type:date" json:"paused_until"`
 	MutedUntil          *time.Time `json:"muted_until"`

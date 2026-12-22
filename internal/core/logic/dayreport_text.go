@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/PaulRychkov/motivation-bot/internal/texts"
 )
 
 const (
@@ -118,6 +120,7 @@ func factLines(r DayReport) []string {
 	if r.AwayMinutes >= worthNamingAway {
 		add("Не за экраном " + DurationText(r.AwayMinutes))
 	}
+	add(studyText(r.Study))
 	add(foodText(r.Food))
 	return out
 }
@@ -185,6 +188,34 @@ func workoutsText(ws []WorkoutLine) string {
 		parts = append(parts, fmt.Sprintf("%s %s–%s, %s", w.Title, w.From, w.To, DurationText(w.Minutes)))
 	}
 	return "Тренировка: " + strings.Join(parts, "; ")
+}
+
+func studyText(s *StudyLine) string {
+	if s == nil || s.WeekGoal <= 0 {
+		return ""
+	}
+	if s.Minutes == 0 && s.Answers == 0 {
+		if s.WeekDays >= s.WeekGoal {
+			return ""
+		}
+		return "Учёба: сегодня не было, " + weekText(*s)
+	}
+	parts := make([]string, 0, len(s.Lessons)+2)
+	for _, lesson := range s.Lessons {
+		parts = append(parts, "урок «"+shorten(lesson, maxLabelRunes)+"»")
+	}
+	if s.Answers > 0 {
+		parts = append(parts, texts.Count(s.Answers, "ответ", "ответа", "ответов"))
+	}
+	return "Учёба " + DurationText(max(s.Minutes, 1)) + ": " + strings.Join(append(parts, weekText(*s)), ", ")
+}
+
+func weekText(s StudyLine) string {
+	line := "на этой неделе " + texts.Count(s.WeekDays, "день", "дня", "дней") + " из " + strconv.Itoa(s.WeekGoal)
+	if s.WeekStreak > 1 {
+		line += ", недель подряд " + strconv.Itoa(s.WeekStreak)
+	}
+	return line
 }
 
 func foodText(f *FoodLine) string {

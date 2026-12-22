@@ -256,7 +256,7 @@ func TestCombinedDropsDuplicateNames(t *testing.T) {
 func TestToolSchemasAreSimple(t *testing.T) {
 	seen := map[string]bool{}
 	total := 0
-	for _, src := range []*Static{NewCoreTools(nil, 1), NewTasksTools("http://x", time.Now), NewPomodoroTools("http://x", nil, time.Now)} {
+	for _, src := range []*Static{NewCoreTools(nil, 1), NewTasksTools("http://x", time.Now), NewPomodoroTools("http://x", nil, time.Now), NewStudyTools("http://x", "", time.Now)} {
 		for _, d := range src.Definitions(context.Background()) {
 			total++
 			name := d.Function.Name

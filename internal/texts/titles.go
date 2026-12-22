@@ -18,6 +18,7 @@ var kindTitles = map[string]string{
 
 var reasonTitles = map[string]string{
 	"activity_recent":     "Телефон за последние часы",
+	"phone_limit":         "Лимит отвлечений исчерпан",
 	"work_nudge":          "Дела стоят, телефон в руках",
 	"stall_nudge":         "Работа стоит",
 	"laptop_rest":         "Отдых за ноутбуком",

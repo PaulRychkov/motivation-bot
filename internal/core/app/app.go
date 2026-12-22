@@ -21,6 +21,7 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 	"github.com/PaulRychkov/motivation-bot/internal/core/pomoclient"
+	"github.com/PaulRychkov/motivation-bot/internal/core/studyclient"
 	"github.com/PaulRychkov/motivation-bot/internal/core/tasksclient"
 	"github.com/PaulRychkov/motivation-bot/internal/kafkax"
 )
@@ -33,6 +34,7 @@ type App struct {
 	Tasks      *tasksclient.Client
 	Pomo       *pomoclient.Client
 	PomoReport *pomoclient.Client
+	Study      *studyclient.Client
 
 	dispatchMu sync.Mutex
 	pushMu     sync.Mutex
@@ -67,6 +69,7 @@ func New(db *gorm.DB, prod kafkax.Sender, cfg config.Config, log *zap.Logger) *A
 		Tasks:      tasksclient.New(cfg.TasksURL),
 		Pomo:       pomoclient.New(cfg.PomodoroURL),
 		PomoReport: pomoclient.NewWithToken(cfg.PomodoroReportURL, cfg.PomodoroReportKey),
+		Study:      studyclient.New(cfg.StudyURL, cfg.StudyToken),
 		lastPush:   map[uuid.UUID]time.Time{},
 
 		reviewAsked: map[int64]time.Time{},

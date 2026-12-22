@@ -175,7 +175,18 @@ type DayReportInput struct {
 	PlannedEnd  time.Time
 	LastWorkout *time.Time
 	Food        *FoodLine
+	Study       *StudyLine
 	History     []DayReport
+}
+
+type StudyLine struct {
+	Minutes    int      `json:"minutes"`
+	Answers    int      `json:"answers"`
+	Lessons    []string `json:"lessons,omitempty"`
+	CardsLeft  int      `json:"cards_left"`
+	WeekDays   int      `json:"week_days"`
+	WeekGoal   int      `json:"week_goal"`
+	WeekStreak int      `json:"week_streak"`
 }
 
 type FoodLine struct {
@@ -306,6 +317,7 @@ type DayReport struct {
 	Wake                string         `json:"wake,omitempty"`
 	WakeSource          string         `json:"wake_source,omitempty"`
 	Food                *FoodLine      `json:"food,omitempty"`
+	Study               *StudyLine     `json:"study,omitempty"`
 	Score               *float64       `json:"score,omitempty"`
 	ScoreParts          []ScorePart    `json:"score_parts"`
 	Activities          []ActivityLine `json:"activities"`
@@ -485,7 +497,7 @@ func BuildDayReport(in DayReportInput) DayReport {
 		parts, score := scoreDay(r)
 		r.ScoreParts, r.Score = parts, &score
 	}
-	r.Food = in.Food
+	r.Food, r.Study = in.Food, in.Study
 	if !in.Wake.At.IsZero() && in.Wake.Source != WakeByPlan {
 		r.Wake, r.WakeSource = in.Wake.At.In(loc).Format("15:04"), in.Wake.Source
 		if !in.PlannedWake.IsZero() && (in.Wake.Source == WakeBySleep || cover.phoneSees(in.Wake.At)) {
@@ -671,8 +683,11 @@ func mergedPhoneApps(in DayReportInput, extra []PhoneAppTotal) []PhoneAppTotal {
 }
 
 func phoneAppClass(category string) DayClass {
-	if Distracting(category) {
+	switch {
+	case Distracting(category):
 		return ClassDistraction
+	case category == categoryStudy:
+		return ClassProductive
 	}
 	return ClassNeutral
 }

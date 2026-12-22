@@ -173,6 +173,7 @@ func (a *App) dayReportInput(ctx context.Context, p models.ChatProfile, loc *tim
 	if food, err := a.Tasks.Nutrition(ctx, date, date); err == nil {
 		in.Food = foodLine(food, date)
 	}
+	in.Study = a.studyLine(ctx, date)
 	if span.Has(now) {
 		in.Pomodoro = a.pomodoroSummary(ctx)
 	}
@@ -194,6 +195,21 @@ func (a *App) dayReportInput(ctx context.Context, p models.ChatProfile, loc *tim
 	in.PhoneApp = a.phoneAppState(ctx, p.ChatID)
 	in.PhoneAppSilent = a.phoneAppSilent()
 	return in, nil
+}
+
+func (a *App) studyLine(ctx context.Context, date string) *logic.StudyLine {
+	if a.Study == nil {
+		return nil
+	}
+	brief, err := a.Study.Brief(ctx, date)
+	if err != nil {
+		a.Log.Warn("отчёт о дне: учёба недоступна", zap.Error(err))
+		return nil
+	}
+	return &logic.StudyLine{
+		Minutes: brief.Minutes, Answers: brief.Answers, Lessons: brief.Lessons, CardsLeft: brief.Cards,
+		WeekDays: brief.Week.Done, WeekGoal: brief.Week.Goal, WeekStreak: brief.Week.Streak,
+	}
 }
 
 func foodLine(n tasksclient.Nutrition, date string) *logic.FoodLine {

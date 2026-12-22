@@ -35,6 +35,7 @@ func NewCoreTools(core *coreclient.Client, chatID int64) *Static {
 			"quiet_start":            prop("string", "начало тихих часов HH:MM"),
 			"quiet_end":              prop("string", "конец тихих часов HH:MM"),
 			"free_ping_daily_budget": prop("integer", "сколько свободных пингов в день"),
+			"phone_limit_minutes":    prop("integer", "дневной лимит отвлечений в телефоне (игры, соцсети, видео), минут; 0 — без лимита. Когда он исчерпан, бот один раз напишет"),
 			"default_tone":           enumProp([]string{"gentle", "neutral", "energetic", "strict", "humorous"}, "тон сообщений"),
 			"persona":                prop("string", "как боту себя вести; «нет» — убрать"),
 			"pause_until":            prop("string", "YYYY-MM-DD или «нет» — снять паузу"),

@@ -22,9 +22,10 @@ func RestBase(mcpURL, fallback string) string {
 }
 
 type restClient struct {
-	name string
-	base string
-	http *http.Client
+	name  string
+	base  string
+	token string
+	http  *http.Client
 }
 
 func newRestClient(name, base string) *restClient {
@@ -49,6 +50,9 @@ func (c *restClient) do(ctx context.Context, method, path string, body any) (jso
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {

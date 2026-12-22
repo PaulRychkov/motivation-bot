@@ -100,6 +100,28 @@ var specs = map[string]spec{
 			)
 		},
 	},
+	"study_overview": {
+		title: func(c call) string { return "Смотрю учёбу: " + c.day("date") },
+		summary: func(c call) string {
+			o := c.object()
+			if o == nil {
+				return "данных об учёбе нет"
+			}
+			return joinFacts("учёба "+minutesOf(o["minutes"]), figuresIf("осталось карточек", scalarText(o["cards"])))
+		},
+		response: func(c call) []models.Field {
+			o := c.object()
+			if o == nil {
+				return nil
+			}
+			return fields(
+				"Учёба", minutesOf(o["minutes"]),
+				"Ответов", scalarText(o["answers"]),
+				"Осталось карточек", scalarText(o["cards"]),
+				"Следующий урок", scalarText(c.nested("next", "title")),
+			)
+		},
+	},
 	"report_event": {
 		title: func(c call) string {
 			if c.flag("cancelled") {
@@ -815,5 +837,5 @@ func SkillTitle(name string) string {
 
 var skillTitles = map[string]string{
 	"day": "Разбор дня", "goals": "Цели и тело", "nutrition": "Питание", "pomodoro": "Помидоры",
-	"settings": "Настройки бота", "sport": "Спорт", "tasks": "Задачи",
+	"settings": "Настройки бота", "sport": "Спорт", "study": "Учёба", "tasks": "Задачи",
 }

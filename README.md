@@ -170,6 +170,8 @@ foreground).
 | BOT_DAY_REPORT_TARGET_MINUTES | 360 | productive minutes that give the full "volume" part of the score |
 | BOT_POMODORO_REPORT_URL | = BOT_POMODORO_URL | base URL of the laptop activity report (`/api/v1/activity/report`), e.g. the pomodoro sync server |
 | BOT_POMODORO_REPORT_TOKEN | — | bearer token for that report (the sync server token); empty — no header and no offline activity sent to the pomodoro |
+| BOT_STUDY_URL | — | base URL of the study server of the learning repo (`/api/v1/brief`); empty — no study line in the day report and no `study_overview` tool |
+| BOT_STUDY_TOKEN | — | bearer token of the study server |
 | BOT_SELF_REVIEW_MINUTES | 60 | how often the bot checks its own new messages against the facts; it corrects or deletes the wrong ones |
 | BOT_CHAT_PORT | 8084 | chat-service port |
 | BOT_CHAT_CHAT_ID | 0 | chat_id of the profile shown in the chat (required by chat-service) |
@@ -297,6 +299,7 @@ At `day_report_min` of the profile (default `BOT_DAY_REPORT_MINUTES` = 22:00) th
 - band: night sleep and workouts, read from the `sleep` and `workout` phone events;
 - phone: the timeline above, or the last `phone.usage.snapshot` of the day when the timeline covers less than half of its app time;
 - nutrition: the day total and targets of the planner;
+- study: `GET {BOT_STUDY_URL}/api/v1/brief?date=YYYY-MM-DD` with `Authorization: Bearer <BOT_STUDY_TOKEN>`: minutes, answers, lessons and the study week. It gives one line of facts ("Учёба 25 мин: урок «…», 34 ответа, на этой неделе 3 дня из 5"); a day without study is mentioned only while the week goal is not reached. The time of the phone app `dev.rychkov.study` in the phone timeline is useful time;
 - the six previous days, rebuilt by the same code, for comparisons and "N days in a row".
 
 **Events need evidence.** A planned event is never shown as time spent just because it was planned. It happened when its start was confirmed (`event_runs`), the band recorded the workout or it was ticked off. It was missed when the user slept through it, worked at the laptop during it, answered "no", or the band brought no workout although the phone has synced past it. Otherwise its outcome stays unknown and the report does not mention it.
@@ -371,6 +374,8 @@ Rules enforced by code, not only by the prompt:
 **Real times of events.** The plan is nominal: an event can happen at any time. `event_runs` keeps what the user said (the "started" button or his own words through the agent tool `report_event`: start, end, or that the event did not happen), and a time he names replaces the one recorded before. `logic.RealizeEvents` joins these facts with the band workouts and moves the neighbours of a chain (preparation → gym → commute) along; an event that did not happen is left out, and so is the rest of a chain whose start the user denied.
 
 **Offline activity in the pomodoro.** Every five minutes core turns the realized offline events and the band workouts of the last seven days into segments (a phone that was silent for days brings its workouts late) (`logic.OfflineSegments`, never overlapping, the better known source wins) and sends them to the pomodoro sync server with `PUT /api/v1/activity/offline`, source `bot:<chat_id>`, only when the day changed since the last delivery (`offline_sync:<chat_id>` note). That is how the gym shows up there as useful activity and the road as activity outside the plan. The day report asks for the laptop's own segments only, so nothing is counted twice.
+
+**Daily phone limit.** `phone_limit_min` of the profile is a limit of distractions on the phone (games, social networks, video) the user sets for himself in the dialog ("не больше часа в телефоне"); without it nothing changes. When a `phone.usage.snapshot` shows the limit reached, core sends one `question` with reason `phone_limit`; a higher limit set later the same day is watched again.
 
 **Rest at the laptop.** Every proactive tick core asks for `GET /api/v1/activity/status`: first the live laptop pomodoro (`BOT_POMODORO_URL`), and when it is unreachable or not tracking, the pomodoro sync server (`BOT_POMODORO_REPORT_URL` with the day report token), which derives the same status from the activity segments the laptop writes every minute. When the tracker reports `kind=rest` for at least `BOT_LAPTOP_REST_NUDGE_MINUTES` (90) since `rest_since`, between the morning plan and the evening review of the profile, outside the phone rest window and outside events without pomodoros, and the pomodoro is not in a break, core sends a `question` with reason `laptop_rest` ("25 min of rest at the laptop (entertainment video: «…»). Planned: «…». Time to work — start a pomodoro."). The next one comes no earlier than `BOT_LAPTOP_REST_COOLDOWN_MINUTES` (240) later, and it also delays the other work nudges.
 

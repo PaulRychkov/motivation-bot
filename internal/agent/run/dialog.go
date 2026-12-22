@@ -190,5 +190,8 @@ func (s *Service) dialogSources(chatID int64, timezone string) []tools.Source {
 	if s.PomodoroBase != "" {
 		sources = append(sources, tools.NewPomodoroTools(s.PomodoroBase, resolve, clock))
 	}
+	if s.Cfg.StudyURL != "" {
+		sources = append(sources, tools.NewStudyTools(s.Cfg.StudyURL, s.Cfg.StudyToken, clock))
+	}
 	return sources
 }

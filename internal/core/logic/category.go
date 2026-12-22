@@ -2,6 +2,8 @@ package logic
 
 import "strings"
 
+const categoryStudy = "study"
+
 var categoryByPrefix = []struct {
 	prefix   string
 	category string
@@ -46,6 +48,7 @@ var categoryByPrefix = []struct {
 	{"com.ivi.", "video"},
 	{"ru.kinopoisk", "video"},
 	{"ru.rutube", "video"},
+	{"dev.rychkov.study", categoryStudy},
 }
 
 var gameKeywords = []string{"game", "clash", "royale", "pubg", "minecraft"}

@@ -12,11 +12,12 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/agent/skills"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/tools"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/worklog"
+	"github.com/PaulRychkov/motivation-bot/internal/config"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
 func TestDialogSourcesGiveFullToolset(t *testing.T) {
-	s := &Service{TasksBase: "http://tasks", PomodoroBase: "http://pomodoro"}
+	s := &Service{TasksBase: "http://tasks", PomodoroBase: "http://pomodoro", Cfg: config.Config{StudyURL: "http://study"}}
 	defs := tools.NewCombined(s.dialogSources(1, "Europe/Moscow")...).Definitions(context.Background())
 	have := map[string]bool{}
 	for _, d := range defs {
@@ -25,7 +26,7 @@ func TestDialogSourcesGiveFullToolset(t *testing.T) {
 	for _, name := range []string{
 		"get_profile", "update_profile", "get_day_report", "save_note", "get_journal", "read_chat",
 		"tasks_list_day", "tasks_find", "tasks_create_task", "tasks_update_task", "tasks_delete_task", "tasks_mark",
-		"pomodoro_status", "pomodoro_start", "pomodoro_control", "pomodoro_plan", "pomodoro_update_settings",
+		"pomodoro_status", "pomodoro_start", "pomodoro_control", "pomodoro_plan", "pomodoro_update_settings", "study_overview",
 	} {
 		if !have[name] {
 			t.Fatalf("в диалоге нет инструмента %s", name)
@@ -34,7 +35,7 @@ func TestDialogSourcesGiveFullToolset(t *testing.T) {
 
 	bare := &Service{}
 	for _, d := range tools.NewCombined(bare.dialogSources(1, "")...).Definitions(context.Background()) {
-		if strings.HasPrefix(d.Function.Name, "tasks_") || strings.HasPrefix(d.Function.Name, "pomodoro_") {
+		if strings.HasPrefix(d.Function.Name, "tasks_") || strings.HasPrefix(d.Function.Name, "pomodoro_") || strings.HasPrefix(d.Function.Name, "study_") {
 			t.Fatalf("без адресов сервисов их инструменты не нужны: %s", d.Function.Name)
 		}
 	}

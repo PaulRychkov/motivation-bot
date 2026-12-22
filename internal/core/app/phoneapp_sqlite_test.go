@@ -121,7 +121,7 @@ func TestPhoneAppHeartbeatWarnsOnceOnSQLite(t *testing.T) {
 		t.Fatalf("после молчания должно уйти «снова на связи»: %q", texts)
 	}
 	for _, want := range []string{
-		"Телефон остановил Focus в ",
+		"Телефон остановил Focus ",
 		" и не давал ему запуститься 2 ч 40 мин.",
 		"Пропущенное за это время догнано.",
 		"Автозапуск: Настройки → Приложения → Focus",

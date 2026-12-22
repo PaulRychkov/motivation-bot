@@ -10,7 +10,7 @@ A ReAct agent on an LLM via OpenRouter (OpenAI-compatible Chat Completions with 
 
 ## Agent tools
 
-- Internal (core REST): `get_profile`, `update_profile` (including `day_report_min`), `list_pending_interventions`, `set_intervention_outcome`, `save_note`, `get_effectiveness_stats`.
+- Internal (core REST): `get_profile`, `update_profile` (including `day_report_min` and `phone_limit_min`), `list_pending_interventions`, `set_intervention_outcome`, `save_note`, `get_effectiveness_stats`.
 - MCP: tasks (`:8081/mcp`) and pomodoro (`:8082/mcp`) clients via `modelcontextprotocol/go-sdk` (streamable HTTP); tools are proxied with `tasks_` / `pomodoro_` prefixes; an unavailable MCP does not break the dialog — the agent gets the error text.
 
 ## Prompts

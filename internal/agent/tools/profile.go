@@ -24,6 +24,9 @@ func ProfileView(p models.ChatProfile) map[string]any {
 	if p.QuietStartMin != nil && p.QuietEndMin != nil {
 		v["quiet_hours"] = clockText(*p.QuietStartMin) + "–" + clockText(*p.QuietEndMin)
 	}
+	if p.PhoneLimitMin != nil {
+		v["phone_limit_minutes"] = *p.PhoneLimitMin
+	}
 	if p.Persona != nil && *p.Persona != "" {
 		v["persona"] = *p.Persona
 	}
@@ -93,6 +96,16 @@ func ProfilePatch(args json.RawMessage, current models.ChatProfile) (map[string]
 			return nil, fmt.Errorf("free_ping_daily_budget — неотрицательное число")
 		}
 		patch["free_ping_daily_budget"] = int(n)
+	}
+	if v, ok := in["phone_limit_minutes"]; ok {
+		n, isNumber := v.(float64)
+		if s, _ := v.(string); v == nil || isNone(s) || isNumber && n == 0 {
+			patch["phone_limit_min"] = nil
+		} else if !isNumber || n < 1 || n > 1440 {
+			return nil, fmt.Errorf("phone_limit_minutes — минуты от 1 до 1440, 0 убирает лимит")
+		} else {
+			patch["phone_limit_min"] = int(n)
+		}
 	}
 	if v, ok := in["default_tone"].(string); ok && v != "" {
 		patch["default_tone"] = v

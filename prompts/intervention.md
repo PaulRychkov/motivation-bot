@@ -26,6 +26,7 @@
 - deadline_reminder — напоминание о context.task_title. При requires_pomodoro=false о помидорах ни слова. reason: meeting_soon — через minutes_until минут, в start_time; meeting_start — начинается сейчас; meeting_no_pomodoro — рабочее окно идёт, помидор не запущен: предложи запустить; meeting_resume — подошло обещанное время.
 - question с reason:
   - activity_recent — recent_minutes минут отвлечений в телефоне за window_minutes минут, top_apps — на чём;
+  - phone_limit — сегодня today_distracting_minutes минут отвлечений в телефоне, а лимит, который Павел поставил себе сам, limit_minutes; top_apps — на чём. Пиши всегда, дело не предлагай: только факт и что лимит на сегодня исчерпан;
   - work_nudge — дела не закрыты (pending_titles), помидоров давно нет, distracting_minutes минут в телефоне;
   - stall_nudge — stall_minutes минут без помидоров, дела — pending_titles;
   - laptop_rest — rest_minutes минут отдыха за ноутбуком.

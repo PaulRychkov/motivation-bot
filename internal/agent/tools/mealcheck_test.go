@@ -140,3 +140,36 @@ func TestAnUnfoundBrandAsksForTheOrdinaryProduct(t *testing.T) {
 		t.Errorf("with an ordinary product: %v, opened %d, %s", err, core.opened, out)
 	}
 }
+
+type lateBrands struct{ asked int }
+
+func (b *lateBrands) FindAll(_ context.Context, queries []brand.Query) []brand.Found {
+	b.asked++
+	out := make([]brand.Found, len(queries))
+	for i := range out {
+		if b.asked == 1 {
+			out[i].Err = context.DeadlineExceeded
+			continue
+		}
+		out[i] = brand.Found{OK: true, Food: models.BrandFood{Kcal: 43}}
+	}
+	return out
+}
+
+func TestABrandFoundLateIsStillUsed(t *testing.T) {
+	brands, desk := &lateBrands{}, &Desk{}
+	ask := func(product string) brand.Found {
+		return desk.lookup(context.Background(), brands, []brand.Query{{Brand: "Dr Pepper", Said: "др пеппер", Product: product}})[0]
+	}
+	if first := ask("др пеппер"); first.OK {
+		t.Fatalf("found at once: %+v", first)
+	}
+	for range 2 {
+		if again := ask("др пеппер газировка"); !again.OK || again.Food.Kcal != 43 {
+			t.Fatalf("the late answer is lost: %+v", again)
+		}
+	}
+	if brands.asked != 2 {
+		t.Errorf("%d searches", brands.asked)
+	}
+}

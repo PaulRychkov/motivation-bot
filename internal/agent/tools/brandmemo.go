@@ -2,55 +2,71 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/brand"
 	"github.com/PaulRychkov/motivation-bot/internal/portion"
 )
 
+const lateLookup = 15 * time.Second
+
 type searched struct {
-	said    string
-	product string
-	found   brand.Found
+	query brand.Query
+	found brand.Found
 }
 
-func (d *Desk) recall(q brand.Query) (brand.Found, bool) {
+func (w searched) late() bool { return errors.Is(w.found.Err, context.DeadlineExceeded) }
+
+func (d *Desk) recall(q brand.Query) (searched, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	for _, was := range d.brands {
-		if was.said != brandSaid(q) {
+	for i := len(d.brands) - 1; i >= 0; i-- {
+		was := d.brands[i]
+		if brandSaid(was.query) != brandSaid(q) {
 			continue
 		}
-		if _, same := portion.Named([]string{was.product}, q.Product); same || was.product == q.Product {
-			return was.found, true
+		if _, same := portion.Named([]string{was.query.Product}, q.Product); same || was.query.Product == q.Product {
+			return was, true
 		}
 	}
-	return brand.Found{}, false
+	return searched{}, false
 }
 
 func brandSaid(q brand.Query) string { return strings.ToLower(strings.TrimSpace(q.Said)) }
 
 func (d *Desk) lookup(ctx context.Context, brands Brands, queries []brand.Query) []brand.Found {
 	out := make([]brand.Found, len(queries))
-	var fresh []brand.Query
-	var at []int
+	var fresh, late []brand.Query
+	var freshAt, lateAt []int
 	for i, q := range queries {
-		if found, known := d.recall(q); known {
-			out[i] = found
-			continue
+		was, known := d.recall(q)
+		switch {
+		case !known:
+			fresh, freshAt = append(fresh, q), append(freshAt, i)
+		case was.late():
+			late, lateAt = append(late, was.query), append(lateAt, i)
+		default:
+			out[i] = was.found
 		}
-		fresh, at = append(fresh, q), append(at, i)
 	}
-	if len(fresh) == 0 {
-		return out
+	ask := func(ctx context.Context, asked []brand.Query, at []int) {
+		if len(asked) == 0 {
+			return
+		}
+		for k, found := range brands.FindAll(ctx, asked) {
+			out[at[k]] = found
+			d.mu.Lock()
+			d.brands = append(d.brands, searched{query: asked[k], found: found})
+			d.mu.Unlock()
+		}
 	}
-	for k, found := range brands.FindAll(ctx, fresh) {
-		out[at[k]] = found
-		d.mu.Lock()
-		d.brands = append(d.brands, searched{said: brandSaid(fresh[k]), product: fresh[k].Product, found: found})
-		d.mu.Unlock()
-	}
+	ask(ctx, fresh, freshAt)
+	soon, cancel := context.WithTimeout(ctx, lateLookup)
+	defer cancel()
+	ask(soon, late, lateAt)
 	return out
 }
 

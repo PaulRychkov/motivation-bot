@@ -296,7 +296,7 @@ func (s FormScope) eaten(ctx context.Context, items []mealItemArgs) ([]models.Me
 			counted := tables.ParseAmount(it.Amount)
 			queries = append(queries, brand.Query{
 				Brand: it.Brand, Said: it.BrandSaid, Product: strings.Join(append([]string{it.Name}, size...), " "), Message: s.Said,
-				Counted: counted.Count > 0 && !counted.Stated() && counted.Unit != portion.UnitPack && !counted.Unit.Volumetric(),
+				Counted: counted.Count > 0 && !counted.Bare && !counted.Stated() && counted.Unit != portion.UnitPack && !counted.Unit.Volumetric(),
 			})
 			branded = append(branded, i)
 			out[i].Label.Sized = len(size) > 0 || len(tables.SizeNames(it.Name)) > 0
@@ -315,6 +315,9 @@ func (s FormScope) eaten(ctx context.Context, items []mealItemArgs) ([]models.Me
 		it := &out[branded[k]]
 		if found.Err != nil {
 			s.logger().Warn("марка не найдена из-за ошибки поиска", zap.String("brand", queries[k].Brand), zap.String("product", queries[k].Product), zap.Error(found.Err))
+		}
+		if errors.Is(found.Err, brand.ErrNotBrand) {
+			continue
 		}
 		if !found.OK {
 			it.Generic = strings.TrimSpace(items[branded[k]].Generic)

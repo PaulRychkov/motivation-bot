@@ -137,6 +137,7 @@ func (t *turn) faults(lines []models.MealLine) models.MealFaults {
 			out.Foreign = append(out.Foreign, line.Name)
 			out.Wrong = append(out.Wrong, line.Name+": "+cmp.Or(v.Wrong, "состав взят от другой еды"))
 		case v.Wrong != "":
+			out.Misread = append(out.Misread, line.Name)
 			out.Wrong = append(out.Wrong, line.Name+": "+v.Wrong)
 		}
 	}

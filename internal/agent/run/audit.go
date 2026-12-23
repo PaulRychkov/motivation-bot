@@ -27,7 +27,7 @@ func (t *turn) audit(ctx context.Context, lines []models.MealLine) *audit {
 		case ctx.Err() == nil:
 			t.service.Log.Warn("запись о еде не сверена со словами", zap.Error(err))
 		}
-		t.desk.Suspect(faults.Foreign)
+		t.desk.Doubt(faults)
 		a.gaps = faults.Wrong
 	}()
 	return a

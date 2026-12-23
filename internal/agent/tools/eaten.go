@@ -101,7 +101,9 @@ func (s FormScope) revisionSaid(in reviseArgs) error {
 	var multiples []float64
 	for _, it := range in.Items {
 		if it.Like != nil {
-			multiples = append(multiples, it.Like.Pieces, it.Like.Times)
+			if !s.repairs(it.Name, *it.Like) {
+				multiples = append(multiples, it.Like.Pieces, it.Like.Times)
+			}
 			continue
 		}
 		figures = append(figures, it.Grams)
@@ -118,6 +120,17 @@ func (s FormScope) revisionSaid(in reviseArgs) error {
 		}
 	}
 	return nil
+}
+
+const (
+	repairLeast = 0.05
+	repairMost  = 20
+	repairHint  = "код прочитал эти слова так же, как в прошлый раз. Если по его словам съедено другое количество, поправь так: revise_meal с items [{name: «%s», like: {name: «%s», times: во сколько раз меньше или больше записанного}}]"
+)
+
+func (s FormScope) repairs(name string, like likeArgs) bool {
+	_, same := portion.Named([]string{name}, like.Name)
+	return same && like.Pieces == 0 && like.Times >= repairLeast && like.Times <= repairMost && s.Desk.misreads(name)
 }
 
 const (
@@ -209,7 +222,7 @@ func (m recordedMeal) compare(name string, like likeArgs) (string, portion.Compa
 	return m.positions[target].Name, compared, nil
 }
 
-func (m recordedMeal) changes(rows []models.MealRow, how map[string]string, verdict string) string {
+func (m recordedMeal) changes(rows []models.MealRow, how map[string]string, verdict string, misread func(string) bool) string {
 	var lines []string
 	taken := make([]bool, len(m.positions))
 	for _, row := range rows {
@@ -226,6 +239,8 @@ func (m recordedMeal) changes(rows []models.MealRow, how map[string]string, verd
 					line += " (" + note + ")"
 				}
 				lines = append(lines, line)
+			case note != "" && misread(row.Name):
+				lines = append(lines, fmt.Sprintf("%s: осталось %s г, %s ккал — "+repairHint, row.Name, figure(row.Grams), figure(row.Kcal), row.Name, row.Name))
 			case note != "":
 				lines = append(lines, fmt.Sprintf("%s: осталось %s г, %s ккал — %s выходит столько же, строка уже верна", row.Name, figure(row.Grams), figure(row.Kcal), note))
 			}
@@ -263,7 +278,7 @@ func (s FormScope) revise(ctx context.Context, in reviseArgs) (models.MealRevisi
 		if at, ok := portion.Named(before.names(), item.Name); ok {
 			was := before.positions[at]
 			item.Name = was.Name
-			if item.Generic != "" && was.Settled() && !s.Desk.suspected(was.Name) && !portion.Mentioned(item.Generic, s.Asked+"\n"+s.Said) {
+			if item.Generic != "" && was.Settled() && !s.Desk.ofAnother(was.Name) && !portion.Mentioned(item.Generic, s.Asked+"\n"+s.Said) {
 				return models.MealRevision{}, nil, fmt.Errorf("%s: состав уже взят именно для этой еды (из базы или со страницы марки), а «%s» Павел не называл; вызови без generic", was.Name, item.Generic)
 			}
 			if item.Amount != "" {
@@ -295,7 +310,7 @@ func (s FormScope) revise(ctx context.Context, in reviseArgs) (models.MealRevisi
 		return models.MealRevision{}, nil, err
 	}
 	if unread == nil && before.id == done.Record {
-		if report := before.changes(done.Rows, how, in.Verdict); report != "" {
+		if report := before.changes(done.Rows, how, in.Verdict, s.Desk.misreads); report != "" {
 			done.Answer += "\n" + report
 		}
 	}

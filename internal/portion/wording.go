@@ -220,6 +220,7 @@ func (t *Tables) dressing(f Food, group Group) bool {
 }
 
 func (t *Tables) nameTokens(text string, skip []string) []string {
+	text, _ = t.halved(text)
 	_, rest := t.FindModifiers(words(text))
 	_, rest = t.FindModifiers(dropStop(t.ReadSizes(rest).Remain))
 	return slices.DeleteFunc(rest, func(token string) bool {

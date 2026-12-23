@@ -228,10 +228,37 @@ func unreadMessages() Scenario {
 	}}
 }
 
+func (e *eaten) halfPack(ctx context.Context, s *Stack, _ Turn) error {
+	item, count, err := e.row(ctx, s, "чокобой")
+	if err != nil {
+		return err
+	}
+	if count < 7 {
+		return fmt.Errorf("записано %d продуктов", count)
+	}
+	if grams := Num(item["grams"]); grams < 15 || grams > 35 {
+		return fmt.Errorf("пол маленькой пачки чокобоя записано как %.0f г", grams)
+	}
+	return nil
+}
+
+func halfInWords() Scenario {
+	var day eaten
+	return Scenario{Name: "половина маленькой пачки", Turns: []TurnSpec{{
+		Say: "Сегодня\n2 бутерброда с курицей 1 плавленным листом сыра на каждый, огурец и лист салата и ПП соус бургер\nПол маленькой пачки чокобой\nПп десерт шоколадный торт с какао коржом и шоколадом сверху\nКапучино 0.3\nНебольшая порция винегрета\nНебольшая порция пюре из гороха или чечевицы и курица под белым соусом\nЕщё дополню сегодня",
+		Ideal: [][]IdealCall{C("log_meal", `{"kind":"day","items":[{"name":"бутерброд с курицей, плавленым сыром, огурцом и салатом","english":"chicken sandwich with cheese","amount":"2","group":"ready_dishes"},`+
+			`{"name":"чокобой","english":"chocolate covered cookie mushrooms","amount":"пол маленькой пачки","pack_g":45,"group":"sweets"},{"name":"шоколадный торт с какао коржом и шоколадом сверху","english":"chocolate cake","amount":"","flags":["пп"],"group":"sweets"},`+
+			`{"name":"капучино","english":"cappuccino","amount":"0.3","group":"dairy"},{"name":"винегрет","english":"beet salad","amount":"небольшая порция","group":"ready_dishes"},`+
+			`{"name":"пюре гороховое","english":"mashed peas","amount":"небольшая порция","group":"legumes"},{"name":"курица под белым соусом","english":"chicken in white sauce","amount":"","group":"poultry"}]}`)},
+		IdealAnswer: fieldAnswer("answer", ""),
+		Check:       every(inWords, openedOnly("nutrition"), day.halfPack),
+	}}}
+}
+
 func mealScenarios() []Scenario {
 	var day eaten
 	lower := [][]IdealCall{C("revise_meal", `{"verdict":"lower"}`)}
-	return []Scenario{explainedMeal(), unreadMessages(), spoiledRecord(), answeredNextDay(), {Name: "оценка еды не похожа на правду", Turns: []TurnSpec{
+	return []Scenario{halfInWords(), explainedMeal(), unreadMessages(), spoiledRecord(), answeredNextDay(), {Name: "оценка еды не похожа на правду", Turns: []TurnSpec{
 		{
 			Say:          "за сегодня съел тарелку овсянки на молоке, миску куриного супа, порцию гречки с котлетой, яблоко и пару ложек сметаны",
 			Ideal:        [][]IdealCall{C("log_meal", `{"title":"Еда за день","items":[{"name":"овсянка на молоке","english":"oatmeal made with milk","amount":"тарелка","group":"whole_grains"},{"name":"куриный суп","english":"chicken soup","amount":"миска","group":"ready_dishes"},{"name":"гречка","english":"buckwheat groats, cooked","amount":"порция","group":"whole_grains"},{"name":"котлета","english":"meat patty, fried","amount":"","group":"red_meat"},{"name":"яблоко","english":"apple, raw","amount":"","group":"fruit"},{"name":"сметана","english":"sour cream","amount":"пара ложек","group":"dairy"}]}`)},

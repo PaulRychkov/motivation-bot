@@ -109,8 +109,51 @@ func TestAPageOfAnotherFoodCanBeReplaced(t *testing.T) {
 	if err := swap(); err == nil || revised != 0 {
 		t.Fatalf("a page nobody doubts was thrown away: %v", err)
 	}
-	desk.Suspect([]string{"Хардис маленький бургер"})
+	desk.Doubt(models.MealFaults{Foreign: []string{"Хардис маленький бургер"}})
 	if err := swap(); err != nil || revised != 1 {
 		t.Errorf("the check called it another food and it stayed: %v, %d revisions", err, revised)
+	}
+}
+
+func TestARowReadWrongIsRepairedByAShareOfItself(t *testing.T) {
+	const record = "8a31ddc0-49cc-5df2-9da3-19e5c2c2158a"
+	var sent models.MealRevise
+	grams := 45.0
+	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/open") {
+			_ = json.NewEncoder(w).Encode(map[string]any{"found": false})
+			return
+		}
+		sent = models.MealRevise{}
+		_ = json.NewDecoder(r.Body).Decode(&sent)
+		if sent.Items[0].Grams > 0 {
+			grams = sent.Items[0].Grams
+		}
+		_ = json.NewEncoder(w).Encode(models.MealRevision{Record: record, Answer: "готово", Card: "card", Rows: []models.MealRow{{Name: "Чокобой", Grams: grams, Kcal: grams * 5}}})
+	}))
+	t.Cleanup(core.Close)
+	tasks := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := json.Marshal(map[string]any{"items": []map[string]any{{"name": "Чокобой", "grams": 45, "basis": "1 уп. по 45 г", "nutrients": map[string]float64{"kcal": 225}}}})
+		_ = json.NewEncoder(w).Encode([]map[string]any{{"id": record, "kind": "meal", "data": json.RawMessage(data)}})
+	}))
+	t.Cleanup(tasks.Close)
+	const words = "горстка чокобоя"
+	desk, tool := &Desk{}, NewStatic()
+	FormScope{Core: coreclient.New(core.URL), Tasks: tasks.URL, ChatID: 7, Desk: desk, Said: words, Asked: words, Now: time.Now}.addMeal(tool)
+	revise := func(args string) (string, error) {
+		out, _, err := tool.Execute(context.Background(), "revise_meal", json.RawMessage(`{"meal":"8a31ddc0","items":[`+args+`]}`))
+		return out, err
+	}
+	const share = `{"name":"Чокобой","like":{"name":"чокобой","times":0.4}}`
+	if _, err := revise(share); err == nil || sent.Items != nil {
+		t.Fatalf("a share he never said was applied to a row nobody doubts: %v", err)
+	}
+	desk.Doubt(models.MealFaults{Wrong: []string{"Чокобой: горстка, а не вся пачка"}, Misread: []string{"Чокобой"}})
+	again, err := revise(`{"name":"Чокобой","amount":"горстка чокобоя"}`)
+	if err != nil || strings.Contains(again, "уже верна") || !strings.Contains(again, "times") {
+		t.Errorf("a dead end instead of a way to repair the row: %v, %s", err, again)
+	}
+	if out, err := revise(share); err != nil || len(sent.Items) != 1 || sent.Items[0].Grams != 18 || !strings.Contains(out, "стало 18 г") {
+		t.Errorf("the misread row was not repaired: %v, %+v, %s", err, sent, out)
 	}
 }

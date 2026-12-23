@@ -81,6 +81,7 @@ type MealLine struct {
 type MealFaults struct {
 	Wrong   []string
 	Foreign []string
+	Misread []string
 	Unseen  []string
 }
 

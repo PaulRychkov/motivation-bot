@@ -26,23 +26,32 @@ import (
 const formShown = "Форма уже показана Павлу, он видит её целиком:\n%s\nНе пересказывай форму. Если в его сообщении есть вопрос или сведения, которых в форме нет (например, почему так вышло), ответь на это коротко; если сказать сверх формы нечего — ответь одним словом ГОТОВО."
 
 type Desk struct {
-	mu     sync.Mutex
-	shown  []string
-	told   map[string]bool
-	brands []searched
-	wrong  []string
+	mu      sync.Mutex
+	shown   []string
+	told    map[string]bool
+	brands  []searched
+	foreign []string
+	misread []string
 }
 
-func (d *Desk) Suspect(foods []string) {
+func (d *Desk) Doubt(faults models.MealFaults) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.wrong = append(d.wrong, foods...)
+	d.foreign = append(d.foreign, faults.Foreign...)
+	d.misread = append(d.misread, faults.Misread...)
 }
 
-func (d *Desk) suspected(food string) bool {
+func (d *Desk) ofAnother(food string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	_, found := portion.Named(d.wrong, food)
+	_, found := portion.Named(d.foreign, food)
+	return found
+}
+
+func (d *Desk) misreads(food string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_, found := portion.Named(d.misread, food)
 	return found
 }
 
@@ -425,7 +434,7 @@ const (
 	isoDay        = "2006-01-02"
 	wholeDay      = "day"
 	answerRule    = "Павлу уже показана карточка, не пересказывай её. Если он только рассказал, что ел, скажи одной фразой, что записано и сколько ккал. Если он пояснил или поправил, скажи, что именно изменилось: было и стало. Если он о чём-то спросил или сказал, как отвечать, ответь на это и так, как он велел. brands_not_found — у этих марок состав не взят, причина рядом, посчитан обычный продукт: скажи это прямо и причину не меняй. doubts — что в таблице сомнительно: тоже скажи. rows — строки записи и откуда каждое число: объясняй по ним и не приписывай себе ошибок, которых в них нет."
-	pieceGuess    = "если Павел назвал число штук («2», «3 штуки», «пара»), твоя оценка веса одной такой штуки в граммах по тому, что ты знаешь об этой еде; код возьмёт её, только если вес штуки не найден ни в базе, ни у производителя; иначе 0"
+	pieceGuess    = "если Павел назвал число штук («2», «3 штуки», «пара») или долю целой («пол пиццы», «четверть арбуза», «половина торта»), твоя оценка веса одной целой штуки в граммах по тому, что ты знаешь об этой еде; код возьмёт её, только если вес штуки не найден ни в базе, ни у производителя; иначе 0"
 	packGuess     = "если Павел назвал упаковку без веса («1/3 маленькой пачки», «банка»), твоя оценка веса целой такой упаковки этой еды в граммах; код возьмёт её, только если вес упаковки не найден у производителя; иначе 0"
 	itemStates    = "raw dry boiled steamed stewed fried deep_fried baked grilled canned cured"
 )
@@ -632,7 +641,7 @@ func (s FormScope) addMeal(to *Static) {
 				"remove":     prop("boolean", "true — этой еды не было, убрать строку"),
 				"grams":      prop("number", "вес этого продукта, только если Павел сам назвал граммы; из сравнения граммы не считай, для него like"),
 				"like": obj(map[string]any{
-					"name":   prop("string", "с чем Павел сравнил: другой продукт этой еды или любая еда; сам этот продукт, если речь о доле от него же"),
+					"name":   prop("string", "с чем Павел сравнил: другой продукт этой еды или любая еда; сам этот продукт, если речь о доле от него же или строка посчитана не так, как он сказал"),
 					"pieces": prop("number", "сколько штук того продукта он назвал: «как две котлеты» — 2; вместо times"),
 					"times":  prop("number", "во сколько раз от всей записанной позиции того продукта: «вдвое больше круассана» — 2, «половина той порции» — 0.5, «на треть больше» — 1.33; вместо pieces"),
 					"volume": prop("boolean", "true, если он сравнил объём или размер, а не вес"),

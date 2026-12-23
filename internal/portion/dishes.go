@@ -140,6 +140,7 @@ func (t *Tables) Generic(word string) bool {
 }
 
 func (t *Tables) Unknown(name string) []string {
+	name, _ = t.halved(name)
 	return slices.DeleteFunc(contentWords(name), func(w string) bool {
 		return len([]rune(w)) < stemLeast || strings.ContainsAny(w, "0123456789") || adjective(w) || t.vocabulary.has(w)
 	})

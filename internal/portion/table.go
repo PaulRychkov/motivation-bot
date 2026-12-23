@@ -74,6 +74,10 @@ var stopWords = map[string]bool{
 	"с": true, "со": true, "на": true, "в": true, "во": true, "из": true, "по": true, "под": true, "и": true, "у": true,
 	"к": true, "от": true, "для": true, "над": true, "за": true, "при": true, "или": true, "без": true, "of": true, "and": true,
 	"with": true, "in": true, "the": true,
+	"сверху": true, "снизу": true, "внутри": true, "снаружи": true, "поверх": true, "сбоку": true, "посередине": true, "между": true,
+	"отдельно": true, "вместе": true, "рядом": true, "вперемешку": true, "еще": true, "тоже": true, "также": true, "плюс": true,
+	"это": true, "этот": true, "эта": true, "там": true, "тут": true, "который": true, "которая": true, "которые": true, "которое": true,
+	"был": true, "была": true, "было": true, "были": true, "просто": true, "примерно": true, "около": true, "где": true,
 }
 
 func dropStop(tokens []string) []string {

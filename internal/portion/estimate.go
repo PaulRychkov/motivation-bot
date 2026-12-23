@@ -487,7 +487,7 @@ func (e *Estimator) grams(item *Item, r reading) {
 		}
 	}
 	times := countOrOne(count)
-	if count > 0 || amount.OfPack {
+	if count > 0 || amount.OfPack || amount.partOfOne() {
 		if each, how, ok := e.pieceGrams(item, r); ok {
 			evidence, sigma, scale := EvidenceCount, sigmaCount, r.scale
 			switch how {

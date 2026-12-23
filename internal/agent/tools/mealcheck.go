@@ -78,7 +78,7 @@ func (s FormScope) comparedWithWords(ctx context.Context, in models.MealReport) 
 		s.logger().Warn("таблица еды не сверена со словами", zap.Error(err))
 		return nil, false, nil
 	}
-	s.Desk.Suspect(faults.Foreign)
+	s.Desk.Doubt(faults)
 	wrong := faults.Wrong
 	if len(wrong) == 0 {
 		return nil, len(faults.Unseen) == 0, nil
@@ -121,7 +121,7 @@ func (s FormScope) stillWrong(ctx context.Context, lines []models.MealLine) stri
 		s.logger().Warn("запись о еде не сверена со словами", zap.Error(err))
 		return ""
 	}
-	s.Desk.Suspect(faults.Foreign)
+	s.Desk.Doubt(faults)
 	return strings.Join(faults.Wrong, "; ")
 }
 

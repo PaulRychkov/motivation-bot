@@ -80,6 +80,30 @@ func TestAVegetableInsideADishIsSliced(t *testing.T) {
 	}
 }
 
+func TestTheMeasureComesFromHisOwnWords(t *testing.T) {
+	tables := loaded(t)
+	message := "2 бутерброда с курицей 1 плавленным листом сыра на каждый, огурец и 3 дольки лимона"
+	others := []string{"бутерброд с курицей", "огурец"}
+	for _, c := range []struct{ name, amount, want string }{
+		{"плавленый сыр", "1", "1 листом"},
+		{"плавленый сыр", "1 ломтик", "1 ломтик"},
+		{"плавленый сыр", "20 г", "20 г"},
+		{"лимон", "3", "3 дольки"},
+		{"лимон", "2", "2"},
+	} {
+		if got := tables.Heard(message, c.name, "", c.amount, others).Amount; got != c.want {
+			t.Errorf("%s, %q became %q, want %q", c.name, c.amount, got, c.want)
+		}
+	}
+	e := &Estimator{Tables: tables}
+	if item := e.One(Line{Name: "сыр", Amount: "2", Group: "cheese"}, nil); item.Grams.Mid != 42 {
+		t.Errorf("two pieces of cheese weigh %v g, %s", item.Grams.Mid, item.Basis)
+	}
+	if item := e.One(Line{Name: "лимон", Amount: "1", Group: "fruit"}, nil); item.Grams.Mid < 40 {
+		t.Errorf("a whole lemon weighs %v g, %s", item.Grams.Mid, item.Basis)
+	}
+}
+
 func TestTheNameOfASauceIsKept(t *testing.T) {
 	tables := loaded(t)
 	for _, c := range []struct {

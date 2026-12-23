@@ -207,6 +207,8 @@ func (t *Tables) Heard(message, name, brand, amount string, others []string) Hea
 		out.Amount = fragment
 	case strings.TrimSpace(amount) != "" && read.Sizing.Same && !t.ParseAmount(amount).Sizing.Same:
 		out.Amount += amountDivider + samePortion
+	default:
+		out.Amount = t.withMeasure(amount, fragment)
 	}
 	tokens := words(fragment)
 	mods, _ := t.FindModifiers(tokens)

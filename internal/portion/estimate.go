@@ -33,6 +33,7 @@ const (
 	howPackGuessed   = "вес упаковки — оценка бота"
 	howWholePiece    = "штука не меньше обычной порции"
 	howPart          = "обычный вес"
+	howSlice         = "ломтик"
 	pieceGuessMost   = 2000
 
 	originSaid        = "цифра из твоих слов"
@@ -746,6 +747,11 @@ func (e *Estimator) pieceGrams(item *Item, r reading) (float64, string, bool) {
 	}
 	if guess := r.line.PieceGuess; guess > 0 && guess <= pieceGuessMost && unit != UnitPortion && unit != UnitPack {
 		return t.wholePiece(r, forms, group, guess, howGuessed, dishMatchLeast)
+	}
+	if unit == UnitPiece {
+		if grams, ok := t.slicedByNature(forms, group); ok {
+			return grams, howSlice, true
+		}
 	}
 	if unit.part() {
 		for _, f := range r.found {

@@ -54,6 +54,22 @@ func oneOfMeasure(text string) (Unit, bool) {
 	return unitAmong(tokens), true
 }
 
+func (t *Tables) withMeasure(amount, fragment string) string {
+	own, said := t.ParseAmount(amount), t.ParseAmount(fragment)
+	if own.Stated() || own.Count == 0 || said.Count > 0 && said.Count != own.Count {
+		return amount
+	}
+	if slices.ContainsFunc(words(amount), func(word string) bool { _, known := knownUnit(word); return known }) {
+		return amount
+	}
+	for _, word := range words(fragment) {
+		if _, ok := partUnit(word); ok {
+			return amount + " " + word
+		}
+	}
+	return amount
+}
+
 func measureOfName(name string) (Unit, bool) {
 	tokens := words(name)
 	at := slices.IndexFunc(tokens, oneMeasure.MatchString)
@@ -64,6 +80,14 @@ func measureOfName(name string) (Unit, bool) {
 		return UnitPiece, false
 	}
 	return unitAmong(tokens[:at+1]), true
+}
+
+func (t *Tables) slicedByNature(forms []wording, group Group) (float64, bool) {
+	if !slices.Contains([]Group{Cheese, RefinedGrains, WholeGrains, ProcessedMeat}, group) {
+		return 0, false
+	}
+	piece, fit := t.pieceOf(forms, UnitSlice)
+	return piece.Grams, fit > 0 && piece.Unit == pieceSliceUnit
 }
 
 func partOfFood(f Food, unit Unit) (float64, bool) {

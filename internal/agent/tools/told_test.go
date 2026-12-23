@@ -12,6 +12,7 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/agent/brand"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/coreclient"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
+	"github.com/PaulRychkov/motivation-bot/internal/portion"
 )
 
 func answeredNextMorning(t *testing.T) (*Static, *openedForms, time.Time) {
@@ -155,5 +156,28 @@ func TestARowReadWrongIsRepairedByAShareOfItself(t *testing.T) {
 	}
 	if out, err := revise(share); err != nil || len(sent.Items) != 1 || sent.Items[0].Grams != 18 || !strings.Contains(out, "стало 18 г") {
 		t.Errorf("the misread row was not repaired: %v, %+v, %s", err, sent, out)
+	}
+}
+
+func TestAnAdditionForEachIsCountedForAllOfThem(t *testing.T) {
+	const words = "Сегодня\n2 бутерброда с курицей 1 плавленным листом сыра на каждый, огурец\nкапучино 0.3"
+	for _, amount := range []string{"1 на каждый", "1 лист", ""} {
+		forms := &openedForms{}
+		srv := httptest.NewServer(forms)
+		tool := NewStatic()
+		FormScope{Core: coreclient.New(srv.URL), ChatID: 7, Desk: &Desk{}, Said: words, Asked: words, Now: time.Now}.addMeal(tool)
+		_, err := logMeal(t, tool, `{"items":[{"name":"бутерброд с курицей","english":"chicken sandwich","amount":"2","group":"ready_dishes"},{"name":"плавленый сыр","english":"processed cheese","amount":"`+amount+`","piece_g":17,"addition":true,"group":"cheese"},{"name":"капучино","english":"cappuccino","amount":"0.3","group":"dairy"}]}`)
+		srv.Close()
+		if err != nil {
+			t.Fatalf("%q: %v", amount, err)
+		}
+		items := forms.meals()[0].Items
+		tables, _ := portion.DefaultTables()
+		if got := tables.ParseAmount(items[1].Amount); got.Count != 2 {
+			t.Errorf("%q: the cheese for two sandwiches is %q", amount, items[1].Amount)
+		}
+		if items[0].Amount != "2" || items[2].Amount != "0.3" {
+			t.Errorf("%q: the neighbours changed: %q, %q", amount, items[0].Amount, items[2].Amount)
+		}
 	}
 }

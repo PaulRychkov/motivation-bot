@@ -27,6 +27,7 @@ var (
 type Heard struct {
 	Amount string
 	Flags  []string
+	Each   bool
 }
 
 type hearing struct {
@@ -199,6 +200,7 @@ func (t *Tables) Heard(message, name, brand, amount string, others []string) Hea
 		return Heard{Amount: amount}
 	}
 	out := Heard{Amount: amount}
+	_, _, out.Each = t.PerEach(fragment)
 	read := t.ParseAmount(fragment)
 	switch {
 	case strings.TrimSpace(amount) == "" && read.told():

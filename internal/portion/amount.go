@@ -267,7 +267,11 @@ func (t *Tables) readQuantity(text string) quantity {
 }
 
 func (t *Tables) ParseAmount(text string) Amount {
-	lower := spokenSpoons(t.plain(text))
+	lower, each := t.cutEach(spokenSpoons(t.plain(text)))
+	return t.readAmount(lower).times(each)
+}
+
+func (t *Tables) readAmount(lower string) Amount {
 	out := Amount{Unit: UnitPiece, Share: whole}
 	out.Sizing = t.ReadSizes(words(lower))
 	if at := likePattern.FindStringSubmatch(lower); at != nil && !out.Sizing.Same {

@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -69,6 +70,9 @@ func (s FormScope) amountSaid(name, amount string, recorded []string) (string, e
 	}
 	if figure := s.unsaid(tables, amount); figure != "" {
 		return "", fmt.Errorf("%s: в словах Павла нет числа %s; в amount идут только его слова", name, figure)
+	}
+	if bare, of, each := tables.PerEach(amount); each && of == 0 {
+		return "", fmt.Errorf("%s: допиши в amount, на сколько штук: «%s из 2»", name, bare)
 	}
 	others := slices.Clone(recorded)
 	if at, ok := portion.Named(recorded, name); ok {
@@ -333,9 +337,14 @@ func (s FormScope) eaten(ctx context.Context, items []mealItemArgs) ([]models.Me
 	}
 	for i, it := range items {
 		brandWords, others := it.Brand+" "+it.BrandSaid, slices.Delete(slices.Clone(names), i, i+1)
+		bare, of, each := tables.PerEach(it.Amount)
+		it.Amount = bare
 		it.Amount = tables.Spoken(it.Amount, it.Name, brandWords, others, s.Asked, s.Said)
 		heard := tables.Heard(s.Asked, it.Name, brandWords, it.Amount, others)
 		it.Amount = heard.Amount
+		if each || it.Addition && heard.Each {
+			it.Amount = tables.EachOf(it.Amount, cmp.Or(served(tables, items[:i], out), of))
+		}
 		for _, flag := range heard.Flags {
 			if !slices.Contains(it.Flags, flag) {
 				it.Flags = append(it.Flags, flag)
@@ -391,6 +400,15 @@ func (s FormScope) eaten(ctx context.Context, items []mealItemArgs) ([]models.Me
 		return nil, nil, fmt.Errorf("ещё не записано: состав этих марок из интернета не получен: %s. Добавь этим строкам generic — что это за обычный продукт без марки («бургер с говядиной», «кола») — и вызови log_meal ещё раз со всеми строками", strings.Join(nameless, "; "))
 	}
 	return out, gaps, nil
+}
+
+func served(tables *portion.Tables, before []mealItemArgs, read []models.MealItem) float64 {
+	for i := len(before) - 1; i >= 0; i-- {
+		if !before[i].Addition {
+			return tables.ParseAmount(read[i].Amount).Count
+		}
+	}
+	return 0
 }
 
 func (s FormScope) brandQuery(tables *portion.Tables, name, amount, official, said string) (brand.Query, bool) {

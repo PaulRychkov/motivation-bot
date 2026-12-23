@@ -68,6 +68,7 @@ type Item struct {
 	Origin        string
 	Scale         float64
 	Generic       string
+	Told          *Line     `json:",omitempty"`
 	Table         Nutrients `json:"-"`
 }
 
@@ -90,6 +91,11 @@ func (i Item) Variance() float64 {
 		g = 0
 	}
 	return g*g + i.Per100Sigma*i.Per100Sigma
+}
+
+func (i Item) WeighedAs(before Item) Item {
+	i.Grams, i.Evidence, i.Basis, i.Pieces, i.Scale = before.Grams, before.Evidence, before.Basis, before.Pieces, before.Scale
+	return i
 }
 
 func (i Item) Taught() bool { return !i.FirstEvidence.Stated() }

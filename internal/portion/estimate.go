@@ -297,7 +297,7 @@ func (e *Estimator) read(line Line, found []Food, history History) (reading, Ite
 	r.readLeftLiquid()
 	item := Item{
 		Name: strings.TrimSpace(line.Name), Dish: DishKey(t, line.Name), Group: t.ParseGroup(line.Group), State: ParseState(line.State),
-		Processing: line.Processing, Flags: line.Flags, Factor: 1, Generic: strings.TrimSpace(line.Generic),
+		Processing: line.Processing, Flags: line.Flags, Factor: 1, Generic: strings.TrimSpace(line.Generic), Told: &line,
 	}
 	r.powder, r.dry, r.drunk = t.formOf(line, amount)
 	switch {

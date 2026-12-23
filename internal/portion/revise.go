@@ -1,7 +1,6 @@
 package portion
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"math"
@@ -189,14 +188,27 @@ func (e *Estimate) Find(name string) (int, error) {
 }
 
 func (i Item) Line(amount, generic string) Line {
-	out := Line{Name: i.Name, Group: string(i.Group), State: string(i.State), Flags: i.Flags, Amount: amount, Processing: i.Processing, Generic: cmp.Or(generic, i.Generic)}
+	out := i.told()
 	if amount == "" {
 		out.Grams = i.Grams.Mid
+	} else {
+		out.Amount, out.Grams, out.Count = amount, 0, 0
+		out.Guess, out.GuessLow, out.GuessHigh = 0, 0, 0
 	}
 	if generic != "" {
-		out.Group, out.State = "", ""
+		out.Generic, out.Group, out.State = generic, "", ""
+		out.English, out.Brand, out.Query, out.Label, out.Per100 = "", "", "", Label{}, nil
+	}
+	return out
+}
+
+func (i Item) told() Line {
+	if i.Told != nil {
+		out := *i.Told
+		out.Name = i.Name
 		return out
 	}
+	out := Line{Name: i.Name, Group: string(i.Group), State: string(i.State), Flags: i.Flags, Processing: i.Processing, Generic: i.Generic}
 	if source, labelled := strings.CutPrefix(i.Origin, originLabel); labelled {
 		out.Per100, out.Label = i.Per100.Clone(), Label{Source: source}
 		if i.Pieces > 0 {

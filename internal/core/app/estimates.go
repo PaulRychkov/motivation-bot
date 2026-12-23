@@ -340,7 +340,11 @@ func (a *App) rereadItems(ctx context.Context, chatID int64, est *portion.Estima
 			return err
 		}
 		read := reader.Estimate(ctx, []portion.Line{est.Items[i].Line(it.Amount, it.Generic)})
-		est.Replace(i, read.Items[0], now)
+		item := read.Items[0]
+		if it.Amount == "" {
+			item = item.WeighedAs(est.Items[i])
+		}
+		est.Replace(i, item, now)
 	}
 	return nil
 }

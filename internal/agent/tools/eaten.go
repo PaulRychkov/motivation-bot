@@ -351,7 +351,7 @@ func (s FormScope) eaten(ctx context.Context, items []mealItemArgs) ([]models.Me
 			if it.Generic == "" {
 				nameless = append(nameless, it.Name)
 			}
-			gaps = append(gaps, brandGap(*it, queries[k].Said))
+			gaps = append(gaps, brandGap(*it, queries[k].Said, found.Err))
 			continue
 		}
 		it.Name = productName(it.Name, queries[k])
@@ -367,7 +367,7 @@ func (s FormScope) eaten(ctx context.Context, items []mealItemArgs) ([]models.Me
 		}
 	}
 	if len(nameless) > 0 {
-		return nil, nil, fmt.Errorf("ещё не записано: состав этих марок в интернете не нашёлся: %s. Добавь этим строкам generic — что это за обычный продукт без марки («бургер с говядиной», «кола») — и вызови log_meal ещё раз со всеми строками", strings.Join(nameless, "; "))
+		return nil, nil, fmt.Errorf("ещё не записано: состав этих марок из интернета не получен: %s. Добавь этим строкам generic — что это за обычный продукт без марки («бургер с говядиной», «кола») — и вызови log_meal ещё раз со всеми строками", strings.Join(nameless, "; "))
 	}
 	return out, gaps, nil
 }

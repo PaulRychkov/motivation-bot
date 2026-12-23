@@ -90,11 +90,11 @@ func TestNothingFoundIsRememberedForADay(t *testing.T) {
 		t.Fatalf("the empty result was not remembered: %+v", row)
 	}
 	w.clock.advance(23 * time.Hour)
-	if _, ok, err := w.finder.Find(context.Background(), q); ok || err != nil || w.llm.calls() != 1 {
+	if _, ok, err := w.finder.Find(context.Background(), q); ok || err != nil || w.llm.calls() != 2 {
 		t.Fatalf("within a day: ok=%v err=%v calls=%d", ok, err, w.llm.calls())
 	}
 	w.clock.advance(2 * time.Hour)
-	if _, ok, err := w.finder.Find(context.Background(), q); ok || err != nil || w.llm.calls() != 2 {
+	if _, ok, err := w.finder.Find(context.Background(), q); ok || err != nil || w.llm.calls() != 4 {
 		t.Fatalf("after a day: ok=%v err=%v calls=%d", ok, err, w.llm.calls())
 	}
 }
@@ -522,22 +522,15 @@ func TestCancelledCallerDoesNotSpoilTheSharedSearch(t *testing.T) {
 	}
 }
 
-func TestAProductMissedInACrowdIsFoundAlone(t *testing.T) {
-	llm := &fakeLLM{answer: func(req openrouter.ChatRequest, call int) (string, error) {
+func TestAProductMissedAtFirstIsFoundByTheSecondSearch(t *testing.T) {
+	w := newWorld(t, &fakeLLM{answer: func(_ openrouter.ChatRequest, call int) (string, error) {
 		if call == 1 {
-			return emptyForEveryProduct(req, call)
+			return replyWith(nil), nil
 		}
-		pages := make([][]pageClaim, productCount(req))
-		pages[0] = []pageClaim{goodClaim("http://" + siteA + "/zorvex")}
-		return replyWith(pages...), nil
-	}}
-	w := newWorld(t, llm)
+		return replyWith([]pageClaim{goodClaim("http://" + siteA + "/zorvex")}), nil
+	}})
 	w.site.serveHTML(siteA+"/zorvex", zorvexPage())
-	got := w.finder.FindAll(context.Background(), []Query{zorvexQuery(), {Brand: "Lumino", Said: "лумино", Product: "чипсы", Message: "чипсы лумино"}})
-	if !got[0].OK || !near(got[0].Food.Kcal, 452) {
-		t.Errorf("[0]: %+v", got[0])
-	}
-	if got[1].OK || !got[1].Food.Missing || llm.calls() != 2 {
-		t.Errorf("[1]: %+v after %d requests", got[1], llm.calls())
+	if food, ok, err := w.finder.Find(context.Background(), zorvexQuery()); err != nil || !ok || !near(food.Kcal, 452) || w.llm.calls() != 2 {
+		t.Errorf("food=%+v ok=%v err=%v calls=%d", food, ok, err, w.llm.calls())
 	}
 }

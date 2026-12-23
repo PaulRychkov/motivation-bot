@@ -4,9 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
 )
@@ -42,7 +43,7 @@ func TestSearchRequestUsesTheGatewaySearchTool(t *testing.T) {
 		t.Fatalf("messages: %+v", sent.Messages)
 	}
 	user := sent.Messages[1].Content
-	for _, want := range []string{"1. как написал пользователь: зорвекс; продукт: сухарики лосось сыр; бренд (догадка бота): Zorvex", `{"products":[{"n":1,"pages":`, "per_g", "quote", "variant"} {
+	for _, want := range []string{"Как написал пользователь: зорвекс; продукт: сухарики лосось сыр; бренд (догадка бота): Zorvex", `{"pages":[{"url":`, "per_g", "quote", "variant"} {
 		if !strings.Contains(user, want) {
 			t.Errorf("the prompt lacks %q:\n%s", want, user)
 		}
@@ -51,7 +52,7 @@ func TestSearchRequestUsesTheGatewaySearchTool(t *testing.T) {
 		t.Error("the user's whole message went to the gateway")
 	}
 	system := sent.Messages[0].Content
-	for _, want := range []string{"никогда не считай", "пустой список", "каждому продукту ищи отдельно"} {
+	for _, want := range []string{"никогда не считай", "пустой список", "другими словами"} {
 		if !strings.Contains(strings.ToLower(system), strings.ToLower(want)) {
 			t.Errorf("the system prompt lacks %q", want)
 		}
@@ -60,46 +61,33 @@ func TestSearchRequestUsesTheGatewaySearchTool(t *testing.T) {
 
 func TestParseAnswerIsTolerant(t *testing.T) {
 	for name, tc := range map[string]struct {
-		content  string
-		count    int
-		answered []bool
-		claims   []int
+		content string
+		claims  int
 	}{
-		"text around the json":                      {"Вот результат:\n```json\n{\"products\":[{\"n\":1,\"pages\":[{\"url\":\"http://a.test/x\"}]}]}\n```\nГотово.", 1, []bool{true}, []int{1}},
-		"numbers as strings with a comma and nulls": {`{"products":[{"n":"1","pages":[{"url":"http://a.test/x","kcal":"452,5 ккал","protein":null,"fat":"","carbs":"55","per_g":" 100 г","same_product":"да"}]}]}`, 1, []bool{true}, []int{1}},
-		"explicit empty list":                       {`{"products":[{"n":1,"pages":[]}]}`, 1, []bool{true}, []int{0}},
-		"null pages":                                {`{"products":[{"n":1,"pages":null}]}`, 1, []bool{true}, []int{0}},
-		"pages key absent":                          {`{"products":[{"n":1}]}`, 1, []bool{false}, []int{0}},
-		"product absent from the answer":            {`{"products":[{"n":2,"pages":[]}]}`, 2, []bool{false, true}, []int{0, 0}},
-		"products out of order":                     {`{"products":[{"n":2,"pages":[{"url":"http://b.test"}]},{"n":1,"pages":[]}]}`, 2, []bool{true, true}, []int{0, 1}},
-		"no numbers, by position":                   {`{"products":[{"pages":[{"url":"http://a.test"}]},{"pages":[]}]}`, 2, []bool{true, true}, []int{1, 0}},
-		"unknown number is ignored":                 {`{"products":[{"n":9,"pages":[]},{"n":1,"pages":[]}]}`, 1, []bool{true}, []int{0}},
-		"first answer of a number wins":             {`{"products":[{"n":1,"pages":[]},{"n":1,"pages":[{"url":"http://a.test"}]}]}`, 1, []bool{true}, []int{0}},
-		"a single product answered with pages":      {`{"pages":[{"url":"http://a.test"}]}`, 1, []bool{true}, []int{1}},
-		"a bare list for a single product":          {`[{"url":"http://a.test"},{"url":"http://b.test"}]`, 1, []bool{true}, []int{2}},
-		"quote as a list":                           {`{"products":[{"n":1,"pages":[{"url":"http://a.test","quote":["раз 1","два 2"]}]}]}`, 1, []bool{true}, []int{1}},
+		"plain":                       {`{"pages":[{"url":"http://a.test"}]}`, 1},
+		"text around the json":        {"Вот результат:\n```json\n{\"pages\":[{\"url\":\"http://a.test/x\"}]}\n```\nГотово.", 1},
+		"numbers as strings":          {`{"pages":[{"url":"http://a.test/x","kcal":"452,5 ккал","protein":null,"fat":"","carbs":"55","per_g":" 100 г","same_product":"да"}]}`, 1},
+		"explicit empty list":         {`{"pages":[]}`, 0},
+		"null pages":                  {`{"pages":null}`, 0},
+		"wrapped into products":       {`{"products":[{"n":1,"pages":[{"url":"http://a.test"}]}]}`, 1},
+		"wrapped and empty":           {`{"products":[{"n":1,"pages":[]}]}`, 0},
+		"a bare list":                 {`[{"url":"http://a.test"},{"url":"http://b.test"}]`, 2},
+		"quote as a list":             {`{"pages":[{"url":"http://a.test","quote":["раз 1","два 2"]}]}`, 1},
+		"cut in the middle of a page": {`{"pages":[{"url":"http://a.test"},{"url":"http://b.test"},{"url":"http://c.te`, 2},
+		"cut inside of a wrapper":     {`{"products":[{"n":1,"pages":[{"url":"http://a.test","kcal":452},{"url":"http://b.test","kc`, 1},
 	} {
-		got, err := parseAnswer(tc.content, tc.count)
-		if err != nil {
-			t.Errorf("%s: %v", name, err)
-			continue
-		}
-		answered, claims := make([]bool, len(got)), make([]int, len(got))
-		for i, p := range got {
-			answered[i], claims[i] = p.Answered, len(p.Claims)
-		}
-		if !slices.Equal(answered, tc.answered) || !slices.Equal(claims, tc.claims) {
-			t.Errorf("%s: answered=%v claims=%v, want %v %v", name, answered, claims, tc.answered, tc.claims)
+		if got, err := parseAnswer(tc.content); err != nil || len(got) != tc.claims {
+			t.Errorf("%s: %d pages, %v, want %d", name, len(got), err, tc.claims)
 		}
 	}
 }
 
 func TestParseAnswerReadsLooseValues(t *testing.T) {
-	got, err := parseAnswer(`{"products":[{"n":1,"pages":[{"url":"http://a.test/x","kcal":"452,5 ккал","protein":null,"fat":"","carbs":"55","per_g":" 100 г","same_product":"да","variant":1,"quote":["a","b"]}]}]}`, 1)
+	got, err := parseAnswer(`{"pages":[{"url":"http://a.test/x","kcal":"452,5 ккал","protein":null,"fat":"","carbs":"55","per_g":" 100 г","same_product":"да","variant":1,"quote":["a","b"]}]}`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := got[0].Claims[0]
+	c := got[0]
 	if !c.Kcal.Set || c.Kcal.Value != 452.5 || c.Protein.Set || c.Fat.Set || !c.Carbs.Set || c.PerGrams.Value != 100 {
 		t.Errorf("numbers: %+v", c)
 	}
@@ -109,18 +97,20 @@ func TestParseAnswerReadsLooseValues(t *testing.T) {
 }
 
 func TestParseAnswerRefusesWhatItCannotRead(t *testing.T) {
-	for _, content := range []string{"нет данных", `{"answer":"нет"}`, `{"products":`, ""} {
-		if _, err := parseAnswer(content, 1); !errors.Is(err, errUnreadable) {
+	for _, content := range []string{"нет данных", `{"answer":"нет"}`, `{"products":`, `{"products":[{"n":1}]}`, `{"pages":[{"url":"http://a.te`, ""} {
+		if _, err := parseAnswer(content); !errors.Is(err, errUnreadable) {
 			t.Errorf("%q: %v", content, err)
 		}
 	}
 }
 
-func TestSeveralProductsGoIntoOneRequestInTheOrderOfTheQueries(t *testing.T) {
-	w := newWorld(t, answering(replyWith(
-		[]pageClaim{goodClaim("http://" + siteA + "/zorvex")},
-		nil,
-	)))
+func TestEveryProductIsSearchedByItsOwnRequest(t *testing.T) {
+	w := newWorld(t, &fakeLLM{answer: func(req openrouter.ChatRequest, _ int) (string, error) {
+		if asksAbout(req, "зорвекс") {
+			return replyWith([]pageClaim{goodClaim("http://" + siteA + "/zorvex")}), nil
+		}
+		return replyWith(nil), nil
+	}})
 	w.site.serveHTML(siteA+"/zorvex", zorvexPage())
 	cachedQuery := Query{Brand: "Mellowa", Said: "меллова", Product: "батончик", Message: "батончик меллова"}
 	w.store.rows[cachedQuery.Key()] = modelsBrandFound(cachedQuery.Key(), 390, w.clock)
@@ -149,44 +139,46 @@ func TestSeveralProductsGoIntoOneRequestInTheOrderOfTheQueries(t *testing.T) {
 		t.Errorf("[3]: %+v", got[3])
 	}
 
-	if w.llm.calls() != 2 {
-		t.Fatalf("%d requests for one message, want one for all and one more for what was not found", w.llm.calls())
+	asked := map[string]int{}
+	for i := range w.llm.calls() {
+		for _, said := range []string{"зорвекс", "лумино", "меллова"} {
+			if asksAbout(w.llm.request(i), said) {
+				asked[said]++
+			}
+		}
 	}
-	if again := w.llm.request(1); productCount(again) != 1 || !strings.Contains(again.Messages[1].Content, "1. как написал пользователь: лумино") {
-		t.Errorf("the second request is not about the missed product alone: %s", again.Messages[1].Content)
-	}
-	request := w.llm.request(0)
-	user := request.Messages[1].Content
-	if productCount(request) != 2 || !strings.Contains(user, "1. как написал пользователь: зорвекс") || !strings.Contains(user, "2. как написал пользователь: лумино") || strings.Contains(user, "Mellowa") {
-		t.Errorf("the prompt does not list exactly the products left:\n%s", user)
-	}
-	if request.MaxTokens != 2000+1500*2 {
-		t.Errorf("max_tokens %d", request.MaxTokens)
+	if w.llm.calls() != 3 || asked["зорвекс"] != 1 || asked["лумино"] != 2 {
+		t.Errorf("%d requests %v, want one for the found product and two for the missed one", w.llm.calls(), asked)
 	}
 	if row, kept := w.store.row(second.Key()); !kept || !row.Missing {
-		t.Errorf("an explicitly empty list must be remembered as missing: %+v", row)
+		t.Errorf("a product searched twice in vain must be remembered as missing: %+v", row)
 	}
 }
 
-func TestProductMissingFromTheAnswerIsAnErrorAndIsNotRemembered(t *testing.T) {
-	w := newWorld(t, answering(`{"products":[{"n":1,"pages":[]}]}`))
-	other := Query{Brand: "Lumino", Said: "лумино", Product: "чипсы", Message: "лумино"}
-	got := w.finder.FindAll(context.Background(), []Query{zorvexQuery(), other})
-	if got[0].Err != nil || got[0].OK || !got[0].Food.Missing {
-		t.Errorf("[0]: %+v", got[0])
-	}
-	if !errors.Is(got[1].Err, ErrNoAnswer) || got[1].OK {
-		t.Errorf("[1]: %+v", got[1])
-	}
-	if _, saved := w.store.row(other.Key()); saved {
-		t.Error("a product the model skipped was remembered")
-	}
-	if _, saved := w.store.row(zorvexQuery().Key()); !saved {
-		t.Error("the answered product was not remembered")
+func TestAnUnreadableAnswerIsAskedAgain(t *testing.T) {
+	w := newWorld(t, &fakeLLM{answer: func(_ openrouter.ChatRequest, call int) (string, error) {
+		if call == 1 {
+			return "Не получилось оформить ответ", nil
+		}
+		return replyWith([]pageClaim{goodClaim("http://" + siteA + "/zorvex")}), nil
+	}})
+	w.site.serveHTML(siteA+"/zorvex", zorvexPage())
+	if food, ok, err := w.finder.Find(context.Background(), zorvexQuery()); err != nil || !ok || w.llm.calls() != 2 {
+		t.Fatalf("food=%+v ok=%v err=%v calls=%d", food, ok, err, w.llm.calls())
 	}
 }
 
-func TestModelFailureFailsEveryProductOfTheRequest(t *testing.T) {
+func TestAnUnreadableAnswerIsNotRememberedAsMissing(t *testing.T) {
+	w := newWorld(t, answering("Не получилось оформить ответ"))
+	if _, ok, err := w.finder.Find(context.Background(), zorvexQuery()); ok || !errors.Is(err, errUnreadable) || w.llm.calls() != 2 {
+		t.Fatalf("ok=%v err=%v calls=%d", ok, err, w.llm.calls())
+	}
+	if _, saved := w.store.row(zorvexQuery().Key()); saved {
+		t.Error("a product without an answer was remembered")
+	}
+}
+
+func TestModelFailureFailsEveryProduct(t *testing.T) {
 	w := newWorld(t, failing(errGatewayDown))
 	other := Query{Brand: "Lumino", Said: "лумино", Product: "чипсы", Message: "лумино"}
 	for i, f := range w.finder.FindAll(context.Background(), []Query{zorvexQuery(), other}) {
@@ -199,43 +191,42 @@ func TestModelFailureFailsEveryProductOfTheRequest(t *testing.T) {
 	}
 }
 
-func TestManyProductsAreSplitIntoRequests(t *testing.T) {
-	llm := &fakeLLM{answer: emptyForEveryProduct}
+func TestManyProductsAreSearchedSideBySideWithinTheLimit(t *testing.T) {
+	var mu sync.Mutex
+	running, most := 0, 0
+	llm := &fakeLLM{answer: func(openrouter.ChatRequest, int) (string, error) {
+		mu.Lock()
+		running++
+		most = max(most, running)
+		mu.Unlock()
+		time.Sleep(20 * time.Millisecond)
+		mu.Lock()
+		running--
+		mu.Unlock()
+		return replyWith(nil), nil
+	}}
 	w := newWorld(t, llm)
 	var queries []Query
-	var spoken []string
-	for _, name := range []string{"aldor", "belmo", "corvi", "dunex", "elvio", "farox", "gelto", "hovix"} {
-		spoken = append(spoken, name)
-		queries = append(queries, Query{Brand: strings.ToUpper(name), Said: name, Product: "батончик", Message: ""})
+	spoken := []string{"aldor", "belmo", "corvi", "dunex", "elvio", "farox", "gelto", "hovix"}
+	for _, name := range spoken {
+		queries = append(queries, Query{Brand: strings.ToUpper(name), Said: name, Product: "батончик", Message: strings.Join(spoken, " ")})
 	}
-	for i := range queries {
-		queries[i].Message = strings.Join(spoken, " ")
-	}
-	got := w.finder.FindAll(context.Background(), queries)
-	for i, f := range got {
+	for i, f := range w.finder.FindAll(context.Background(), queries) {
 		if f.Err != nil || f.OK || !f.Food.Missing || !strings.EqualFold(f.Food.Brand, spoken[i]) {
 			t.Errorf("[%d]: %+v", i, f)
 		}
 	}
-	if llm.calls() != 6 {
-		t.Fatalf("%d requests, want three and a second try of each", llm.calls())
-	}
-	var sizes []int
-	for i := range llm.calls() {
-		sizes = append(sizes, productCount(llm.request(i)))
-	}
-	slices.Sort(sizes)
-	if !slices.Equal(sizes, []int{2, 2, 3, 3, 3, 3}) {
-		t.Fatalf("request sizes %v", sizes)
+	if llm.calls() != len(spoken)*searchAttempts || most < 2 || most > searchesInParallel {
+		t.Fatalf("%d requests, %d at once", llm.calls(), most)
 	}
 }
 
 func TestTheSameProductTwiceInOneMessageIsSearchedOnce(t *testing.T) {
-	llm := &fakeLLM{answer: emptyForEveryProduct}
+	llm := &fakeLLM{answer: nothingFound}
 	w := newWorld(t, llm)
 	got := w.finder.FindAll(context.Background(), []Query{zorvexQuery(), zorvexQuery()})
-	if llm.calls() != 1 || productCount(llm.request(0)) != 1 {
-		t.Fatalf("requests=%d products=%d", llm.calls(), productCount(llm.request(0)))
+	if llm.calls() != searchAttempts {
+		t.Fatalf("requests=%d", llm.calls())
 	}
 	if got[0].Err != nil || got[1].Err != nil || !got[0].Food.Missing || !got[1].Food.Missing {
 		t.Fatalf("%+v", got)

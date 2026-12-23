@@ -21,7 +21,10 @@ func (t *turn) audit(ctx context.Context, lines []models.MealLine) *audit {
 	go func() {
 		defer close(a.done)
 		gaps, err := t.checkMeal(ctx, lines)
-		if err != nil && ctx.Err() == nil {
+		switch {
+		case err == nil:
+			t.service.Log.Info("запись о еде сверена со словами", zap.Stringer("run", t.attempt.run.ID()), zap.Int("gaps", len(gaps)))
+		case ctx.Err() == nil:
 			t.service.Log.Warn("запись о еде не сверена со словами", zap.Error(err))
 		}
 		a.gaps = gaps

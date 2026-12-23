@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -320,34 +319,22 @@ func zorvexPage() string {
 	return nutritionHTML("100", "452", "12,5", "20", "55")
 }
 
-func replyWith(products ...[]pageClaim) string {
-	type entry struct {
-		N     int         `json:"n"`
-		Pages []pageClaim `json:"pages"`
+func replyWith(pages []pageClaim) string {
+	if pages == nil {
+		pages = []pageClaim{}
 	}
-	entries := make([]entry, len(products))
-	for i, pages := range products {
-		if pages == nil {
-			pages = []pageClaim{}
-		}
-		entries[i] = entry{N: i + 1, Pages: pages}
-	}
-	raw, err := json.Marshal(map[string]any{"products": entries})
+	raw, err := json.Marshal(map[string]any{"pages": pages})
 	if err != nil {
 		panic(err)
 	}
 	return string(raw)
 }
 
-var numberedLine = regexp.MustCompile(`(?m)^\d+\. как написал пользователь:`)
-
-func productCount(req openrouter.ChatRequest) int {
-	return len(numberedLine.FindAllString(req.Messages[len(req.Messages)-1].Content, -1))
+func asksAbout(req openrouter.ChatRequest, said string) bool {
+	return strings.Contains(req.Messages[len(req.Messages)-1].Content, "Как написал пользователь: "+said+";")
 }
 
-func emptyForEveryProduct(req openrouter.ChatRequest, _ int) (string, error) {
-	return replyWith(make([][]pageClaim, productCount(req))...), nil
-}
+func nothingFound(openrouter.ChatRequest, int) (string, error) { return replyWith(nil), nil }
 
 var errGatewayDown = errors.New("gateway is down")
 

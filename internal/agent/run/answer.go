@@ -174,7 +174,9 @@ func (t *turn) ask(ctx context.Context, purpose string, req openrouter.ChatReque
 
 func (t *turn) mayAsk(ctx context.Context, _, question string) error {
 	t.keeper.Gaps = t.unsettled(ctx)
-	ruling, err := t.keeper.Rule(ctx, t.work, askedPrefix+question)
+	work := t.work
+	work.Asking = true
+	ruling, err := t.keeper.Rule(ctx, work, askedPrefix+question)
 	if err != nil {
 		return fmt.Errorf("вопрос не показан: %w", err)
 	}
@@ -198,7 +200,7 @@ func (t *turn) take(ctx context.Context, step react.Step) {
 		return
 	}
 	if step.Error != "" {
-		t.work.Failed = append(t.work.Failed, gate.Failure{Title: worklog.Tool(step.Name, step.Input, "", "").Title, Why: clipped(step.Error, inputKept)})
+		t.work.Failed = append(t.work.Failed, gate.Failure{Tool: step.Name, Title: worklog.Tool(step.Name, step.Input, "", "").Title, Why: clipped(step.Error, inputKept)})
 		return
 	}
 	s.recordWrite(t.attempt.chatID, step)
@@ -235,13 +237,13 @@ func (t *turn) rule(ctx context.Context, draft string) (react.Ruling, error) {
 		return react.Ruling{}, err
 	}
 	if ruling.Passed() {
-		t.reply = reply{text: text, permit: ruling.Permit}
-		return react.Ruling{Pass: true, Text: text}, nil
+		t.reply = reply{text: ruling.Text, permit: ruling.Permit}
+		return react.Ruling{Pass: true, Text: ruling.Text}, nil
 	}
 	if text != "" && !slices.Contains(t.attempt.order.Rejected, text) {
 		t.attempt.order.Rejected = append(t.attempt.order.Rejected, clipped(text, outputKept))
 	}
-	return react.Ruling{Note: gate.Note(ruling), Reasons: ruling.Reasons}, nil
+	return react.Ruling{Note: gate.Note(ruling), Reasons: ruling.Reasons, Act: ruling.Act}, nil
 }
 
 func saysDone(text string) bool {

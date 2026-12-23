@@ -59,7 +59,7 @@ func TestGateWithoutVocabularyRefusesEverything(t *testing.T) {
 }
 
 func TestOrdinaryFoodNeverReachesAnyService(t *testing.T) {
-	w := newWorld(t, answering(replyWith()))
+	w := newWorld(t, answering(replyWith(nil)))
 	for _, q := range []Query{
 		gateQuery("Курица", "куриная ножка", "съел куриная ножка"),
 		gateQuery("Каша", "каша", "съел каша"),

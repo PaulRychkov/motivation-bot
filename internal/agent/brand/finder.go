@@ -55,11 +55,11 @@ type Finder struct {
 }
 
 const (
-	defaultSearchTimeout = 110 * time.Second
+	defaultSearchTimeout = 45 * time.Second
 	defaultPageTimeout   = 10 * time.Second
 	defaultMissingTTL    = 24 * time.Hour
 	defaultFoundTTL      = 180 * 24 * time.Hour
-	productsPerRequest   = 3
+	searchesInParallel   = 6
 	pagesInParallel      = 4
 	searchAttempts       = 2
 	storeMargin          = 10 * time.Second
@@ -77,11 +77,10 @@ type flight struct {
 }
 
 type job struct {
-	key     string
-	query   Query
-	flight  *flight
-	seen    []candidate
-	retried bool
+	key    string
+	query  Query
+	flight *flight
+	seen   []candidate
 }
 
 func (f *Finder) searchTimeout() time.Duration {
@@ -205,11 +204,14 @@ func (f *Finder) resolve(ctx context.Context, jobs []job) {
 			f.finish(j, models.BrandFood{}, false, errUnfinished)
 		}
 	}()
+	slots := make(chan struct{}, searchesInParallel)
 	var wg sync.WaitGroup
-	misses := f.answerFromCache(ctx, jobs)
-	for start := 0; start < len(misses); start += productsPerRequest {
-		batch := misses[start:min(start+productsPerRequest, len(misses))]
-		wg.Go(func() { f.discover(ctx, batch) })
+	for _, j := range f.answerFromCache(ctx, jobs) {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			f.discover(ctx, j)
+		})
 	}
 	wg.Wait()
 }
@@ -242,41 +244,26 @@ func (f *Finder) fresh(row models.BrandFood) bool {
 	return f.now().Sub(row.FoundAt) < ttl
 }
 
-func (f *Finder) discover(ctx context.Context, batch []job) {
-	if missed := f.attempt(ctx, batch, len(batch) > 1); len(missed) > 0 {
-		f.attempt(ctx, missed, false)
+func (f *Finder) discover(ctx context.Context, j job) {
+	for left := searchAttempts - 1; !f.attempt(ctx, &j, left == 0 || ctx.Err() != nil); left-- {
 	}
 }
 
-func (f *Finder) attempt(ctx context.Context, batch []job, again bool) []job {
-	queries := make([]Query, len(batch))
-	for i, j := range batch {
-		queries[i] = j.query
-	}
-	answers, err := f.ask(ctx, queries)
+func (f *Finder) attempt(ctx context.Context, j *job, last bool) bool {
+	answer, err := f.ask(ctx, j.query)
 	if err != nil {
-		f.logger().Warn("поиск продуктов бренда не удался", zap.Int("products", len(batch)), zap.Error(err))
-		if again && ctx.Err() == nil {
-			return batch
+		f.logger().Warn("поиск продукта бренда не удался", zap.String("key", j.key), zap.Error(err))
+		if !last && worthRepeating(err) {
+			return false
 		}
-		for _, j := range batch {
-			f.finish(j, models.BrandFood{}, false, err)
-		}
-		return nil
+		f.finish(*j, models.BrandFood{}, false, err)
+		return true
 	}
-	done := make([]bool, len(batch))
-	var wg sync.WaitGroup
-	for i := range batch {
-		wg.Go(func() { done[i] = f.conclude(ctx, &batch[i], answers[i], again) })
-	}
-	wg.Wait()
-	var missed []job
-	for i, j := range batch {
-		if !done[i] {
-			missed = append(missed, j)
-		}
-	}
-	return missed
+	return f.conclude(ctx, j, answer, last)
+}
+
+func worthRepeating(err error) bool {
+	return errors.Is(err, errUnreadable) || errors.Is(err, errEmptyAnswer)
 }
 
 func gathered(seen, fresh []candidate) []candidate {
@@ -289,23 +276,16 @@ func gathered(seen, fresh []candidate) []candidate {
 	return out
 }
 
-func (f *Finder) conclude(ctx context.Context, j *job, answer productPages, again bool) bool {
-	if !answer.Answered {
-		if !again {
-			f.finish(*j, models.BrandFood{}, false, ErrNoAnswer)
-		}
-		return !again
-	}
-	j.seen = gathered(j.seen, screenAll(answer.Claims))
+func (f *Finder) conclude(ctx context.Context, j *job, claims []claim, last bool) bool {
+	j.seen = gathered(j.seen, screenAll(claims))
 	f.confirm(ctx, j.query, j.seen)
 	unreachable := slices.ContainsFunc(j.seen, func(c candidate) bool { return c.Unreachable })
 	food, ok, contested := settle(j.key, j.query, j.seen, f.now())
 	fetched := len(group(j.seen).fetched())
 	f.logger().Info("продукт бренда",
-		zap.String("key", j.key), zap.Int("claimed", len(answer.Claims)), zap.Int("checked", len(j.seen)), zap.Int("fetched", fetched),
+		zap.String("key", j.key), zap.Int("claimed", len(claims)), zap.Int("checked", len(j.seen)), zap.Int("fetched", fetched),
 		zap.Bool("found", ok), zap.Bool("contested", contested))
-	if !ok && (again || contested && !j.retried) {
-		j.retried = true
+	if !ok && !last {
 		return false
 	}
 	if !ok && unreachable {

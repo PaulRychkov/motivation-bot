@@ -73,7 +73,7 @@ func piecesRequest(model string, q Query, food models.BrandFood) openrouter.Chat
 			{Role: "user", Content: prompt},
 		},
 		Tools:     []openrouter.Tool{openrouter.ServerTool(searchToolType, map[string]any{"mode": searchToolMode})},
-		MaxTokens: tokensForFraming + tokensPerProduct,
+		MaxTokens: searchTokens,
 	}
 }
 
@@ -88,12 +88,11 @@ func (f *Finder) piecesOf(ctx context.Context, q Query, food models.BrandFood) (
 		f.logger().Warn("поиск веса штуки не удался", zap.String("key", food.Key), zap.Error(err))
 		return food, false
 	}
-	answers, err := parseAnswer(reply.Content, 1)
-	if err != nil || len(answers) == 0 {
+	claims, err := parseAnswer(reply.Content)
+	if err != nil {
 		f.logger().Warn("ответ о весе штуки не прочитан", zap.String("key", food.Key), zap.Error(err))
 		return food, false
 	}
-	claims := answers[0].Claims
 	weights := make([]float64, len(claims))
 	var wg sync.WaitGroup
 	for i := range claims[:min(len(claims), pagesAtMost)] {

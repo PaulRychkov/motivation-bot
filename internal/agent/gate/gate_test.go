@@ -132,3 +132,57 @@ func TestATableOfFoodNeedsWords(t *testing.T) {
 		t.Fatalf("a table without a word passed: %+v, %v", r, err)
 	}
 }
+
+func TestARequestToCheckTheRecordIsCutFromTheAnswer(t *testing.T) {
+	const phrase = "Если торт весил иначе — скажи."
+	o := &oracle{answers: []string{`{"about_food":true,"asks_back":["` + phrase + `"],"done":true}`}}
+	r, err := keeper(o, "это бред").Rule(context.Background(), Work{}, "Торт взял 120 г, обычный кусок. "+phrase)
+	if err != nil || !r.Passed() || r.Text != "Торт взял 120 г, обычный кусок." || !r.Permit.Covers(r.Text) {
+		t.Fatalf("ruling %+v, %v", r, err)
+	}
+}
+
+func TestAnAnswerThatOnlyAsksBackIsHeld(t *testing.T) {
+	const phrase = "Что именно тебе кажется нереалистичным?"
+	o := &oracle{answers: []string{`{"asks_back":"` + phrase + `","done":true}`}}
+	r, err := keeper(o, "это бред").Rule(context.Background(), Work{}, phrase)
+	if err != nil || r.Passed() || r.Reasons[0] != onlyAsksBack {
+		t.Fatalf("ruling %+v, %v", r, err)
+	}
+}
+
+func TestAQuestionWithButtonsKeepsItsWords(t *testing.T) {
+	const question = "Какой торт ты ел?"
+	o := &oracle{answers: []string{`{"asks_back":["` + question + `"],"done":true}`}}
+	r, err := keeper(o, "съел торт").Rule(context.Background(), Work{Asking: true}, question)
+	if err != nil || !r.Passed() || r.Text != question {
+		t.Fatalf("ruling %+v, %v", r, err)
+	}
+}
+
+func TestAnAnswerAboutFoodWaitsForTheRecordToBeRepaired(t *testing.T) {
+	const gap = "капучино: он сказал 0.3, в таблице 93 г"
+	passes := `{"about_food":true,"done":true}`
+	o := &oracle{answers: []string{passes, passes, passes, passes, `{"about_food":false,"done":true}`}}
+	k := keeper(o, "откуда столько калорий")
+	k.Gaps = []string{gap}
+	for range pressesMost {
+		r, err := k.Rule(context.Background(), Work{}, "Капучино 37 ккал.")
+		if err != nil || r.Passed() || !r.Act || !strings.Contains(r.Reasons[0], gap) {
+			t.Fatalf("ruling %+v, %v", r, err)
+		}
+	}
+	if r, err := k.Rule(context.Background(), Work{}, "Капучино 37 ккал."); err != nil || !r.Passed() {
+		t.Fatalf("the judge has the last word after %d holds: %+v, %v", pressesMost, r, err)
+	}
+	tried := keeper(o, "откуда столько калорий")
+	tried.Gaps = []string{gap}
+	if r, err := tried.Rule(context.Background(), Work{Failed: []Failure{{Tool: "revise_meal", Title: "Правка еды", Why: "нет такой строки"}}}, "Капучино исправить не вышло."); err != nil || !r.Passed() {
+		t.Fatalf("a refused repair is explained to him: %+v, %v", r, err)
+	}
+	other := keeper(o, "какая завтра погода")
+	other.Gaps = []string{gap}
+	if r, err := other.Rule(context.Background(), Work{}, "Завтра снег."); err != nil || !r.Passed() {
+		t.Fatalf("an answer about something else is not held: %+v, %v", r, err)
+	}
+}

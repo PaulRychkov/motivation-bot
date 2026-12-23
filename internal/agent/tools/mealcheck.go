@@ -120,11 +120,21 @@ func (s FormScope) stillWrong(ctx context.Context, lines []models.MealLine) stri
 	return strings.Join(wrong, "; ")
 }
 
-func brandGap(it models.MealItem, brand string) string {
-	if it.Generic != "" {
-		return fmt.Sprintf("%s (%s), взят состав обычного: %s", it.Name, brand, it.Generic)
+const (
+	brandAbsent     = "в интернете не нашлось"
+	brandUnfinished = "поиск в интернете не закончился, в следующий раз поищется снова"
+)
+
+func brandGap(it models.MealItem, brand string, failure error) string {
+	why := brandAbsent
+	if failure != nil {
+		why = brandUnfinished
 	}
-	return fmt.Sprintf("%s (%s)", it.Name, brand)
+	gap := fmt.Sprintf("%s (%s): %s", it.Name, brand, why)
+	if it.Generic != "" {
+		gap += "; взят состав обычного: " + it.Generic
+	}
+	return gap
 }
 
 func LinesText(lines []models.MealLine) string {

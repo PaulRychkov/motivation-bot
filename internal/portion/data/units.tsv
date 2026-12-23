@@ -8,3 +8,6 @@ name_ru	name_en	aliases	unit	amount	amount_unit	source
 Столовая ложка	Tablespoon	ст. л.,ст.л.,столовая ложка,tbsp,tablespoon	tbsp	15	ml	metric tablespoon, 15 ml
 Гранёный стакан до края	Faceted glass, to the brim	гранёный стакан,стакан,glass	glass	250	ml	faceted glass of 250 ml to the brim, https://www.rbc.ru/life/news/68d3f1559a7947c2dfd16033 (secondary source, plain fact)
 Чашка	Cup	чашка,cup	cup	240	ml	nutrition labelling cup, 240 ml (US FDA 21 CFR 101.9)
+Лист зелени	Leaf	лист,leaf	leaf	8	g	USDA FNDDS 2017-2018 (survey foods; weights are grams of edible portion as consumed per FNDDS 2017-2018 documentation, FoodWeights section), code 75113000 Lettuce, raw: portion 1 leaf=8 g; used for a leaf of a vegetable that has no row of its own in pieces.tsv
+Зубчик	Clove	зубчик,clove	clove	3	g	USDA FNDDS 2017-2018 (survey foods; weights are grams of edible portion as consumed per FNDDS 2017-2018 documentation, FoodWeights section), code 75111500 Garlic, raw: portion 1 clove=3 g
+Веточка	Sprig	веточка,sprig	sprig	1	g	USDA FNDDS 2017-2018 (survey foods; weights are grams of edible portion as consumed per FNDDS 2017-2018 documentation, FoodWeights section), code 75119000 Parsley, raw: portion 1 sprig=1 g; the same in code 75109550 Cilantro, raw

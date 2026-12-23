@@ -335,6 +335,10 @@ func (s FormScope) eaten(ctx context.Context, items []mealItemArgs) ([]models.Me
 		items[i].Name, items[i].Amount = figureOutOfName(items[i].Name, items[i].Amount, items[i].Brand+" "+items[i].BrandSaid)
 		names[i] = items[i].Name
 	}
+	for i := range items {
+		names[i] = tables.TitleOfSauce(names[i], slices.Delete(slices.Clone(names), i, i+1), s.Asked, s.Said)
+		items[i].Name = names[i]
+	}
 	for i, it := range items {
 		brandWords, others := it.Brand+" "+it.BrandSaid, slices.Delete(slices.Clone(names), i, i+1)
 		bare, of, each := tables.PerEach(it.Amount)

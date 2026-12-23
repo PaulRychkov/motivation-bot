@@ -313,6 +313,10 @@ func (t *Tables) readAmount(lower string) Amount {
 		out.Unit = UnitPack
 	case out.Single:
 		out.Count = whole
+	case !eaten.measured() && out.Share == whole:
+		if unit, one := oneOfMeasure(lower); one {
+			out.Count, out.Unit = whole, unit
+		}
 	}
 	if eaten.measured() {
 		times := whole

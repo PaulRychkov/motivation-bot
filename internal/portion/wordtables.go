@@ -339,8 +339,12 @@ func pieceUnitFits(rowUnit string, u Unit) bool {
 	switch u {
 	case UnitPiece:
 		return rowUnit == "piece" || rowUnit == "segment" || rowUnit == "serving"
-	case UnitSlice:
-		return rowUnit == pieceSliceUnit || rowUnit == "piece"
+	case UnitSlice, UnitRing:
+		return rowUnit == string(u) || rowUnit == pieceSliceUnit || rowUnit == "piece"
+	case UnitLeaf:
+		return rowUnit == string(u) || rowUnit == pieceSliceUnit
+	case UnitClove, UnitSprig:
+		return rowUnit == string(u)
 	case UnitTeaspoon, UnitDessertSpoon, UnitTablespoon:
 		return rowUnit == pieceSpoonUnit
 	case UnitPack:
@@ -356,7 +360,7 @@ func (t *Tables) FindPiece(query []string, u Unit) (PieceRow, float64) {
 		if !pieceUnitFits(r.Unit, u) {
 			continue
 		}
-		if score := nameScore(query, r.phrases); score >= pieceMatchLeast && score > bestScore {
+		if score := nameScore(query, r.phrases); score >= pieceMatchLeast && (score > bestScore || score == bestScore && r.Unit == string(u) && best.Unit != r.Unit) {
 			best, bestScore = r, score
 		}
 	}

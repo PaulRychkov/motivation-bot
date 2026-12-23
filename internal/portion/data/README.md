@@ -8,7 +8,7 @@ Tab-separated tables embedded into the `portion` package. Every row of every tab
 
 `densities.tsv`: grams per millilitre for foods that people state in millilitres, spoons or glasses. Sources are FNDDS 2017-2018 portion rows (each row names the FNDDS food code and the portion it was computed from) and a few liquids from standard tables. Used to turn «300 мл» and «2 ложки» into grams.
 
-`units.tsv`: household units in millilitres or grams: metric teaspoon (5 ml), dessert spoon (10 ml), tablespoon (15 ml), the faceted glass, the nutrition-labelling cup (240 ml, US FDA 21 CFR 101.9) and chicken egg categories (GOST 31654-2012, midpoints of the printed weight ranges).
+`units.tsv`: household units in millilitres or grams: metric teaspoon (5 ml), dessert spoon (10 ml), tablespoon (15 ml), the faceted glass, the nutrition-labelling cup (240 ml, US FDA 21 CFR 101.9), a leaf, a clove and a sprig (FNDDS 2017-2018) and chicken egg categories (GOST 31654-2012, midpoints of the printed weight ranges).
 
 `references.tsv`: objects of known size that can be seen in a photo and used for scale: bank card (ISO/IEC 7810 ID-1), A4 sheet (ISO 216), standard 12 fl oz can, circulation coins (Bank of Russia specifications) and typical plate diameters. The plate rows are typical ranges of retail sets: no standard exists, and the rows say so.
 
@@ -20,7 +20,7 @@ Tab-separated tables embedded into the `portion` package. Every row of every tab
 
 `ordinary.txt`: words of ordinary food and of talk about food. It carries no numbers. A word that is neither here nor in a name of any table may be a brand; a name made only of these words is never looked up on the web.
 
-`pieces.tsv`: grams of one piece (an egg, a cutlet, a slice of bread, a cucumber, a sausage). Sources are USDA FNDDS 2017-2018 portion weights (edible part as consumed, the `basis` column says `edible`), USDA FoodData Central SR Legacy, GOST 31654-2012 and 33394-2015, Rospotrebnadzor sampling norms and Nutrition Australia leaflets. Brand and crowd-sourced rows (Open Food Facts) were dropped on purpose.
+`pieces.tsv`: grams of one piece (an egg, a cutlet, a slice of bread, a cucumber, a sausage). The unit column tells a whole thing (`piece`) from a part of it (`slice`, `leaf`, `clove`, `sprig`, `ring`): a part is never counted as a whole portion. Sources are USDA FNDDS 2017-2018 portion weights (edible part as consumed, the `basis` column says `edible`), USDA FoodData Central SR Legacy, GOST 31654-2012 and 33394-2015, Rospotrebnadzor sampling norms and Nutrition Australia leaflets. Brand and crowd-sourced rows (Open Food Facts) were dropped on purpose.
 
 `sizes.tsv`: size and count words as data: a factor of the usual portion («немного», «маленький», «большой», «пара») and number words. Factors come from Kang 2019 and Schlundt et al., Public Health Nutrition 2007;10(3):245-251 (small and large portion against medium), and from the National Cancer Institute Diet History Questionnaire coding page (medium is the reference portion). The «как вчера» row has no factor: it asks for the last recorded portion of the same dish.
 

@@ -92,7 +92,7 @@ func dishUnitFits(row DishRow, u Unit) bool {
 		return row.Served()
 	case UnitPack:
 		return row.Unit == string(UnitPack)
-	case UnitPiece, UnitSlice:
+	case UnitPiece, UnitSlice, UnitRing:
 		return row.Unit == string(UnitPiece) || row.Unit == string(UnitSlice)
 	}
 	return false

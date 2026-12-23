@@ -160,13 +160,12 @@ const (
 var unitAliases = map[string]Unit{
 	"шт": UnitPiece, "штука": UnitPiece, "штуки": UnitPiece, "штук": UnitPiece, "piece": UnitPiece, "pieces": UnitPiece, "pcs": UnitPiece, "pc": UnitPiece,
 	"item": UnitPiece, "items": UnitPiece, "кусок": UnitPiece, "куска": UnitPiece, "кусочек": UnitPiece, "кусочка": UnitPiece,
-	"кольцо": UnitSlice, "кольца": UnitSlice, "колечко": UnitSlice, "колечка": UnitSlice, "колец": UnitSlice,
-	"ломтик": UnitSlice, "ломтика": UnitSlice, "ломтиков": UnitSlice, "slice": UnitSlice, "slices": UnitSlice, "долька": UnitSlice, "дольки": UnitSlice,
 	"tsp": UnitTeaspoon, "teaspoon": UnitTeaspoon, "teaspoons": UnitTeaspoon, "dessert_spoon": UnitDessertSpoon,
 	"tbsp": UnitTablespoon, "tablespoon": UnitTablespoon, "tablespoons": UnitTablespoon,
 	"ложка": UnitTablespoon, "ложки": UnitTablespoon, "ложек": UnitTablespoon, "ложку": UnitTablespoon,
 	"стаканов": UnitGlass, "чашек": UnitCup, "кусков": UnitPiece, "кусочков": UnitPiece,
 	"стакан": UnitGlass, "стакана": UnitGlass, "glass": UnitGlass, "чашка": UnitCup, "чашки": UnitCup, "cup": UnitCup, "cups": UnitCup,
+	"чашку": UnitCup, "чашечка": UnitCup, "чашечку": UnitCup, "кружка": UnitCup, "кружку": UnitCup, "кружки": UnitCup, "кружек": UnitCup, "ложечка": UnitTablespoon, "ложечку": UnitTablespoon,
 	"упаковка": UnitPack, "пачка": UnitPack, "pack": UnitPack, "package": UnitPack, "банка": UnitPack,
 	"порция": UnitPortion, "порции": UnitPortion, "порций": UnitPortion, "порцию": UnitPortion, "порциями": UnitPortion, "portion": UnitPortion, "portions": UnitPortion, "serving": UnitPortion, "servings": UnitPortion,
 }
@@ -191,6 +190,9 @@ func knownUnit(word string) (Unit, bool) {
 		return u, true
 	}
 	if u, ok := spoonKind(word); ok {
+		return u, true
+	}
+	if u, ok := partUnit(word); ok {
 		return u, true
 	}
 	if singleWord.MatchString(word) {

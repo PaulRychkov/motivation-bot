@@ -32,6 +32,7 @@ const (
 	howGuessed       = "вес штуки — оценка бота"
 	howPackGuessed   = "вес упаковки — оценка бота"
 	howWholePiece    = "штука не меньше обычной порции"
+	howPart          = "обычный вес"
 	pieceGuessMost   = 2000
 
 	originSaid        = "цифра из твоих слов"
@@ -284,6 +285,9 @@ func (e *Estimator) read(line Line, found []Food, history History) (reading, Ite
 	nameMods, nameRest := t.FindModifiers(words(line.Name))
 	nameSizing := t.ReadSizes(nameRest)
 	amount := t.ParseAmount(line.Amount)
+	if unit, one := measureOfName(line.Name); one && !amount.told() && line.Grams == 0 && line.Guess == 0 && line.Count == 0 {
+		amount.Count, amount.Unit = whole, unit
+	}
 	mods, rest := t.FindModifiers(append(append(append([]string{}, nameSizing.Remain...), words(line.Amount)...), words(strings.Join(line.Flags, " "))...))
 	forms := t.formsOf(line, t.groupOf(line))
 	if left := dropStop(rest); len(forms) == 0 && len(left) > 0 && !mentions(line.Name, line.Brand) {
@@ -501,7 +505,7 @@ func (e *Estimator) grams(item *Item, r reading) {
 			switch how {
 			case howLast:
 				evidence, sigma = EvidenceLast, sigmaLast
-			case howWholePiece:
+			case howWholePiece, howPart:
 				evidence, sigma = EvidenceUsual, sigmaGroup
 			case howGuessed, howPackGuessed:
 				evidence, sigma, scale = EvidenceUsual, sigmaGroup, whole
@@ -586,6 +590,8 @@ func (e *Estimator) labelled(item *Item, r reading, count float64) (float64, str
 	case count > 0 && piece > 0:
 		item.Pieces = count * r.share
 		return tell(item.Pieces, piece, "шт")
+	case count > 0 && label.Pack > 0 && amount.Unit.part():
+		return 0, ""
 	case count > 0 && label.Pack > 0:
 		if _, score := e.Tables.pieceOf(r.forms, amount.Unit); score > 0 && !amount.Single || !e.oneToAPack(item, r) {
 			return 0, ""
@@ -734,6 +740,16 @@ func (e *Estimator) pieceGrams(item *Item, r reading) (float64, string, bool) {
 	if guess := r.line.PieceGuess; guess > 0 && guess <= pieceGuessMost && unit != UnitPortion && unit != UnitPack {
 		return t.wholePiece(r, forms, group, guess, howGuessed, dishMatchLeast)
 	}
+	if unit.part() {
+		for _, f := range r.found {
+			if grams, ok := partOfFood(f, unit); ok && f.Match >= foodLikely {
+				return grams, "по таблице продуктов", true
+			}
+		}
+		if grams, ok := t.partGrams(unit, group); ok {
+			return grams, howPart, true
+		}
+	}
 	if r.portions || r.same && r.known {
 		return 0, "", false
 	}
@@ -755,7 +771,7 @@ func baked(group Group) bool { return group == Sweets || group == RefinedGrains 
 
 func (t *Tables) wholePiece(r reading, forms []wording, group Group, grams float64, how string, match float64) (float64, string, bool) {
 	usual, fit := t.usualOf(forms, group)
-	if fit < match || !baked(usual.Group) || grams >= usual.Low || r.amount.Unit == UnitSlice || startsAny(words(r.line.Name+" "+r.line.Amount), partStems) {
+	if fit < match || !baked(usual.Group) || grams >= usual.Low || r.amount.Unit.cut() || startsAny(words(r.line.Name+" "+r.line.Amount), partStems) {
 		return grams, how, true
 	}
 	return usual.Mid, howWholePiece, true
@@ -771,8 +787,6 @@ func foodPieceGrams(f Food, unit Unit) (float64, bool) {
 			continue
 		}
 		switch {
-		case unit == UnitSlice && strings.Contains(label, "slice"):
-			return p.Grams, true
 		case unit == UnitPiece && strings.Contains(label, "medium"):
 			return p.Grams, true
 		case unit == UnitPiece && fallback == 0 && !strings.Contains(label, "slice"):

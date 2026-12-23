@@ -47,6 +47,19 @@ func (p Position) piece() float64 {
 	return p.Grams / count
 }
 
+func (p Position) Settled() bool {
+	if strings.Contains(p.Basis, originLabel) {
+		return true
+	}
+	_, after, found := strings.Cut(p.Basis, originBase)
+	dish, _, _ := strings.Cut(after, ";")
+	return found && Mentioned(p.Name, dish)
+}
+
+func Mentioned(name, text string) bool {
+	return coverage(contentWords(text), contentWords(name)) >= sameStem
+}
+
 func Named(names []string, query string) (int, bool) {
 	wanted := contentWords(query)
 	best, bestScore := -1, 0.0

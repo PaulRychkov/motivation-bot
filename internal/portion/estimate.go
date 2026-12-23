@@ -484,7 +484,11 @@ func (e *Estimator) grams(item *Item, r reading) {
 		item.Basis = fmt.Sprintf("по фото, %s г (%s–%s)", number(item.Grams.Mid), number(item.Grams.Low), number(item.Grams.High))
 		return
 	}
-	mult := r.scale * r.share * times
+	share, unweighed := r.share, amount.OfPack && amount.Share > 0 && amount.Share < whole
+	if unweighed {
+		share /= amount.Share
+	}
+	mult := r.scale * share * times
 	if r.known {
 		set(EvidenceLast, r.last.Grams*mult, sigmaLast, fmt.Sprintf("как в прошлый раз, %s г", number(r.last.Grams*mult)))
 		item.Scale = mult
@@ -512,6 +516,9 @@ func (e *Estimator) grams(item *Item, r reading) {
 	}
 	item.Scale = mult
 	item.Evidence, item.Basis = EvidenceUsual, usualBasis(usual, usual.Mid*mult, amount.Sizing.Found)
+	if unweighed {
+		item.Basis += ", вес упаковки неизвестен"
+	}
 	if unknownPieces {
 		item.Basis += fmt.Sprintf(": %s шт вместе, вес одной штуки неизвестен", number(times))
 	}
@@ -541,7 +548,7 @@ func (e *Estimator) labelled(item *Item, r reading, count float64) (float64, str
 		item.Pieces = count * r.share
 		return tell(item.Pieces, piece, "шт")
 	case count > 0 && label.Pack > 0:
-		if _, score := e.Tables.pieceOf(r.forms, amount.Unit); score > 0 || !e.oneToAPack(item, r) {
+		if _, score := e.Tables.pieceOf(r.forms, amount.Unit); score > 0 && !amount.Single || !e.oneToAPack(item, r) {
 			return 0, ""
 		}
 		item.Pieces = count * r.share
@@ -549,18 +556,27 @@ func (e *Estimator) labelled(item *Item, r reading, count float64) (float64, str
 	case count == 0 && label.Pack > 0 && (amount.Share < whole || e.oneToAPack(item, r)):
 		item.Pieces = r.share
 		return tell(r.share, label.Pack, "уп.")
-	case count == 0 && piece > 0 && label.Pack == 0:
+	case count == 0 && piece > 0 && (label.Pack == 0 || e.pieceIsAPortion(item, r, piece)):
 		item.Pieces = r.share
 		return tell(r.share, piece, "шт")
 	}
 	return 0, ""
 }
 
-func (e *Estimator) oneToAPack(item *Item, r reading) bool {
-	usual, known := r.portion, r.portions
-	if !known {
-		usual, known = e.Tables.GroupPortion(item.Group)
+func (e *Estimator) usualFor(item *Item, r reading) (PortionRow, bool) {
+	if r.portions {
+		return r.portion, true
 	}
+	return e.Tables.GroupPortion(item.Group)
+}
+
+func (e *Estimator) pieceIsAPortion(item *Item, r reading, piece float64) bool {
+	usual, known := e.usualFor(item, r)
+	return !known || piece*packLeeway >= usual.Low
+}
+
+func (e *Estimator) oneToAPack(item *Item, r reading) bool {
+	usual, known := e.usualFor(item, r)
 	return r.line.Label.Pieces <= 1 && (!known || r.line.Label.Pack <= packLeeway*usual.High)
 }
 

@@ -207,7 +207,12 @@ func TestAmountsAsPeopleSayThem(t *testing.T) {
 		want Amount
 	}{
 		{"1 упаковка 40г", Amount{Grams: 40, Share: 1, OfPack: true, Unit: UnitPack}},
-		{"2 батончика 25 г", Amount{Grams: 50, Share: 1, OfPack: true, Unit: UnitPack}},
+		{"2 батончика 25 г", Amount{Grams: 50, Share: 1, Single: true, Unit: UnitPiece}},
+		{"1 батончик", Amount{Count: 1, Share: 1, Single: true, Unit: UnitPiece}},
+		{"батончик", Amount{Count: 1, Share: 1, Single: true, Unit: UnitPiece}},
+		{"полбатончика", Amount{Count: 0.5, Share: 1, Single: true, Unit: UnitPiece}},
+		{"один батончик из упаковки", Amount{Count: 1, Share: 1, Single: true, Unit: UnitPiece}},
+		{"1 батончик, то есть 1/5 упаковки", Amount{Count: 1, Share: 1, Parts: 5, Single: true, Unit: UnitPiece}},
 		{"90г упаковка половина упаковки", Amount{Grams: 45, Share: 1, OfPack: true, Unit: UnitPack}},
 		{"пачка 120 г, съел треть", Amount{Grams: 39.996, Share: 1, OfPack: true, Unit: UnitPack}},
 		{"3/4 от упаковки", Amount{Share: 0.75, OfPack: true, Unit: UnitPack}},

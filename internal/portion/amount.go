@@ -21,7 +21,8 @@ const (
 	decimalText  = `\d+(?:[.,]\d+)?`
 	perHundred   = `100\s*(?:г|гр|мл|грамм\p{L}*|миллил\p{L}*)`
 	energyWord   = `(?:к?кал\p{L}*|кк)(?:$|[^\p{L}])`
-	containerRaw = `(?:упаков|пачк|пачек|банк|банок|бутыл|короб|пакет|плитк|плиток|батончик|стаканчик)\p{L}*`
+	singleRaw    = `(?:батончик|стаканчик)\p{L}*`
+	containerRaw = `(?:` + singleRaw + `|(?:упаков|пачк|пачек|банк|банок|бутыл|короб|пакет|плитк|плиток)\p{L}*)`
 )
 
 const (
@@ -41,8 +42,9 @@ var (
 	hundredOfEnergy   = regexp.MustCompile(perHundred + `\s*(?:/|это|[-–—:=])?\s*(` + decimalText + `)\s*` + energyWord)
 	energyTotal       = regexp.MustCompile(`(` + decimalText + `)\s*` + energyWord)
 	eatenPattern      = regexp.MustCompile(`(?:^|[^\p{L}])(?:съе(?:л|ден|шь)\p{L}*|поел\p{L}*|выпи(?:л|т)\p{L}*|доел\p{L}*|допи(?:л|т)\p{L}*)`)
-	containerPattern  = regexp.MustCompile(`(?:^|[^\p{L}])` + containerRaw)
+	containerPattern  = regexp.MustCompile(`(?:^|[^\p{L}])(` + containerRaw + `)`)
 	containerWord     = regexp.MustCompile(`^` + containerRaw + `$`)
+	singleWord        = regexp.MustCompile(`^` + singleRaw + `$`)
 	likePattern       = regexp.MustCompile(`(?:^|[^\p{L}])(?:как|словно|размером\s+с|величиной\s+с)\s+(.+)$`)
 )
 
@@ -64,6 +66,7 @@ type Amount struct {
 	Share   float64
 	Parts   float64
 	OfPack  bool
+	Single  bool
 	Bare    bool
 	Kcal    float64
 	Kcal100 float64
@@ -183,6 +186,7 @@ type quantity struct {
 	unit      Unit
 	bare      bool
 	container bool
+	single    bool
 }
 
 func (q quantity) measured() bool { return q.grams > 0 || q.ml > 0 }
@@ -190,7 +194,11 @@ func (q quantity) measured() bool { return q.grams > 0 || q.ml > 0 }
 func (q quantity) named() bool { return q.measured() || q.count > 0 || q.share > 0 }
 
 func (t *Tables) readQuantity(text string) quantity {
-	out := quantity{unit: UnitPiece, container: containerPattern.MatchString(text)}
+	out := quantity{unit: UnitPiece}
+	if held := containerPattern.FindStringSubmatch(text); held != nil {
+		out.single = singleWord.MatchString(held[1])
+		out.container = !out.single
+	}
 	if m := multipliedPattern.FindStringSubmatch(text); m != nil {
 		count, ok1 := parseNumber(m[1])
 		each, ok2 := parseNumber(m[2])
@@ -279,22 +287,26 @@ func (t *Tables) ParseAmount(text string) Amount {
 		eaten.grams, eaten.ml, eaten.container = container.grams, container.ml, true
 	}
 	out.Count, out.Unit, out.Bare = eaten.count, eaten.unit, eaten.bare
-	out.OfPack = eaten.container
+	out.OfPack, out.Single = eaten.container, eaten.single
 	if eaten.share > 0 {
 		out.Share = eaten.share
 	}
 	if eaten.parts > 1 && eaten.count > 0 && eaten.unit != UnitPack {
 		out.Share, out.Parts = whole, eaten.parts
 	}
-	if out.OfPack && out.Count == 0 {
+	switch {
+	case out.Count > 0:
+	case out.OfPack:
 		out.Unit = UnitPack
+	case out.Single:
+		out.Count = whole
 	}
 	if eaten.measured() {
 		times := whole
 		switch {
-		case eaten.container:
+		case eaten.container || eaten.single:
 			times = out.Share
-			if eaten.unit == UnitPack && eaten.count > whole {
+			if (eaten.unit == UnitPack || eaten.single) && eaten.count > whole {
 				times *= eaten.count
 			}
 		case sharedOfPattern.MatchString(lower):

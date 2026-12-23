@@ -34,7 +34,7 @@ func retry(t *testing.T, svc *Service, id uuid.UUID) {
 }
 
 func refusals() []openrouter.Message {
-	return slices.Repeat([]openrouter.Message{{Content: "Запомнил, больше не предложу."}}, stepsPerAttempt)
+	return slices.Repeat([]openrouter.Message{{Content: "Запомнил, больше не предложу."}}, stepsPerAttempt+1)
 }
 
 func TestAnAnswerThatDoesNotDoTheTaskIsNeverSent(t *testing.T) {
@@ -45,7 +45,7 @@ func TestAnAnswerThatDoesNotDoTheTaskIsNeverSent(t *testing.T) {
 	settle(t, svc)
 
 	order := core.orders[0]
-	if len(core.sent) != 0 || len(llm.asked) != stepsPerAttempt || order.Status != models.OrderOpen || order.Attempts != 1 || order.NextAt == nil || !order.NextAt.Equal(svc.now().Add(time.Minute)) {
+	if len(core.sent) != 0 || len(llm.asked) != stepsPerAttempt+1 || order.Status != models.OrderOpen || order.Attempts != 1 || order.NextAt == nil || !order.NextAt.Equal(svc.now().Add(time.Minute)) {
 		t.Fatalf("sent %+v, asked %d, order %+v", core.sent, len(llm.asked), order)
 	}
 	if end := core.ends[0]; end.Status != models.RunFailed || !strings.HasPrefix(end.Result, "Ответ не отправлен: Не сделано: заметка не сохранена") || !strings.HasSuffix(end.Result, "Следующая попытка в 11:01.") {

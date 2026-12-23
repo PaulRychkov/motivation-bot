@@ -254,8 +254,14 @@ func (s FormScope) revise(ctx context.Context, in reviseArgs) (models.MealRevisi
 		if item.Reread() {
 			item.Verdict, item.Grams = "", 0
 		}
-		if at, ok := portion.Named(before.names(), item.Name); ok && item.Amount != "" {
-			how[before.positions[at].Name] = "по его словам «" + item.Amount + "»"
+		if at, ok := portion.Named(before.names(), item.Name); ok {
+			was := before.positions[at]
+			if item.Generic != "" && was.Settled() && !portion.Mentioned(item.Generic, s.Asked+"\n"+s.Said) {
+				return models.MealRevision{}, fmt.Errorf("%s: состав уже взят именно для этой еды (из базы или со страницы марки), а «%s» Павел не называл; вызови без generic", was.Name, item.Generic)
+			}
+			if item.Amount != "" {
+				how[was.Name] = "по его словам «" + item.Amount + "»"
+			}
 		}
 		if it.Like != nil {
 			if unread != nil {
@@ -348,6 +354,9 @@ func (s FormScope) eaten(ctx context.Context, items []mealItemArgs) ([]models.Me
 		}
 		if !found.OK {
 			it.Generic = strings.TrimSpace(items[branded[k]].Generic)
+			if it.Generic == "" && len(tables.Unknown(it.Name)) == 0 {
+				it.Generic = it.Name
+			}
 			if it.Generic == "" {
 				nameless = append(nameless, it.Name)
 			}

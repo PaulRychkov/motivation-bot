@@ -133,9 +133,9 @@ func TestAnUnfoundBrandAsksForTheOrdinaryProduct(t *testing.T) {
 	srv := httptest.NewServer(core)
 	t.Cleanup(srv.Close)
 	tool := NewStatic()
-	const words = "Хардис бургер"
+	const words = "Хардис бургер залапеньо"
 	FormScope{Core: coreclient.New(srv.URL), ChatID: 7, Desk: &Desk{}, Said: words, Asked: words, Brands: &slowBrands{}}.addMeal(tool)
-	meal := `{"items":[{"name":"бургер","english":"burger","amount":"","brand":"Hardee's","brand_said":"Хардис","group":"ready_dishes"%s}]}`
+	meal := `{"items":[{"name":"бургер залапеньо","english":"burger","amount":"","brand":"Hardee's","brand_said":"Хардис","group":"ready_dishes"%s}]}`
 	if _, err := logMeal(t, tool, strings.Replace(meal, "%s", "", 1)); err == nil || !strings.Contains(err.Error(), "generic") || core.opened != 0 {
 		t.Fatalf("an unknown brand without an ordinary product: %v, opened %d", err, core.opened)
 	}
@@ -235,6 +235,47 @@ func TestARowAgreedWithHisWordsIsNotReworkedInTheSameTurn(t *testing.T) {
 		revisions = 0
 		if _, _, err := tool.Execute(context.Background(), "revise_meal", json.RawMessage(args)); err != nil || revisions != want {
 			t.Errorf("%s: %d revisions, want %d, %v", args, revisions, want, err)
+		}
+	}
+}
+
+func TestAnUnfoundBrandOfAnOrdinaryFoodNeedsNoSecondCall(t *testing.T) {
+	core := &draftCore{}
+	srv := httptest.NewServer(core)
+	t.Cleanup(srv.Close)
+	tool := NewStatic()
+	const words = "Хардис кетчуп"
+	FormScope{Core: coreclient.New(srv.URL), ChatID: 7, Desk: &Desk{}, Said: words, Asked: words, Brands: &slowBrands{}}.addMeal(tool)
+	out, err := logMeal(t, tool, `{"items":[{"name":"кетчуп","english":"ketchup","amount":"","brand":"Hardee's","brand_said":"Хардис","group":"sauces"}]}`)
+	if err != nil || core.opened != 1 || !strings.Contains(out, "взят состав обычного: кетчуп") {
+		t.Errorf("%v, opened %d, %s", err, core.opened, out)
+	}
+}
+
+func TestASettledCompositionIsNotSwappedForAnotherFood(t *testing.T) {
+	const record = "7d4c50f7-c9dc-52c5-977f-1738a14b17fe"
+	revisions := 0
+	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/open") {
+			_ = json.NewEncoder(w).Encode(map[string]any{"found": false})
+			return
+		}
+		revisions++
+		_ = json.NewEncoder(w).Encode(models.MealRevision{Record: record, Answer: "133 ккал", Card: "card"})
+	}))
+	t.Cleanup(core.Close)
+	tasks := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := json.Marshal(map[string]any{"items": []map[string]any{{"name": "капучино", "grams": 309, "basis": "300 мл; состав из базы блюд: капучино"}}})
+		_ = json.NewEncoder(w).Encode([]map[string]any{{"id": record, "kind": "meal", "data": json.RawMessage(data)}})
+	}))
+	t.Cleanup(tasks.Close)
+	for words, want := range map[string]int{"капучино 0.3": 0, "капучино 0.3, вернее это был латте": 1} {
+		revisions = 0
+		tool := NewStatic()
+		FormScope{Core: coreclient.New(core.URL), Tasks: tasks.URL, ChatID: 7, Desk: &Desk{}, Said: words, Asked: words, Now: time.Now}.addMeal(tool)
+		_, _, err := tool.Execute(context.Background(), "revise_meal", json.RawMessage(`{"meal":"7d4c50f7","items":[{"name":"капучино","generic":"латте"}]}`))
+		if revisions != want || (err == nil) != (want == 1) {
+			t.Errorf("%s: %d revisions, %v", words, revisions, err)
 		}
 	}
 }

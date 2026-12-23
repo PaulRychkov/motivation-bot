@@ -193,6 +193,9 @@ func knownUnit(word string) (Unit, bool) {
 	if u, ok := spoonKind(word); ok {
 		return u, true
 	}
+	if singleWord.MatchString(word) {
+		return UnitPiece, true
+	}
 	return UnitPack, containerWord.MatchString(word)
 }
 

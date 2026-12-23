@@ -182,7 +182,8 @@ const (
 	resultsShown = 8000
 	resultShown  = 1500
 
-	closingNote = "Больше инструменты по этому сообщению не вызываются. Напиши ответ Павлу: что сделано, а если что-то не получилось — что именно и почему."
+	closingNote  = "Больше инструменты по этому сообщению не вызываются. Напиши Павлу сам ответ, по-русски и без рассуждений об инструментах: что сделано, а если что-то исправить не получилось — прямо назови, какая строка осталась неверной, как должно быть и почему не вышло."
+	closingTries = 2
 )
 
 type turn struct {
@@ -255,12 +256,13 @@ func (t *turn) act(ctx context.Context, resp openrouter.Message) (fresh int) {
 func (t *turn) deliver(ctx context.Context) (string, error) {
 	var reasons []string
 	held := 0
-	for i, last := 0, false; i < t.engine.maxIter() && !last; i++ {
+	for i, closing := 0, 0; closing < closingTries; i++ {
 		if t.hooks.stale() {
 			return "", ErrStale
 		}
-		last = i == t.engine.maxIter()-1 || t.engine.lowOnTime(ctx)
-		if last && t.choice != choiceRequired {
+		last := i >= t.engine.maxIter()-1 || t.engine.lowOnTime(ctx)
+		if last {
+			closing++
 			t.choice = choiceNone
 			t.msgs = append(t.msgs, openrouter.Message{Role: "system", Content: closingNote})
 		}

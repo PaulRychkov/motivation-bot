@@ -65,7 +65,7 @@ func TestNothingLeavesWithoutThePassOfTheGate(t *testing.T) {
 		"right at once":            {[]openrouter.Message{said(right)}, right, []string{passedSummary}, false},
 		"held, then right":         {[]openrouter.Message{said("Не знаю."), call("look"), said(right)}, right, []string{heldSummary, passedSummary}, false},
 		"held three times":         {[]openrouter.Message{said("1"), said("2"), said("3"), said(right)}, right, []string{heldSummary, heldSummary, heldSummary, passedSummary}, false},
-		"never right":              {refusals, "", slices.Repeat([]string{heldSummary}, 8), true},
+		"never right":              {refusals, "", slices.Repeat([]string{heldSummary}, 9), true},
 		"the model is gone":        {[]openrouter.Message{said("Не знаю.")}, "", []string{heldSummary}, true},
 		"says it is ready already": {[]openrouter.Message{said("Не знаю."), said("ГОТОВО")}, "", []string{heldSummary, heldSummary}, true},
 	} {
@@ -100,6 +100,16 @@ func TestTheLastStepIsKeptForAnAnswer(t *testing.T) {
 	final := llm.asked[len(llm.asked)-1]
 	if final.ToolChoice != choiceNone || final.Messages[len(final.Messages)-1].Content != closingNote {
 		t.Errorf("the last step still lets the model call tools: %v, %q", final.ToolChoice, final.Messages[len(final.Messages)-1].Content)
+	}
+}
+
+func TestARefusedLastAnswerIsWrittenOnceMore(t *testing.T) {
+	const honest = "Кекс исправить не вышло: записано 600 г, должно быть 120."
+	looked := 0
+	llm := &scripted{answers: []openrouter.Message{call("look"), said("обещаю исправить"), said(honest)}}
+	got, err := (&Engine{LLM: llm, MaxIterations: 2}).RunHooked(context.Background(), looking(&looked), []openrouter.Message{{Role: "user", Content: "?"}}, Hooks{Gate: only(honest)})
+	if err != nil || got != honest || llm.asked[2].ToolChoice != choiceNone {
+		t.Fatalf("%q, %v, asked %d", got, err, len(llm.asked))
 	}
 }
 

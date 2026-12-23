@@ -73,20 +73,30 @@ func (a *App) resendStale(ctx context.Context) {
 	for _, iv := range stale {
 		a.pushMu.Lock()
 		last, ok := a.lastPush[iv.ID]
-		if ok && now.Sub(last) < resendAfter {
+		if ok && !resendDue(iv.SentAt, last, now) {
 			a.pushMu.Unlock()
 			continue
 		}
 		a.lastPush[iv.ID] = now
 		a.pushMu.Unlock()
 		title := "Повторно отправил «" + texts.KindTitle(iv.Kind) + "»"
-		if err := a.sendIntervention(ctx, iv, nil); err != nil {
+		seen, err := a.shownInDialog(ctx, iv.ID)
+		if err == nil {
+			err = a.sendIntervention(ctx, iv, nil)
+		}
+		if err != nil {
 			a.Log.Warn("повторная отправка интервенции", zap.Error(err))
 			a.resendNote(ctx, iv, models.RunFailed, "Не смог "+texts.Uncapitalize(title), err.Error())
 			continue
 		}
-		a.resendNote(ctx, iv, models.RunDone, title, "Первая отправка не дошла")
+		if seen == nil {
+			a.resendNote(ctx, iv, models.RunDone, title, "Первая отправка не дошла")
+		}
 	}
+}
+
+func resendDue(sent, last, now time.Time) bool {
+	return now.Sub(last) >= max(resendAfter, last.Sub(sent))
 }
 
 func (a *App) resendNote(ctx context.Context, iv models.Intervention, status, title, detail string) {

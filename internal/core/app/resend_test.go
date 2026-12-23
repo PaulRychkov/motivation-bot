@@ -53,4 +53,28 @@ func TestAnUndeliveredReminderIsResentWithoutNewCopiesInTheChat(t *testing.T) {
 			t.Fatalf("a resend is not the same message: %+v", m)
 		}
 	}
+	var notes int64
+	if err := a.DB.Model(&models.AgentRun{}).Where("kind = ?", kindResend).Count(&notes).Error; err != nil {
+		t.Fatal(err)
+	}
+	if notes != 0 {
+		t.Errorf("a message the app shows is called undelivered %d times", notes)
+	}
+}
+
+func TestResendsGetRarerWhileTelegramIsClosed(t *testing.T) {
+	sent := time.Date(2026, 12, 23, 6, 0, 0, 0, time.UTC)
+	last, pushes := sent, 0
+	for now := sent; now.Before(sent.Add(14 * time.Hour)); now = now.Add(time.Minute) {
+		if resendDue(sent, last, now) {
+			last = now
+			pushes++
+		}
+		if now.Equal(sent.Add(10*time.Minute)) && pushes != 2 {
+			t.Errorf("%d resends in the first ten minutes", pushes)
+		}
+	}
+	if pushes < 6 || pushes > 10 {
+		t.Errorf("%d resends in a day", pushes)
+	}
 }

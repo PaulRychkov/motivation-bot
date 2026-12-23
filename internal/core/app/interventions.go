@@ -225,14 +225,13 @@ func (a *App) sendIntervention(ctx context.Context, iv models.Intervention, runI
 		return fmt.Errorf("load profile: %w", err)
 	}
 	ivID := iv.ID
-	var shown []models.DialogMessage
-	if err := a.DB.WithContext(ctx).Where("intervention_id = ? AND role = ? AND deleted_at IS NULL", iv.ID, models.RoleAssistant).
-		Order("created_at").Limit(1).Find(&shown).Error; err != nil {
-		return fmt.Errorf("сообщение интервенции: %w", err)
+	shown, err := a.shownInDialog(ctx, iv.ID)
+	if err != nil {
+		return err
 	}
-	if len(shown) > 0 {
+	if shown != nil {
 		if err := a.sendTelegram(contracts.TgOutgoing{
-			CorrelationID: iv.ID.String(), ChatID: p.ChatID, Text: shown[0].Text(), ReplyToMessageID: a.replyTarget(ctx, iv), DialogID: shown[0].ID.String(),
+			CorrelationID: iv.ID.String(), ChatID: p.ChatID, Text: shown.Text(), ReplyToMessageID: a.replyTarget(ctx, iv), DialogID: shown.ID.String(),
 		}); err != nil {
 			return fmt.Errorf("resend intervention: %w", err)
 		}
@@ -244,6 +243,18 @@ func (a *App) sendIntervention(ctx context.Context, iv models.Intervention, runI
 		return fmt.Errorf("send intervention: %w", err)
 	}
 	return nil
+}
+
+func (a *App) shownInDialog(ctx context.Context, intervention uuid.UUID) (*models.DialogMessage, error) {
+	var shown []models.DialogMessage
+	if err := a.DB.WithContext(ctx).Where("intervention_id = ? AND role = ? AND deleted_at IS NULL", intervention, models.RoleAssistant).
+		Order("created_at").Limit(1).Find(&shown).Error; err != nil {
+		return nil, fmt.Errorf("сообщение интервенции: %w", err)
+	}
+	if len(shown) == 0 {
+		return nil, nil
+	}
+	return &shown[0], nil
 }
 
 func (a *App) replyTarget(ctx context.Context, iv models.Intervention) *int64 {

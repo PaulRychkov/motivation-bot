@@ -85,7 +85,7 @@ func turnProblems(spec TurnSpec, t Turn) []string {
 	if !spec.ToolErrorsOK {
 		for _, c := range t.Calls {
 			if c.Failed() {
-				p = append(p, fmt.Sprintf("инструмент %s вернул ошибку: %s", c.Name, truncate(c.Result, 200)))
+				p = append(p, fmt.Sprintf("инструмент %s вернул ошибку: %s; вызов: %s", c.Name, truncate(c.Result, 200), truncate(fmt.Sprint(c.Args), 1500)))
 			}
 		}
 	}

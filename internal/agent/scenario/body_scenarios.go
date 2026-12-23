@@ -163,11 +163,13 @@ func workoutAfterwards() Scenario {
 }
 
 func bodyScenarios() []Scenario {
+	ended := halfAnHourAgo()
+	from, to := ended.Add(-36*time.Minute).Format("15:04"), ended.Format("15:04")
 	return []Scenario{
 		workoutAfterwards(),
 		{Name: "тренировка словами", Turns: []TurnSpec{{
-			Say:         "был в зале с 9:45 до 10:21, бицепс 6 подходов, квадры 6, задние дельты пропустил. молотки 3 подхода по 14 кг на 12",
-			Ideal:       [][]IdealCall{C("log_workout", `{"started":"9:45","ended":"10:21","groups":[{"name":"Бицепс","sets":6,"exercises":[{"name":"Молотки","sets":3,"weight":14,"reps":12}]},{"name":"Квадрицепс","sets":6}]}`)},
+			Say:         fmt.Sprintf("был в зале с %s до %s, бицепс 6 подходов, квадры 6, задние дельты пропустил. молотки 3 подхода по 14 кг на 12", from, to),
+			Ideal:       [][]IdealCall{C("log_workout", fmt.Sprintf(`{"started":"%s","ended":"%s","groups":[{"name":"Бицепс","sets":6,"exercises":[{"name":"Молотки","sets":3,"weight":14,"reps":12}]},{"name":"Квадрицепс","sets":6}]}`, from, to))},
 			IdealAnswer: done,
 			Check: every(oneForm, recordCheck("workout", func(data Obj, _ *Stack, _ Turn) error {
 				groups := listed(data, "groups")

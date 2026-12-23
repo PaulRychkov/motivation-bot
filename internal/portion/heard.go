@@ -41,6 +41,9 @@ func spokenText(message string) string {
 
 func (t *Tables) Spoken(amount, name, brand string, others []string, messages ...string) string {
 	read := t.ParseAmount(amount)
+	if own, foreign := t.ownWords(amount, name, brand, others, messages); foreign && read.Stated() {
+		return own
+	}
 	if !read.told() || read.Stated() || read.Kcal > 0 || read.Kcal100 > 0 || read.Nutrient.Grams > 0 || len(read.Like) > 0 {
 		return amount
 	}
@@ -60,6 +63,25 @@ func (t *Tables) Spoken(amount, name, brand string, others []string, messages ..
 		return ""
 	}
 	return left
+}
+
+func (t *Tables) ownWords(amount, name, brand string, others, messages []string) (string, bool) {
+	for _, message := range messages {
+		_, part := fragmentAbout(spokenText(message), name, brand, others)
+		if part == "" {
+			continue
+		}
+		foreign := slices.ContainsFunc(Figures(amount), func(value float64) bool {
+			_, ok := t.SaidOfAnother(value, name, others, message)
+			return ok
+		})
+		own := withoutNameFigures(part, name, brand)
+		if !foreign || !t.ParseAmount(own).told() {
+			return "", foreign
+		}
+		return own, true
+	}
+	return "", false
 }
 
 func (t *Tables) SaidOfAnother(value float64, name string, others []string, message string) (string, bool) {

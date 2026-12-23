@@ -143,3 +143,22 @@ func TestHisWordsReplaceTheGuessFromThePhoto(t *testing.T) {
 		t.Errorf("120 g is %.0f g", est.Items[0].Grams.Mid)
 	}
 }
+
+func TestAWeightOfTheNeighbourIsNotTakenForThisFood(t *testing.T) {
+	const words = "Вчера я ел\nореховый батончик 40г\nпп кекс с изюмом\nкапучино 0.3\nпротеин 40г + креатин 5г\nкетчуп"
+	foods := []string{"ореховый батончик", "пп кекс с изюмом", "капучино", "протеин", "креатин", "кетчуп"}
+	tables := loaded(t)
+	for _, tc := range []struct {
+		name, amount string
+		grams        float64
+	}{
+		{"креатин", "40г", 5}, {"креатин", "протеин 40г + креатин 5г", 5}, {"креатин", "5г", 5},
+		{"протеин", "40г", 40}, {"протеин", "протеин 40г + креатин 5г", 40}, {"ореховый батончик", "40г", 40}, {"кетчуп", "40г", 0},
+	} {
+		others := slices.DeleteFunc(slices.Clone(foods), func(food string) bool { return food == tc.name })
+		spoken := tables.Spoken(tc.amount, tc.name, "", others, "", words)
+		if got := tables.ParseAmount(spoken).Grams; got != tc.grams {
+			t.Errorf("%s «%s»: %q is %.0f g, want %.0f", tc.name, tc.amount, spoken, got, tc.grams)
+		}
+	}
+}

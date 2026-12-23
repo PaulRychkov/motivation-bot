@@ -49,17 +49,17 @@ FARGS=()
 IFS=',' read -ra FL <<< "$files"
 for f in "${FL[@]}"; do [ -n "$f" ] && FARGS+=(-f "$f"); done
 up() { (cd "$wd" && $COMPOSE -p "$proj" "${FARGS[@]}" up -d --no-deps --no-build --force-recreate "${SVCS[@]}"); }
-up
+up || true
 sleep 12
 bad=""
 for s in "${SVCS[@]}"; do
-  st=$($D inspect -f '{{.State.Status}} restarts={{.RestartCount}}' "bot-$s")
+  st=$($D inspect -f '{{.State.Status}} restarts={{.RestartCount}}' "bot-$s" 2>/dev/null) || st=missing
   echo "bot-$s: $st"
   case "$st" in "running restarts=0") ;; *) bad="$bad $s" ;; esac
 done
 if [ -n "$bad" ]; then
   echo "not healthy:$bad, rolling back"
-  $D logs --tail 30 "bot-${bad##* }" 2>&1 | tail -n 30
+  $D logs --tail 30 "bot-${bad##* }" 2>&1 | tail -n 30 || true
   kept=()
   for s in "${SVCS[@]}"; do
     if [ -n "${FIRST[$s]:-}" ]; then $D rm -f "bot-$s" >/dev/null; continue; fi
@@ -72,4 +72,5 @@ if [ -n "$bad" ]; then
   exit 1
 fi
 $D logs --since 1m bot-core-service 2>&1 | grep -E '"level":"(warn|error)"|migrat' | tail -n 10 || true
+echo "$VER" > "$wd/.released"
 echo "released $VER"

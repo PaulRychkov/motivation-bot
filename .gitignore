@@ -6,6 +6,7 @@
 /chat-desktop/uitest/test-results/
 *.test
 coverage.out
+/.released
 *.log
 node_modules/
 dist/

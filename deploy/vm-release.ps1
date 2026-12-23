@@ -4,9 +4,11 @@
 param(
     [string]$Target = 'tt-k3s',
     [string]$TasksSrc = '..\task-planner',
-    [string]$PomodoroSrc = '..\pomodoro'
+    [string]$PomodoroSrc = '..\pomodoro',
+    [string]$SshConfig
 )
 $ErrorActionPreference = 'Stop'
+$sshArgs = @(if ($SshConfig) { '-F', (Resolve-Path -LiteralPath $SshConfig).ProviderPath })
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 $ver = (git rev-parse --short HEAD).Trim()
@@ -47,8 +49,8 @@ Copy-Item -Recurse prompts, migrations (Join-Path $out '.')
 Copy-Item deploy\vm\*.sh, docker-compose.yml $out
 Set-Content -NoNewline -Encoding ascii (Join-Path $out 'VERSION') $ver
 
-ssh $Target 'rm -rf ~/bot-release'
-scp -q -r $out "${Target}:bot-release"
+ssh @sshArgs $Target 'rm -rf ~/bot-release'
+scp @sshArgs -q -r $out "${Target}:bot-release"
 if ($LASTEXITCODE) { throw 'upload failed' }
-ssh $Target 'cd ~/bot-release && sed -i ''s/\r$//'' *.sh && chmod +x *.sh core-service agent-service telegram-service chat-service agent-scenarios tasks pomo; bash diagnose.sh'
+ssh @sshArgs $Target 'cd ~/bot-release && sed -i ''s/\r$//'' *.sh && chmod +x *.sh core-service agent-service telegram-service chat-service agent-scenarios tasks pomo; bash diagnose.sh'
 Write-Host "uploaded $ver to ${Target}:bot-release"

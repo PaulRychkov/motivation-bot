@@ -124,7 +124,8 @@ is `SCENARIO_TASKS_SRC=../task-planner SCENARIO_POMODORO_SRC=../pomodoro go test
 `deploy\vm-release.ps1` (on the laptop) builds linux binaries of core, agent, telegram and chat plus the scenario
 runner, uploads them with prompts and migrations to `~/bot-release` on the VM and runs the read-only
 `diagnose.sh` there. `bash ~/bot-release/release.sh` then rolls the four containers to it, keeping the running
-images as `:pre-<version>` and restoring them if a container does not come up. `bash ~/bot-release/scenarios.sh`
+images as `:pre-<version>` and restoring them if a container does not come up. The running version is written to
+`.released` next to the compose file. `-SshConfig <file>` reaches the VM without an entry in `~/.ssh/config`. `bash ~/bot-release/scenarios.sh`
 plays the dialog scenarios in a throwaway container from the agent's image, in the agent's network and with its
 environment, so the model is reached exactly as the live bot reaches it. It first asks the model one question and
 stops with the real error if that fails, prints the reason of each failed scenario at once, stops after five

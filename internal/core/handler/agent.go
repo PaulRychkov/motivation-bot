@@ -30,7 +30,7 @@ type AgentStore interface {
 	DeleteMessage(ctx context.Context, chatID int64, ref string) (models.DialogMessage, error)
 	SearchDialog(ctx context.Context, chatID int64, q models.DialogQuery) ([]models.DialogMessage, error)
 	SaveAttachment(ctx context.Context, in models.Attachment) (models.Attachment, error)
-	Attachment(ctx context.Context, id uuid.UUID) (models.Attachment, error)
+	OpenAttachment(ctx context.Context, id uuid.UUID) (models.StoredFile, error)
 	AttachmentThumb(ctx context.Context, id uuid.UUID) (models.Attachment, error)
 	Journal(ctx context.Context, chatID int64, q models.JournalQuery) (models.Journal, error)
 	OpenForm(ctx context.Context, chatID int64, channel string, in models.FormOpening) (models.FormCard, error)
@@ -332,17 +332,26 @@ func (h *Handler) attachment(c *gin.Context) {
 	if !ok {
 		return
 	}
-	load := h.svc.Attachment
+	const keep = "private, max-age=31536000, immutable"
 	if c.Query("size") == "thumb" {
-		load = h.svc.AttachmentThumb
+		thumb, err := h.svc.AttachmentThumb(c.Request.Context(), id)
+		if err != nil {
+			h.fail(c, err)
+			return
+		}
+		c.Header("Cache-Control", keep)
+		c.Data(http.StatusOK, thumb.Mime, thumb.Body)
+		return
 	}
-	file, err := load(c.Request.Context(), id)
+	file, err := h.svc.OpenAttachment(c.Request.Context(), id)
 	if err != nil {
 		h.fail(c, err)
 		return
 	}
-	c.Header("Cache-Control", "private, max-age=31536000, immutable")
-	c.Data(http.StatusOK, file.Mime, file.Body)
+	c.Header("Cache-Control", keep)
+	c.Header("Content-Type", file.Mime)
+	c.Header("ETag", `"`+file.ID.String()+`"`)
+	http.ServeContent(c.Writer, c.Request, "", file.CreatedAt, file.Content)
 }
 
 func (h *Handler) journal(c *gin.Context) {

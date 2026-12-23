@@ -47,7 +47,8 @@ func newStand(t *testing.T) *stand {
 			_, _ = w.Write([]byte(`{"id":"a1"}`))
 		case strings.HasPrefix(r.URL.Path, "/internal/v1/attachments/"):
 			w.Header().Set("Content-Type", "application/octet-stream")
-			_, _ = w.Write([]byte("PK apk"))
+			w.Header().Set("ETag", `"a1"`)
+			http.ServeContent(w, r, "", time.Time{}, strings.NewReader("PK apk"))
 		default:
 			_, _ = w.Write([]byte(`{"ok":true}`))
 		}
@@ -227,6 +228,45 @@ func TestAFileReachesTheDialogAsALinkThatOnlyItsKeyOpens(t *testing.T) {
 	}
 	if status, _ := s.do(t, http.MethodPost, "/api/files?name=x.apk&caption=x", "", "PK"); status != http.StatusUnauthorized {
 		t.Errorf("without the key: %d", status)
+	}
+}
+
+func TestABrokenDownloadGoesOnFromWhereItStopped(t *testing.T) {
+	s := newStand(t)
+	server := &Server{Token: testToken}
+	link := s.url + "/chat/files/a1/x.apk?key=" + server.fileKey("a1", "x.apk")
+	for name, tc := range map[string]struct {
+		asked  map[string]string
+		status int
+		body   string
+		part   string
+	}{
+		"whole":           {nil, http.StatusOK, "PK apk", ""},
+		"the rest":        {map[string]string{"Range": "bytes=3-"}, http.StatusPartialContent, "apk", "bytes 3-5/6"},
+		"the same file":   {map[string]string{"Range": "bytes=3-", "If-Range": `"a1"`}, http.StatusPartialContent, "apk", "bytes 3-5/6"},
+		"another file":    {map[string]string{"Range": "bytes=3-", "If-Range": `"b2"`}, http.StatusOK, "PK apk", ""},
+		"past the end":    {map[string]string{"Range": "bytes=60-"}, http.StatusRequestedRangeNotSatisfiable, "", "bytes */6"},
+		"already on hand": {map[string]string{"If-None-Match": `"a1"`}, http.StatusNotModified, "", ""},
+	} {
+		req, err := http.NewRequest(http.MethodGet, link, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range tc.asked {
+			req.Header.Set(k, v)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != tc.status || resp.Header.Get("Content-Range") != tc.part || (tc.body != "" && string(raw) != tc.body) {
+			t.Errorf("%s: %d %q %q", name, resp.StatusCode, resp.Header.Get("Content-Range"), raw)
+		}
+		if tc.body != "" && resp.Header.Get("Accept-Ranges") != "bytes" {
+			t.Errorf("%s: a download cannot be resumed", name)
+		}
 	}
 }
 

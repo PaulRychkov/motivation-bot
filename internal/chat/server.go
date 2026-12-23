@@ -98,6 +98,9 @@ func (s *Server) Router() *gin.Engine {
 var (
 	fileName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
 	uploadID = regexp.MustCompile(`^[A-Za-z0-9-]{8,64}$`)
+
+	resumeAsked    = []string{"Range", "If-Range", "If-None-Match", "If-Modified-Since"}
+	resumeAnswered = []string{"Content-Length", "Content-Range", "Accept-Ranges", "ETag", "Last-Modified", "Cache-Control"}
 )
 
 func (s *Server) gather(id, name string, part, parts int, raw []byte) ([]byte, bool, error) {
@@ -269,26 +272,44 @@ func (s *Server) download(c *gin.Context) {
 		fail(c, http.StatusNotFound, "такого файла нет")
 		return
 	}
-	ctx, done := context.WithTimeout(c.Request.Context(), fileTimeout)
-	defer done()
-	resp, err := s.ask(ctx, http.MethodGet, s.Core+"/internal/v1/attachments/"+url.PathEscape(id), "", nil)
+	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, s.Core+"/internal/v1/attachments/"+url.PathEscape(id), nil)
+	if err != nil {
+		fail(c, http.StatusNotFound, "такого файла нет")
+		return
+	}
+	for _, header := range resumeAsked {
+		if v := c.GetHeader(header); v != "" {
+			req.Header.Set(header, v)
+		}
+	}
+	resp, err := s.HTTP.Do(req)
 	if err != nil {
 		s.unavailable(c, err)
 		return
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
+	h := c.Writer.Header()
+	switch resp.StatusCode {
+	case http.StatusOK, http.StatusPartialContent:
+		h.Set("Content-Type", fileMime(name))
+		h.Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	case http.StatusNotModified, http.StatusRequestedRangeNotSatisfiable:
+	case http.StatusNotFound:
 		fail(c, http.StatusNotFound, "такого файла нет")
 		return
+	default:
+		fail(c, http.StatusBadGateway, "бот сейчас не отвечает")
+		return
 	}
-	h := c.Writer.Header()
-	h.Set("Content-Type", fileMime(name))
-	h.Set("Content-Disposition", `attachment; filename="`+name+`"`)
-	if size := resp.Header.Get("Content-Length"); size != "" {
-		h.Set("Content-Length", size)
+	for _, header := range resumeAnswered {
+		if v := resp.Header.Get(header); v != "" {
+			h.Set(header, v)
+		}
 	}
-	c.Status(http.StatusOK)
-	_, _ = io.Copy(c.Writer, resp.Body)
+	c.Status(resp.StatusCode)
+	if _, err := io.Copy(c.Writer, resp.Body); err != nil {
+		s.Log.Warn("файл отдан не до конца", zap.String("file", name), zap.Error(err))
+	}
 }
 
 func (s *Server) cors(c *gin.Context) {

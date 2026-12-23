@@ -46,6 +46,8 @@ type phonePayload struct {
 	Today              phoneToday `json:"today"`
 }
 
+const ingestStoreLimit = 2 * time.Minute
+
 func (a *App) IngestPhoneUsage(ctx context.Context, raw []byte) (models.IngestResult, error) {
 	var env cloudevents.Envelope
 	if err := json.Unmarshal(raw, &env); err != nil {
@@ -57,6 +59,8 @@ func (a *App) IngestPhoneUsage(ctx context.Context, raw []byte) (models.IngestRe
 	if env.Source != models.SourcePhone {
 		return models.IngestResult{}, fmt.Errorf("%w: ожидался source=%s, получен %q", models.ErrInvalid, models.SourcePhone, env.Source)
 	}
+	ctx, stop := context.WithTimeout(context.WithoutCancel(ctx), ingestStoreLimit)
+	defer stop()
 	switch env.Type {
 	case models.TypePhoneActivityEvents:
 		return a.storeActivityEvents(ctx, env)

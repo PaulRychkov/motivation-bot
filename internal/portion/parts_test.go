@@ -68,6 +68,18 @@ func TestWholeThingsKeepTheirWeight(t *testing.T) {
 	}
 }
 
+func TestAVegetableInsideADishIsSliced(t *testing.T) {
+	e := &Estimator{Tables: loaded(t)}
+	for name, grams := range map[string]float64{"огурец": 30, "помидор": 60} {
+		if item := e.One(Line{Name: name, Group: "vegetables_other", Addition: true}, nil); item.Grams.Mid != grams {
+			t.Errorf("%s in a sandwich weighs %v g, want %v, %s", name, item.Grams.Mid, grams, item.Basis)
+		}
+	}
+	if item := e.One(Line{Name: "сметана", Group: "dairy", Addition: true}, nil); item.Grams.Mid > 25 {
+		t.Errorf("sour cream on top weighs %v g, %s", item.Grams.Mid, item.Basis)
+	}
+}
+
 func TestTheNameOfASauceIsKept(t *testing.T) {
 	tables := loaded(t)
 	for _, c := range []struct {

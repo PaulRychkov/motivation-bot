@@ -532,7 +532,7 @@ func (e *Estimator) grams(item *Item, r reading) {
 	}
 	usual, sigma, ok := r.portion, r.portion.Sigma(), r.portions
 	if line.Addition {
-		if grams, how := e.addition(item); grams > 0 {
+		if grams, how := e.addition(item, r); grams > 0 {
 			set(EvidenceUsual, grams*mult, sigmaGroup, how)
 			item.Scale = mult
 			return
@@ -625,7 +625,14 @@ func (e *Estimator) oneToAPack(item *Item, r reading) bool {
 	return r.line.Label.Pieces <= 1 && (!known || r.line.Label.Pack <= packLeeway*usual.High)
 }
 
-func (e *Estimator) addition(item *Item) (float64, string) {
+const additionSlices = 3.0
+
+func (e *Estimator) addition(item *Item, r reading) (float64, string) {
+	if vegetable(item.Group) {
+		if piece, fit := e.Tables.pieceOf(r.forms, UnitSlice); fit > 0 && piece.Unit == pieceSliceUnit {
+			return additionSlices * piece.Grams, fmt.Sprintf("добавка к блюду, %s ломтика по %s г", number(additionSlices), number(piece.Grams))
+		}
+	}
 	ml, ok := e.Tables.MeasureML(UnitTablespoon)
 	if !ok {
 		return 0, ""

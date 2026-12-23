@@ -42,6 +42,8 @@ func (u Unit) part() bool {
 	return slices.ContainsFunc(partWords, func(part partWord) bool { return part.unit == u })
 }
 
+func vegetable(group Group) bool { return strings.HasPrefix(string(group), "vegetables") }
+
 func (u Unit) cut() bool { return u == UnitSlice || u == UnitRing }
 
 func oneOfMeasure(text string) (Unit, bool) {

@@ -333,15 +333,15 @@ func (f *Finder) confirm(ctx context.Context, q Query, candidates []candidate) {
 
 func (f *Finder) check(ctx context.Context, q Query, c *candidate) {
 	c.Checked = true
-	text, err := f.fetchText(ctx, c.URL)
+	found, err := f.fetchPage(ctx, c.URL)
 	if err != nil {
 		f.logger().Debug("страница не подтверждена", zap.String("url", c.URL), zap.Error(err))
 		c.Unreachable = transientFetch(err)
 		return
 	}
 	c.Fetched = true
-	numbers := numbersIn(text)
-	c.Confirmed = mentionsBrand(text, q) && printedTogether(numbers, c.Printed)
+	numbers := numbersIn(found.text)
+	c.Confirmed = found.about(q, c.URL) && printedTogether(numbers, c.Printed)
 	c.PackGrams, c.PieceGrams, c.Pieces = printedWeights(*c, numbers)
 }
 

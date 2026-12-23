@@ -47,17 +47,17 @@ func (f *Finder) pageClient() *http.Client {
 	return f.client
 }
 
-func (f *Finder) fetchText(ctx context.Context, address string) (string, error) {
+func (f *Finder) fetchPage(ctx context.Context, address string) (page, error) {
 	ctx, cancel := context.WithTimeout(ctx, f.pageTimeout())
 	defer cancel()
 	current, err := url.Parse(address)
 	if err != nil {
-		return "", err
+		return page{}, err
 	}
 	for hop := 0; hop <= redirectsAtMost; hop++ {
 		resp, err := f.get(ctx, current)
 		if err != nil {
-			return "", err
+			return page{}, err
 		}
 		if next, redirected := redirectTarget(resp, current); redirected {
 			_ = resp.Body.Close()
@@ -66,7 +66,7 @@ func (f *Finder) fetchText(ctx context.Context, address string) (string, error) 
 		}
 		return readPage(resp)
 	}
-	return "", errTooManyRedirects
+	return page{}, errTooManyRedirects
 }
 
 func (f *Finder) get(ctx context.Context, target *url.URL) (*http.Response, error) {
@@ -131,20 +131,21 @@ func transientFetch(err error) bool {
 	return !errors.As(err, &missing) || !missing.IsNotFound
 }
 
-func readPage(resp *http.Response) (string, error) {
+func readPage(resp *http.Response) (page, error) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", pageStatusError{code: resp.StatusCode}
+		return page{}, pageStatusError{code: resp.StatusCode}
 	}
 	contentType := resp.Header.Get("Content-Type")
 	if !textual(contentType) {
-		return "", errNotHTML
+		return page{}, errNotHTML
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, pageBytesAtMost))
 	if err != nil {
-		return "", err
+		return page{}, err
 	}
-	return visibleText(decodePage(body, contentType)), nil
+	markup := decodePage(body, contentType)
+	return page{name: pageName(markup), text: visibleText(markup)}, nil
 }
 
 func textual(contentType string) bool {

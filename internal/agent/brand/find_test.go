@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -260,6 +261,26 @@ func TestPageWithoutTheBrandIsNotConfirmed(t *testing.T) {
 	w.site.serveHTML(siteA+"/p", "<html><body><p>Сухарики. Пищевая ценность на 100 г</p><p>Белки 12,5 Жиры 20 Углеводы 55 ккал 452</p></body></html>")
 	if _, ok, err := w.finder.Find(context.Background(), zorvexQuery()); ok || err != nil {
 		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+}
+
+func TestAPageAboutAnotherProductIsNotConfirmed(t *testing.T) {
+	const facts = "<p>Пищевая ценность на 100 г</p><p>Белки 12,5 Жиры 20 Углеводы 55 ккал 452</p>"
+	for name, tc := range map[string]struct {
+		path, body string
+		ok         bool
+	}{
+		"the brand is only a neighbour in the shop": {"/other", "<html><head><title>Милкис дыня</title></head><body><h1>Напиток Милкис</h1>" + facts + "<p>С этим покупают: Zorvex сухарики</p></body></html>", false},
+		"the brand is in the search words":          {"/search?q=zorvex", "<html><head><title>Поиск</title></head><body>" + facts + "</body></html>", false},
+		"the brand is in the title":                 {"/one", "<html><head><title>Сухарики Zorvex</title></head><body><h1>Лосось и сыр</h1>" + facts + "</body></html>", true},
+		"the brand is in the address":               {"/zorvex/salmon", "<html><head><title>Сухарики</title></head><body><h1>Лосось и сыр</h1>" + facts + "</body></html>", true},
+	} {
+		w := newWorld(t, answering(replyWith([]pageClaim{goodClaim("http://" + siteA + tc.path)})))
+		address, _, _ := strings.Cut(tc.path, "?")
+		w.site.serveHTML(siteA+address, tc.body)
+		if _, ok, err := w.finder.Find(context.Background(), zorvexQuery()); ok != tc.ok || err != nil {
+			t.Errorf("%s: ok=%v err=%v", name, ok, err)
+		}
 	}
 }
 

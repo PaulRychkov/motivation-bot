@@ -21,8 +21,25 @@ var (
 	hiddenBlocks   = regexp.MustCompile(`(?is)<(?:script|style)\b.*?</(?:script|style)\s*>`)
 	htmlComments   = regexp.MustCompile(`(?s)<!--.*?-->`)
 	htmlTags       = regexp.MustCompile(`(?s)<[^>]*>`)
+	pageTitle      = regexp.MustCompile(`(?is)<title\b[^>]*>(.*?)</title\s*>`)
+	pageHeading    = regexp.MustCompile(`(?is)<h1\b[^>]*>(.*?)</h1\s*>`)
 	spaceLikeRunes = strings.NewReplacer(" ", " ", " ", " ", " ", " ", "​", "")
 )
+
+type page struct {
+	name string
+	text string
+}
+
+func pageName(markup string) string {
+	var parts []string
+	for _, pattern := range []*regexp.Regexp{pageTitle, pageHeading} {
+		for _, found := range pattern.FindAllStringSubmatch(hiddenBlocks.ReplaceAllString(markup, " "), -1) {
+			parts = append(parts, visibleText(found[1]))
+		}
+	}
+	return strings.TrimSpace(strings.Join(parts, " "))
+}
 
 func visibleText(markup string) string {
 	markup = hiddenBlocks.ReplaceAllString(markup, " ")
@@ -104,8 +121,16 @@ func windowHolds(numbers []foundNumber, anchor int, p printedFigures) bool {
 	return baseSeen && matched >= 2
 }
 
-func mentionsBrand(pageText string, q Query) bool {
-	squashed := squash(pageText)
+func (p page) about(q Query, address string) bool {
+	if p.name == "" {
+		return mentionsBrand(p.text, q)
+	}
+	where, _, _ := strings.Cut(address, "?")
+	return mentionsBrand(p.name+" "+where, q)
+}
+
+func mentionsBrand(text string, q Query) bool {
+	squashed := squash(text)
 	for _, name := range []string{q.Brand, q.Said} {
 		if needle := squash(name); needle != "" && strings.Contains(squashed, needle) {
 			return true

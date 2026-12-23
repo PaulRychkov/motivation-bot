@@ -133,10 +133,11 @@ func (f *Finder) printedPiece(ctx context.Context, q Query, pack float64, c clai
 	if !ok {
 		return 0
 	}
-	text, err := f.fetchText(ctx, address.String())
-	if err != nil || !mentionsBrand(text, q) {
+	found, err := f.fetchPage(ctx, address.String())
+	if err != nil || !found.about(q, address.String()) {
 		return 0
 	}
+	text := found.text
 	switch {
 	case c.PieceGrams.Set && c.PieceGrams.Value > 0 && c.PieceGrams.Value < pack && printedByPieces(text, c.PieceGrams.Value):
 		return c.PieceGrams.Value

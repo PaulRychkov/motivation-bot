@@ -15,7 +15,12 @@ var wordEndings = []string{
 const stemRunesLeft = 3
 
 func (q Query) Key() string {
-	return squash(q.Said) + "|" + strings.Join(productStems(q.Product), " ")
+	return squash(q.Said) + "|" + strings.Join(q.ownStems(), " ")
+}
+
+func (q Query) ownStems() []string {
+	marks := append(productStems(q.Brand), productStems(q.Said)...)
+	return slices.DeleteFunc(productStems(q.Product), func(stem string) bool { return slices.Contains(marks, stem) })
 }
 
 func squash(text string) string {

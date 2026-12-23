@@ -97,3 +97,28 @@ func TestQueryKeyIgnoresInflectionAndWordOrder(t *testing.T) {
 		t.Errorf("different products share a key: %q %q %q", a.Key(), c.Key(), d.Key())
 	}
 }
+
+func TestQueryKeyLeavesOutTheBrandItself(t *testing.T) {
+	for name, same := range map[string][]Query{
+		"the brand before the food": {
+			{Brand: "Zorvex", Said: "Зорвекс", Product: "сухарики сырные"},
+			{Brand: "Zorvex", Said: "Зорвекс", Product: "Зорвекс сухарики сырные"},
+			{Brand: "Zorvex", Said: "Зорвекс", Product: "сырные сухарики Zorvex"},
+		},
+		"the brand is the food": {
+			{Brand: "Zorvex Cola", Said: "зорвекс кола", Product: "Зорвекс кола"},
+			{Brand: "Zorvex Cola", Said: "зорвекс кола", Product: "Zorvex Cola"},
+		},
+	} {
+		for _, q := range same[1:] {
+			if q.Key() != same[0].Key() {
+				t.Errorf("%s: %q and %q", name, same[0].Key(), q.Key())
+			}
+		}
+	}
+	small := Query{Brand: "Zorvex", Said: "Зорвекс", Product: "Зорвекс бургер маленький"}
+	big := Query{Brand: "Zorvex", Said: "Зорвекс", Product: "Зорвекс бургер большой"}
+	if small.Key() == big.Key() {
+		t.Errorf("two sizes share a key: %q", small.Key())
+	}
+}

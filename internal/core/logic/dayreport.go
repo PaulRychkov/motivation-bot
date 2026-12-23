@@ -429,7 +429,7 @@ func BuildDayReport(in DayReportInput) DayReport {
 	}
 	workoutOutsideSeconds := workoutSecondsBefore(workouts, in.From)
 	cover := coverageOf(in, laptopRecorded)
-	events, eventLines := reportEvents(in, cover, loc)
+	events, eventLines := reportEvents(in, loc)
 	r.Events = eventLines
 	for _, ev := range events {
 		grid.add(ev.Start, ev.End, ev.class(), ev.Title)

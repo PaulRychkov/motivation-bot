@@ -22,6 +22,7 @@ type DataStatusInput struct {
 	LaptopKnown    bool
 	LaptopTracking bool
 	LaptopUntil    *time.Time
+	BandLastSeen   *time.Time
 }
 
 func DayFacts(d EventDay, health []HealthSession, date string, loc *time.Location) []string {
@@ -88,5 +89,10 @@ func DataStatus(in DataStatusInput) []string {
 	default:
 		out = append(out, "сон: данные с браслета есть")
 	}
-	return out
+	band := "браслет: сон и тренировки не приходили ни разу, были ли они — неизвестно"
+	if in.BandLastSeen != nil {
+		band = "браслет: последние сон или тренировка пришли " + clockText(*in.BandLastSeen, in.Now, in.Location) +
+			", были ли тренировки после этого — неизвестно, пока браслет не передаст данные через Mi Fitness"
+	}
+	return append(out, band)
 }

@@ -40,12 +40,14 @@ type EventLine struct {
 type eventEvidence struct {
 	night *HealthSession
 	busy  []LaptopSpan
-	cover screenCoverage
-	band  bool
+	band  *time.Time
 }
 
-func evidenceOf(in DayReportInput, cover screenCoverage, loc *time.Location) eventEvidence {
-	e := eventEvidence{night: NightSleep(in.Health, in.Date, loc), cover: cover, band: in.HealthOK}
+func evidenceOf(in DayReportInput, loc *time.Location) eventEvidence {
+	e := eventEvidence{night: NightSleep(in.Health, in.Date, loc)}
+	if in.HealthOK {
+		e.band = in.BandLastSeen
+	}
 	if in.Laptop != nil {
 		for _, s := range in.Laptop.Signs() {
 			e.busy = append(e.busy, LaptopSpan{Start: s.From, End: s.To})
@@ -69,7 +71,7 @@ func (e eventEvidence) judge(start, end time.Time, sport bool) (outcome, reason 
 	switch {
 	case mostly(atLaptop, start, end):
 		return OutcomeMissed, missedAtLaptop
-	case sport && e.band && e.cover.phoneSees(end.Add(workoutSyncGrace)):
+	case sport && e.band != nil && e.band.After(end.Add(workoutSyncGrace)):
 		return OutcomeMissed, missedNoWorkout
 	}
 	return OutcomeUnknown, ""
@@ -87,8 +89,8 @@ func mostly(part time.Duration, start, end time.Time) bool {
 	return end.After(start) && part*2 >= end.Sub(start)
 }
 
-func reportEvents(in DayReportInput, cover screenCoverage, loc *time.Location) ([]plannedEvent, []EventLine) {
-	evidence := evidenceOf(in, cover, loc)
+func reportEvents(in DayReportInput, loc *time.Location) ([]plannedEvent, []EventLine) {
+	evidence := evidenceOf(in, loc)
 	completed := completedEvents(in.Tasks)
 	var events []plannedEvent
 	lines := []EventLine{}

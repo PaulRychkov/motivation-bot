@@ -46,6 +46,7 @@ func (a *App) daySnapshot(ctx context.Context, p models.ChatProfile, loc *time.L
 	status := logic.DataStatusInput{
 		Date: localDate, Now: now, Location: loc,
 		Phone: a.phoneAppState(ctx, p.ChatID), PhoneSilent: a.phoneAppSilent(), Health: health,
+		BandLastSeen: a.lastDeviceEvent(ctx, p.ChatID, []string{logic.PhoneSleep, logic.PhoneWorkout}),
 	}
 	if st, err := a.laptopStatus(ctx); err == nil && st != nil {
 		status.LaptopKnown, status.LaptopTracking = true, st.Tracking

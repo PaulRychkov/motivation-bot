@@ -1,11 +1,16 @@
 package logic
 
-import "time"
+import (
+	"slices"
+	"strings"
+	"time"
+)
 
 const (
 	phoneMeasuredShare = 0.7
 	phoneBlindAfter    = 30 * time.Minute
 	laptopSilentAfter  = 2 * time.Hour
+	openBandApp        = "открой Mi Fitness, данные подтянутся"
 )
 
 type screenCoverage struct {
@@ -79,22 +84,65 @@ func blindLines(in DayReportInput, r DayReport, cover screenCoverage, loc *time.
 	case in.To.Sub(cover.phoneUntil) >= phoneBlindAfter:
 		phone = "телефон с " + cover.phoneUntil.In(loc).Format("15:04")
 	}
-	sleepless := r.Sleep == nil
-	if phone == "" && !sleepless {
-		return out
-	}
+	night, workout := r.Sleep == nil, unknownWorkout(r.Events)
+	band := bandGaps(night, workout)
 	reason, remedy := phoneBlindness(in)
-	switch {
-	case phone != "" && sleepless:
-		out = append(out, BlindLine{What: phone + " и сон за ночь", Reason: reason, Remedy: remedy})
-	case phone != "":
+	if phone != "" && len(band) > 0 && !phoneCarriedBand(in, cover) {
+		return append(out, BlindLine{What: listed(append([]string{phone}, band...)), Reason: reason, Remedy: remedy})
+	}
+	if phone != "" {
 		out = append(out, BlindLine{What: phone, Reason: reason, Remedy: remedy})
-	case in.PhoneApp != nil && !in.PhoneApp.Heartbeat.Enabled:
-		out = append(out, BlindLine{What: "сон за ночь", Reason: reason, Remedy: remedy})
-	default:
-		out = append(out, BlindLine{What: "сон за ночь", Reason: firstString(phoneAppCause(in.PhoneApp, aboutSleep), "браслет не передал его на телефон"), Remedy: "открой Mi Fitness, сон подтянется"})
+	}
+	if len(band) > 0 {
+		reason, remedy = bandBlindness(in, workout, loc)
+		out = append(out, BlindLine{What: listed(band), Reason: reason, Remedy: remedy})
 	}
 	return out
+}
+
+func bandGaps(night, workout bool) []string {
+	var out []string
+	if night {
+		out = append(out, "сон за ночь")
+	}
+	if workout {
+		out = append(out, "тренировка")
+	}
+	return out
+}
+
+func listed(items []string) string {
+	last := len(items) - 1
+	if last < 1 {
+		return strings.Join(items, "")
+	}
+	return strings.Join(items[:last], ", ") + " и " + items[last]
+}
+
+func unknownWorkout(events []EventLine) bool {
+	return slices.ContainsFunc(events, func(e EventLine) bool {
+		return e.Sport && e.Source == EventByPlan && e.Outcome == OutcomeUnknown
+	})
+}
+
+func phoneCarriedBand(in DayReportInput, cover screenCoverage) bool {
+	app := in.PhoneApp
+	return app != nil && app.Heartbeat.Enabled && !lacksAccess(app.Heartbeat) && cover.phoneSees(in.From.Add(workoutSyncGrace))
+}
+
+func bandBlindness(in DayReportInput, workout bool, loc *time.Location) (reason, remedy string) {
+	app := in.PhoneApp
+	switch {
+	case app != nil && !app.Heartbeat.Enabled:
+		return phoneBlindness(in)
+	case app != nil && lacksAccess(app.Heartbeat) && phoneAppCause(app, aboutHealth) != "":
+		return phoneAppCause(app, aboutHealth), "доступ выдаётся в Focus, экран «Разрешения»"
+	case in.BandLastSeen == nil:
+		return "браслет ещё ничего не передавал", openBandApp
+	case !workout && in.BandLastSeen.After(in.From):
+		return "браслет его не передал", openBandApp
+	}
+	return "браслет ничего не передавал с " + in.BandLastSeen.In(loc).Format("02.01 15:04"), openBandApp
 }
 
 func lacksAccess(hb PhoneAppHeartbeat) bool {

@@ -169,6 +169,14 @@ func TestDayFactsAndDataStatus(t *testing.T) {
 			t.Errorf("status must hold %q:\n%s", part, text)
 		}
 	}
+	if !strings.Contains(text, "браслет: сон и тренировки не приходили ни разу") {
+		t.Errorf("a band that never delivered must be named:\n%s", text)
+	}
+	band := evAt(-9, 27)
+	in.BandLastSeen = &band
+	if got := strings.Join(DataStatus(in), "\n"); !strings.Contains(got, "браслет: последние сон или тренировка пришли 10.12 15:27, были ли тренировки после этого — неизвестно") {
+		t.Errorf("the last delivery of the band must be named:\n%s", got)
+	}
 	if strings.Contains(text, "тренировок не было") {
 		t.Errorf("the sleep line is about sleep only:\n%s", text)
 	}

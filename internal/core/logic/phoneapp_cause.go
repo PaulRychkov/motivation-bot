@@ -11,51 +11,57 @@ import (
 const (
 	phoneClockSkew  = time.Minute
 	phoneEventsKind = "events"
+
+	phoneCauseCleanup = "cleanup"
+
+	settingsToCheck = "Чтобы не повторилось, проверь на телефоне:"
+	recentsLock     = "Список недавних приложений → меню карточки Focus: замок включён, тогда очистка его не тронет"
 )
 
 type phoneSwitch struct {
 	checkID string
-	name    string
-	cause   string
 	path    string
 }
 
 var phoneSwitches = []phoneSwitch{
 	{
 		checkID: "autostart",
-		name:    "Автозапуск",
-		cause:   "ему не разрешён автозапуск",
-		path:    "Настройки → Приложения → Focus → Использование батареи → включи «Разрешить автозапуск» и «Разрешить фоновую активность»",
+		path:    "Настройки → Приложения → Focus → Использование батареи: «Разрешить автозапуск» и «Разрешить фоновую активность» включены",
 	},
 	{
 		checkID: "night",
-		name:    "Ночная оптимизация батареи",
-		cause:   "включена оптимизация в режиме сна",
-		path:    "Настройки → Батарея → Дополнительные настройки → выключи «Оптимизация в режиме сна»",
+		path:    "Настройки → Батарея → Дополнительные настройки: «Оптимизация в режиме сна» выключена",
 	},
 }
 
-func (s phoneSwitch) line() string { return s.name + ": " + s.path + "." }
+func (s phoneSwitch) line() string { return "• " + s.path + "." }
 
-func checkState(hb PhoneAppHeartbeat, id string) string {
+func findCheck(hb PhoneAppHeartbeat, id string) PhoneAppCheck {
 	for _, c := range hb.Checks {
 		if c.ID == id {
-			return c.State
+			return c
 		}
 	}
-	return ""
+	return PhoneAppCheck{}
 }
 
-func provenOff(state string) bool { return state == PhoneCheckMissing || state == PhoneCheckWarn }
+func stoppedBefore(c PhoneAppCheck) bool {
+	return c.State == PhoneCheckMissing || c.State == PhoneCheckWarn
+}
 
-func unverified(state string) bool { return state == PhoneCheckUnknown }
+func neverSettled(c PhoneAppCheck) bool { return c.State == PhoneCheckUnknown && !c.Waiting }
 
-func switchesWhere(hb PhoneAppHeartbeat, match func(state string) bool) []phoneSwitch {
+func switchesWhere(hb PhoneAppHeartbeat, match func(c PhoneAppCheck) bool) []phoneSwitch {
 	var out []phoneSwitch
 	for _, s := range phoneSwitches {
-		if match(checkState(hb, s.checkID)) {
-			out = append(out, s)
+		c := findCheck(hb, s.checkID)
+		if !match(c) {
+			continue
 		}
+		if c.Cause == phoneCauseCleanup {
+			s.path = recentsLock
+		}
+		out = append(out, s)
 	}
 	return out
 }
@@ -77,22 +83,16 @@ func switchIDs(switches []phoneSwitch) []string {
 }
 
 func silenceCause(hb PhoneAppHeartbeat) string {
-	lead := "Скорее всего"
-	suspects := switchesWhere(hb, provenOff)
+	lead := "Скорее всего, телефон остановил Focus: так уже было."
+	suspects := switchesWhere(hb, stoppedBefore)
 	if len(suspects) == 0 {
-		lead = "Возможно"
-		suspects = switchesWhere(hb, unverified)
+		lead = "Возможно, телефон остановил Focus."
+		suspects = switchesWhere(hb, neverSettled)
 	}
 	if len(suspects) == 0 {
 		return ""
 	}
-	causes := make([]string, 0, len(suspects))
-	for _, s := range suspects {
-		causes = append(causes, s.cause)
-	}
-	lines := []string{lead + ", телефон остановил Focus, потому что " + strings.Join(causes, " и ") + "."}
-	lines = append(lines, switchLines(suspects)...)
-	lines = append(lines, "Открой Focus — сбор продолжится и догонит пропущенное.")
+	lines := append([]string{lead + " Открой его: сбор продолжится и догонит пропущенное.", settingsToCheck}, switchLines(suspects)...)
 	return strings.Join(lines, "\n")
 }
 
@@ -187,10 +187,10 @@ func recoveryText(st *PhoneAppState, since *time.Time, now time.Time, loc *time.
 		}
 	}
 	text := strings.Join(parts, " ")
-	off := switchesWhere(st.Heartbeat, provenOff)
-	if len(off) == 0 {
+	suspects := switchesWhere(st.Heartbeat, stoppedBefore)
+	if len(suspects) == 0 {
 		return text, nil
 	}
-	lines := append([]string{text, "Чтобы не повторилось, поправь настройки телефона:"}, switchLines(off)...)
-	return strings.Join(lines, "\n"), switchIDs(off)
+	lines := append([]string{text, settingsToCheck}, switchLines(suspects)...)
+	return strings.Join(lines, "\n"), switchIDs(suspects)
 }

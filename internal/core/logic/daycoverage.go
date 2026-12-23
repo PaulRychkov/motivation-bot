@@ -97,6 +97,11 @@ func blindLines(in DayReportInput, r DayReport, cover screenCoverage, loc *time.
 	return out
 }
 
+func lacksAccess(hb PhoneAppHeartbeat) bool {
+	access, _ := splitMissing(hb.MissingRequired())
+	return len(access) > 0
+}
+
 func phoneBlindness(in DayReportInput) (reason, remedy string) {
 	app := in.PhoneApp
 	switch {
@@ -104,7 +109,7 @@ func phoneBlindness(in DayReportInput) (reason, remedy string) {
 		return "от Focus не приходило ничего", "открой Focus на телефоне"
 	case !app.Heartbeat.Enabled:
 		return "сбор выключен в Focus", "открой приложение, пропущенное догрузится"
-	case len(app.Heartbeat.MissingRequired()) > 0:
+	case lacksAccess(app.Heartbeat):
 		return phoneAppCause(app, aboutScreen), "доступ выдаётся в Focus, экран «Разрешения»"
 	case PhoneSilent(app, in.To, in.PhoneAppSilent):
 		return "Focus не на связи", "открой приложение, пропущенное догрузится"

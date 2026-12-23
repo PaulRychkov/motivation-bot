@@ -47,7 +47,7 @@ func TestPhoneAppNotices(t *testing.T) {
 	since := now.Add(-3 * time.Hour)
 	usage := PhoneAppCheck{ID: "usage", Title: "Доступ к истории использования", State: PhoneCheckMissing, Detail: "без него нет экрана", Required: true}
 	sleep := PhoneAppCheck{ID: "health_sleep", Title: "Health Connect: сон", State: PhoneCheckMissing, Required: true}
-	night := PhoneAppCheck{ID: "night", Title: "Ночная оптимизация батареи", State: PhoneCheckMissing, Detail: "ночью телефон остановил сбор", Required: true}
+	night := PhoneAppCheck{ID: "night", Title: "Работа ночью", State: PhoneCheckMissing, Detail: "прерывалась: ночью 12.12 02:10 телефон остановил сбор", Required: true}
 
 	tests := []struct {
 		name      string
@@ -80,7 +80,7 @@ func TestPhoneAppNotices(t *testing.T) {
 		},
 		{
 			name: "настройка телефона — не потерянный доступ", st: heartbeatState(now.Add(-2*time.Minute), true, night),
-			texts: []string{"Настройки телефона мешают сбору: Ночная оптимизация батареи — ночью телефон остановил сбор. Открой Focus на телефоне, экран «Разрешения»"}, wantNext: true, missing: "night",
+			texts: []string{"Телефон прерывал сбор в фоне: ночью 12.12 02:10 телефон остановил сбор."}, wantNext: true, missing: "night",
 		},
 		{
 			name: "о разрешении уже сказали", st: heartbeatState(now.Add(-2*time.Minute), true, usage),
@@ -133,11 +133,12 @@ func TestPhoneAppNotices(t *testing.T) {
 }
 
 const (
-	autostartFix = "Автозапуск: Настройки → Приложения → Focus → Использование батареи → включи «Разрешить автозапуск» и «Разрешить фоновую активность»."
-	nightFix     = "Ночная оптимизация батареи: Настройки → Батарея → Дополнительные настройки → выключи «Оптимизация в режиме сна»."
+	autostartFix = "• Настройки → Приложения → Focus → Использование батареи: «Разрешить автозапуск» и «Разрешить фоновую активность» включены."
+	nightFix     = "• Настройки → Батарея → Дополнительные настройки: «Оптимизация в режиме сна» выключена."
 	silentFacts  = "Приложение на телефоне не выходило на связь с 01:35 (1 ч 01 мин). Пока оно молчит, бот не видит экран, сон и тренировки."
-	reopenHint   = "Открой Focus — сбор продолжится и догонит пропущенное."
-	repeatHint   = "Чтобы не повторилось, поправь настройки телефона:"
+	stoppedAgain = "Скорее всего, телефон остановил Focus: так уже было. Открой его: сбор продолжится и догонит пропущенное."
+	maybeStopped = "Возможно, телефон остановил Focus. Открой его: сбор продолжится и догонит пропущенное."
+	repeatHint   = "Чтобы не повторилось, проверь на телефоне:"
 )
 
 func switchCheck(id, title, state string) PhoneAppCheck {
@@ -145,11 +146,40 @@ func switchCheck(id, title, state string) PhoneAppCheck {
 }
 
 func autostartIs(state string) PhoneAppCheck {
-	return switchCheck("autostart", "Автозапуск", state)
+	return switchCheck("autostart", "Работа без остановок", state)
 }
 
 func nightIs(state string) PhoneAppCheck {
-	return switchCheck("night", "Ночная оптимизация батареи", state)
+	return switchCheck("night", "Работа ночью", state)
+}
+
+func stoppedByCleanup(c PhoneAppCheck) PhoneAppCheck {
+	c.State, c.Cause = PhoneCheckMissing, "cleanup"
+	return c
+}
+
+func waitingFor(c PhoneAppCheck) PhoneAppCheck {
+	c.Waiting = true
+	return c
+}
+
+func TestPhoneStopsAreNotCalledMissingAccess(t *testing.T) {
+	loc := time.FixedZone("UTC+5", 5*3600)
+	now := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	st := heartbeatState(now.Add(-5*time.Minute), true, autostartIs(PhoneCheckMissing), nightIs(PhoneCheckMissing))
+	if got := PhoneAppIssue(st, now, time.Hour, loc); got != "телефон прерывал сбор в фоне" {
+		t.Errorf("строка отчёта: %q", got)
+	}
+	if got := phoneAppCause(st, aboutScreen); got != "телефон прерывал сбор в фоне" {
+		t.Errorf("причина: %q", got)
+	}
+	if reason, remedy := phoneBlindness(DayReportInput{PhoneApp: st, To: now, PhoneAppSilent: time.Hour}); strings.Contains(reason+remedy, "доступ") {
+		t.Errorf("остановка названа нехваткой доступа: %q, %q", reason, remedy)
+	}
+	st.Heartbeat.Checks = append(st.Heartbeat.Checks, PhoneAppCheck{ID: "usage", Title: "Доступ к истории использования", State: PhoneCheckMissing, Required: true})
+	if got := PhoneAppIssue(st, now, time.Hour, loc); got != "нет разрешений: Доступ к истории использования; телефон прерывал сбор в фоне" {
+		t.Errorf("строка отчёта с доступом: %q", got)
+	}
 }
 
 func withHeartbeat(st *PhoneAppState, change func(hb *PhoneAppHeartbeat)) *PhoneAppState {
@@ -203,7 +233,13 @@ func TestPhoneAppNoticesNameCauseAndFix(t *testing.T) {
 		{
 			name: "молчит, автозапуск не работает", now: silenceNow,
 			st:        heartbeatState(silenceFrom, true, autostartIs(PhoneCheckMissing), nightIs(PhoneCheckOK)),
-			want:      []string{silentFacts + "\nСкорее всего, телефон остановил Focus, потому что ему не разрешён автозапуск.\n" + autostartFix + "\n" + reopenHint},
+			want:      []string{silentFacts + "\n" + stoppedAgain + "\n" + repeatHint + "\n" + autostartFix},
+			silentSet: true, notices: 1,
+		},
+		{
+			name: "молчит, раньше его остановила очистка недавних", now: silenceNow,
+			st:        heartbeatState(silenceFrom, true, stoppedByCleanup(autostartIs("")), nightIs(PhoneCheckOK)),
+			want:      []string{silentFacts + "\n" + stoppedAgain + "\n" + repeatHint + "\n• Список недавних приложений → меню карточки Focus: замок включён, тогда очистка его не тронет."},
 			silentSet: true, notices: 1,
 		},
 		{
@@ -221,25 +257,31 @@ func TestPhoneAppNoticesNameCauseAndFix(t *testing.T) {
 		{
 			name: "молчит, ночная оптимизация мешает", now: silenceNow,
 			st:        heartbeatState(silenceFrom, true, autostartIs(PhoneCheckOK), nightIs(PhoneCheckMissing)),
-			want:      []string{silentFacts + "\nСкорее всего, телефон остановил Focus, потому что включена оптимизация в режиме сна.\n" + nightFix + "\n" + reopenHint},
+			want:      []string{silentFacts + "\n" + stoppedAgain + "\n" + repeatHint + "\n" + nightFix},
 			silentSet: true, notices: 1,
 		},
 		{
 			name: "молчит, мешают обе настройки", now: silenceNow,
 			st:        heartbeatState(silenceFrom, true, autostartIs(PhoneCheckMissing), nightIs(PhoneCheckMissing)),
-			want:      []string{silentFacts + "\nСкорее всего, телефон остановил Focus, потому что ему не разрешён автозапуск и включена оптимизация в режиме сна.\n" + autostartFix + "\n" + nightFix + "\n" + reopenHint},
+			want:      []string{silentFacts + "\n" + stoppedAgain + "\n" + repeatHint + "\n" + autostartFix + "\n" + nightFix},
 			silentSet: true, notices: 1,
 		},
 		{
 			name: "молчит, автозапуск не проверен", now: silenceNow,
 			st:        heartbeatState(silenceFrom, true, autostartIs(PhoneCheckUnknown)),
-			want:      []string{silentFacts + "\nВозможно, телефон остановил Focus, потому что ему не разрешён автозапуск.\n" + autostartFix + "\n" + reopenHint},
+			want:      []string{silentFacts + "\n" + maybeStopped + "\n" + repeatHint + "\n" + autostartFix},
+			silentSet: true, notices: 1,
+		},
+		{
+			name: "молчит, настройки открывали, Focus проверяет себя сам — о настройках ни слова", now: silenceNow,
+			st:        heartbeatState(silenceFrom, true, waitingFor(autostartIs(PhoneCheckUnknown)), waitingFor(nightIs(PhoneCheckUnknown))),
+			want:      []string{silentFacts + " Открой приложение Focus на телефоне: если сбор остановлен, там видно, какого разрешения не хватает, а в журнале работы — что случилось."},
 			silentSet: true, notices: 1,
 		},
 		{
 			name: "молчит, доказана одна настройка, другая не проверена", now: silenceNow,
 			st:        heartbeatState(silenceFrom, true, autostartIs(PhoneCheckMissing), nightIs(PhoneCheckUnknown)),
-			want:      []string{silentFacts + "\nСкорее всего, телефон остановил Focus, потому что ему не разрешён автозапуск.\n" + autostartFix + "\n" + reopenHint},
+			want:      []string{silentFacts + "\n" + stoppedAgain + "\n" + repeatHint + "\n" + autostartFix},
 			silentSet: true, notices: 1,
 		},
 		{

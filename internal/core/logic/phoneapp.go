@@ -23,10 +23,14 @@ type PhoneAppCheck struct {
 	State    string `json:"state"`
 	Detail   string `json:"detail"`
 	Required bool   `json:"required"`
+	Waiting  bool   `json:"waiting,omitempty"`
+	Cause    string `json:"cause,omitempty"`
 }
 
 // Health reports whether the check is about Health Connect, so the band data depends on it.
 func (c PhoneAppCheck) Health() bool { return strings.HasPrefix(c.ID, "health") || c.ID == "band_sync" }
+
+func (c PhoneAppCheck) Behaviour() bool { return c.ID == "autostart" || c.ID == "night" }
 
 type PhoneAppExit struct {
 	At         string `json:"at"`
@@ -199,29 +203,56 @@ func silentText(st *PhoneAppState, now time.Time, loc *time.Location) string {
 	return facts + " Открой приложение Focus на телефоне: если сбор остановлен, там видно, какого разрешения не хватает, а в журнале работы — что случилось."
 }
 
-var phoneSettings = map[string]bool{"autostart": true, "night": true}
+const stoppedInBackground = "телефон прерывал сбор в фоне"
+
+func splitMissing(missing []PhoneAppCheck) (access, stops []PhoneAppCheck) {
+	for _, c := range missing {
+		if c.Behaviour() {
+			stops = append(stops, c)
+		} else {
+			access = append(access, c)
+		}
+	}
+	return access, stops
+}
+
+func checkTitles(checks []PhoneAppCheck) string {
+	titles := make([]string, 0, len(checks))
+	for _, c := range checks {
+		titles = append(titles, c.Title)
+	}
+	return strings.Join(titles, ", ")
+}
+
+func withoutStateWord(detail string) string {
+	if _, rest, found := strings.Cut(detail, ": "); found {
+		return rest
+	}
+	return detail
+}
 
 func missingText(fresh []PhoneAppCheck) string {
-	var access, settings []string
-	for _, c := range fresh {
-		part := c.Title
-		if c.Detail != "" {
-			part += " — " + c.Detail
-		}
-		if phoneSettings[c.ID] {
-			settings = append(settings, part)
-		} else {
-			access = append(access, part)
-		}
-	}
+	access, stops := splitMissing(fresh)
 	var said []string
 	if len(access) > 0 {
-		said = append(said, "Приложение на телефоне потеряло доступ: "+strings.Join(access, "; ")+".")
+		parts := make([]string, 0, len(access))
+		for _, c := range access {
+			part := c.Title
+			if c.Detail != "" {
+				part += " — " + c.Detail
+			}
+			parts = append(parts, part)
+		}
+		said = append(said, "Приложение на телефоне потеряло доступ: "+strings.Join(parts, "; ")+". "+permissionsHint)
 	}
-	if len(settings) > 0 {
-		said = append(said, "Настройки телефона мешают сбору: "+strings.Join(settings, "; ")+".")
+	if len(stops) > 0 {
+		parts := make([]string, 0, len(stops))
+		for _, c := range stops {
+			parts = append(parts, strings.TrimRight(withoutStateWord(firstString(c.Detail, c.Title)), "."))
+		}
+		said = append(said, "Телефон прерывал сбор в фоне: "+strings.Join(parts, "; ")+".")
 	}
-	return strings.Join(said, " ") + " " + permissionsHint
+	return strings.Join(said, " ")
 }
 
 const permissionsHint = "Открой Focus на телефоне, экран «Разрешения»: кнопки у каждой строки ведут в нужные настройки."
@@ -262,12 +293,12 @@ func PhoneAppIssue(st *PhoneAppState, to time.Time, silentAfter time.Duration, l
 	} else if silentAfter > 0 && to.Sub(st.ReceivedAt) > silentAfter {
 		parts = append(parts, "не на связи с "+clockText(st.ReceivedAt, to, loc))
 	}
-	if missing := st.Heartbeat.MissingRequired(); len(missing) > 0 {
-		titles := make([]string, 0, len(missing))
-		for _, c := range missing {
-			titles = append(titles, c.Title)
-		}
-		parts = append(parts, "нет разрешений: "+strings.Join(titles, ", "))
+	access, stops := splitMissing(st.Heartbeat.MissingRequired())
+	if len(access) > 0 {
+		parts = append(parts, "нет разрешений: "+checkTitles(access))
+	}
+	if len(stops) > 0 {
+		parts = append(parts, stoppedInBackground)
 	}
 	return strings.Join(parts, "; ")
 }
@@ -289,14 +320,18 @@ func phoneAppCause(st *PhoneAppState, about func(PhoneAppCheck) bool) string {
 	if !st.Heartbeat.Enabled {
 		return "сбор выключен в приложении"
 	}
-	var titles []string
+	var missing []PhoneAppCheck
 	for _, c := range st.Heartbeat.MissingRequired() {
 		if about(c) {
-			titles = append(titles, c.Title)
+			missing = append(missing, c)
 		}
 	}
-	if len(titles) > 0 {
-		return "в приложении нет разрешения: " + strings.Join(titles, ", ")
+	access, stops := splitMissing(missing)
+	if len(access) > 0 {
+		return "в приложении нет разрешения: " + checkTitles(access)
+	}
+	if len(stops) > 0 {
+		return stoppedInBackground
 	}
 	var notes []string
 	for _, c := range st.Heartbeat.Checks {

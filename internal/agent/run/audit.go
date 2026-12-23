@@ -23,7 +23,7 @@ func (t *turn) audit(ctx context.Context, lines []models.MealLine) *audit {
 		faults, err := t.checkMeal(ctx, lines)
 		switch {
 		case err == nil:
-			t.service.Log.Info("запись о еде сверена со словами", zap.Stringer("run", t.attempt.run.ID()), zap.Int("gaps", len(faults.Wrong)))
+			t.service.Log.Info("запись о еде сверена со словами", zap.Stringer("run", t.attempt.run.ID()), zap.Int("gaps", len(faults.Wrong)), zap.Int("unseen", len(faults.Unseen)))
 		case ctx.Err() == nil:
 			t.service.Log.Warn("запись о еде не сверена со словами", zap.Error(err))
 		}

@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
-	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
 type Ask func(ctx context.Context, purpose string, req openrouter.ChatRequest) (openrouter.Message, error)
@@ -58,12 +57,27 @@ func askObject[T any](ctx context.Context, ask Ask, model, purpose, system, user
 	return out, failure
 }
 
-func Mistakes(ctx context.Context, ask Ask, model, purpose, prompt, matter string) (models.MealFaults, error) {
-	got, err := askObject[models.MealFaults](ctx, ask, model, purpose, prompt, matter)
-	if err != nil {
-		return models.MealFaults{}, err
+type RowVerdict struct {
+	Row     int    `json:"row"`
+	Wrong   string `json:"wrong"`
+	Foreign bool   `json:"foreign"`
+}
+
+func Rows(ctx context.Context, ask Ask, model, purpose, prompt, matter string) ([]RowVerdict, error) {
+	got, err := askObject[struct {
+		Rows []RowVerdict `json:"rows"`
+	}](ctx, ask, model, purpose, prompt, matter)
+	for i := range got.Rows {
+		got.Rows[i].Wrong = strings.TrimSpace(got.Rows[i].Wrong)
 	}
-	return models.MealFaults{Wrong: filled(got.Wrong), Foreign: filled(got.Foreign)}, nil
+	return got.Rows, err
+}
+
+func Mistakes(ctx context.Context, ask Ask, model, purpose, prompt, matter string) ([]string, error) {
+	got, err := askObject[struct {
+		Wrong []string `json:"wrong"`
+	}](ctx, ask, model, purpose, prompt, matter)
+	return filled(got.Wrong), err
 }
 
 func filled(lines []string) []string {

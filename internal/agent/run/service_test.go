@@ -1,6 +1,7 @@
 package run
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -35,6 +36,7 @@ type script struct {
 	asked   []openrouter.ChatRequest
 	judge   func(matter string) string
 	table   func(matter string) string
+	foods   string
 	checks  []string
 	during  func()
 	refuse  error
@@ -44,8 +46,11 @@ const approved = `{"done":true,"missing":""}`
 
 func (s *script) gate(in openrouter.ChatRequest) (string, bool) {
 	matter := in.Messages[len(in.Messages)-1].Content
-	if s.table != nil && strings.HasPrefix(in.Messages[0].Content, "Ты сверяешь таблицу еды") {
+	if s.table != nil && strings.HasPrefix(in.Messages[0].Content, "Ты сверяешь строки таблицы еды") {
 		return s.table(matter), true
+	}
+	if s.table != nil && strings.HasPrefix(in.Messages[0].Content, "Ты сверяешь список еды") {
+		return cmp.Or(s.foods, `{"wrong":[]}`), true
 	}
 	if !strings.HasPrefix(in.Messages[0].Content, "Ты проверяешь одно") {
 		return "", false

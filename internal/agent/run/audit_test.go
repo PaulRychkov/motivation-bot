@@ -17,7 +17,8 @@ func coffeeRecord() *models.OpenEstimate {
 }
 
 func TestTheGateKnowsThatTheRecordContradictsHisWords(t *testing.T) {
-	const gap = "капучино: он сказал 0.3, в таблице 93 г"
+	const why = "он сказал 0.3, в таблице 93 г"
+	const gap = "капучино: " + why
 	at := time.Date(2026, 12, 14, 5, 45, 0, 0, time.UTC)
 	core := &fakeCore{meal: coffeeRecord(), history: []models.DialogMessage{message(models.RoleUser, models.OriginDialog, "Капучино 0.3. Ты врёшь", at)}}
 	svc, llm, _ := stand(t, core, openrouter.Message{Content: "Всё записано верно."}, openrouter.Message{Content: "Капучино исправлен."})
@@ -25,7 +26,7 @@ func TestTheGateKnowsThatTheRecordContradictsHisWords(t *testing.T) {
 		if !strings.Contains(matter, "Капучино 0.3") || !strings.Contains(matter, "93 г") {
 			t.Errorf("the check sees %q", matter)
 		}
-		return `{"wrong":["` + gap + `"]}`
+		return `{"rows":[{"row":1,"wrong":"` + why + `","foreign":false}]}`
 	}
 	var seen []string
 	llm.judge = func(matter string) string {
@@ -51,7 +52,7 @@ func TestAConfirmedRecordIsNotChecked(t *testing.T) {
 	svc, llm, _ := stand(t, core, openrouter.Message{Content: "Привет."})
 	llm.table = func(string) string {
 		t.Error("a confirmed record was checked")
-		return `{"wrong":[]}`
+		return `{"rows":[]}`
 	}
 	tell(t, svc, "привет")
 	settle(t, svc)

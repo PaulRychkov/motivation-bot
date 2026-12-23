@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,6 +30,7 @@ const (
 	recordNumberLength = 8
 	dayLayout          = "2006-01-02"
 	verdictRevised     = "revised"
+	correctionTold     = 0.03
 )
 
 type foodCatalogue struct{ tasks *tasksclient.Client }
@@ -217,6 +219,9 @@ func mealItems(items []portion.Item) []forms.Item {
 
 func basisOf(it portion.Item) string {
 	parts := []string{it.Basis}
+	if times := it.Corrected(); math.Abs(times-1) >= correctionTold {
+		parts = append(parts, fmt.Sprintf("с поправкой ×%s по твоим словам о порциях", strings.Replace(strconv.FormatFloat(times, 'f', 2, 64), ".", ",", 1)))
+	}
 	if it.Origin != "" {
 		parts = append(parts, it.Origin)
 	}

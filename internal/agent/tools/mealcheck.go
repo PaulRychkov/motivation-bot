@@ -79,7 +79,7 @@ func (s FormScope) comparedWithWords(ctx context.Context, in models.MealReport) 
 	s.Desk.Suspect(faults.Foreign)
 	wrong := faults.Wrong
 	if len(wrong) == 0 {
-		return nil, true, nil
+		return nil, len(faults.Unseen) == 0, nil
 	}
 	if slices.ContainsFunc(mealCheckRounds, s.Desk.first) {
 		return nil, false, fmt.Errorf("ещё не записано, таблица расходится со словами Павла: %s. Исправь эти строки в amount, name, brand или flags его словами и вызови log_meal ещё раз со всеми строками", strings.Join(wrong, "; "))
@@ -140,18 +140,24 @@ func brandGap(it models.MealItem, brand string, failure error) string {
 	return gap
 }
 
+func LineText(l models.MealLine) string {
+	var b strings.Builder
+	b.WriteString(l.Name)
+	if l.Said != "" {
+		fmt.Fprintf(&b, " [слова о количестве: %s]", l.Said)
+	}
+	if len(l.Flags) > 0 {
+		fmt.Fprintf(&b, " [учтено: %s]", strings.Join(l.Flags, ", "))
+	}
+	fmt.Fprintf(&b, ": %.0f г, %.0f ккал, Б %.0f, Ж %.0f, У %.0f; %s", l.Grams, l.Kcal, l.Protein, l.Fat, l.Carbs, l.Basis)
+	return b.String()
+}
+
 func LinesText(lines []models.MealLine) string {
 	var b strings.Builder
 	var kcal, protein, fat, carbs float64
 	for _, l := range lines {
-		fmt.Fprintf(&b, "- %s", l.Name)
-		if l.Said != "" {
-			fmt.Fprintf(&b, " [слова о количестве: %s]", l.Said)
-		}
-		if len(l.Flags) > 0 {
-			fmt.Fprintf(&b, " [учтено: %s]", strings.Join(l.Flags, ", "))
-		}
-		fmt.Fprintf(&b, ": %.0f г, %.0f ккал, Б %.0f, Ж %.0f, У %.0f; %s\n", l.Grams, l.Kcal, l.Protein, l.Fat, l.Carbs, l.Basis)
+		b.WriteString("- " + LineText(l) + "\n")
 		kcal, protein, fat, carbs = kcal+l.Kcal, protein+l.Protein, fat+l.Fat, carbs+l.Carbs
 	}
 	fmt.Fprintf(&b, "Итого: %.0f ккал, Б %.0f, Ж %.0f, У %.0f\n", kcal, protein, fat, carbs)

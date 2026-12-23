@@ -98,6 +98,13 @@ func (i Item) WeighedAs(before Item) Item {
 	return i
 }
 
+func (i Item) Corrected() float64 {
+	if i.Locked() || i.Evidence == EvidenceLast || i.BaseKcal <= 0 || i.Kcal() <= 0 {
+		return 1
+	}
+	return i.Kcal() / i.BaseKcal
+}
+
 func (i Item) Taught() bool { return !i.FirstEvidence.Stated() }
 
 type Totals struct {

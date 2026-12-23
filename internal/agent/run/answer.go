@@ -48,6 +48,7 @@ type turn struct {
 	said    string
 
 	recordAudit *audit
+	compared    comparison
 	fed         bool
 }
 

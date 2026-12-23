@@ -13,6 +13,7 @@ const (
 var (
 	perEach     = regexp.MustCompile(`(?i)(^|[^\p{L}])((?:на|в|к)\s+кажд\p{L}*)(?:(?:\s+\p{L}+)?\s+из\s+(\p{L}+|\d+))?($|[^\p{L}\d])`)
 	eachItself  = regexp.MustCompile(`(?:^|[,\s]+)кажд\p{L}*(?:$|\s+)`)
+	eachTotal   = regexp.MustCompile(`^.*(?:всего|итого|в\s+сумме|суммарно)\s+(?:это\s+)?(\d+|\p{L}+)`)
 	eachOfTimes = regexp.MustCompile(`^\s*(?:день|дня|раз|час|утро|вечер|недел|прием|приём)`)
 )
 
@@ -46,6 +47,9 @@ func (t *Tables) EachOf(amount string, of float64) string {
 
 func (t *Tables) cutEach(text string) (string, float64) {
 	at := perEach.FindStringSubmatchIndex(text)
+	if total := eachTotal.FindStringSubmatchIndex(text); at != nil && total != nil && t.counts(text[total[2]:total[3]]) {
+		return text[total[2]:], 0
+	}
 	if at == nil {
 		return eachItself.ReplaceAllString(text, " "), 0
 	}
@@ -56,10 +60,19 @@ func (t *Tables) cutEach(text string) (string, float64) {
 	return text[:at[4]] + text[at[8]:], max(of, whole)
 }
 
+func (t *Tables) counts(word string) bool {
+	if _, ok := parseNumber(word); ok {
+		return true
+	}
+	_, ok := t.words.Numerals[word]
+	return ok
+}
+
 func (a Amount) times(of float64) Amount {
 	if of == 0 {
 		return a
 	}
+	a.Each = of
 	a.Grams, a.ML = a.Grams*of, a.ML*of
 	a.Kcal *= of
 	a.Nutrient.Grams *= of

@@ -62,6 +62,7 @@ type Amount struct {
 	Sizing  Sizing
 	Share   float64
 	Parts   float64
+	Each    float64
 	OfPack  bool
 	Single  bool
 	Bare    bool

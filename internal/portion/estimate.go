@@ -187,7 +187,7 @@ func (e *Estimator) search(ctx context.Context, line Line) ([]Food, error) {
 		return e.Foods.Search(ctx, query, foodsCompared)
 	}
 	var found []Food
-	group := e.Tables.ParseGroup(line.Group)
+	group := e.Tables.groupOf(line)
 	state := ParseState(line.State)
 	if state == StateUnknown {
 		state = StateNamed(line.Name)
@@ -285,7 +285,7 @@ func (e *Estimator) read(line Line, found []Food, history History) (reading, Ite
 	nameSizing := t.ReadSizes(nameRest)
 	amount := t.ParseAmount(line.Amount)
 	mods, rest := t.FindModifiers(append(append(append([]string{}, nameSizing.Remain...), words(line.Amount)...), words(strings.Join(line.Flags, " "))...))
-	forms := t.formsOf(line, t.ParseGroup(line.Group))
+	forms := t.formsOf(line, t.groupOf(line))
 	if left := dropStop(rest); len(forms) == 0 && len(left) > 0 && !mentions(line.Name, line.Brand) {
 		forms = []wording{{tokens: left, weight: whole}}
 	}
@@ -298,7 +298,7 @@ func (e *Estimator) read(line Line, found []Food, history History) (reading, Ite
 	}
 	r.readLeftLiquid()
 	item := Item{
-		Name: strings.TrimSpace(line.Name), Dish: DishKey(t, line.Name), Group: t.ParseGroup(line.Group), State: ParseState(line.State),
+		Name: strings.TrimSpace(line.Name), Dish: DishKey(t, line.Name), Group: t.groupOf(line), State: ParseState(line.State),
 		Processing: line.Processing, Flags: line.Flags, Factor: 1, Generic: strings.TrimSpace(line.Generic), Told: &line,
 	}
 	r.powder, r.dry, r.drunk = t.formOf(line, amount)
@@ -313,6 +313,14 @@ func (e *Estimator) read(line Line, found []Food, history History) (reading, Ite
 	portion, score := t.usualOf(forms, item.Group)
 	if single, fit := t.dishOf(forms, item.Group, DishRow.Single); fit > score {
 		portion, score = single.portion(), fit
+	}
+	if t.sauceNamed(line) {
+		if !carries(r.dish.Group) {
+			r.dish, r.match = DishRow{}, 0
+		}
+		if !carries(portion.Group) {
+			portion, score = PortionRow{}, 0
+		}
 	}
 	r.portion, r.portions = portion, score > 0
 	switch {
@@ -536,7 +544,7 @@ func (e *Estimator) grams(item *Item, r reading) {
 	}
 	unknownPieces := times > 1 && amount.Unit != UnitPortion && amount.Unit != UnitPack && !amount.Unit.Volumetric()
 	if unknownPieces {
-		mult = r.scale * r.share
+		mult = r.scale * r.share * countOrOne(amount.Each)
 	}
 	item.Scale = mult
 	item.Evidence, item.Basis = EvidenceUsual, usualBasis(usual, usual.Mid*mult, amount.Sizing.Found)
@@ -544,9 +552,16 @@ func (e *Estimator) grams(item *Item, r reading) {
 		item.Basis += ", вес упаковки неизвестен"
 	}
 	if unknownPieces {
-		item.Basis += fmt.Sprintf(": %s шт вместе, вес одной штуки неизвестен", number(times))
+		item.Basis += pieceless(times, amount.Each)
 	}
 	item.Grams = Interval{Low: usual.Low * mult, Mid: usual.Mid * mult, High: usual.High * mult, Sigma: sigma}
+}
+
+func pieceless(count, each float64) string {
+	if each > whole {
+		return fmt.Sprintf(": по порции на каждую из %s, вес одной штуки неизвестен", number(each))
+	}
+	return fmt.Sprintf(": %s шт вместе, вес одной штуки неизвестен", number(count))
 }
 
 func (e *Estimator) labelled(item *Item, r reading, count float64) (float64, string) {

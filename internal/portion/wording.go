@@ -100,6 +100,25 @@ func (t *Tables) heads(name, ignored string) []wording {
 	return out
 }
 
+const sauceWord = "соус"
+
+func (t *Tables) sauceNamed(line Line) bool {
+	forms := t.heads(line.Name, line.Brand)
+	if len(forms) == 0 {
+		return false
+	}
+	tokens := forms[len(forms)-1].tokens
+	first := slices.IndexFunc(tokens, func(token string) bool { return !adjective(token) })
+	return first >= 0 && closeness(tokens[first], sauceWord) > 0
+}
+
+func (t *Tables) groupOf(line Line) Group {
+	if group := t.ParseGroup(line.Group); group == Oils || !t.sauceNamed(line) {
+		return group
+	}
+	return Sauces
+}
+
 type compound struct {
 	head  string
 	parts []string

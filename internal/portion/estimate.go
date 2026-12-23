@@ -30,6 +30,7 @@ const (
 	packLeeway       = 1.5
 	howLast          = "как в прошлый раз"
 	howGuessed       = "вес штуки — оценка бота"
+	howPackGuessed   = "вес упаковки — оценка бота"
 	howWholePiece    = "штука не меньше обычной порции"
 	pieceGuessMost   = 2000
 
@@ -111,6 +112,7 @@ type Line struct {
 	GuessLow   float64    `json:"guess_low,omitempty"`
 	GuessHigh  float64    `json:"guess_high,omitempty"`
 	PieceGuess float64    `json:"piece_guess,omitempty"`
+	PackGuess  float64    `json:"pack_guess,omitempty"`
 	Query      string     `json:"query,omitempty"`
 	Processing Processing `json:"processing,omitempty"`
 	Generic    string     `json:"generic,omitempty"`
@@ -487,14 +489,16 @@ func (e *Estimator) grams(item *Item, r reading) {
 	times := countOrOne(count)
 	if count > 0 || amount.OfPack {
 		if each, how, ok := e.pieceGrams(item, r); ok {
-			evidence, sigma := EvidenceCount, sigmaCount
+			evidence, sigma, scale := EvidenceCount, sigmaCount, r.scale
 			switch how {
 			case howLast:
 				evidence, sigma = EvidenceLast, sigmaLast
-			case howGuessed, howWholePiece:
+			case howWholePiece:
 				evidence, sigma = EvidenceUsual, sigmaGroup
+			case howGuessed, howPackGuessed:
+				evidence, sigma, scale = EvidenceUsual, sigmaGroup, whole
 			}
-			set(evidence, times*each*r.scale*r.share, sigma, countBasis(times*r.share, each*r.scale, amount.Sizing.Found, how))
+			set(evidence, times*each*scale*r.share, sigma, countBasis(times*r.share, each*scale, amount.Sizing.Found, how))
 			item.Pieces = times * r.share
 			return
 		}
@@ -646,7 +650,11 @@ func usualBasis(row PortionRow, grams float64, sizes []string) string {
 }
 
 func countBasis(count, each float64, sizes []string, how string) string {
-	out := fmt.Sprintf("%s шт по %s г", number(count), number(each))
+	what := "шт"
+	if how == howPackGuessed {
+		what = "уп."
+	}
+	out := fmt.Sprintf("%s %s по %s г", number(count), what, number(each))
 	if how != "" {
 		out += ", " + how
 	}
@@ -704,6 +712,9 @@ func (e *Estimator) pieceGrams(item *Item, r reading) (float64, string, bool) {
 	}
 	if r.same && r.last.Piece > 0 {
 		return r.last.Piece, howLast, true
+	}
+	if guess := r.line.PackGuess; guess > 0 && guess <= pieceGuessMost && unit == UnitPack {
+		return guess, howPackGuessed, true
 	}
 	if guess := r.line.PieceGuess; guess > 0 && guess <= pieceGuessMost && unit != UnitPortion && unit != UnitPack {
 		return t.wholePiece(r, forms, group, guess, howGuessed, dishMatchLeast)

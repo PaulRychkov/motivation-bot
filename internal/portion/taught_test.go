@@ -99,7 +99,7 @@ func TestALabelledFoodIsWeighedAsItsOrdinaryKind(t *testing.T) {
 	if !strings.Contains(fries.Origin, "fries.example") || fries.Per100[Kcal] != 288.7 {
 		t.Errorf("the page lost to the ordinary food: %s, %v kcal", fries.Origin, fries.Per100[Kcal])
 	}
-	again := e.One(fries.Line("маленькая", ""), nil)
+	again := e.One(fries.Line(Reading{Amount: "маленькая"}), nil)
 	if again.Grams.Mid != fries.Grams.Mid || again.Per100[Kcal] != 288.7 {
 		t.Errorf("read again: %.0f g, %v kcal instead of %.0f g", again.Grams.Mid, again.Per100[Kcal], fries.Grams.Mid)
 	}

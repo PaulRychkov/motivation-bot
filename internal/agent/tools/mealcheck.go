@@ -69,7 +69,9 @@ func (s FormScope) comparedWithWords(ctx context.Context, in models.MealReport) 
 		return nil, false, nil
 	}
 	for i := range lines {
-		lines[i].Said = said(lines[i].Name, in.Items)
+		if words := said(lines[i].Name, in.Items); words != "" {
+			lines[i].Said = words
+		}
 	}
 	faults, err := s.CheckMeal(ctx, lines)
 	if err != nil {

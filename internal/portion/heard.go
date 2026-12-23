@@ -62,6 +62,23 @@ func (t *Tables) Spoken(amount, name, brand string, others []string, messages ..
 	return left
 }
 
+func (t *Tables) SaidOfAnother(value float64, name string, others []string, message string) (string, bool) {
+	message = spokenText(message)
+	has := func(food string, rivals []string) bool {
+		_, part := fragmentAbout(message, food, "", rivals)
+		return part != "" && slices.Contains(t.Numbers(withoutNameFigures(part, food, "")), value)
+	}
+	if has(name, others) {
+		return "", false
+	}
+	for i, other := range others {
+		if has(other, append(slices.Delete(slices.Clone(others), i, i+1), name)) {
+			return other, true
+		}
+	}
+	return "", false
+}
+
 func withoutNameFigures(fragment, name, brand string) string {
 	spans := spokenPattern.FindAllString(fragment, -1)
 	marks := words(brand)

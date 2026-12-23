@@ -88,7 +88,7 @@ func TestAnUnfoundBrandIsCountedAsTheOrdinaryProduct(t *testing.T) {
 func TestAWrongCompositionIsTakenFromTheOrdinaryProduct(t *testing.T) {
 	burger, tables := readOne(t, Line{Name: "маленький халапеньо бургер", Group: "red_meat", Brand: "Hardee's"})
 	reader := &Estimator{Tables: tables}
-	fixed := reader.One(burger.Line("", "бургер с говядиной"), nil)
+	fixed := readAgain(reader, burger, Reading{Generic: "бургер с говядиной"})
 	n := fixed.Per100
 	if fixed.Name != burger.Name || math.Abs(fixed.Grams.Mid-burger.Grams.Mid) > 0.1 || n[Kcal] < 200 || n[Kcal] > 340 || n[Carbs] < 12 {
 		t.Errorf("%s: %.0f g, per 100 g %.0f kcal, carbs %.0f (%s)", fixed.Name, fixed.Grams.Mid, n[Kcal], n[Carbs], fixed.Origin)

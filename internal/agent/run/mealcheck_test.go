@@ -88,6 +88,11 @@ func TestARowWithoutAVerdictIsAskedAgainAndNeverPassesSilently(t *testing.T) {
 func TestAMissingFoodIsFoundByTheListCheck(t *testing.T) {
 	svc, llm, _ := stand(t, &fakeCore{})
 	llm.foods = `{"wrong":["кетчупа нет в записи"]}`
+	marked := dayOfFood(1)
+	marked[0].Brand = "Doritos"
+	if key := foodsKey(marked); key == foodsKey(dayOfFood(1)) || !strings.Contains(key, "марка: Doritos") {
+		t.Errorf("the list check does not see the mark: %q", key)
+	}
 	llm.table = func(matter string) string {
 		text, _ := rulings(matter, nil)
 		return text

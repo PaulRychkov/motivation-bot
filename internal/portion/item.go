@@ -98,6 +98,24 @@ func (i Item) WeighedAs(before Item) Item {
 	return i
 }
 
+func (i Item) Words() string {
+	if i.Told == nil {
+		return ""
+	}
+	return i.Told.Amount
+}
+
+func (i Item) Marked() string {
+	source, labelled := strings.CutPrefix(i.Origin, originLabel)
+	switch {
+	case i.Told != nil && strings.TrimSpace(i.Told.Brand) != "":
+		return strings.TrimSpace(i.Told.Brand)
+	case labelled:
+		return source
+	}
+	return ""
+}
+
 func (i Item) Corrected() float64 {
 	if i.Locked() || i.Evidence == EvidenceLast || i.BaseKcal <= 0 || i.Kcal() <= 0 {
 		return 1

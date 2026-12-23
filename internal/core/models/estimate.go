@@ -53,12 +53,21 @@ type MealReviseItem struct {
 	Amount  string  `json:"amount,omitempty"`
 	Generic string  `json:"generic,omitempty"`
 	Remove  bool    `json:"remove,omitempty"`
+
+	Brand  string             `json:"brand,omitempty"`
+	Label  ProductLabel       `json:"label,omitzero"`
+	Per100 map[string]float64 `json:"per_100,omitempty"`
+	PieceG float64            `json:"piece_g,omitempty"`
+	PackG  float64            `json:"pack_g,omitempty"`
 }
 
-func (i MealReviseItem) Reread() bool { return i.Remove || i.Amount != "" || i.Generic != "" }
+func (i MealReviseItem) Reread() bool {
+	return i.Remove || i.Amount != "" || i.Generic != "" || i.Brand != "" || i.PieceG > 0 || i.PackG > 0
+}
 
 type MealLine struct {
 	Name    string   `json:"name"`
+	Brand   string   `json:"brand,omitempty"`
 	Said    string   `json:"said,omitempty"`
 	Flags   []string `json:"flags,omitempty"`
 	Grams   float64  `json:"grams"`

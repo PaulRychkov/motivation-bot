@@ -78,7 +78,7 @@ func (a *App) estimator(ctx context.Context, chatID int64, skip string, before t
 	}
 	return &portion.Estimator{
 		Tables: tables, Foods: foodCatalogue{a.Tasks}, History: a.pastPortions(ctx, chatID, skip, before),
-		Factors: a.foodFactors(ctx, a.DB, chatID), SearchTimeout: foodSearchTimeout,
+		Factors: a.factorsBesides(ctx, chatID, skip), SearchTimeout: foodSearchTimeout,
 	}, nil
 }
 
@@ -103,6 +103,36 @@ func (a *App) foodFactors(ctx context.Context, db *gorm.DB, chatID int64) portio
 	return set
 }
 
+func (a *App) factorsBesides(ctx context.Context, chatID int64, record string) portion.FactorSet {
+	if record == "" {
+		return a.foodFactors(ctx, a.DB, chatID)
+	}
+	now := time.Now().UTC()
+	taught, err := a.contributions(ctx, a.DB, chatID, record, now)
+	if err != nil {
+		a.Log.Warn("поправки порций", zap.Error(err))
+		return portion.FactorSet{}
+	}
+	return portion.FitFactors(taught, now)
+}
+
+func (a *App) contributions(ctx context.Context, db *gorm.DB, chatID int64, besides string, now time.Time) ([]portion.Contribution, error) {
+	var rows []models.MealEstimate
+	if err := db.WithContext(ctx).Where("chat_id = ? AND record <> ? AND revised = ? AND updated_at >= ?", chatID, besides, true, now.AddDate(0, 0, -factorWindowDays)).Find(&rows).Error; err != nil {
+		return nil, fmt.Errorf("оценки еды: %w", err)
+	}
+	var out []portion.Contribution
+	for _, row := range rows {
+		var est portion.Estimate
+		if err := json.Unmarshal(row.State, &est); err != nil {
+			a.Log.Warn("оценка еды не читается", zap.String("record", row.Record), zap.Error(err))
+			continue
+		}
+		out = append(out, est.Contributions(row.UpdatedAt)...)
+	}
+	return out, nil
+}
+
 func (a *App) RefitFactors(ctx context.Context) {
 	var chats []int64
 	if err := a.DB.WithContext(ctx).Model(&models.MealEstimate{}).Distinct().Pluck("chat_id", &chats).Error; err != nil {
@@ -118,20 +148,11 @@ func (a *App) RefitFactors(ctx context.Context) {
 
 func (a *App) refitFactors(ctx context.Context, db *gorm.DB, chatID int64) error {
 	now := time.Now().UTC()
-	var rows []models.MealEstimate
-	if err := db.WithContext(ctx).Where("chat_id = ? AND revised = ? AND updated_at >= ?", chatID, true, now.AddDate(0, 0, -factorWindowDays)).Find(&rows).Error; err != nil {
-		return fmt.Errorf("оценки еды: %w", err)
+	taught, err := a.contributions(ctx, db, chatID, "", now)
+	if err != nil {
+		return err
 	}
-	var contributions []portion.Contribution
-	for _, row := range rows {
-		var est portion.Estimate
-		if err := json.Unmarshal(row.State, &est); err != nil {
-			a.Log.Warn("оценка еды не читается", zap.String("record", row.Record), zap.Error(err))
-			continue
-		}
-		contributions = append(contributions, est.Contributions(row.UpdatedAt)...)
-	}
-	set := portion.FitFactors(contributions, now)
+	set := portion.FitFactors(taught, now)
 	var out []models.FoodFactor
 	add := func(scope, key string, f portion.Factor) {
 		if f.Weight > 0 {
@@ -309,6 +330,7 @@ func mealLines(items []portion.Item) []models.MealLine {
 		out = append(out, models.MealLine{
 			Name: it.Name, Grams: math.Round(it.Grams.Mid), Kcal: math.Round(n[portion.Kcal]), Protein: math.Round(n[portion.Protein]),
 			Fat: math.Round(n[portion.Fat]), Carbs: math.Round(n[portion.Carbs]), Basis: basisOf(it), Flags: it.Flags,
+			Brand: it.Marked(), Said: it.Words(),
 		})
 	}
 	return out
@@ -344,12 +366,10 @@ func (a *App) rereadItems(ctx context.Context, chatID int64, est *portion.Estima
 		if err != nil {
 			return err
 		}
-		read := reader.Estimate(ctx, []portion.Line{est.Items[i].Line(it.Amount, it.Generic)})
-		item := read.Items[0]
-		if it.Amount == "" {
-			item = item.WeighedAs(est.Items[i])
-		}
-		est.Replace(i, item, now)
+		est.Reread(i, portion.Reading{
+			Amount: it.Amount, Generic: it.Generic, Brand: it.Brand, Label: portion.Label(it.Label), Per100: portion.Nutrients(it.Per100),
+			PieceGuess: it.PieceG, PackGuess: it.PackG,
+		}, func(line portion.Line) portion.Item { return reader.Estimate(ctx, []portion.Line{line}).Items[0] }, now)
 	}
 	return nil
 }

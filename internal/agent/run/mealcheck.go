@@ -33,9 +33,19 @@ func rowKey(line models.MealLine) string {
 }
 
 func foodsKey(lines []models.MealLine) string {
-	names := namesOf(lines)
+	names := make([]string, len(lines))
+	for i, l := range lines {
+		names[i] = markedName(l)
+	}
 	slices.Sort(names)
 	return strings.Join(names, "\n")
+}
+
+func markedName(line models.MealLine) string {
+	if line.Brand == "" {
+		return line.Name + " [без марки]"
+	}
+	return line.Name + " [марка: " + line.Brand + "]"
 }
 
 func namesOf(lines []models.MealLine) []string {
@@ -187,7 +197,7 @@ func (t *turn) compareFoods(ctx context.Context, lines []models.MealLine) error 
 	var b strings.Builder
 	b.WriteString("\n\n## Еда в записи\n")
 	for i, line := range lines {
-		fmt.Fprintf(&b, "%d. %s\n", i+1, line.Name)
+		fmt.Fprintf(&b, "%d. %s\n", i+1, markedName(line))
 	}
 	wrong, err := gate.Mistakes(ctx, t.ask, t.service.Cfg.LLMCheckModel, purposeFoods, t.service.Prompts.Get("meal_list"), t.hisFood()+b.String())
 	if err != nil {

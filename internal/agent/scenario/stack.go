@@ -250,6 +250,7 @@ type Turn struct {
 	Calls   []Call
 	Order   models.Order
 	Elapsed time.Duration
+	Steps   []models.AgentStep
 	Err     error
 }
 
@@ -288,6 +289,7 @@ func (s *Stack) Say(ctx context.Context, text string) Turn {
 	t.Posted = s.out.posted(s.chatID)
 	t.Calls = s.llm.calls()
 	s.coreDB.WithContext(ctx).Order("created_at DESC").Limit(1).Find(&t.Order)
+	s.coreDB.WithContext(ctx).Where("started_at >= ?", start.UTC()).Order("started_at").Find(&t.Steps)
 	return t
 }
 

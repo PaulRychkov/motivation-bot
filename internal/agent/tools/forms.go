@@ -386,6 +386,7 @@ type mealItemArgs struct {
 	State     string   `json:"state"`
 	Flags     []string `json:"flags"`
 	PieceG    float64  `json:"piece_g"`
+	PackG     float64  `json:"pack_g"`
 }
 
 type mealArgs struct {
@@ -404,13 +405,17 @@ type reviseArgs struct {
 	Verdict   string  `json:"verdict"`
 	TotalKcal float64 `json:"total_kcal"`
 	Items     []struct {
-		Name    string    `json:"name"`
-		Verdict string    `json:"verdict"`
-		Grams   float64   `json:"grams"`
-		Amount  string    `json:"amount"`
-		Generic string    `json:"generic"`
-		Remove  bool      `json:"remove"`
-		Like    *likeArgs `json:"like"`
+		Name      string    `json:"name"`
+		Verdict   string    `json:"verdict"`
+		Grams     float64   `json:"grams"`
+		Amount    string    `json:"amount"`
+		Brand     string    `json:"brand"`
+		BrandSaid string    `json:"brand_said"`
+		Generic   string    `json:"generic"`
+		PieceG    float64   `json:"piece_g"`
+		PackG     float64   `json:"pack_g"`
+		Remove    bool      `json:"remove"`
+		Like      *likeArgs `json:"like"`
 	} `json:"items"`
 }
 
@@ -420,6 +425,8 @@ const (
 	isoDay        = "2006-01-02"
 	wholeDay      = "day"
 	answerRule    = "Павлу уже показана карточка, не пересказывай её. Если он только рассказал, что ел, скажи одной фразой, что записано и сколько ккал. Если он пояснил или поправил, скажи, что именно изменилось: было и стало. Если он о чём-то спросил или сказал, как отвечать, ответь на это и так, как он велел. brands_not_found — у этих марок состав не взят, причина рядом, посчитан обычный продукт: скажи это прямо и причину не меняй. doubts — что в таблице сомнительно: тоже скажи. rows — строки записи и откуда каждое число: объясняй по ним и не приписывай себе ошибок, которых в них нет."
+	pieceGuess    = "если Павел назвал число штук («2», «3 штуки», «пара»), твоя оценка веса одной такой штуки в граммах по тому, что ты знаешь об этой еде; код возьмёт её, только если вес штуки не найден ни в базе, ни у производителя; иначе 0"
+	packGuess     = "если Павел назвал упаковку без веса («1/3 маленькой пачки», «банка»), твоя оценка веса целой такой упаковки этой еды в граммах; код возьмёт её, только если вес упаковки не найден у производителя; иначе 0"
 	itemStates    = "raw dry boiled steamed stewed fried deep_fried baked grilled canned cured"
 )
 
@@ -544,7 +551,8 @@ func (s FormScope) addMeal(to *Static) {
 		"group":      prop("string", "группа продукта, одно из: "+strings.Join(groupIDs(), ", ")),
 		"state":      prop("string", "как приготовлено, одно из: "+strings.Join(strings.Fields(itemStates), ", ")),
 		"flags":      listOf(prop("string", ""), "слова Павла о составе как он их сказал: пп, диетический, без масла, без сахара, без бульона, во фритюре, жирный"),
-		"piece_g":    prop("number", "если Павел назвал число штук («2», «3 штуки», «пара»), твоя оценка веса одной такой штуки в граммах по тому, что ты знаешь об этой еде; код возьмёт её, только если вес штуки не найден ни в базе, ни у производителя; иначе 0"),
+		"piece_g":    prop("number", pieceGuess),
+		"pack_g":     prop("number", packGuess),
 	}, "name", "english", "amount", "group")
 	to.Add("log_meal",
 		"Записать еду и показать Павлу таблицу по продуктам с калориями, БЖУ и клетчаткой; витамины и минералы посчитаются сами. Каждый продукт отдельной строкой. Ты только разбираешь слова Павла: вес порции, калории и БЖУ берёт код из базы блюд, у названной марки — со страницы производителя. Фото из сообщения прикрепится само. Если фото разобрано и в сообщении есть блок, передай его номер в photo: продукты, веса и состав возьмутся из блока, items тогда только для нового продукта или когда Павел сам назвал вес или количество. До записи таблица сверяется со словами Павла: вернулась ошибка с расхождениями — исправь названные строки.",
@@ -613,12 +621,16 @@ func (s FormScope) addMeal(to *Static) {
 			"verdict":    prop("string", "lower — всего было меньше, higher — больше, right — теперь верно"),
 			"total_kcal": prop("number", "если Павел назвал итог в ккал"),
 			"items": listOf(obj(map[string]any{
-				"name":    prop("string", "продукт из таблицы"),
-				"verdict": prop("string", "про этот продукт: lower, higher или right — только когда он не назвал ни веса, ни сравнения"),
-				"amount":  prop("string", "его слова о количестве именно этой еды дословно и целиком, если их надо прочитать заново: «45 белка», «0.3», «около 500кк, часть соуса не выпита»; пересчитается только эта строка"),
-				"generic": prop("string", "состав взят неверно (бургер посчитан как мясо, газировка с жиром): как называется обычный такой продукт по-русски — «бургер с говядиной», «кола», «картофель фри»; граммы останутся, состав возьмётся из базы. Чисел не придумывай и у Павла их не спрашивай"),
-				"remove":  prop("boolean", "true — этой еды не было, убрать строку"),
-				"grams":   prop("number", "вес этого продукта, только если Павел сам назвал граммы; из сравнения граммы не считай, для него like"),
+				"name":       prop("string", "продукт из таблицы"),
+				"verdict":    prop("string", "про этот продукт: lower, higher или right — только когда он не назвал ни веса, ни сравнения"),
+				"amount":     prop("string", "его слова о количестве именно этой еды дословно и целиком, если их надо прочитать заново: «45 белка», «0.3», «около 500кк, часть соуса не выпита»; пересчитается только эта строка"),
+				"brand":      prop("string", "эта еда — марка, а поиск по ней не сделан: официальное название марки; код найдёт состав и вес упаковки в интернете"),
+				"brand_said": prop("string", "эта марка так, как её написал Павел"),
+				"piece_g":    prop("number", pieceGuess),
+				"pack_g":     prop("number", packGuess),
+				"generic":    prop("string", "состав взят неверно (бургер посчитан как мясо, газировка с жиром): как называется обычный такой продукт по-русски — «бургер с говядиной», «кола», «картофель фри»; граммы останутся, состав возьмётся из базы. Чисел не придумывай и у Павла их не спрашивай"),
+				"remove":     prop("boolean", "true — этой еды не было, убрать строку"),
+				"grams":      prop("number", "вес этого продукта, только если Павел сам назвал граммы; из сравнения граммы не считай, для него like"),
 				"like": obj(map[string]any{
 					"name":   prop("string", "с чем Павел сравнил: другой продукт этой еды или любая еда; сам этот продукт, если речь о доле от него же"),
 					"pieces": prop("number", "сколько штук того продукта он назвал: «как две котлеты» — 2; вместо times"),
@@ -638,7 +650,7 @@ func (s FormScope) addMeal(to *Static) {
 			if s.agreedOn(in) {
 				return answerJSON(map[string]any{"answer": agreedAnswer})
 			}
-			done, err := s.revise(ctx, in)
+			done, gaps, err := s.revise(ctx, in)
 			if err != nil {
 				return "", err
 			}
@@ -651,6 +663,9 @@ func (s FormScope) addMeal(to *Static) {
 			if len(lines) > 0 {
 				out["rows"] = LinesText(lines)
 				delete(out, "table")
+			}
+			if len(gaps) > 0 {
+				out["brands_not_found"] = gaps
 			}
 			if wrong := s.stillWrong(ctx, lines); wrong != "" {
 				out["still_wrong"] = "В записи остались расхождения с его словами, исправь их сейчас через revise_meal одним вызовом: " + wrong

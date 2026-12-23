@@ -4,7 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
+
+const tellingStep = 500
 
 type dialogCall struct {
 	Name   string          `json:"name"`
@@ -18,6 +22,7 @@ type dialogTurn struct {
 	Reply   string       `json:"reply,omitempty"`
 	Order   string       `json:"order,omitempty"`
 	Seconds float64      `json:"seconds,omitempty"`
+	Steps   []string     `json:"steps,omitempty"`
 }
 
 type dialogFile struct {
@@ -50,12 +55,22 @@ func ReadDialogs(path string) ([]Scenario, error) {
 	return out, nil
 }
 
+func stepTimes(steps []models.AgentStep) []string {
+	var out []string
+	for _, step := range steps {
+		if step.DurationMs >= tellingStep {
+			out = append(out, fmt.Sprintf("+%.0f с, %.0f с, %s", step.StartedAt.Sub(steps[0].StartedAt).Seconds(), float64(step.DurationMs)/1000, step.Title))
+		}
+	}
+	return out
+}
+
 func WriteDialogs(results []Result) (string, error) {
 	files := make([]dialogFile, 0, len(results))
 	for _, r := range results {
 		f := dialogFile{Name: r.Name, Problems: r.Problems}
 		for _, t := range r.Turns {
-			turn := dialogTurn{Say: t.Say, Reply: t.Reply, Order: t.Order.LastReason, Seconds: t.Elapsed.Seconds()}
+			turn := dialogTurn{Say: t.Say, Reply: t.Reply, Order: t.Order.LastReason, Seconds: t.Elapsed.Seconds(), Steps: stepTimes(t.Steps)}
 			for _, c := range t.Calls {
 				args, err := json.Marshal(c.Args)
 				if err != nil {

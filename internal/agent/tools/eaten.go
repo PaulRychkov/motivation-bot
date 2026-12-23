@@ -238,26 +238,33 @@ func (m recordedMeal) changes(rows []models.MealRow, how map[string]string, verd
 	return strings.Join(lines, "\n")
 }
 
-func (s FormScope) revise(ctx context.Context, in reviseArgs) (models.MealRevision, error) {
+func (s FormScope) revise(ctx context.Context, in reviseArgs) (models.MealRevision, []string, error) {
 	if err := s.revisionSaid(in); err != nil {
-		return models.MealRevision{}, err
+		return models.MealRevision{}, nil, err
 	}
 	before, unread := s.recorded(ctx, in.Meal)
 	req := models.MealRevise{Meal: in.Meal, Verdict: in.Verdict, TotalKcal: in.TotalKcal}
 	how := map[string]string{}
 	for _, it := range in.Items {
 		amount, err := s.amountSaid(it.Name, it.Amount, before.names())
-		if err != nil {
-			return models.MealRevision{}, err
+		if err == nil && it.Like == nil {
+			err = s.gramsOfAnother(it.Name, it.Grams, before.names())
 		}
-		item := models.MealReviseItem{Name: it.Name, Verdict: it.Verdict, Grams: it.Grams, Amount: amount, Generic: strings.TrimSpace(it.Generic), Remove: it.Remove}
+		if err != nil {
+			return models.MealRevision{}, nil, err
+		}
+		item := models.MealReviseItem{
+			Name: it.Name, Verdict: it.Verdict, Grams: it.Grams, Amount: amount, Brand: strings.TrimSpace(it.Brand), Generic: strings.TrimSpace(it.Generic),
+			PieceG: it.PieceG, PackG: it.PackG, Remove: it.Remove,
+		}
 		if item.Reread() {
 			item.Verdict, item.Grams = "", 0
 		}
 		if at, ok := portion.Named(before.names(), item.Name); ok {
 			was := before.positions[at]
+			item.Name = was.Name
 			if item.Generic != "" && was.Settled() && !s.Desk.suspected(was.Name) && !portion.Mentioned(item.Generic, s.Asked+"\n"+s.Said) {
-				return models.MealRevision{}, fmt.Errorf("%s: состав уже взят именно для этой еды (из базы или со страницы марки), а «%s» Павел не называл; вызови без generic", was.Name, item.Generic)
+				return models.MealRevision{}, nil, fmt.Errorf("%s: состав уже взят именно для этой еды (из базы или со страницы марки), а «%s» Павел не называл; вызови без generic", was.Name, item.Generic)
 			}
 			if item.Amount != "" {
 				how[was.Name] = "по его словам «" + item.Amount + "»"
@@ -265,11 +272,11 @@ func (s FormScope) revise(ctx context.Context, in reviseArgs) (models.MealRevisi
 		}
 		if it.Like != nil {
 			if unread != nil {
-				return models.MealRevision{}, fmt.Errorf("сравнение не посчитано, запись о еде не прочиталась: %w", unread)
+				return models.MealRevision{}, nil, fmt.Errorf("сравнение не посчитано, запись о еде не прочиталась: %w", unread)
 			}
 			name, compared, err := before.compare(it.Name, *it.Like)
 			if err != nil {
-				return models.MealRevision{}, err
+				return models.MealRevision{}, nil, err
 			}
 			item = models.MealReviseItem{Name: name, Grams: compared.Grams}
 			how[name] = compared.Words
@@ -279,16 +286,20 @@ func (s FormScope) revise(ctx context.Context, in reviseArgs) (models.MealRevisi
 	if unread == nil {
 		req.Meal = before.id[:min(len(before.id), recordRefLength)]
 	}
+	gaps, err := s.searchMarked(ctx, before.id, in, req.Items)
+	if err != nil {
+		return models.MealRevision{}, nil, err
+	}
 	done, err := s.Core.ReviseMeal(ctx, s.ChatID, req)
 	if err != nil {
-		return models.MealRevision{}, err
+		return models.MealRevision{}, nil, err
 	}
 	if unread == nil && before.id == done.Record {
 		if report := before.changes(done.Rows, how, in.Verdict); report != "" {
 			done.Answer += "\n" + report
 		}
 	}
-	return done, nil
+	return done, gaps, nil
 }
 
 func (s FormScope) eaten(ctx context.Context, items []mealItemArgs) ([]models.MealItem, []string, error) {
@@ -322,17 +333,12 @@ func (s FormScope) eaten(ctx context.Context, items []mealItemArgs) ([]models.Me
 			unclear = append(unclear, fmt.Sprintf("«%s» (%s)", it.Name, strings.Join(unknown, ", ")))
 		}
 		out = append(out, models.MealItem{
-			Name: strings.TrimSpace(it.Name), English: it.English, Brand: strings.TrimSpace(it.Brand + " " + it.BrandSaid), Amount: it.Amount, Addition: it.Addition, Group: it.Group, State: it.State, Flags: it.Flags, PieceG: it.PieceG,
+			Name: strings.TrimSpace(it.Name), English: it.English, Brand: strings.TrimSpace(it.Brand + " " + it.BrandSaid), Amount: it.Amount, Addition: it.Addition, Group: it.Group, State: it.State, Flags: it.Flags, PieceG: it.PieceG, PackG: it.PackG,
 		})
 		if s.Brands != nil && strings.TrimSpace(it.Brand) != "" && strings.TrimSpace(it.BrandSaid) != "" {
-			size := tables.SizeNames(it.Amount)
-			counted := tables.ParseAmount(it.Amount)
-			queries = append(queries, brand.Query{
-				Brand: it.Brand, Said: it.BrandSaid, Product: strings.Join(append([]string{it.Name}, size...), " "), Message: s.Said,
-				Counted: counted.Count > 0 && !counted.Bare && !counted.Stated() && counted.Unit != portion.UnitPack && !counted.Unit.Volumetric(),
-			})
-			branded = append(branded, i)
-			out[i].Label.Sized = len(size) > 0 || len(tables.SizeNames(it.Name)) > 0
+			query, sized := s.brandQuery(tables, it.Name, it.Amount, it.Brand, it.BrandSaid)
+			queries, branded = append(queries, query), append(branded, i)
+			out[i].Label.Sized = sized
 		}
 	}
 	if s.Brands != nil && len(unclear) > 0 && s.Desk.first(unclearWords) {
@@ -364,21 +370,93 @@ func (s FormScope) eaten(ctx context.Context, items []mealItemArgs) ([]models.Me
 			continue
 		}
 		it.Name, it.Generic = productName(it.Name, queries[k]), strings.TrimSpace(items[branded[k]].Generic)
-		it.Per100 = map[string]float64{
-			portion.Kcal: found.Food.Kcal, portion.Protein: found.Food.Protein, portion.Fat: found.Food.Fat, portion.Carbs: found.Food.Carbs,
-		}
-		if found.Food.Fiber > 0 {
-			it.Per100[portion.Fiber] = found.Food.Fiber
-		}
-		it.Label = models.ProductLabel{
-			Title: found.Food.Title, Pack: math.Max(0, found.Food.PackGrams), Piece: math.Max(0, found.Food.PieceGrams),
-			Pieces: math.Max(0, float64(found.Food.Pieces)), Source: found.Food.Source, Sized: it.Label.Sized,
-		}
+		it.Label, it.Per100 = labelOf(found.Food, it.Label.Sized)
 	}
 	if len(nameless) > 0 {
 		return nil, nil, fmt.Errorf("ещё не записано: состав этих марок из интернета не получен: %s. Добавь этим строкам generic — что это за обычный продукт без марки («бургер с говядиной», «кола») — и вызови log_meal ещё раз со всеми строками", strings.Join(nameless, "; "))
 	}
 	return out, gaps, nil
+}
+
+func (s FormScope) brandQuery(tables *portion.Tables, name, amount, official, said string) (brand.Query, bool) {
+	size, counted := tables.SizeNames(amount), tables.ParseAmount(amount)
+	return brand.Query{
+		Brand: official, Said: said, Product: strings.Join(append([]string{name}, size...), " "), Message: s.Said,
+		Counted: counted.Count > 0 && !counted.Bare && !counted.Stated() && counted.Unit != portion.UnitPack && !counted.Unit.Volumetric(),
+	}, len(size) > 0 || len(tables.SizeNames(name)) > 0
+}
+
+func labelOf(food models.BrandFood, sized bool) (models.ProductLabel, map[string]float64) {
+	per100 := map[string]float64{portion.Kcal: food.Kcal, portion.Protein: food.Protein, portion.Fat: food.Fat, portion.Carbs: food.Carbs}
+	if food.Fiber > 0 {
+		per100[portion.Fiber] = food.Fiber
+	}
+	return models.ProductLabel{
+		Title: food.Title, Pack: math.Max(0, food.PackGrams), Piece: math.Max(0, food.PieceGrams), Pieces: math.Max(0, float64(food.Pieces)), Source: food.Source, Sized: sized,
+	}, per100
+}
+
+func (s FormScope) searchMarked(ctx context.Context, record string, in reviseArgs, items []models.MealReviseItem) ([]string, error) {
+	tables, err := portion.DefaultTables()
+	if err != nil {
+		return nil, err
+	}
+	var queries []brand.Query
+	var at []int
+	var words []string
+	_, lines := s.lines(ctx, record)
+	for i, it := range in.Items {
+		said := strings.TrimSpace(it.BrandSaid)
+		if s.Brands == nil || strings.TrimSpace(it.Brand) == "" || said == "" || it.Remove || it.Like != nil {
+			continue
+		}
+		amount := items[i].Amount
+		for _, line := range lines {
+			if amount == "" && line.Name == items[i].Name {
+				amount = line.Said
+			}
+		}
+		query, sized := s.brandQuery(tables, items[i].Name, amount, it.Brand, said)
+		items[i].Brand, items[i].Label.Sized = strings.TrimSpace(it.Brand+" "+said), sized
+		queries, at, words = append(queries, query), append(at, i), append(words, said)
+	}
+	if len(queries) == 0 {
+		return nil, nil
+	}
+	lookup, cancel := context.WithTimeout(ctx, s.brandTimeout())
+	defer cancel()
+	var gaps []string
+	for k, found := range s.Desk.lookup(lookup, s.Brands, queries) {
+		it := &items[at[k]]
+		switch {
+		case found.OK:
+			it.Label, it.Per100 = labelOf(found.Food, it.Label.Sized)
+		case errors.Is(found.Err, brand.ErrNotBrand):
+			gaps = append(gaps, it.Name+": это не марка, оставлен обычный продукт")
+		default:
+			gaps = append(gaps, brandGap(models.MealItem{Name: it.Name, Generic: it.Generic}, words[k], found.Err))
+		}
+	}
+	return gaps, nil
+}
+
+func (s FormScope) gramsOfAnother(name string, grams float64, recorded []string) error {
+	tables, err := portion.DefaultTables()
+	if err != nil || grams <= 0 {
+		return err
+	}
+	others := slices.Clone(recorded)
+	if at, ok := portion.Named(recorded, name); ok {
+		others = slices.Delete(others, at, at+1)
+	}
+	message := s.Said
+	if slices.Contains(tables.Numbers(s.Asked), grams) {
+		message = s.Asked
+	}
+	if other, foreign := tables.SaidOfAnother(grams, name, others, message); foreign {
+		return fmt.Errorf("%s: %s г Павел сказал про «%s», а не про эту еду; передай amount с его словами о ней, а вес упаковки или штуки, если он неизвестен, — в pack_g или piece_g", name, figure(grams), other)
+	}
+	return nil
 }
 
 func productName(name string, q brand.Query) string {

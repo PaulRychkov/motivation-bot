@@ -187,19 +187,65 @@ func (e *Estimate) Find(name string) (int, error) {
 	return i, nil
 }
 
-func (i Item) Line(amount, generic string) Line {
+type Reading struct {
+	Amount     string
+	Generic    string
+	Brand      string
+	Label      Label
+	Per100     Nutrients
+	PieceGuess float64
+	PackGuess  float64
+}
+
+func (r Reading) weighs() bool { return r.Label.Known() || r.PieceGuess > 0 || r.PackGuess > 0 }
+
+func (i Item) Line(r Reading) Line {
 	out := i.told()
-	if amount == "" {
-		out.Grams = i.Grams.Mid
-	} else {
-		out.Amount, out.Grams, out.Count = amount, 0, 0
+	if r.Amount != "" {
+		out.Amount, out.Grams, out.Count = r.Amount, 0, 0
 		out.Guess, out.GuessLow, out.GuessHigh = 0, 0, 0
 	}
-	if generic != "" {
-		out.Generic, out.Group, out.State = generic, "", ""
-		out.English, out.Brand, out.Query, out.Label, out.Per100 = "", "", "", Label{}, nil
+	if r.PieceGuess > 0 {
+		out.PieceGuess = r.PieceGuess
+	}
+	if r.PackGuess > 0 {
+		out.PackGuess = r.PackGuess
+	}
+	if r.Brand != "" {
+		out.Brand = r.Brand
+	}
+	if r.Generic != "" {
+		out.Generic = r.Generic
+	}
+	switch {
+	case r.Label.Known():
+		out.Label, out.Per100 = r.Label, r.Per100
+	case r.Generic != "":
+		out.Group, out.State, out.English, out.Query, out.Label, out.Per100 = "", "", "", "", Label{}, nil
 	}
 	return out
+}
+
+func (e *Estimate) Reread(index int, r Reading, read func(Line) Item, now time.Time) {
+	if index < 0 || index >= len(e.Items) {
+		return
+	}
+	was := e.Items[index]
+	line := was.Line(r)
+	anew := r.Amount != "" || r.weighs() && was.Told != nil && !e.judged(was.Name)
+	if !anew {
+		line.Grams = was.Grams.Mid
+	}
+	item := read(line)
+	if !anew {
+		item = item.WeighedAs(was)
+		if was.Told != nil {
+			told := *item.Told
+			told.Grams = was.Told.Grams
+			item.Told = &told
+		}
+	}
+	e.Replace(index, item, now)
 }
 
 func (i Item) told() Line {
@@ -413,6 +459,11 @@ func (it *Item) SetGrams(grams float64) {
 	it.Grams = NewInterval(grams, sigmaStated)
 	it.Evidence = EvidenceStated
 	it.Basis = fmt.Sprintf("%s г, указано", number(grams))
+	if it.Told != nil {
+		told := *it.Told
+		told.Amount, told.Grams, told.Count = "", grams, 0
+		it.Told = &told
+	}
 }
 
 func (it *Item) Shift(f float64) {

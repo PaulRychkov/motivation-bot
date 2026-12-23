@@ -94,6 +94,17 @@ func reportTitle(r DayReport) string {
 	return title + ", оценка " + strings.TrimSuffix(decimalText(*r.Score), ",0") + " из 10"
 }
 
+func pomodoroText(plan PlanStats) string {
+	done := "Помидоры " + strings.Replace(strconv.FormatFloat(plan.PomodoroCredit, 'f', -1, 64), ".", ",", 1)
+	switch {
+	case plan.PomodoroTotal > 0:
+		return done + " из " + strconv.Itoa(plan.PomodoroTotal)
+	case plan.PomodoroCredit > 0:
+		return done
+	}
+	return ""
+}
+
 func factLines(r DayReport) []string {
 	var out []string
 	add := func(line string) {
@@ -107,9 +118,7 @@ func factLines(r DayReport) []string {
 	if f := r.LongestFocus; f.Minutes > 0 && !told[tellFocus] {
 		add("Самый длинный фокус " + DurationText(f.Minutes) + ", " + f.From + "–" + f.To)
 	}
-	if plan := r.Plan; plan.PomodoroTotal > 0 {
-		add("Помидоры " + strings.Replace(strconv.FormatFloat(plan.PomodoroCredit, 'f', -1, 64), ".", ",", 1) + " из " + strconv.Itoa(plan.PomodoroTotal))
-	}
+	add(pomodoroText(r.Plan))
 	add(effortsText(r.Efforts, told[tellTasks]))
 	if !told[tellWorkout] {
 		add(workoutsText(r.Workouts))

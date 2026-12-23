@@ -65,8 +65,11 @@ func blindLines(in DayReportInput, r DayReport, cover screenCoverage, loc *time.
 	if !in.TasksOK {
 		out = append(out, BlindLine{What: "задачи", Reason: withReason("сервис задач не ответил", in.TasksErr)})
 	}
-	if !in.SessionsOK {
+	switch {
+	case !in.SessionsOK:
 		out = append(out, BlindLine{What: "помидоры", Reason: withReason("сервер помидоров не ответил", in.SessionsErr)})
+	case in.PomodoroErr != "":
+		out = append(out, BlindLine{What: "план помидоров", Reason: withReason("приложение помидора на ноутбуке не ответило", in.PomodoroErr)})
 	}
 	switch {
 	case in.Laptop == nil:

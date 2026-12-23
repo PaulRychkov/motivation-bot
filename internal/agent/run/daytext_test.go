@@ -65,6 +65,13 @@ func TestRenderDayShowsPlanSlots(t *testing.T) {
 	}
 }
 
+func TestRenderDayTellsTheScoreWithoutThePlan(t *testing.T) {
+	text := renderDay(models.DaySnapshot{Date: "2026-12-23", Pomodoro: &models.PomodoroSummary{Credit: 11, PlanLost: true}}, true)
+	if !strings.Contains(text, "за сегодня засчитано 11. План помидоров сейчас недоступен") || strings.Contains(text, "из 0") {
+		t.Errorf("the score is known, the plan is not:\n%s", text)
+	}
+}
+
 func TestRenderDayTellsFactsAndMissingData(t *testing.T) {
 	text := renderDay(models.DaySnapshot{
 		Date: "2026-12-13", Now: "14:00", MutedUntil: "16:00",

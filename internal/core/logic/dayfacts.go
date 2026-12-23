@@ -67,7 +67,7 @@ func DataStatus(in DataStatusInput) []string {
 	case !in.LaptopKnown:
 		laptop = "ноутбук: нет связи с учётом активности, что на нём происходит — неизвестно"
 	case !in.LaptopTracking:
-		laptop = "ноутбук: сейчас выключен или не записывает активность"
+		laptop = "ноутбук: сейчас выключен, не на связи или не записывает активность"
 		if silence := LaptopSilence(in.LaptopUntil, in.Now, in.Location); silence != "" {
 			laptop += "; " + silence
 		}

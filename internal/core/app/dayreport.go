@@ -175,7 +175,12 @@ func (a *App) dayReportInput(ctx context.Context, p models.ChatProfile, loc *tim
 	}
 	in.Study = a.studyLine(ctx, date)
 	if span.Has(now) {
-		in.Pomodoro = a.pomodoroSummary(ctx)
+		pomo, err := a.pomodoroSummary(ctx, span.From, now)
+		if err != nil {
+			in.PomodoroErr = serviceReason(err)
+			a.Log.Warn("отчёт о дне: помидоры видны не полностью", zap.Error(err))
+		}
+		in.Pomodoro = pomo
 	}
 	if sessions, err := a.sessions(ctx, from, to); err == nil {
 		in.Sessions = focusSessions(sessions, now)

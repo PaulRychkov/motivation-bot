@@ -182,6 +182,7 @@ func TestDayFactsAndDataStatus(t *testing.T) {
 	}
 	in.Phone.Heartbeat.Checks = []PhoneAppCheck{
 		{ID: "health_sleep_data", Title: "Сон с браслета", State: PhoneCheckOK, Detail: "последний: 09.12 23:10–06:40"},
+		{ID: "health_body_data", Title: "Вес и рост", State: PhoneCheckWarn, Detail: "в Health Connect нет ни веса, ни роста"},
 		{ID: "band_sync", Title: "Передача с браслета", State: PhoneCheckWarn, Detail: "Mi Fitness не передавал данные браслета с 09.12 22:00: он передаёт их, только пока открыт"},
 	}
 	text = strings.Join(DataStatus(in), "\n")

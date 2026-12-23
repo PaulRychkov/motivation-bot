@@ -134,6 +134,25 @@ func TestABlindPhoneTakesTheScoreAwayAndSaysWhatToDo(t *testing.T) {
 	}
 }
 
+func TestALostPlanOfPomodorosIsNotAZero(t *testing.T) {
+	in := lateDay()
+	in.Pomodoro, in.PomodoroErr = &models.PomodoroSummary{Credit: 1.33, PlanLost: true}, "отвечает 502"
+	text := RenderDayReport(BuildDayReport(in))
+	for _, want := range []string{"Помидоры 1,33\n", "план помидоров — приложение помидора на ноутбуке не ответило (отвечает 502)"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in:\n%s", want, text)
+		}
+	}
+	in.Pomodoro, in.PomodoroErr = nil, "отвечает 502"
+	if text = RenderDayReport(BuildDayReport(in)); strings.Contains(text, "Помидоры 0") {
+		t.Errorf("an unknown score is not a zero:\n%s", text)
+	}
+	in.Pomodoro, in.PomodoroErr = &models.PomodoroSummary{Total: 9, Credit: 11}, ""
+	if text = RenderDayReport(BuildDayReport(in)); !strings.Contains(text, "Помидоры 11 из 9") || strings.Contains(text, "план помидоров") {
+		t.Errorf("a known plan:\n%s", text)
+	}
+}
+
 func TestASilentBandDoesNotProveAMissedWorkout(t *testing.T) {
 	stale, morning, evening := rv(14, 15, 27), rv(15, 7, 30), rv(15, 21, 0)
 	silent := rv(15, 18, 6)

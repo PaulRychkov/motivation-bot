@@ -159,6 +159,7 @@ type DayReportInput struct {
 	Events *EventDay
 	// Why the services did not answer, in a few words ("отвечает 502"), for the "Нет данных" line.
 	TasksErr    string
+	PomodoroErr string
 	SessionsErr string
 	LaptopErr   string
 	// When phone events and band records last reached the bot (any day), so a stalled sync is
@@ -969,8 +970,10 @@ func longestFocus(classes []DayClass, from time.Time, loc *time.Location) FocusS
 func planStats(efforts []EffortLine, pomo *models.PomodoroSummary) PlanStats {
 	stats := PlanStats{EffortTotal: len(efforts)}
 	var fractions []float64
-	if pomo != nil && pomo.Total > 0 {
+	if pomo != nil {
 		stats.PomodoroCredit = pomo.Credit
+	}
+	if pomo != nil && pomo.Total > 0 {
 		stats.PomodoroTotal = pomo.Total
 		fractions = append(fractions, math.Min(pomo.Credit/float64(pomo.Total), 1))
 	}

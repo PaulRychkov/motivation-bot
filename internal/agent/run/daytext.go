@@ -60,7 +60,9 @@ func renderDay(day models.DaySnapshot, ok bool) string {
 			b.WriteString(fmt.Sprintf("- %s — %s; %s; %s%s\n", t.Title, effortText(t), recurrenceLabel(t.Recurrence), moveText(t), statusSuffix(t.Status)))
 		}
 	}
-	if p := day.Pomodoro; p != nil {
+	if p := day.Pomodoro; p != nil && p.PlanLost {
+		b.WriteString(fmt.Sprintf("\nПомидоры: за сегодня засчитано %s. План помидоров сейчас недоступен (приложение помидора на ноутбуке не на связи).\n", strconv.FormatFloat(p.Credit, 'f', -1, 64)))
+	} else if p != nil {
 		b.WriteString(fmt.Sprintf("\nПомидоры: пройдено %d из %d слотов плана, засчитано %s", p.Done, p.Total, strconv.FormatFloat(p.Credit, 'f', -1, 64)))
 		if p.Overflow > 0 {
 			b.WriteString(fmt.Sprintf(", сверх плана ещё %d", p.Overflow))

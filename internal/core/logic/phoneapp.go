@@ -305,10 +305,10 @@ func PhoneAppIssue(st *PhoneAppState, to time.Time, silentAfter time.Duration, l
 
 func aboutScreen(c PhoneAppCheck) bool { return !c.Health() }
 
-func aboutHealth(c PhoneAppCheck) bool { return c.Health() }
+func aboutHealth(c PhoneAppCheck) bool { return c.Health() && !strings.Contains(c.ID, "body") }
 
 func aboutSleep(c PhoneAppCheck) bool {
-	return c.Health() && !strings.Contains(c.ID, "workout") && !strings.Contains(c.ID, "exercise")
+	return aboutHealth(c) && !strings.Contains(c.ID, "workout") && !strings.Contains(c.ID, "exercise")
 }
 
 // phoneAppCause names why the phone or band data is missing when the app reports it: a permission

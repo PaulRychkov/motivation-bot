@@ -94,6 +94,8 @@ func (c *Client) State(ctx context.Context) (*State, error) {
 	return &st, nil
 }
 
+const fullCreditTwelfths = 12
+
 type Session struct {
 	ID                     string     `json:"id"`
 	Kind                   string     `json:"kind"`
@@ -106,6 +108,19 @@ type Session struct {
 	Label                  *string    `json:"label"`
 	TaskTitleSnapshot      *string    `json:"task_title_snapshot"`
 	FocusSeconds           *int       `json:"focus_seconds"`
+	CreditTwelfths         *int       `json:"credit_twelfths"`
+}
+
+func (s Session) Credit() float64 {
+	switch {
+	case s.Kind != "focus" || s.EndedAt == nil:
+		return 0
+	case s.CreditTwelfths != nil:
+		return float64(*s.CreditTwelfths) / fullCreditTwelfths
+	case s.Outcome != nil && *s.Outcome == "completed":
+		return 1
+	}
+	return 0
 }
 
 func (s Session) Title() string {

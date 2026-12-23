@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"math"
 	"time"
 
 	"go.uber.org/zap"
@@ -25,14 +26,19 @@ func (a *App) DaySnapshot(ctx context.Context, chatID int64) (models.DaySnapshot
 
 func (a *App) daySnapshot(ctx context.Context, p models.ChatProfile, loc *time.Location) (models.DaySnapshot, error) {
 	now := time.Now().In(loc)
-	localDate := a.dayAt(ctx, p.ChatID, loc, now, now.UTC()).Date
+	today := a.dayAt(ctx, p.ChatID, loc, now, now.UTC())
+	localDate := today.Date
 	snap := models.DaySnapshot{Date: localDate, Now: now.Format("15:04"), Tasks: []models.DayTask{}}
 	occs, err := a.Tasks.Occurrences(ctx, localDate, localDate, "")
 	if err != nil {
 		return snap, fmt.Errorf("задачи дня: %w", err)
 	}
 	snap.Tasks = logic.BuildDayTasks(occs)
-	snap.Pomodoro = a.pomodoroSummary(ctx)
+	pomo, pomoErr := a.pomodoroSummary(ctx, today.From, now)
+	if pomoErr != nil {
+		a.Log.Warn("помидоры видны не полностью для снимка дня", zap.Error(pomoErr))
+	}
+	snap.Pomodoro = pomo
 	if logic.Muted(p.MutedUntil, now) {
 		snap.MutedUntil = p.MutedUntil.In(loc).Format("15:04")
 	}
@@ -60,18 +66,33 @@ func (a *App) daySnapshot(ctx context.Context, p models.ChatProfile, loc *time.L
 	return snap, nil
 }
 
-func (a *App) pomodoroSummary(ctx context.Context) *models.PomodoroSummary {
+func (a *App) pomodoroSummary(ctx context.Context, from, now time.Time) (*models.PomodoroSummary, error) {
 	if a.Pomo == nil {
-		return nil
+		return nil, nil
 	}
-	slots, err := a.Pomo.DayPlan(ctx)
-	if err != nil {
-		a.Log.Warn("план помидоров недоступен для снимка дня", zap.Error(err))
-		return nil
-	}
+	slots, planErr := a.Pomo.DayPlan(ctx)
 	credit, phase := 0.0, ""
-	if st, err := a.Pomo.State(ctx); err == nil && st != nil {
+	if st, err := a.Pomo.State(ctx); err == nil {
 		credit, phase = st.CreditToday, st.Phase
+	} else if credit, err = a.creditedPomodoros(ctx, from, now); err != nil {
+		return nil, fmt.Errorf("счёт помидоров за день: %w", err)
 	}
-	return logic.SummarizePomodoroPlan(slots, credit, phase)
+	s := logic.SummarizePomodoroPlan(slots, credit, phase)
+	if planErr != nil {
+		s.PlanLost = true
+		return s, fmt.Errorf("план помидоров: %w", planErr)
+	}
+	return s, nil
+}
+
+func (a *App) creditedPomodoros(ctx context.Context, from, to time.Time) (float64, error) {
+	sessions, err := a.sessions(ctx, from, to)
+	if err != nil {
+		return 0, err
+	}
+	sum := 0.0
+	for _, s := range sessions {
+		sum += s.Credit()
+	}
+	return math.Round(sum*100) / 100, nil
 }

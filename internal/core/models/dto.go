@@ -113,6 +113,7 @@ type PomodoroSummary struct {
 	Phase    string      `json:"phase,omitempty"`
 	ByTask   []TaskSlots `json:"by_task"`
 	Slots    []PlanSlot  `json:"slots,omitempty"`
+	PlanLost bool        `json:"plan_lost,omitempty"`
 }
 
 // PlanSlot is one slot of the pomodoro day plan as the agent sees it: its index for set_plan_slot / start_slot.

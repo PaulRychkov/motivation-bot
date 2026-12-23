@@ -67,6 +67,7 @@ type Item struct {
 	Pieces        float64
 	Origin        string
 	Scale         float64
+	Generic       string
 	Table         Nutrients `json:"-"`
 }
 

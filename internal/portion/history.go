@@ -8,19 +8,18 @@ type EstimateHistory struct {
 func NewEstimateHistory(newestFirst []*Estimate) *EstimateHistory {
 	h := &EstimateHistory{confirmed: map[string]LastPortion{}, seen: map[string]LastPortion{}}
 	for _, est := range newestFirst {
-		revised := est.Revised()
 		for _, it := range est.Items {
 			if it.Dish == "" || it.Grams.Mid <= 0 {
 				continue
 			}
-			last := LastPortion{Grams: it.Grams.Mid / it.portionScale(), Per100: it.Per100.Clone()}
+			last := LastPortion{Grams: it.Grams.Mid / it.portionScale(), Per100: it.Per100.Clone(), Measured: it.Evidence.Stated()}
 			if it.Pieces > 0 {
 				last.Piece = it.Grams.Mid / it.Pieces
 			}
 			if _, ok := h.seen[it.Dish]; !ok {
 				h.seen[it.Dish] = last
 			}
-			if _, ok := h.confirmed[it.Dish]; !ok && (revised || it.Evidence.Stated()) {
+			if _, ok := h.confirmed[it.Dish]; !ok && (last.Measured || est.judged(it.Name)) {
 				h.confirmed[it.Dish] = last
 			}
 		}

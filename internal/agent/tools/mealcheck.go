@@ -71,11 +71,13 @@ func (s FormScope) comparedWithWords(ctx context.Context, in models.MealReport) 
 	for i := range lines {
 		lines[i].Said = said(lines[i].Name, in.Items)
 	}
-	wrong, err := s.CheckMeal(ctx, lines)
+	faults, err := s.CheckMeal(ctx, lines)
 	if err != nil {
 		s.logger().Warn("таблица еды не сверена со словами", zap.Error(err))
 		return nil, false, nil
 	}
+	s.Desk.Suspect(faults.Foreign)
+	wrong := faults.Wrong
 	if len(wrong) == 0 {
 		return nil, true, nil
 	}
@@ -112,12 +114,13 @@ func (s FormScope) stillWrong(ctx context.Context, lines []models.MealLine) stri
 	if s.CheckMeal == nil || len(lines) == 0 || !slices.ContainsFunc(reviseCheckRounds, s.Desk.first) {
 		return ""
 	}
-	wrong, err := s.CheckMeal(ctx, lines)
+	faults, err := s.CheckMeal(ctx, lines)
 	if err != nil {
 		s.logger().Warn("запись о еде не сверена со словами", zap.Error(err))
 		return ""
 	}
-	return strings.Join(wrong, "; ")
+	s.Desk.Suspect(faults.Foreign)
+	return strings.Join(faults.Wrong, "; ")
 }
 
 const (

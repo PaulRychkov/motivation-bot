@@ -69,6 +69,11 @@ type MealLine struct {
 	Basis   string   `json:"basis"`
 }
 
+type MealFaults struct {
+	Wrong   []string `json:"wrong"`
+	Foreign []string `json:"foreign"`
+}
+
 type MealRevise struct {
 	Meal      string           `json:"meal,omitempty"`
 	Verdict   string           `json:"verdict,omitempty"`

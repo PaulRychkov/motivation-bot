@@ -195,6 +195,7 @@ func (s *Stack) Close() {
 // Begin starts a fresh conversation (a new chat with its own profile and history) on a freshly seeded day.
 func (s *Stack) Begin(ctx context.Context, setup func(context.Context, *Env) error) error {
 	s.chatID = atomic.AddInt64(&s.chatSeq, 1)
+	s.svc.Now = nil
 	if err := s.Reset(ctx); err != nil {
 		return err
 	}

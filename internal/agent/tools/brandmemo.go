@@ -28,7 +28,7 @@ func (d *Desk) recall(q brand.Query) (searched, bool) {
 		if brandSaid(was.query) != brandSaid(q) {
 			continue
 		}
-		if _, same := portion.Named([]string{was.query.Product}, q.Product); same || was.query.Product == q.Product {
+		if was.query.Product == q.Product || portion.SameProduct(was.query.Product, q.Product, q.Brand+" "+q.Said) {
 			return was, true
 		}
 	}

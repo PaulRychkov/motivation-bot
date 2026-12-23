@@ -41,7 +41,7 @@ func (d *draftCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(models.FormCard{ID: uuid.New(), Kind: "meal", Text: "card", Answer: "200 ккал"})
 }
 
-func checkedTool(t *testing.T, core *draftCore, check func(context.Context, []models.MealLine) ([]string, error)) *Static {
+func checkedTool(t *testing.T, core *draftCore, check func(context.Context, []models.MealLine) (models.MealFaults, error)) *Static {
 	t.Helper()
 	srv := httptest.NewServer(core)
 	t.Cleanup(srv.Close)
@@ -56,9 +56,9 @@ const proteinMeal = `{"items":[{"name":"протеин","english":"whey protein 
 func TestATableThatDisagreesWithHisWordsIsNotRecorded(t *testing.T) {
 	core := &draftCore{}
 	var saw string
-	tool := checkedTool(t, core, func(_ context.Context, lines []models.MealLine) ([]string, error) {
+	tool := checkedTool(t, core, func(_ context.Context, lines []models.MealLine) (models.MealFaults, error) {
 		saw = lines[0].Said
-		return []string{"протеин: сказал 45 г белка, в таблице 35"}, nil
+		return models.MealFaults{Wrong: []string{"протеин: сказал 45 г белка, в таблице 35"}}, nil
 	})
 	for range len(mealCheckRounds) {
 		if _, err := logMeal(t, tool, proteinMeal); err == nil || !strings.Contains(err.Error(), "45 г белка") || core.opened != 0 {
@@ -76,7 +76,7 @@ func TestATableThatDisagreesWithHisWordsIsNotRecorded(t *testing.T) {
 
 func TestAnImpossibleMealStopsBeforeTheRecord(t *testing.T) {
 	core := &draftCore{refused: true}
-	tool := checkedTool(t, core, func(context.Context, []models.MealLine) ([]string, error) { return nil, nil })
+	tool := checkedTool(t, core, func(context.Context, []models.MealLine) (models.MealFaults, error) { return models.MealFaults{}, nil })
 	if _, err := logMeal(t, tool, proteinMeal); err == nil || !strings.Contains(err.Error(), "525") || core.opened != 0 {
 		t.Errorf("an impossible meal was recorded: %v, opened %d", err, core.opened)
 	}
@@ -190,8 +190,8 @@ func TestACorrectionOfOneRowChecksTheOthersToo(t *testing.T) {
 	t.Cleanup(core.Close)
 	tool := NewStatic()
 	const words = "капучино 0.3, протеин 45 белка"
-	FormScope{Core: coreclient.New(core.URL), ChatID: 7, Desk: &Desk{}, Said: words, Asked: words, CheckMeal: func(_ context.Context, lines []models.MealLine) ([]string, error) {
-		return []string{lines[0].Name + ": сказал 0.3, записано 93 г"}, nil
+	FormScope{Core: coreclient.New(core.URL), ChatID: 7, Desk: &Desk{}, Said: words, Asked: words, CheckMeal: func(_ context.Context, lines []models.MealLine) (models.MealFaults, error) {
+		return models.MealFaults{Wrong: []string{lines[0].Name + ": сказал 0.3, записано 93 г"}}, nil
 	}}.addMeal(tool)
 	out, _, err := tool.Execute(context.Background(), "revise_meal", json.RawMessage(`{"meal":"7d4c50f7","items":[{"name":"протеин","amount":"45 белка"}]}`))
 	if err != nil || !strings.Contains(out, "still_wrong") || !strings.Contains(out, "капучино") {
@@ -219,8 +219,8 @@ func TestARowAgreedWithHisWordsIsNotReworkedInTheSameTurn(t *testing.T) {
 	t.Cleanup(core.Close)
 	tool := NewStatic()
 	const words = "маленькая картошка фри"
-	FormScope{Core: coreclient.New(core.URL), ChatID: 7, Desk: &Desk{}, Said: words, Asked: words, CheckMeal: func(context.Context, []models.MealLine) ([]string, error) {
-		return nil, nil
+	FormScope{Core: coreclient.New(core.URL), ChatID: 7, Desk: &Desk{}, Said: words, Asked: words, CheckMeal: func(context.Context, []models.MealLine) (models.MealFaults, error) {
+		return models.MealFaults{}, nil
 	}}.addMeal(tool)
 	out, err := logMeal(t, tool, `{"items":[{"name":"картофель фри","english":"french fries","amount":"маленькая","group":"refined_grains"}]}`)
 	if err != nil || !strings.Contains(out, "обычная порция, 105 г") || !strings.Contains(out, "учтено: маленькая") {

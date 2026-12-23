@@ -1,6 +1,7 @@
 package portion
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
@@ -17,6 +18,7 @@ const (
 	VerdictTotal  Verdict = "total"
 	VerdictEdit   Verdict = "edit"
 	VerdictItem   Verdict = "item"
+	VerdictReread Verdict = "reread"
 )
 
 const (
@@ -175,7 +177,7 @@ func (e *Estimate) Replace(index int, item Item, now time.Time) {
 	before := e.Kcal()
 	e.Items[index] = item
 	e.Lower, e.Upper, e.Closed = 0, 0, false
-	e.History = append(e.History, Step{Verdict: VerdictItem, Item: item.Name, Before: before, After: e.Kcal(), At: now})
+	e.History = append(e.History, Step{Verdict: VerdictReread, Item: item.Name, Before: before, After: e.Kcal(), At: now})
 }
 
 func (e *Estimate) Find(name string) (int, error) {
@@ -187,7 +189,7 @@ func (e *Estimate) Find(name string) (int, error) {
 }
 
 func (i Item) Line(amount, generic string) Line {
-	out := Line{Name: i.Name, Group: string(i.Group), State: string(i.State), Flags: i.Flags, Amount: amount, Processing: i.Processing, Generic: generic}
+	out := Line{Name: i.Name, Group: string(i.Group), State: string(i.State), Flags: i.Flags, Amount: amount, Processing: i.Processing, Generic: cmp.Or(generic, i.Generic)}
 	if amount == "" {
 		out.Grams = i.Grams.Mid
 	}
@@ -409,13 +411,25 @@ func (it *Item) Shift(f float64) {
 	it.Per100Lo, it.Per100Hi = it.Per100Lo*pk, it.Per100Hi*pk
 }
 
-func (e *Estimate) Contributions(at time.Time) []Contribution {
-	if !e.Revised() {
-		return nil
+func (e *Estimate) judged(name string) bool {
+	judged := false
+	for _, s := range e.History {
+		switch s.Verdict {
+		case VerdictReread:
+			judged = judged && s.Item != name
+		case VerdictItem, VerdictEdit:
+			judged = judged || s.Item == name
+		default:
+			judged = true
+		}
 	}
+	return judged
+}
+
+func (e *Estimate) Contributions(at time.Time) []Contribution {
 	var out []Contribution
 	for _, it := range e.Items {
-		if !it.Taught() || it.BaseKcal <= 0 || it.Kcal() <= 0 {
+		if !it.Taught() || !e.judged(it.Name) || it.BaseKcal <= 0 || it.Kcal() <= 0 {
 			continue
 		}
 		w := 1.0

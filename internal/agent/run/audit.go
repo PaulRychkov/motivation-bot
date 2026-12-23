@@ -20,14 +20,15 @@ func (t *turn) audit(ctx context.Context, lines []models.MealLine) *audit {
 	a := &audit{done: make(chan struct{})}
 	go func() {
 		defer close(a.done)
-		gaps, err := t.checkMeal(ctx, lines)
+		faults, err := t.checkMeal(ctx, lines)
 		switch {
 		case err == nil:
-			t.service.Log.Info("запись о еде сверена со словами", zap.Stringer("run", t.attempt.run.ID()), zap.Int("gaps", len(gaps)))
+			t.service.Log.Info("запись о еде сверена со словами", zap.Stringer("run", t.attempt.run.ID()), zap.Int("gaps", len(faults.Wrong)))
 		case ctx.Err() == nil:
 			t.service.Log.Warn("запись о еде не сверена со словами", zap.Error(err))
 		}
-		a.gaps = gaps
+		t.desk.Suspect(faults.Foreign)
+		a.gaps = faults.Wrong
 	}()
 	return a
 }

@@ -80,6 +80,17 @@ func dateContext(now time.Time) string {
 	return b.String()
 }
 
+const relativeDays = "«Сегодня», «вчера» и «завтра» в сообщении Павла считай от даты в метке этого сообщения, а не от текущего времени.\n"
+
+func toldContext(told, now time.Time) string {
+	if now.Sub(told) <= answeredLate {
+		return relativeDays
+	}
+	day := func(shift int) string { return told.AddDate(0, 0, shift).Format("2006-01-02") }
+	return relativeDays + fmt.Sprintf("Сообщение, на которое ты отвечаешь, Павел написал не сейчас, а %s в %s. В нём «сегодня» — %s, «вчера» — %s, «завтра» — %s, «через час» — от %s. Эти даты и передавай в инструменты.\n",
+		weekdaysRU[told.Weekday()]+", "+day(0), told.Format("15:04"), day(0), day(-1), day(1), told.Format("15:04"))
+}
+
 func minutesToHHMM(m int) string {
 	return fmt.Sprintf("%02d:%02d", m/60, m%60)
 }

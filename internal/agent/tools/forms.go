@@ -30,6 +30,20 @@ type Desk struct {
 	shown  []string
 	told   map[string]bool
 	brands []searched
+	wrong  []string
+}
+
+func (d *Desk) Suspect(foods []string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.wrong = append(d.wrong, foods...)
+}
+
+func (d *Desk) suspected(food string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_, found := portion.Named(d.wrong, food)
+	return found
 }
 
 func (d *Desk) first(what string) bool {
@@ -114,11 +128,12 @@ type FormScope struct {
 	RunID   *uuid.UUID
 	Photos  []string
 	Now     Clock
+	Told    time.Time
 	Desk    *Desk
 	Silent  bool
 	MayAsk  func(ctx context.Context, tool, question string) error
 
-	CheckMeal func(ctx context.Context, lines []models.MealLine) ([]string, error)
+	CheckMeal func(ctx context.Context, lines []models.MealLine) (models.MealFaults, error)
 
 	Shelf  *foodphoto.Shelf
 	Said   string
@@ -146,16 +161,36 @@ func (s FormScope) ask(ctx context.Context, tool, question string) error {
 	return s.MayAsk(ctx, tool, question)
 }
 
+func (s FormScope) told() time.Time {
+	if s.Told.IsZero() {
+		return s.Now()
+	}
+	return s.Told
+}
+
+func (s FormScope) late() bool {
+	return !s.Told.IsZero() && s.Now().Sub(s.Told) > answeredLate
+}
+
+func (s FormScope) pastDay(date string) (string, error) {
+	told, date := s.told(), strings.TrimSpace(date)
+	if today := told.Format(isoDay); s.late() && date > today {
+		if _, err := time.Parse(isoDay, date); err == nil {
+			return "", fmt.Errorf("Павел написал это %s в %s, позже этого дня он рассказать не мог: «сегодня» в его словах — %s; передай верный день и поправь title", dayWords(today), told.Format("15:04"), today)
+		}
+	}
+	return parsePastDay(date, told)
+}
+
 func (s FormScope) moment(date, clock string) (*time.Time, error) {
 	if strings.TrimSpace(clock) == "" {
 		return nil, nil
 	}
-	now := s.Now()
-	day, err := parsePastDay(date, now)
+	day, err := s.pastDay(date)
 	if err != nil {
 		return nil, err
 	}
-	midnight, err := time.ParseInLocation("2006-01-02", day, now.Location())
+	midnight, err := time.ParseInLocation(isoDay, day, s.told().Location())
 	if err != nil {
 		return nil, err
 	}
@@ -168,10 +203,14 @@ func (s FormScope) moment(date, clock string) (*time.Time, error) {
 
 func (s FormScope) mealMoment(date, clock string) (*time.Time, error) {
 	at, err := s.moment(date, clock)
+	if err == nil && at == nil && strings.TrimSpace(date) == "" && s.late() {
+		told := s.Told
+		return &told, nil
+	}
 	if err != nil || at == nil || strings.TrimSpace(date) != "" {
 		return at, err
 	}
-	if _, notClock := ParseClock(clock); notClock != nil || !at.After(s.Now().Add(mealToldAhead)) {
+	if _, notClock := ParseClock(clock); notClock != nil || !at.After(s.told().Add(mealToldAhead)) {
 		return at, nil
 	}
 	earlier := at.AddDate(0, 0, -1)
@@ -182,7 +221,7 @@ func (s FormScope) day(said string) (string, error) {
 	if strings.TrimSpace(said) == "" {
 		return "", nil
 	}
-	return parsePastDay(said, s.Now())
+	return s.pastDay(said)
 }
 
 func listOf(item map[string]any, description string) map[string]any {
@@ -311,7 +350,7 @@ func (s FormScope) addWorkout(to *Static) {
 			if err := decodeArgs(args, &in); err != nil {
 				return "", err
 			}
-			if err := s.ask(ctx, "ask_workout", workoutQuestion(in.Date, s.Now())); err != nil {
+			if err := s.ask(ctx, "ask_workout", workoutQuestion(in.Date, s.told())); err != nil {
 				return "", err
 			}
 			return s.report(ctx, in, true)
@@ -377,6 +416,8 @@ type reviseArgs struct {
 
 const (
 	mealToldAhead = time.Hour
+	answeredLate  = 10 * time.Minute
+	isoDay        = "2006-01-02"
 	wholeDay      = "day"
 	answerRule    = "Павлу уже показана карточка, не пересказывай её. Если он только рассказал, что ел, скажи одной фразой, что записано и сколько ккал. Если он пояснил или поправил, скажи, что именно изменилось: было и стало. Если он о чём-то спросил или сказал, как отвечать, ответь на это и так, как он велел. brands_not_found — у этих марок состав не взят, причина рядом, посчитан обычный продукт: скажи это прямо и причину не меняй. doubts — что в таблице сомнительно: тоже скажи. rows — строки записи и откуда каждое число: объясняй по ним и не приписывай себе ошибок, которых в них нет."
 	itemStates    = "raw dry boiled steamed stewed fried deep_fried baked grilled canned cured"

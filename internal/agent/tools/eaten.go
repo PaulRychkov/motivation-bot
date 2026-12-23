@@ -256,7 +256,7 @@ func (s FormScope) revise(ctx context.Context, in reviseArgs) (models.MealRevisi
 		}
 		if at, ok := portion.Named(before.names(), item.Name); ok {
 			was := before.positions[at]
-			if item.Generic != "" && was.Settled() && !portion.Mentioned(item.Generic, s.Asked+"\n"+s.Said) {
+			if item.Generic != "" && was.Settled() && !s.Desk.suspected(was.Name) && !portion.Mentioned(item.Generic, s.Asked+"\n"+s.Said) {
 				return models.MealRevision{}, fmt.Errorf("%s: состав уже взят именно для этой еды (из базы или со страницы марки), а «%s» Павел не называл; вызови без generic", was.Name, item.Generic)
 			}
 			if item.Amount != "" {
@@ -363,7 +363,7 @@ func (s FormScope) eaten(ctx context.Context, items []mealItemArgs) ([]models.Me
 			gaps = append(gaps, brandGap(*it, queries[k].Said, found.Err))
 			continue
 		}
-		it.Name = productName(it.Name, queries[k])
+		it.Name, it.Generic = productName(it.Name, queries[k]), strings.TrimSpace(items[branded[k]].Generic)
 		it.Per100 = map[string]float64{
 			portion.Kcal: found.Food.Kcal, portion.Protein: found.Food.Protein, portion.Fat: found.Food.Fat, portion.Carbs: found.Food.Carbs,
 		}

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
 type Ask func(ctx context.Context, purpose string, req openrouter.ChatRequest) (openrouter.Message, error)
@@ -57,22 +58,22 @@ func askObject[T any](ctx context.Context, ask Ask, model, purpose, system, user
 	return out, failure
 }
 
-type mistakes struct {
-	Wrong []string `json:"wrong"`
+func Mistakes(ctx context.Context, ask Ask, model, purpose, prompt, matter string) (models.MealFaults, error) {
+	got, err := askObject[models.MealFaults](ctx, ask, model, purpose, prompt, matter)
+	if err != nil {
+		return models.MealFaults{}, err
+	}
+	return models.MealFaults{Wrong: filled(got.Wrong), Foreign: filled(got.Foreign)}, nil
 }
 
-func Mistakes(ctx context.Context, ask Ask, model, purpose, prompt, matter string) ([]string, error) {
-	got, err := askObject[mistakes](ctx, ask, model, purpose, prompt, matter)
-	if err != nil {
-		return nil, err
-	}
+func filled(lines []string) []string {
 	var out []string
-	for _, w := range got.Wrong {
-		if w = strings.TrimSpace(w); w != "" {
-			out = append(out, w)
+	for _, line := range lines {
+		if line = strings.TrimSpace(line); line != "" {
+			out = append(out, line)
 		}
 	}
-	return out, nil
+	return out
 }
 
 func clip(text string, limit int) string {

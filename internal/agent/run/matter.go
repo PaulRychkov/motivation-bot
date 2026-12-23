@@ -53,13 +53,18 @@ func matterText(e models.OpenEstimate, now time.Time, loc *time.Location) string
 	if len(e.Verdicts) > 0 {
 		said := make([]string, 0, len(e.Verdicts))
 		for _, v := range e.Verdicts {
-			word := verdictWords[v.Verdict]
+			word, his := verdictWords[v.Verdict]
+			if !his {
+				continue
+			}
 			if v.Item != "" {
 				word += " («" + v.Item + "»)"
 			}
 			said = append(said, fmt.Sprintf("%s в %s, %.0f → %.0f", word, v.At.In(loc).Format("15:04"), v.Before, v.After))
 		}
-		fmt.Fprintf(&b, " Сначала было %.0f. Павел: %s.", e.FirstKcal, strings.Join(said, "; "))
+		if len(said) > 0 {
+			fmt.Fprintf(&b, " Сначала было %.0f. Павел: %s.", e.FirstKcal, strings.Join(said, "; "))
+		}
 	}
 	if e.Closed {
 		b.WriteString(" Эту оценку он подтвердил.")

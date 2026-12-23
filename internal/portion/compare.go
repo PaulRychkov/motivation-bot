@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -60,12 +61,37 @@ func Mentioned(name, text string) bool {
 	return coverage(contentWords(text), contentWords(name)) >= sameStem
 }
 
+func kindWords(text string) []string {
+	all := contentWords(text)
+	tables, err := loadTables()
+	if err != nil {
+		return all
+	}
+	sizes := tables.SizeNames(text)
+	kept := slices.DeleteFunc(slices.Clone(all), func(word string) bool { return slices.Contains(sizes, word) })
+	if len(kept) == 0 {
+		return all
+	}
+	return kept
+}
+
+func SameProduct(was, now, brand string) bool {
+	ownOf := func(name string) []string {
+		return slices.DeleteFunc(kindWords(name), func(word string) bool { return mentions(word, brand) })
+	}
+	before, after := ownOf(was), ownOf(now)
+	if len(before) == 0 || len(after) == 0 {
+		return len(before) == len(after)
+	}
+	return coverage(before, after) > itemMatchMoreThan
+}
+
 func Named(names []string, query string) (int, bool) {
-	wanted := contentWords(query)
+	wanted, kind := contentWords(query), kindWords(query)
 	best, bestScore := -1, 0.0
 	for i, name := range names {
 		phrase := contentWords(name)
-		named := coverage(phrase, wanted)
+		named := coverage(kindWords(name), kind)
 		if named <= itemMatchMoreThan {
 			continue
 		}

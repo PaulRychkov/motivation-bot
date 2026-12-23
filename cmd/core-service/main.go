@@ -85,6 +85,7 @@ func main() {
 	go a.RunWindowWorker(ctx)
 	go a.RunOutboxRelay(ctx)
 	go a.RunRetention(ctx)
+	go a.RefitFactors(ctx)
 
 	srv := &http.Server{
 		Addr:    fmt.Sprintf(":%d", cfg.HTTPPort),

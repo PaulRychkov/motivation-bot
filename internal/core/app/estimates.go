@@ -101,6 +101,19 @@ func (a *App) foodFactors(ctx context.Context, db *gorm.DB, chatID int64) portio
 	return set
 }
 
+func (a *App) RefitFactors(ctx context.Context) {
+	var chats []int64
+	if err := a.DB.WithContext(ctx).Model(&models.MealEstimate{}).Distinct().Pluck("chat_id", &chats).Error; err != nil {
+		a.Log.Warn("поправки порций", zap.Error(err))
+		return
+	}
+	for _, chatID := range chats {
+		if err := a.refitFactors(ctx, a.DB, chatID); err != nil {
+			a.Log.Warn("поправки порций", zap.Error(err))
+		}
+	}
+}
+
 func (a *App) refitFactors(ctx context.Context, db *gorm.DB, chatID int64) error {
 	now := time.Now().UTC()
 	var rows []models.MealEstimate

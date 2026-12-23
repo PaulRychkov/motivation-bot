@@ -81,6 +81,7 @@ type job struct {
 	query  Query
 	flight *flight
 	seen   []candidate
+	heard  bool
 }
 
 func (f *Finder) searchTimeout() time.Duration {
@@ -245,6 +246,8 @@ func (f *Finder) fresh(row models.BrandFood) bool {
 }
 
 func (f *Finder) discover(ctx context.Context, j job) {
+	ctx, cancel := context.WithTimeout(ctx, f.searchTimeout()+f.pageTimeout())
+	defer cancel()
 	for left := searchAttempts - 1; !f.attempt(ctx, &j, left == 0 || ctx.Err() != nil); left-- {
 	}
 }
@@ -256,9 +259,13 @@ func (f *Finder) attempt(ctx context.Context, j *job, last bool) bool {
 		if !last && worthRepeating(err) {
 			return false
 		}
+		if j.heard {
+			return f.conclude(ctx, j, nil, true)
+		}
 		f.finish(*j, models.BrandFood{}, false, err)
 		return true
 	}
+	j.heard = true
 	return f.conclude(ctx, j, answer, last)
 }
 
@@ -301,6 +308,8 @@ func (f *Finder) remember(ctx context.Context, food models.BrandFood) {
 	if f.Core == nil {
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeMargin)
+	defer cancel()
 	if err := f.Core.SaveBrandFood(ctx, food); err != nil {
 		f.logger().Warn("не удалось запомнить продукт бренда", zap.String("key", food.Key), zap.Error(err))
 	}

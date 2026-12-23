@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+
+	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
 )
 
 type timeoutFailure struct{}
@@ -103,5 +105,23 @@ func TestOnlyDefiniteFailuresAreCountedAsAbsence(t *testing.T) {
 		if got := transientFetch(c.err); got != c.transient {
 			t.Errorf("%v: transient=%v, want %v", c.err, got, c.transient)
 		}
+	}
+}
+
+func TestAnUnfinishedSecondSearchKeepsTheAnswerOfTheFirst(t *testing.T) {
+	llm := &fakeLLM{answer: func(_ openrouter.ChatRequest, call int) (string, error) {
+		if call > 1 {
+			return "", context.DeadlineExceeded
+		}
+		return replyWith(nil), nil
+	}}
+	w := newWorld(t, llm)
+	q := zorvexQuery()
+	food, ok, err := w.finder.Find(context.Background(), q)
+	if ok || err != nil || !food.Missing || llm.calls() != 2 {
+		t.Errorf("ok=%v err=%v food=%+v calls=%d", ok, err, food, llm.calls())
+	}
+	if row, kept := w.store.row(q.Key()); !kept || !row.Missing {
+		t.Errorf("the product will be searched again in a minute: %+v, kept %v", row, kept)
 	}
 }

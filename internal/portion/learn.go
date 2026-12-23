@@ -18,6 +18,7 @@ const (
 	ScopeDish       = "dish"
 	allKey          = "all"
 	minWeightToKeep = 1e-6
+	dishesInGroup   = 2
 )
 
 type Contribution struct {
@@ -81,16 +82,20 @@ func FitFactors(list []Contribution, now time.Time) FactorSet {
 		all.add(c.R, decay(c, now), c.At)
 	}
 	set := FactorSet{All: all.factor(shrinkAll), Groups: map[Group]Factor{}, Dishes: map[string]Factor{}}
-	groups := map[Group]*accum{}
+	groups, kinds := map[Group]*accum{}, map[Group]map[string]bool{}
 	for _, c := range list {
 		a := groups[c.Group]
 		if a == nil {
 			a = &accum{}
-			groups[c.Group] = a
+			groups[c.Group], kinds[c.Group] = a, map[string]bool{}
 		}
+		kinds[c.Group][c.Dish] = true
 		a.add(c.R-set.All.Log, decay(c, now), c.At)
 	}
 	for g, a := range groups {
+		if len(kinds[g]) < dishesInGroup {
+			continue
+		}
 		set.Groups[g] = a.factor(shrinkGroup)
 	}
 	dishes := map[string]*accum{}

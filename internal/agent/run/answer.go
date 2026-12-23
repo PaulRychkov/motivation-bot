@@ -32,6 +32,7 @@ const (
 	recalledBudget  = 6000
 	askedPrefix     = "Вопрос Павлу кнопками: "
 	doneWord        = "готово"
+	answeredLate    = 10 * time.Minute
 	stillUnanswered = "[ответа на эти слова Павла ещё не было, ответь на них сейчас, с учётом всего, что написано выше]\n"
 )
 
@@ -74,6 +75,7 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 	earlier := recalled(recent, a.order, loc)
 	data := s.dayData(ctx, a.chatID)
 	matter, recorded := s.openMatter(ctx, a.chatID, loc)
+	told := toldAt(a.order, history).In(loc)
 
 	t := &turn{service: s, attempt: a, desk: &tools.Desk{}, said: transcript.Text(hisOwn(history), loc, saidInCheck)}
 	if len(recorded) > 0 {
@@ -83,7 +85,7 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 	}
 	source := s.dialogTools(tools.FormScope{
 		Core: s.Core, Tasks: s.TasksBase, ChatID: a.chatID, Channel: a.order.Channel, RunID: a.run.ID(), Photos: a.order.Attachments,
-		Now: clock, Desk: t.desk, MayAsk: t.mayAsk, CheckMeal: t.checkMeal,
+		Now: clock, Told: told, Desk: t.desk, MayAsk: t.mayAsk, CheckMeal: t.checkMeal,
 		Said: saidBy(history, asked), Asked: asked, Brands: s.Brands, Log: s.Log,
 	}, a.profile.Timezone, editing(wrote(history)))
 
@@ -93,7 +95,7 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 	}
 
 	plan, journal, body := renderDay(data.day, data.dayErr == nil), renderJournal(data.journal, data.jourErr), s.bodyContext(ctx, clock)
-	seen := body + plan + journal + matter + dateContext(clock())
+	seen := body + plan + journal + matter + dateContext(clock()) + toldContext(told, clock())
 	system := s.buildSystemPrompt(a.profile, notes, a.created) + seen + foundEarlier(earlier) + alreadyDone(a.order.Effects)
 	msgs := append([]openrouter.Message{{Role: "system", Content: system}}, transcript.Messages(history, loc, historyLimit)...)
 	if msgs[len(msgs)-1].Role != models.RoleUser {
@@ -118,6 +120,16 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 		Stale: func() bool { return s.lanes.interrupted(a.chatID) },
 	})
 	return t.reply, err
+}
+
+func toldAt(order models.Order, history []models.DialogMessage) time.Time {
+	told := order.CreatedAt
+	for _, m := range hisOwn(history) {
+		if m.CreatedAt.After(told) && slices.Contains(order.Said, m.Text()) {
+			told = m.CreatedAt
+		}
+	}
+	return told
 }
 
 func recalled(orders []models.Order, current models.Order, loc *time.Location) string {

@@ -11,7 +11,7 @@ import (
 
 const purposeMealCheck = "Сверяю таблицу еды со словами"
 
-func (t *turn) checkMeal(ctx context.Context, lines []models.MealLine) ([]string, error) {
+func (t *turn) checkMeal(ctx context.Context, lines []models.MealLine) (models.MealFaults, error) {
 	var b strings.Builder
 	b.WriteString("## Сообщения Павла, последнее внизу\n" + t.said + "\n\n## На что бот отвечает сейчас\n" + strings.Join(t.attempt.order.Said, "\n") + "\n\n## Таблица, которую посчитал код\n")
 	b.WriteString(tools.LinesText(lines))

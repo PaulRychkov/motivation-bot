@@ -63,6 +63,8 @@ type LastPortion struct {
 	Grams  float64
 	Piece  float64
 	Per100 Nutrients
+
+	Measured bool
 }
 
 type Label struct {
@@ -115,10 +117,21 @@ type Line struct {
 }
 
 func (l Line) known() (name, brand string) {
-	if generic := strings.TrimSpace(l.Generic); generic != "" && !l.Label.Known() {
+	if generic := strings.TrimSpace(l.Generic); generic != "" {
 		return generic, ""
 	}
 	return l.Name, l.Brand
+}
+
+func (t *Tables) formsOf(line Line, group Group) []wording {
+	forms := t.wordings(line.known())
+	if strings.TrimSpace(line.Generic) == "" || !line.Label.Known() {
+		return forms
+	}
+	if _, fit := t.usualOf(forms, group); fit > 0 {
+		return forms
+	}
+	return t.wordings(line.Name, line.Brand)
 }
 
 type Estimator struct {
@@ -270,7 +283,7 @@ func (e *Estimator) read(line Line, found []Food, history History) (reading, Ite
 	nameSizing := t.ReadSizes(nameRest)
 	amount := t.ParseAmount(line.Amount)
 	mods, rest := t.FindModifiers(append(append(append([]string{}, nameSizing.Remain...), words(line.Amount)...), words(strings.Join(line.Flags, " "))...))
-	forms := t.wordings(line.known())
+	forms := t.formsOf(line, t.ParseGroup(line.Group))
 	if left := dropStop(rest); len(forms) == 0 && len(left) > 0 && !mentions(line.Name, line.Brand) {
 		forms = []wording{{tokens: left, weight: whole}}
 	}
@@ -284,7 +297,7 @@ func (e *Estimator) read(line Line, found []Food, history History) (reading, Ite
 	r.readLeftLiquid()
 	item := Item{
 		Name: strings.TrimSpace(line.Name), Dish: DishKey(t, line.Name), Group: t.ParseGroup(line.Group), State: ParseState(line.State),
-		Processing: line.Processing, Flags: line.Flags, Factor: 1,
+		Processing: line.Processing, Flags: line.Flags, Factor: 1, Generic: strings.TrimSpace(line.Generic),
 	}
 	r.powder, r.dry, r.drunk = t.formOf(line, amount)
 	switch {
@@ -309,6 +322,9 @@ func (e *Estimator) read(line Line, found []Food, history History) (reading, Ite
 	}
 	r.last, r.known = lastOf(history, item.Dish, r.same)
 	r.known = r.known && (!r.last.Per100.Known() || r.sameForm(r.last.Per100))
+	if r.last.Measured && !r.same && (amount.Sizing.scaled() || nameSizing.scaled()) {
+		r.known = false
+	}
 	r.poured = e.poured(item) || !r.dry && r.match >= dishMatchSure && r.dish.Group == Drinks
 	return r, item
 }
@@ -330,6 +346,10 @@ func (e *Estimator) poured(item Item) bool {
 		return density.Origin == originTable && density.Row != nil && density.Row.Kind == KindLiquid
 	}
 	return false
+}
+
+func (s Sizing) scaled() bool {
+	return slices.ContainsFunc(s.Rows, func(row SizeRow) bool { return row.Kind == sizeScaleKind })
 }
 
 func (s Sizing) repeats(other Sizing) bool {

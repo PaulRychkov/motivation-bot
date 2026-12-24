@@ -299,6 +299,7 @@ func (w *Wellness) Tools() *Static {
 	s := NewStatic()
 	w.addSport(s)
 	w.addNutrition(s)
+	w.addMealsOfDay(s)
 	w.addBody(s)
 	w.addGoals(s)
 	w.addCommon(s)

@@ -30,3 +30,21 @@ func TestOpenMatterTellsWhatWasSaidAboutTheMeal(t *testing.T) {
 		t.Error("a confirmed estimate must leave the conversation in an hour")
 	}
 }
+
+func TestOpenMatterTellsTheWholeDay(t *testing.T) {
+	at := time.Date(2026, 12, 15, 17, 17, 0, 0, time.UTC)
+	e := models.OpenEstimate{
+		Number: "7d20e4c1", Date: "2026-12-15", Title: "яблоко", RecordedAt: at, Kcal: 94, Lines: []models.MealLine{{Name: "яблоко", Grams: 180, Kcal: 94}},
+		Beside: []models.DayMeal{{Number: "3c51ab20", Title: "Еда за день", Lines: []models.MealLine{{Name: "суп", Grams: 300, Kcal: 150}}}},
+	}
+	text := matterText(e, at.Add(time.Minute), time.UTC)
+	for _, want := range []string{"запись #7d20e4c1: 94 ккал", "Запись #3c51ab20 «Еда за день»", "суп: 300 г, 150 ккал", "Весь день, все записи вместе: 244 ккал", "только новую еду"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in:\n%s", want, text)
+		}
+	}
+	e.Beside = nil
+	if strings.Contains(matterText(e, at.Add(time.Minute), time.UTC), "Весь день") {
+		t.Error("a day of one meal needs no second total")
+	}
+}

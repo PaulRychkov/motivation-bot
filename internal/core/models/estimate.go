@@ -101,6 +101,10 @@ type MealRevision struct {
 	Rows   []MealRow `json:"rows"`
 	Answer string    `json:"answer"`
 	Card   string    `json:"card"`
+
+	Date    string    `json:"date"`
+	Deleted bool      `json:"deleted,omitempty"`
+	Beside  []DayMeal `json:"beside,omitempty"`
 }
 
 type EstimateVerdict struct {
@@ -126,4 +130,5 @@ type OpenEstimate struct {
 	Verdicts   []EstimateVerdict `json:"verdicts"`
 	Closed     bool              `json:"closed"`
 	Lines      []MealLine        `json:"lines,omitempty"`
+	Beside     []DayMeal         `json:"beside,omitempty"`
 }

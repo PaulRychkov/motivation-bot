@@ -26,6 +26,12 @@ type Config struct {
 	LLMVisionModel    string
 	LLMFallbackModel  string
 	LLMCheckModel     string
+	LLMHelperModel    string
+	HelperMaxSteps    int
+	HelperTimeoutSec  int
+	HelperMaxTokens   int
+	HelperTokenBudget int
+	HelperCalls       int
 	LLMTimeoutSec     int
 	LLMMaxTokens      int
 	// LLMReasoningEffort is sent as the gateway's reasoning.effort when set (BOT_LLM_REASONING_EFFORT).
@@ -114,6 +120,12 @@ func Load() Config {
 	v.SetDefault("LLM_VISION_MODEL", "zai/glm-5.3-flash")
 	v.SetDefault("LLM_FALLBACK_MODEL", "")
 	v.SetDefault("LLM_CHECK_MODEL", "")
+	v.SetDefault("LLM_HELPER_MODEL", "zai/glm-5.3-flash")
+	v.SetDefault("HELPER_MAX_STEPS", 4)
+	v.SetDefault("HELPER_TIMEOUT_SECONDS", 75)
+	v.SetDefault("HELPER_MAX_TOKENS", 4096)
+	v.SetDefault("HELPER_TOKEN_BUDGET", 40000)
+	v.SetDefault("HELPER_CALLS", 3)
 	v.SetDefault("LLM_TIMEOUT_SECONDS", 90)
 	v.SetDefault("LLM_MAX_TOKENS", 8192)
 	v.SetDefault("LLM_REASONING_EFFORT", "low")
@@ -183,6 +195,12 @@ func Load() Config {
 		LLMVisionModel:     v.GetString("LLM_VISION_MODEL"),
 		LLMFallbackModel:   v.GetString("LLM_FALLBACK_MODEL"),
 		LLMCheckModel:      v.GetString("LLM_CHECK_MODEL"),
+		LLMHelperModel:     strings.TrimSpace(v.GetString("LLM_HELPER_MODEL")),
+		HelperMaxSteps:     v.GetInt("HELPER_MAX_STEPS"),
+		HelperTimeoutSec:   v.GetInt("HELPER_TIMEOUT_SECONDS"),
+		HelperMaxTokens:    v.GetInt("HELPER_MAX_TOKENS"),
+		HelperTokenBudget:  v.GetInt("HELPER_TOKEN_BUDGET"),
+		HelperCalls:        v.GetInt("HELPER_CALLS"),
 		LLMTimeoutSec:      v.GetInt("LLM_TIMEOUT_SECONDS"),
 		LLMMaxTokens:       v.GetInt("LLM_MAX_TOKENS"),
 		LLMReasoningEffort: strings.TrimSpace(v.GetString("LLM_REASONING_EFFORT")),

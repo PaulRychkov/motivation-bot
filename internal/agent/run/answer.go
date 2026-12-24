@@ -79,16 +79,25 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 	told := toldAt(a.order, history).In(loc)
 
 	t := &turn{service: s, attempt: a, desk: &tools.Desk{}, said: transcript.Text(hisOwn(history), loc, saidInCheck)}
-	if len(recorded) > 0 {
+	if len(recorded.Lines) > 0 {
 		aside, stop := context.WithCancel(ctx)
 		defer stop()
 		t.recordAudit = t.audit(aside, recorded)
 	}
+	engine := *s.Engine
+	engine.MaxIterations = max(engine.MaxIterations, stepsPerAttempt)
+	if a.order.Attempts%2 == 1 && s.Cfg.LLMFallbackModel != "" {
+		engine.Model = s.Cfg.LLMFallbackModel
+	}
+
 	source := s.dialogTools(tools.FormScope{
 		Core: s.Core, Tasks: s.TasksBase, ChatID: a.chatID, Channel: a.order.Channel, RunID: a.run.ID(), Photos: a.order.Attachments,
 		Now: clock, Told: told, Desk: t.desk, MayAsk: t.mayAsk, CheckMeal: t.checkMeal,
 		Said: saidBy(history, asked), Asked: asked, Brands: s.Brands, Log: s.Log,
 	}, a.profile.Timezone, editing(wrote(history)))
+	if s.Cfg.LLMHelperModel != "" && s.Cfg.LLMHelperModel != engine.Model {
+		source = tools.NewCombined(source, s.helper(a, clock).Source())
+	}
 
 	box := s.Skills.Box(source)
 	box.OnOpen = func(skill, tool string) {
@@ -110,11 +119,6 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 		Order: a.order, Dialog: transcript.Text(history, loc, dialogInGate), Earlier: earlier, Food: matter,
 	}
 
-	engine := *s.Engine
-	engine.MaxIterations = max(engine.MaxIterations, stepsPerAttempt)
-	if a.order.Attempts%2 == 1 && s.Cfg.LLMFallbackModel != "" {
-		engine.Model = s.Cfg.LLMFallbackModel
-	}
 	_, err = engine.RunHooked(ctx, box, msgs, react.Hooks{
 		Step:  func(step react.Step) { t.take(ctx, step) },
 		Gate:  t.rule,

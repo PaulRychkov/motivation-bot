@@ -28,6 +28,7 @@ type Brands interface {
 const (
 	brandLookupTimeout = 90 * time.Second
 	oneOfIt            = 1
+	pairOfThem         = 2
 	unclearWords       = "unclear words"
 	unclearRule        = "ещё не записано: в базе блюд нет слов у строк: %s. Если это марка, сеть или название с упаковки — добавь этой строке brand и brand_said; если в слове опечатка — исправь name; если это обычная еда — оставь как есть. Остальные строки не меняй и вызови log_meal ещё раз со всеми строками"
 )
@@ -71,8 +72,9 @@ func (s FormScope) amountSaid(name, amount string, recorded []string) (string, e
 	if figure := s.unsaid(tables, amount); figure != "" {
 		return "", fmt.Errorf("%s: в словах Павла нет числа %s; в amount идут только его слова", name, figure)
 	}
-	if bare, of, each := tables.PerEach(amount); each && of == 0 {
-		return "", fmt.Errorf("%s: допиши в amount, на сколько штук: «%s из 2»", name, bare)
+	amount = tables.OwnAmount(amount, name)
+	if _, of, each := tables.PerEach(amount); each && of == 0 {
+		return "", fmt.Errorf("%s: допиши в amount, на сколько штук: «%s»", name, tables.EachOf(amount, pairOfThem))
 	}
 	others := slices.Clone(recorded)
 	if at, ok := portion.Named(recorded, name); ok {
@@ -136,6 +138,8 @@ func (s FormScope) repairs(name string, like likeArgs) bool {
 	_, same := portion.Named([]string{name}, like.Name)
 	return same && like.Pieces == 0 && like.Times >= repairLeast && like.Times <= repairMost && s.Desk.misreads(name)
 }
+
+const recordDropped = "Запись #%s удалена целиком, в ней больше нет строк. Было: %s."
 
 const (
 	multipleTolerance = 0.01
@@ -314,7 +318,9 @@ func (s FormScope) revise(ctx context.Context, in reviseArgs) (models.MealRevisi
 		return models.MealRevision{}, nil, err
 	}
 	if unread == nil && before.id == done.Record {
-		if report := before.changes(done.Rows, how, in.Verdict, s.Desk.misreads); report != "" {
+		if done.Deleted {
+			done.Answer = fmt.Sprintf(recordDropped, done.Number, strings.Join(before.names(), "; "))
+		} else if report := before.changes(done.Rows, how, in.Verdict, s.Desk.misreads); report != "" {
 			done.Answer += "\n" + report
 		}
 	}
@@ -341,7 +347,7 @@ func (s FormScope) eaten(ctx context.Context, items []mealItemArgs) ([]models.Me
 	}
 	for i, it := range items {
 		brandWords, others := it.Brand+" "+it.BrandSaid, slices.Delete(slices.Clone(names), i, i+1)
-		bare, of, each := tables.PerEach(it.Amount)
+		bare, of, each := tables.PerEach(tables.OwnAmount(it.Amount, it.Name))
 		it.Amount = bare
 		it.Amount = tables.Spoken(it.Amount, it.Name, brandWords, others, s.Asked, s.Said)
 		heard := tables.Heard(s.Asked, it.Name, brandWords, it.Amount, others)
@@ -441,7 +447,7 @@ func (s FormScope) searchMarked(ctx context.Context, record string, in reviseArg
 	var queries []brand.Query
 	var at []int
 	var words []string
-	_, lines := s.lines(ctx, record)
+	lines := s.opened(ctx, record).Lines
 	for i, it := range in.Items {
 		said := strings.TrimSpace(it.BrandSaid)
 		if s.Brands == nil || strings.TrimSpace(it.Brand) == "" || said == "" || it.Remove || it.Like != nil {

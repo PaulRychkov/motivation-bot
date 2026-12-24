@@ -9,6 +9,7 @@ import (
 	"time"
 
 	bot "github.com/PaulRychkov/motivation-bot"
+	"github.com/PaulRychkov/motivation-bot/internal/agent/helper"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/skills"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/tools"
@@ -110,11 +111,12 @@ func TestEveryToolAndSkillIsDescribedInRussianInTheWorkLog(t *testing.T) {
 		}
 	}
 	defs = append(defs, box.Definitions(context.Background())...)
+	defs = append(defs, (&helper.Helper{}).Source().Definitions(context.Background())...)
 	seen := map[string]bool{}
 	for _, d := range defs {
 		seen[d.Function.Name] = true
 	}
-	for _, name := range []string{skills.OpenTool, "get_day_report", "ask_choice", "edit_message", "tasks_create_task", "pomodoro_start", "log_meal"} {
+	for _, name := range []string{skills.OpenTool, "get_day_report", "ask_choice", "edit_message", "tasks_create_task", "pomodoro_start", "log_meal", helper.Tool} {
 		if !seen[name] {
 			t.Fatalf("в наборе нет инструмента %s, проверка ничего не стоит", name)
 		}

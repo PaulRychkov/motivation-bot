@@ -181,6 +181,7 @@ var taskEventTitles = map[string]string{
 	"occurrence.completed":   "Задача выполнена",
 	"occurrence.skipped":     "Задача пропущена",
 	"occurrence.rescheduled": "Задача перенесена",
+	"occurrence.reopened":    "Отметка снята",
 	"task.completed":         "Задача закрыта",
 }
 

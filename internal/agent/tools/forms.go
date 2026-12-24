@@ -142,7 +142,7 @@ type FormScope struct {
 	Silent  bool
 	MayAsk  func(ctx context.Context, tool, question string) error
 
-	CheckMeal func(ctx context.Context, lines []models.MealLine) (models.MealFaults, error)
+	CheckMeal func(ctx context.Context, draft models.MealDraft) (models.MealFaults, error)
 
 	Shelf  *foodphoto.Shelf
 	Said   string
@@ -433,7 +433,7 @@ const (
 	answeredLate  = 10 * time.Minute
 	isoDay        = "2006-01-02"
 	wholeDay      = "day"
-	answerRule    = "Павлу уже показана карточка, не пересказывай её. Если он только рассказал, что ел, скажи одной фразой, что записано и сколько ккал. Если он пояснил или поправил, скажи, что именно изменилось: было и стало. Если он о чём-то спросил или сказал, как отвечать, ответь на это и так, как он велел. brands_not_found — у этих марок состав не взят, причина рядом, посчитан обычный продукт: скажи это прямо и причину не меняй. doubts — что в таблице сомнительно: тоже скажи. rows — строки записи и откуда каждое число: объясняй по ним и не приписывай себе ошибок, которых в них нет."
+	answerRule    = "Павлу уже показана карточка, не пересказывай её. Если он только рассказал, что ел, скажи одной фразой, что записано и сколько ккал. Если он пояснил или поправил, скажи, что именно изменилось: было и стало. Если он о чём-то спросил или сказал, как отвечать, ответь на это и так, как он велел. brands_not_found — у этих марок состав не взят, причина рядом, посчитан обычный продукт: скажи это прямо и причину не меняй. doubts — что в таблице сомнительно: тоже скажи. rows — строки записи и откуда каждое число: объясняй по ним и не приписывай себе ошибок, которых в них нет. day — остальные записи того же дня и итог всего дня: просит весь список или итог за день — перечисли строки всех записей и назови этот итог, сам не складывай."
 	pieceGuess    = "если Павел назвал число штук («2», «3 штуки», «пара») или долю целой («пол пиццы», «четверть арбуза», «половина торта»), твоя оценка веса одной целой штуки в граммах по тому, что ты знаешь об этой еде; код возьмёт её, только если вес штуки не найден ни в базе, ни у производителя; иначе 0"
 	packGuess     = "если Павел назвал упаковку без веса («1/3 маленькой пачки», «банка»), твоя оценка веса целой такой упаковки этой еды в граммах; код возьмёт её, только если вес упаковки не найден у производителя; иначе 0"
 	itemStates    = "raw dry boiled steamed stewed fried deep_fried baked grilled canned cured"
@@ -471,10 +471,13 @@ func (s FormScope) openMeal(ctx context.Context, in models.FormOpening, gaps, do
 		return fmt.Sprintf(formShown, card.Text), nil
 	}
 	out := map[string]any{"answer": card.Answer, "card": card.Text, "rule": answerRule}
-	if record, lines := s.lines(ctx, ""); len(lines) > 0 {
-		out["rows"] = LinesText(lines)
+	if open := s.opened(ctx, ""); len(open.Lines) > 0 {
+		out["rows"] = LinesText(open.Lines)
+		if beside := BesideText(open.Lines, open.Beside); beside != "" {
+			out["day"] = beside
+		}
 		if agreed {
-			s.Desk.first(agreedPrefix + record)
+			s.Desk.first(agreedPrefix + open.Record)
 		}
 	}
 	if in.Meal != nil {
@@ -638,7 +641,7 @@ func (s FormScope) addMeal(to *Static) {
 				"piece_g":    prop("number", pieceGuess),
 				"pack_g":     prop("number", packGuess),
 				"generic":    prop("string", "состав взят неверно (бургер посчитан как мясо, газировка с жиром): как называется обычный такой продукт по-русски — «бургер с говядиной», «кола», «картофель фри»; граммы останутся, состав возьмётся из базы. Чисел не придумывай и у Павла их не спрашивай"),
-				"remove":     prop("boolean", "true — этой еды не было, убрать строку"),
+				"remove":     prop("boolean", "true — этой еды не было, убрать строку; убраны все строки — запись удалится целиком"),
 				"grams":      prop("number", "вес этого продукта, только если Павел сам назвал граммы; из сравнения граммы не считай, для него like"),
 				"like": obj(map[string]any{
 					"name":   prop("string", "с чем Павел сравнил: другой продукт этой еды или любая еда; сам этот продукт, если речь о доле от него же или строка посчитана не так, как он сказал"),
@@ -668,15 +671,18 @@ func (s FormScope) addMeal(to *Static) {
 				"answer": done.Answer, "before": macrosLine(done.Before), "after": macrosLine(done.After),
 				"table": rowsText(done.Rows), "card": done.Card, "rule": answerRule,
 			}
-			_, lines := s.lines(ctx, done.Record)
-			if len(lines) > 0 {
-				out["rows"] = LinesText(lines)
+			open := s.opened(ctx, done.Record)
+			if len(open.Lines) > 0 {
+				out["rows"] = LinesText(open.Lines)
 				delete(out, "table")
+			}
+			if beside := BesideText(open.Lines, done.Beside); beside != "" {
+				out["day"] = beside
 			}
 			if len(gaps) > 0 {
 				out["brands_not_found"] = gaps
 			}
-			if wrong := s.stillWrong(ctx, lines); wrong != "" {
+			if wrong := s.stillWrong(ctx, open); wrong != "" {
 				out["still_wrong"] = "В записи остались расхождения с его словами, исправь их сейчас через revise_meal одним вызовом: " + wrong
 			}
 			return answerJSON(out)

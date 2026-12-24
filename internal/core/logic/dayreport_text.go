@@ -69,7 +69,7 @@ func RenderDayReport(r DayReport) string {
 	if r.Review.Tomorrow != "" {
 		blocks = append(blocks, "Завтра: "+r.Review.Tomorrow+".")
 	}
-	blocks = append(blocks, blindText(r.Blind))
+	blocks = append(blocks, scoreNote(r), blindText(r.Blind))
 	kept := blocks[:0]
 	for _, b := range blocks {
 		if b != "" {
@@ -81,17 +81,53 @@ func RenderDayReport(r DayReport) string {
 
 func reportTitle(r DayReport) string {
 	title := "Итог дня, " + r.Weekday + " " + reportDateText(r.Date)
+	worked := ": " + DurationText(r.ProductiveMinutes) + " полезного времени из " + DurationText(r.TargetMinutes)
 	switch {
-	case !r.measured && !r.PhoneMeasured:
+	case r.Score != nil:
+		title += worked + ", оценка " + pointsText(*r.Score) + " из " + strconv.Itoa(scoreScale)
+		if r.Preliminary || len(r.ScoreGaps) > 0 {
+			title += " по неполным данным"
+		}
+		return title
+	case !r.measured && r.FocusMinutes == 0 && !r.PhoneMeasured:
 		return title + ": данных почти нет"
-	case !r.measured:
+	case !r.measured && r.FocusMinutes == 0:
 		return title + ": ноутбук не виден, оценки нет"
 	}
-	title += ": " + DurationText(r.ProductiveMinutes) + " полезного времени из " + DurationText(r.TargetMinutes)
+	return title + worked + ", без оценки"
+}
+
+func pointsText(v float64) string {
+	return strings.TrimSuffix(decimalText(v), ",0")
+}
+
+func scoreNote(r DayReport) string {
 	if r.Score == nil {
-		return title + ", без оценки"
+		if r.measured && r.FocusMinutes == 0 {
+			return "Оценки нет: помидоров не было, а ноутбук записал меньше часа, оценить работу не по чему."
+		}
+		return ""
 	}
-	return title + ", оценка " + strings.TrimSuffix(decimalText(*r.Score), ",0") + " из 10"
+	if !r.Preliminary && len(r.ScoreGaps) == 0 {
+		return ""
+	}
+	note := ""
+	if len(r.ScoreGaps) > 0 {
+		titles := make([]string, 0, len(r.ScoreGaps))
+		for _, g := range r.ScoreGaps {
+			titles = append(titles, g.Title)
+		}
+		note = "Оценка по тому, что известно: учтено " + pointsText(r.ScoreBasis) + " из " + strconv.Itoa(scoreScale) +
+			" баллов и пересчитано на " + strconv.Itoa(scoreScale) + ". Не засчитано ни в плюс, ни в минус: " + strings.Join(titles, ", ") + ". "
+	}
+	return note + "Данные есть за " + strconv.Itoa(r.CoveragePercent) + "% дня."
+}
+
+func outsidePlanText(minutes int) string {
+	if minutes < worthNaming {
+		return ""
+	}
+	return "Полезное вне плана " + DurationText(minutes)
 }
 
 func pomodoroText(plan PlanStats) string {
@@ -114,6 +150,7 @@ func factLines(r DayReport) []string {
 	}
 	add(sleepText(r))
 	add(workText(r))
+	add(outsidePlanText(r.UnplannedMinutes))
 	told := r.Review.told
 	if f := r.LongestFocus; f.Minutes > 0 && !told[tellFocus] {
 		add("Самый длинный фокус " + DurationText(f.Minutes) + ", " + f.From + "–" + f.To)

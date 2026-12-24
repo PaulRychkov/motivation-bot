@@ -79,12 +79,32 @@ func TestADayReportIsSummarisedWithAndWithoutAScore(t *testing.T) {
 		}
 	}
 
+	partial := Tool("get_day_report", `{}`, `{"score":8.3,"score_gaps":[{"key":"balance_phone","title":"отвлечения на телефоне"},{"key":"sport","title":"спорт"}]}`, "")
+	if partial.Summary != "оценка 8,3 из 10 по неполным данным" || fieldValue(partial.Response, "Не учтено в оценке") != "отвлечения на телефоне, спорт" {
+		t.Fatalf("%+v", partial)
+	}
+
 	unscored := Tool("get_day_report", `{}`, `{"productive_minutes":0,"blind":[{"what":"телефон","reason":"нет данных","remedy":"включить"},{"what":"сон"}],"review":{"headline":"День почти не виден"}}`, "")
 	if unscored.Summary != "оценки нет, День почти не виден" {
 		t.Fatalf("%q", unscored.Summary)
 	}
 	if fieldValue(unscored.Response, "Оценка") != "" || fieldValue(unscored.Response, "Не видно") != "телефон, сон" {
 		t.Fatalf("%+v", unscored.Response)
+	}
+}
+
+func TestADelegatedTaskShowsWhatTheHelperBroughtBack(t *testing.T) {
+	done := Tool("delegate", `{"task":"когда был зал"}`, `{"status":"ok","answer":"в 09:45","facts":["14.12 09:45 зал"]}`, "")
+	if done.Title != "Поручаю помощнику: «когда был зал»" || done.Summary != "в 09:45" || fieldValue(done.Request, "Поручение") != "когда был зал" || fieldValue(done.Response, "Факты") != "14.12 09:45 зал" || done.SideEffect {
+		t.Fatalf("%+v", done)
+	}
+	for output, want := range map[string]string{
+		`{"status":"not_found","missing":"записей нет"}`:                     "помощник не нашёл, записей нет",
+		`{"status":"failed","missing":"помощник не справился: нет времени"}`: "помощник не справился: нет времени",
+	} {
+		if got := Tool("delegate", `{"task":"a"}`, output, "").Summary; got != want {
+			t.Fatalf("%q, ожидали %q", got, want)
+		}
 	}
 }
 

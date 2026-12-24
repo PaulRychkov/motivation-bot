@@ -30,6 +30,11 @@ const (
 	stepAttempts     = 3
 )
 
+const (
+	stepModel    = "COALESCE(NULLIF(s.model, ''), s.name)"
+	usageByModel = stepModel + " AS model, COUNT(*) AS model_calls, COALESCE(SUM(s.prompt_tokens), 0) AS prompt_tokens, COALESCE(SUM(s.completion_tokens), 0) AS completion_tokens, COALESCE(SUM(s.cached_tokens), 0) AS cached_tokens, COALESCE(SUM(s.reasoning_tokens), 0) AS reasoning_tokens, COALESCE(SUM(s.cost_usd), 0) AS cost_usd"
+)
+
 func (a *App) publish(ev models.ChatEvent) {
 	if a.Prod == nil {
 		return
@@ -326,9 +331,10 @@ func (a *App) Usage(ctx context.Context, chatID int64) (models.UsageSummary, err
 		period.Since = since
 	}
 	out.Models = []models.UsageByModel{}
-	if err := a.DB.WithContext(ctx).Model(&models.AgentRun{}).Select("model, "+sum).
-		Where("chat_id = ? AND started_at >= ? AND model <> ''", chatID, out.Month.Since.UTC()).
-		Group("model").Order("cost_usd DESC").Scan(&out.Models).Error; err != nil {
+	if err := a.DB.WithContext(ctx).Table("agent_steps AS s").Joins("JOIN agent_runs AS r ON r.id = s.run_id").
+		Select(usageByModel).
+		Where("r.chat_id = ? AND r.started_at >= ? AND s.kind = ?", chatID, out.Month.Since.UTC(), models.StepModel).
+		Group(stepModel).Order("cost_usd DESC, model").Scan(&out.Models).Error; err != nil {
 		return out, fmt.Errorf("usage by model: %w", err)
 	}
 	return out, nil

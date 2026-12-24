@@ -112,6 +112,8 @@ func (m *Meal) Open() { m.Screen = screenMain }
 
 func (m *Meal) Gone() bool { return m.Screen == screenGone }
 
+func (m *Meal) Drop() { m.Screen = screenGone }
+
 func (m *Meal) Press(act string) (Event, error) {
 	switch {
 	case act == "edit" && m.Screen == screenDone:

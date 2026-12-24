@@ -14,7 +14,7 @@ import (
 const (
 	PurposeJudge = "Проверяю, выполнена ли просьба"
 
-	effectShown = 5000
+	effectShown = 8000
 	readShown   = 500
 	readsShown  = 6
 	cardShown   = 1500

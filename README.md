@@ -2,7 +2,7 @@
 
 A Telegram bot that helps finish tasks: a morning plan, deadline reminders, praise for done work, free pings within a daily budget and a nightly day report that says what decided the day. It is part of the activization ecosystem (tasks + pomodoro + bot); services talk over Kafka with CloudEvents 1.0.
 
-The "hybrid" concept: core-service creates the guaranteed touch points (schedule, deadlines, day report facts), while a ReAct agent writes the content and tone of every message (LLM through an OpenAI-compatible gateway, Vercel AI Gateway by default; the model is set by `BOT_LLM_MODEL`, default and production — zai/glm-5.3; photos are read by zai/glm-5.3-flash as a helper of the main model; both are covered by the Vercel Token Pass).
+The "hybrid" concept: core-service creates the guaranteed touch points (schedule, deadlines, day report facts), while a ReAct agent writes the content and tone of every message (LLM through an OpenAI-compatible gateway, Vercel AI Gateway by default; the model is set by `BOT_LLM_MODEL`, default and production — zai/glm-5.3; zai/glm-5.3-flash reads the photos and takes the reading subtasks the main model hands to it; both are covered by the Vercel Token Pass).
 
 ## Architecture
 
@@ -37,7 +37,7 @@ motivation-bot/
 │   ├── agent-scenarios/   dialog scenarios with the real model
 │   └── food-bench/        photo estimates against dishes with a known weight
 ├── internal/
-│   ├── agent/             openrouter, prompts, skills, react, gate, verify, talk, worklog, trace, tools (core+MCP), coreclient, run, scenario
+│   ├── agent/             openrouter, prompts, skills, react, gate, helper, verify, talk, worklog, trace, tools (core+MCP), coreclient, run, scenario
 │   ├── core/              models, logic (pure business logic), forms, app, handler, tasksclient, pomoclient
 │   ├── chat/              HTTP API, live events and pages of the chat
 │   ├── bootstrap/         retrying connections to Kafka/PG
@@ -155,6 +155,12 @@ foreground).
 | BOT_LLM_MAX_TOKENS | 8192 | answer cap per LLM call; without it a gateway may reserve the model maximum against the key limit and answer 402 |
 | BOT_LLM_REASONING_EFFORT | low | sent as the gateway's `reasoning.effort`. An answer returned only as `reasoning` with an empty `content` is still used, but thoughts cut off by the token limit never are: the request is repeated with less thinking |
 | BOT_REACT_MAX_ITERATIONS | 8 | ReAct loop iteration limit |
+| BOT_LLM_HELPER_MODEL | zai/glm-5.3-flash | model of the helper (`delegate` tool); empty turns the helper off |
+| BOT_HELPER_MAX_STEPS | 4 | tool steps of one delegated subtask |
+| BOT_HELPER_TIMEOUT_SECONDS | 75 | time of one delegated subtask; shorter when the turn is running out |
+| BOT_HELPER_MAX_TOKENS | 4096 | answer cap of one helper call |
+| BOT_HELPER_TOKEN_BUDGET | 40000 | tokens of one subtask after which the helper has to answer with what it has |
+| BOT_HELPER_CALLS | 3 | subtasks per attempt to answer a message |
 | BOT_SCHEDULER_SECONDS | 60 | scheduler tick |
 | BOT_DEADLINE_POLL_SECONDS | 900 | tasks deadline polling |
 | BOT_WINDOW_WORKER_SECONDS | 300 | closing expired answer windows |
@@ -221,6 +227,7 @@ The data lives in [task-planner](https://github.com/PaulRychkov/task-planner) (s
 - **Named brands are looked up on the web** (`internal/agent/brand`), ordinary food never is: the gate in the code lets a product through only when the user named a brand with a word that is not an ordinary food word. One request of the search tool of the gateway asks about up to three products, several requests go in parallel, and an unreadable answer is asked again; a product is taken when its numbers are printed on the page next to each other or two different sites agree, with the weight of the pack when the page prints it. When the user counted pieces and no page gives the weight of one, a second search asks for it, and a number counts only when the fetched page prints it next to the word for a piece. The product is the one the user named: the cache key and the name in the record follow the user's own spelling, while the brand guessed by the model is only a hint for the search. Only a page that was really fetched counts as a source; a timeout, a 429 or a 5xx on a page is not an answer and is never cached as "not found". The source is kept in the record, findings are cached for 180 days and definite misses for a day. A single page whose numbers grossly contradict the other sites does not win. The lookup has its own deadline in the tool (90 seconds) and is asked once a turn. A brand that was not found is counted as its ordinary product (`generic`: "cola"), and the reply has to say so.
 - **The table is checked before it is recorded.** Core counts a draft (`POST /internal/v1/meals/:chat_id/draft`) and refuses what cannot be eaten: nutrients above 100 g per 100 g, energy that does not fit them, a heap of dry powder, more than 300 g of protein or 7000 kcal a day. Then a separate model call (`prompts/meal_check.md`) compares every row with the user's words; a mismatch goes back to the model twice, after that the meal is recorded with the doubts named in the reply. "45 g of protein" is protein, not powder; sauce or broth that was left is taken off even from calories the user named; an amount the user never said does not change the portion.
 - **One item is corrected alone.** `revise_meal` rereads one row from the user's words (`amount`), compares it with another food (`like`: "as big as four bars", "twice the croissant"), or removes it. `log_meal` refuses to overwrite a record when rows would be lost.
+- **The day is one list.** A day may hold several food records. Every check of a new or corrected record sees the other records of the same day, and the answer of the tool carries the rows of the whole day with its total, so "add this and write the full list" records only the new food. `meals_of_day` reads the food of any day. A record left without rows is deleted, with a button to bring it back.
 - **The estimate learns from three words.** "Less", "more" and "right", a total in kcal or the weight of one product recount the meal at once: products with a known weight stay, the rest move inside their ranges, and an answer never goes back past an earlier one. The corrections become personal factors for the dish, the food group and everything, they fade with a half-life of 60 days, and deleting a meal takes its lessons back. The same three buttons in the [task planner](https://github.com/PaulRychkov/task-planner) arrive as the event `meal.verdict`.
 - **Goals** are kept with their history, like a memory file: the agent writes down what was decided and changed, the user sees it in the app.
 - **Advice** is based on `knowledge/` (summaries of position stands and meta-analyses with links) and, when that is not enough, on a PubMed search; nothing else on the web is used.
@@ -310,18 +317,24 @@ At `day_report_min` of the profile (default `BOT_DAY_REPORT_MINUTES` = 22:00) th
 
 **Minute classification.** Every minute of the window gets one class, by priority: distraction, useful, sport, other, away, no data. The laptop timeline is the minute-accurate record; pomodoro sessions fill only the time it does not cover. "Away" means that both the phone and the laptop are known to have been idle. An idle laptop while the phone is not seen is "no data", never "away" or "neutral". Totals without times (a phone snapshot, a laptop report without a timeline) are moved into the remaining minutes, so the classes always add up to the window.
 
-**Score from 0 to 10.** It is given only when the laptop and the phone were both seen and at least 60% of the window is known; otherwise there is no score and the report says what was missing.
+**Score from 0 to 10.** It is computed from what is known. A part that has no data is left out: the score is `10 × earned / maximum of the counted parts`, so a silent source counts neither for nor against the day. The report names the parts left out (`score_gaps`), says how many of the 10 points were counted (`score_basis`) and for what share of the day there is data.
 
-- volume, up to 4.5: `4.5 × min(useful / BOT_DAY_REPORT_TARGET_MINUTES, 1)`;
+- volume, up to 4.5: `4.5 × min((useful + unplanned / 2) / BOT_DAY_REPORT_TARGET_MINUTES, 1)`, where unplanned is useful time outside the plan (mail, calls, popular science) that the laptop recorded;
 - focus, up to 1.5: `1.5 × min(longest focus / 90 min, 1)`;
-- balance, up to 2: `2 × useful / (useful + distraction) × coverage`;
-- sport, up to 1: `min(sport / 60 min, 1)`;
-- plan, up to 1: the average of pomodoro credit / planned pomodoros and the completion of effort tasks;
-- phone penalty, down to −0.5: `−0.5 × min((pickups − 50) / 100, 1)` above 50 pickups.
+- balance, up to 2: `useful / (useful + distraction)`, one point for the laptop and one for the phone; a phone seen for a part of the day weighs that part, a screen that was not seen is left out;
+- sport, up to 1: `min(sport / 60 min, 1)`; zero when a workout was missed, or when the band has reported and there was none; left out when nobody can tell;
+- plan, up to 1: the average of pomodoro credit / planned pomodoros and the completion of effort tasks; left out when there is no plan;
+- phone penalty, down to −0.5 off the result: `−0.5 × min((pickups − 50) / 100, 1)` above 50 pickups.
+
+There is no score only when the work of the day cannot be measured: no pomodoro session and less than an hour of laptop records.
 
 **Conclusions.** `logic.reviewDay` looks for findings: a late rise and the workout it cost, short sleep, distractions and their longest stretch, a long break in the middle of work, stopping early, a slow start, tasks without movement and for how many days, a missed workout, food against the targets, the day against the usual one, a long focus, a finished goal. Each finding is weighed roughly by the minutes it cost or gave. The heaviest becomes the headline, the next ones fill "good" and "bad", and the step for tomorrow comes from the heaviest problem. Everything is computed from the data, no model is involved, so the report cannot contain an invented figure.
 
 **Preview.** `GET /internal/v1/day-report/{chat_id}?date=YYYY-MM-DD` builds the same report without creating an intervention and returns `{"report": {...metrics..., "review": {...}, "blind": [...]}, "message": "..."}`.
+
+## Helper
+
+The main model can hand a reading subtask to a smaller one with the `delegate` tool: condense a long stretch of the journal or the chat, find a record of an earlier day, pick and count lines of a big answer, look at a photo of the current message. `internal/agent/helper` runs it as its own short loop (`prompts/helper.md`) with a fixed list of tools that only read; it does not see the dialog, changes nothing and returns JSON `{status, answer, facts, missing}`. The decision, the reply and every write stay with the main model. A helper that fails or runs out of time answers `status: failed`, and the main model carries on by itself. Its model calls and tool calls are steps of the same run ("Помощник"), so tokens and cost are counted there and per model in the usage summary. The helper is not offered when the turn is already answered by the helper model itself (a fallback attempt).
 
 ## Order gate
 

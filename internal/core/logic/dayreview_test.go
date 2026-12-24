@@ -1,6 +1,7 @@
 package logic
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -104,7 +105,7 @@ func TestUntouchedTaskCountsDaysInARow(t *testing.T) {
 	}
 }
 
-func TestABlindPhoneTakesTheScoreAwayAndSaysWhatToDo(t *testing.T) {
+func TestABlindPhoneIsLeftOutOfTheScoreAndSaysWhatToDo(t *testing.T) {
 	in := lateDay()
 	seen := rv(15, 11, 0)
 	in.Phone.CoveredUntil = &seen
@@ -113,15 +114,19 @@ func TestABlindPhoneTakesTheScoreAwayAndSaysWhatToDo(t *testing.T) {
 	in.From = rv(15, 9, 58)
 	in.PhoneApp = &PhoneAppState{ReceivedAt: seen, Heartbeat: PhoneAppHeartbeat{Enabled: false}}
 	r := BuildDayReport(in)
-	if r.Score != nil || r.PhoneMeasured || r.DistractionMinutes != 0 {
-		t.Errorf("score %v, phone %v", r.Score, r.PhoneMeasured)
+	if r.Score == nil || r.PhoneMeasured || r.DistractionMinutes != 0 {
+		t.Fatalf("score %v, phone %v", r.Score, r.PhoneMeasured)
+	}
+	if !slices.Equal(gapKeys(r), []string{"balance_phone", "sport"}) || r.ScoreBasis < 8 || r.ScoreBasis > 8.2 {
+		t.Errorf("a phone seen for an hour and a silent band are left out: %v of %v", gapKeys(r), r.ScoreBasis)
 	}
 	if r.UnknownMinutes < 300 || r.AwayMinutes > 70 {
 		t.Errorf("an idle laptop without the phone is unknown time: unknown %d, away %d", r.UnknownMinutes, r.AwayMinutes)
 	}
 	text := RenderDayReport(r)
 	for _, want := range []string{
-		"без оценки",
+		"по неполным данным",
+		"Не засчитано ни в плюс, ни в минус: отвлечения на телефоне, спорт.",
 		"Не видно: телефон с 11:00, сон за ночь и тренировка — сбор выключен в Focus; открой приложение, пропущенное догрузится.",
 		"Первая активность в 09:58, на 3 ч 58 мин позже планового подъёма",
 	} {

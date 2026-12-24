@@ -258,7 +258,7 @@ func halfInWords() Scenario {
 func mealScenarios() []Scenario {
 	var day eaten
 	lower := [][]IdealCall{C("revise_meal", `{"verdict":"lower"}`)}
-	return []Scenario{halfInWords(), explainedMeal(), unreadMessages(), spoiledRecord(), answeredNextDay(), {Name: "оценка еды не похожа на правду", Turns: []TurnSpec{
+	return []Scenario{halfInWords(), addedToYesterday(), explainedMeal(), unreadMessages(), spoiledRecord(), answeredNextDay(), {Name: "оценка еды не похожа на правду", Turns: []TurnSpec{
 		{
 			Say:          "за сегодня съел тарелку овсянки на молоке, миску куриного супа, порцию гречки с котлетой, яблоко и пару ложек сметаны",
 			Ideal:        [][]IdealCall{C("log_meal", `{"title":"Еда за день","items":[{"name":"овсянка на молоке","english":"oatmeal made with milk","amount":"тарелка","group":"whole_grains"},{"name":"куриный суп","english":"chicken soup","amount":"миска","group":"ready_dishes"},{"name":"гречка","english":"buckwheat groats, cooked","amount":"порция","group":"whole_grains"},{"name":"котлета","english":"meat patty, fried","amount":"","group":"red_meat"},{"name":"яблоко","english":"apple, raw","amount":"","group":"fruit"},{"name":"сметана","english":"sour cream","amount":"пара ложек","group":"dairy"}]}`)},

@@ -22,19 +22,19 @@ var verdictWords = map[string]string{
 	"lower": "меньше", "higher": "больше", "right": "верно", "total": "назвал общую калорийность", "item": "поправил продукт", "edit": "поправил граммы",
 }
 
-func (s *Service) openMatter(ctx context.Context, chatID int64, loc *time.Location) (string, []models.MealLine) {
+func (s *Service) openMatter(ctx context.Context, chatID int64, loc *time.Location) (string, models.MealDraft) {
 	estimate, found, err := s.Core.OpenEstimate(ctx, chatID)
 	if err != nil {
 		s.Log.Warn("оценка еды недоступна", zap.Error(err))
-		return "", nil
+		return "", models.MealDraft{}
 	}
 	if !found {
-		return "", nil
+		return "", models.MealDraft{}
 	}
 	if estimate.Closed {
-		return matterText(estimate, s.now(), loc), nil
+		return matterText(estimate, s.now(), loc), models.MealDraft{}
 	}
-	return matterText(estimate, s.now(), loc), estimate.Lines
+	return matterText(estimate, s.now(), loc), estimate.Draft()
 }
 
 func matterText(e models.OpenEstimate, now time.Time, loc *time.Location) string {
@@ -68,6 +68,9 @@ func matterText(e models.OpenEstimate, now time.Time, loc *time.Location) string
 	}
 	if e.Closed {
 		b.WriteString(" Эту оценку он подтвердил.")
+	}
+	if beside := tools.BesideText(e.Lines, e.Beside); beside != "" {
+		b.WriteString("\n" + beside + "Просит дополнить этот день — в log_meal передай только новую еду: записанное уже есть. Просит список или итог за день — строки всех записей и итог дня отсюда.")
 	}
 	fmt.Fprintf(&b, "\nЕсли он пишет, что это много, мало, верно, что ничего не изменилось, что числа должны быть меньше или больше, называет общую калорийность или поправляет продукт, открой навык nutrition и вызови %s с meal=%s. Сам ничего не пересчитывай, весов не проси и не спорь.", reviseTool, e.Number)
 	return b.String()

@@ -37,7 +37,7 @@ type AgentStore interface {
 	PressForm(ctx context.Context, chatID int64, id uuid.UUID, act, channel string) (models.FormCard, error)
 	FormByID(ctx context.Context, chatID int64, id uuid.UUID) (models.FormCard, error)
 	ReviseMeal(ctx context.Context, chatID int64, in models.MealRevise) (models.MealRevision, error)
-	DraftMeal(ctx context.Context, chatID int64, in models.MealReport) ([]models.MealLine, error)
+	DraftMeal(ctx context.Context, chatID int64, in models.FormOpening) (models.MealDraft, error)
 	OpenEstimate(ctx context.Context, chatID int64) (models.OpenEstimate, bool, error)
 	LatestOrder(ctx context.Context, chatID int64) (models.Order, bool, error)
 	RecentOrders(ctx context.Context, chatID int64, limit int) ([]models.Order, error)
@@ -256,12 +256,12 @@ func (h *Handler) draftMeal(c *gin.Context) {
 	if !ok {
 		return
 	}
-	in, ok := body[models.MealReport](c)
+	in, ok := body[models.FormOpening](c)
 	if !ok {
 		return
 	}
-	lines, err := h.svc.DraftMeal(c.Request.Context(), chatID, in)
-	h.answer(c, http.StatusOK, lines, err)
+	draft, err := h.svc.DraftMeal(c.Request.Context(), chatID, in)
+	h.answer(c, http.StatusOK, draft, err)
 }
 
 func (h *Handler) openForm(c *gin.Context) {

@@ -295,8 +295,8 @@ func NewCoreTools(core *coreclient.Client, chatID int64) *Static {
 }
 
 var dayReportView = []string{
-	"date", "wake", "from", "to", "score", "score_parts", "target_minutes", "productive_minutes", "sport_minutes",
-	"distraction_minutes", "neutral_minutes", "away_minutes", "unknown_minutes", "longest_focus", "work_from", "work_to",
+	"date", "wake", "from", "to", "score", "score_parts", "score_basis", "score_gaps", "target_minutes", "productive_minutes", "sport_minutes",
+	"distraction_minutes", "unplanned_minutes", "neutral_minutes", "away_minutes", "unknown_minutes", "longest_focus", "work_from", "work_to",
 	"pickups", "phone_screen_minutes", "coverage_percent", "plan", "efforts", "food", "review", "blind",
 }
 

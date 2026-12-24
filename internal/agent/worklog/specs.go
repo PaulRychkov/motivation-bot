@@ -42,6 +42,7 @@ var (
 	kcalRe     = regexp.MustCompile(`ккал ([\d,]+)`)
 	answerRe   = regexp.MustCompile(`^([\d,]+) ккал · Б ([\d,]+) · Ж ([\d,]+) · У ([\d,]+)`)
 	workoutsRe = regexp.MustCompile(`За 7 дней тренировок: (\d+)`)
+	dayMealsRe = regexp.MustCompile(`(?s)записей: (\d+)\..*Весь день: (\d+) ккал`)
 	loggedRe   = regexp.MustCompile(`дней с записями: (\d+) из (\d+)`)
 	chatLineRe = regexp.MustCompile(`(?m)^\[\d\d\.\d\d `)
 )
@@ -100,6 +101,32 @@ var specs = map[string]spec{
 			)
 		},
 	},
+	"delegate": {
+		title: about("Поручаю помощнику:", "task"),
+		summary: func(c call) string {
+			switch c.field("status") {
+			case "ok":
+				return orElse(c.field("answer"), "помощник ответил")
+			case "not_found":
+				return joinFacts("помощник не нашёл", c.field("missing"))
+			}
+			return orElse(c.field("missing"), "помощник не ответил")
+		},
+		response: func(c call) []models.Field {
+			o := c.object()
+			if o == nil {
+				return nil
+			}
+			var facts []string
+			list, _ := o["facts"].([]any)
+			for _, fact := range list {
+				if text := scalarText(fact); text != "" {
+					facts = append(facts, text)
+				}
+			}
+			return fields("Ответ", c.field("answer"), "Факты", strings.Join(facts, "; "), "Чего нет", c.field("missing"))
+		},
+	},
 	"study_overview": {
 		title: func(c call) string { return "Смотрю учёбу: " + c.day("date") },
 		summary: func(c call) string {
@@ -150,7 +177,11 @@ var specs = map[string]spec{
 		summary: func(c call) string {
 			o := c.object()
 			if score, ok := o["score"].(float64); ok {
-				return "оценка " + number(math.Round(score*10)/10) + " из 10"
+				text := "оценка " + number(math.Round(score*10)/10) + " из 10"
+				if namesBy(o["score_gaps"], "title") != "" {
+					text += " по неполным данным"
+				}
+				return text
 			}
 			return joinFacts("оценки нет", scalarText(c.nested("review", "headline")))
 		},
@@ -161,10 +192,11 @@ var specs = map[string]spec{
 			}
 			return fields(
 				"Оценка", scalarText(o["score"]),
+				"Не учтено в оценке", namesBy(o["score_gaps"], "title"),
 				"Полезное время", minutesOf(o["productive_minutes"]),
 				"Отвлечения", minutesOf(o["distraction_minutes"]),
 				"Спорт", minutesOf(o["sport_minutes"]),
-				"Не видно", blindNames(o["blind"]),
+				"Не видно", namesBy(o["blind"], "what"),
 				"Данных за день", percentOf(o["coverage_percent"]),
 				"Вывод", scalarText(c.nested("review", "headline")),
 			)
@@ -522,6 +554,15 @@ var specs = map[string]spec{
 			return "данные получены"
 		},
 	},
+	"meals_of_day": {
+		title: func(c call) string { return "Смотрю всю еду за день: " + c.day("date") },
+		summary: func(c call) string {
+			if m := dayMealsRe.FindStringSubmatch(c.out); m != nil {
+				return "записей: " + m[1] + ", за день " + m[2] + " ккал"
+			}
+			return "еда за день не записана"
+		},
+	},
 	"food_search": {
 		title: about("Ищу состав продукта:", "query"),
 		summary: func(c call) string {
@@ -608,6 +649,9 @@ var specs = map[string]spec{
 			return "Пересчитываю еду: " + c.valueText("items", c.args["items"])
 		},
 		summary: func(c call) string {
+			if strings.Contains(c.field("answer"), "удалена целиком") {
+				return "запись удалена"
+			}
 			before, after := answerRe.FindStringSubmatch(c.field("before")), answerRe.FindStringSubmatch(c.field("after"))
 			if before != nil && after != nil {
 				return "было " + before[1] + " ккал, стало " + after[1]
@@ -653,13 +697,13 @@ func numberIf(n int) string {
 	return strconv.Itoa(n)
 }
 
-func blindNames(v any) string {
+func namesBy(v any, key string) string {
 	var names []string
 	items, _ := v.([]any)
 	for _, item := range items {
 		if line, ok := item.(map[string]any); ok {
-			if what := scalarText(line["what"]); what != "" {
-				names = append(names, what)
+			if name := scalarText(line[key]); name != "" {
+				names = append(names, name)
 			}
 		}
 	}

@@ -16,11 +16,11 @@ type audit struct {
 	gaps []string
 }
 
-func (t *turn) audit(ctx context.Context, lines []models.MealLine) *audit {
+func (t *turn) audit(ctx context.Context, draft models.MealDraft) *audit {
 	a := &audit{done: make(chan struct{})}
 	go func() {
 		defer close(a.done)
-		faults, err := t.checkMeal(ctx, lines)
+		faults, err := t.checkMeal(ctx, draft)
 		switch {
 		case err == nil:
 			t.service.Log.Info("запись о еде сверена со словами", zap.Stringer("run", t.attempt.run.ID()), zap.Int("gaps", len(faults.Wrong)), zap.Int("unseen", len(faults.Unseen)))

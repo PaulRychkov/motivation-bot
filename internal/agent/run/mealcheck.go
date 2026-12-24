@@ -32,13 +32,25 @@ func rowKey(line models.MealLine) string {
 	return tools.LineText(line)
 }
 
-func foodsKey(lines []models.MealLine) string {
-	names := make([]string, len(lines))
-	for i, l := range lines {
+func foodsKey(draft models.MealDraft) string {
+	names := make([]string, len(draft.Lines))
+	for i, l := range draft.Lines {
 		names[i] = markedName(l)
 	}
 	slices.Sort(names)
-	return strings.Join(names, "\n")
+	return strings.Join(names, "\n") + besideText(draft.Beside)
+}
+
+func besideText(beside []models.DayMeal) string {
+	if len(beside) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n## Еда в других записях этого же дня, она уже записана\n")
+	for _, m := range beside {
+		fmt.Fprintf(&b, "#%s: %s\n", m.Number, strings.Join(namesOf(m.Lines), "; "))
+	}
+	return b.String()
 }
 
 func markedName(line models.MealLine) string {
@@ -72,23 +84,24 @@ func (c *comparison) keep(line models.MealLine, v gate.RowVerdict) {
 	c.rows[rowKey(line)] = v
 }
 
-func (c *comparison) list(lines []models.MealLine) ([]string, bool) {
+func (c *comparison) list(draft models.MealDraft) ([]string, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	wrong, known := c.foods[foodsKey(lines)]
+	wrong, known := c.foods[foodsKey(draft)]
 	return wrong, known
 }
 
-func (c *comparison) keepList(lines []models.MealLine, wrong []string) {
+func (c *comparison) keepList(draft models.MealDraft, wrong []string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.foods == nil {
 		c.foods = map[string][]string{}
 	}
-	c.foods[foodsKey(lines)] = wrong
+	c.foods[foodsKey(draft)] = wrong
 }
 
-func (t *turn) checkMeal(ctx context.Context, lines []models.MealLine) (models.MealFaults, error) {
+func (t *turn) checkMeal(ctx context.Context, draft models.MealDraft) (models.MealFaults, error) {
+	lines := draft.Lines
 	var fresh []models.MealLine
 	for _, line := range lines {
 		if _, known := t.compared.verdict(line); !known {
@@ -109,8 +122,8 @@ func (t *turn) checkMeal(ctx context.Context, lines []models.MealLine) (models.M
 	for part := range slices.Chunk(fresh, rowsPerCheck) {
 		start(func() error { return t.compareRows(ctx, part, lines) })
 	}
-	if _, known := t.compared.list(lines); !known {
-		start(func() error { return t.compareFoods(ctx, lines) })
+	if _, known := t.compared.list(draft); !known {
+		start(func() error { return t.compareFoods(ctx, draft) })
 	}
 	wg.Wait()
 	close(failures)
@@ -123,12 +136,12 @@ func (t *turn) checkMeal(ctx context.Context, lines []models.MealLine) (models.M
 	if len(failed) > 0 && len(failed) == asked {
 		return models.MealFaults{}, errors.Join(failed...)
 	}
-	return t.faults(lines), nil
+	return t.faults(draft), nil
 }
 
-func (t *turn) faults(lines []models.MealLine) models.MealFaults {
+func (t *turn) faults(draft models.MealDraft) models.MealFaults {
 	var out models.MealFaults
-	for _, line := range lines {
+	for _, line := range draft.Lines {
 		v, known := t.compared.verdict(line)
 		switch {
 		case !known:
@@ -141,7 +154,7 @@ func (t *turn) faults(lines []models.MealLine) models.MealFaults {
 			out.Wrong = append(out.Wrong, line.Name+": "+v.Wrong)
 		}
 	}
-	wrong, known := t.compared.list(lines)
+	wrong, known := t.compared.list(draft)
 	if !known {
 		out.Unseen = append(out.Unseen, "список еды")
 	}
@@ -194,17 +207,18 @@ func rowsText(part, all []models.MealLine) string {
 	return b.String()
 }
 
-func (t *turn) compareFoods(ctx context.Context, lines []models.MealLine) error {
+func (t *turn) compareFoods(ctx context.Context, draft models.MealDraft) error {
 	var b strings.Builder
 	b.WriteString("\n\n## Еда в записи\n")
-	for i, line := range lines {
+	for i, line := range draft.Lines {
 		fmt.Fprintf(&b, "%d. %s\n", i+1, markedName(line))
 	}
+	b.WriteString(besideText(draft.Beside))
 	wrong, err := gate.Mistakes(ctx, t.ask, t.service.Cfg.LLMCheckModel, purposeFoods, t.service.Prompts.Get("meal_list"), t.hisFood()+b.String())
 	if err != nil {
 		return err
 	}
-	t.compared.keepList(lines, wrong)
+	t.compared.keepList(draft, wrong)
 	return nil
 }
 

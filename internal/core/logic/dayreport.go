@@ -28,18 +28,6 @@ const (
 	minuteClassThreshold = 30 * time.Second
 	focusBridgeMinutes   = 2
 	laptopCoverageGap    = 5 * time.Minute
-	fullFocusMinutes     = 90
-	fullSportMinutes     = 60
-	freePickups          = 50
-	pickupsToFullPenalty = 100
-	scoreCoverage        = 60
-
-	weightVolume  = 4.5
-	weightFocus   = 1.5
-	weightBalance = 2.0
-	weightSport   = 1.0
-	weightPlan    = 1.0
-	pickupPenalty = 0.5
 
 	sourcePhone    = "телефон"
 	sourceLaptop   = "ноутбук"
@@ -294,6 +282,7 @@ type DayReport struct {
 	SportMinutes        int            `json:"sport_minutes"`
 	DistractionMinutes  int            `json:"distraction_minutes"`
 	NeutralMinutes      int            `json:"neutral_minutes"`
+	UnplannedMinutes    int            `json:"unplanned_minutes"`
 	AwayMinutes         int            `json:"away_minutes"`
 	UnknownMinutes      int            `json:"unknown_minutes"`
 	UnplacedProductive  int            `json:"unplaced_productive_minutes"`
@@ -321,6 +310,8 @@ type DayReport struct {
 	Study               *StudyLine     `json:"study,omitempty"`
 	Score               *float64       `json:"score,omitempty"`
 	ScoreParts          []ScorePart    `json:"score_parts"`
+	ScoreBasis          float64        `json:"score_basis"`
+	ScoreGaps           []ScoreGap     `json:"score_gaps"`
 	Activities          []ActivityLine `json:"activities"`
 	TopDistractions     []NamedMinutes `json:"top_distractions"`
 	Hours               []HourLine     `json:"hours"`
@@ -387,6 +378,7 @@ func BuildDayReport(in DayReportInput) DayReport {
 		TargetMinutes:   target,
 		Classes:         []ClassTotal{},
 		ScoreParts:      []ScorePart{},
+		ScoreGaps:       []ScoreGap{},
 		Activities:      []ActivityLine{},
 		TopDistractions: []NamedMinutes{},
 		Hours:           []HourLine{},
@@ -494,10 +486,15 @@ func BuildDayReport(in DayReportInput) DayReport {
 	r.Preliminary = window == 0 || !laptopRecorded || !r.PhoneMeasured || r.CoveragePercent < scoreCoverage
 	r.Efforts = effortLines(in.Tasks, in.Laptop)
 	r.Plan = planStats(r.Efforts, in.Pomodoro)
-	if !r.Preliminary {
-		parts, score := scoreDay(r)
-		r.ScoreParts, r.Score = parts, &score
+	if laptopRecorded {
+		r.UnplannedMinutes = unplannedMinutes(*in.Laptop, r.LaptopByHours, classes, in.From, r.NeutralMinutes)
 	}
+	scoreDay(&r, scoreSources{
+		laptop:        laptopRecorded,
+		laptopMinutes: laptopSeenMinutes(in.Laptop),
+		phoneShare:    cover.phoneShare(r.PhoneMeasured, phoneTimeline, in.From, window),
+		band:          bandCurrent(in),
+	})
 	r.Food, r.Study = in.Food, in.Study
 	if !in.Wake.At.IsZero() && in.Wake.Source != WakeByPlan {
 		r.Wake, r.WakeSource = in.Wake.At.In(loc).Format("15:04"), in.Wake.Source
@@ -1005,51 +1002,6 @@ func planStats(efforts []EffortLine, pomo *models.PomodoroSummary) PlanStats {
 
 func round2(v float64) float64 {
 	return math.Round(v*100) / 100
-}
-
-func scoreDay(r DayReport) ([]ScorePart, float64) {
-	p := float64(r.ProductiveMinutes)
-	d := float64(r.DistractionMinutes)
-	volume := weightVolume * math.Min(p/float64(r.TargetMinutes), 1)
-	focus := weightFocus * math.Min(float64(r.LongestFocus.Minutes)/fullFocusMinutes, 1)
-	coverage := 0.0
-	if r.WindowMinutes > 0 {
-		coverage = float64(r.WindowMinutes-r.UnknownMinutes) / float64(r.WindowMinutes)
-	}
-	balance := 0.0
-	balanceDetail := "отвлечения на телефоне не измерены"
-	if r.PhoneMeasured {
-		if p+d > 0 {
-			balance = weightBalance * p / (p + d) * coverage
-		}
-		balanceDetail = "полезное время " + DurationText(r.ProductiveMinutes) + " против отвлечений " + DurationText(r.DistractionMinutes) + ", данных " + strconv.Itoa(r.CoveragePercent) + "%"
-	}
-	sport := weightSport * math.Min(float64(r.SportMinutes)/fullSportMinutes, 1)
-	plan := 0.0
-	planDetail := "план неизвестен"
-	if r.Plan.Percent != nil {
-		plan = weightPlan * float64(*r.Plan.Percent) / 100
-		planDetail = "план выполнен на " + strconv.Itoa(*r.Plan.Percent) + "%"
-	}
-	pickups := 0.0
-	pickupDetail := "данных телефона нет"
-	if r.Pickups != nil {
-		if excess := float64(*r.Pickups - freePickups); excess > 0 {
-			pickups = -pickupPenalty * math.Min(excess/pickupsToFullPenalty, 1)
-		}
-		pickupDetail = "разблокировок " + strconv.Itoa(*r.Pickups)
-	}
-	parts := []ScorePart{
-		{Key: "volume", Title: "объём", Points: round2(volume), Max: weightVolume, Detail: "полезное время " + DurationText(r.ProductiveMinutes) + " из цели " + DurationText(r.TargetMinutes)},
-		{Key: "focus", Title: "фокус", Points: round2(focus), Max: weightFocus, Detail: "самый длинный фокус " + DurationText(r.LongestFocus.Minutes)},
-		{Key: "balance", Title: "баланс", Points: round2(balance), Max: weightBalance, Detail: balanceDetail},
-		{Key: "sport", Title: "спорт", Points: round2(sport), Max: weightSport, Detail: "спорт " + DurationText(r.SportMinutes)},
-		{Key: "plan", Title: "план", Points: round2(plan), Max: weightPlan, Detail: planDetail},
-		{Key: "pickups", Title: "разблокировки", Points: round2(pickups), Max: 0, Detail: pickupDetail},
-	}
-	total := volume + focus + balance + sport + plan + pickups
-	total = math.Max(0, math.Min(10, total))
-	return parts, math.Round(total*10) / 10
 }
 
 func activityLines(in DayReportInput, events []plannedEvent, phoneApps []PhoneAppTotal) []ActivityLine {

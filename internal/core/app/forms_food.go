@@ -87,27 +87,17 @@ func (a *App) reportedMeal(ctx context.Context, p models.ChatProfile, in models.
 			return nil, fmt.Errorf("%w: у каждого продукта нужен name", models.ErrInvalid)
 		}
 	}
-	f := &forms.Meal{Record: in.Record, Token: in.Token, Kind: in.Kind, Title: strings.TrimSpace(in.Title), Note: strings.TrimSpace(in.Note), Source: sourceBot}
-	if run != nil {
-		f.Run = run.String()
+	f := &forms.Meal{Record: in.Record, Token: in.Token, Kind: in.Kind, Title: strings.TrimSpace(in.Title), Note: strings.TrimSpace(in.Note), Source: sourceBot, Run: runName(run)}
+	var err error
+	if in.Record, err = a.toldRecord(ctx, p, in, f.Run); err != nil {
+		return nil, err
 	}
-	if f.Record == "" && len(in.Items) > 0 {
-		moment, err := a.mealMoment(ctx, p, in, tasksclient.Record{})
-		if err != nil {
-			return nil, err
-		}
-		told := mealTelling{run: f.Run, kind: in.Kind, moment: moment, items: in.Items}
-		if f.Record, err = a.toldBefore(ctx, p.ChatID, told); err != nil {
-			return nil, err
-		}
-	}
-	in.Record = f.Record
+	f.Record = in.Record
 	var kept tasksclient.Record
 	if f.Record == "" {
 		f.Record = newRecordID(p.ChatID, in.Token)
 	} else {
 		var was tasksclient.Meal
-		var err error
 		if was, kept, err = a.keptMeal(ctx, f.Record); err != nil {
 			return nil, err
 		}

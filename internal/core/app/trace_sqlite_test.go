@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"image/png"
@@ -605,5 +606,42 @@ func TestAMeetingReminderThatWaitsNamesWhatIsGoingOn(t *testing.T) {
 	got := decisionRuns(t, a, models.ThreadWatch)["Не напоминал о «Зал»: в это время идёт «Сборы в зал»"]
 	if got.Repeats != 3 || got.Status != models.RunSkipped || got.Kind != kindMeeting {
 		t.Errorf("the reminder that waited: %+v", got)
+	}
+}
+
+func TestUsageIsSplitByTheModelOfEachStep(t *testing.T) {
+	a := sqliteApp(t, "")
+	ctx := context.Background()
+	if _, _, err := a.EnsureProfile(ctx, testChatID); err != nil {
+		t.Fatal(err)
+	}
+	run, err := a.StartRun(ctx, models.AgentRun{ChatID: testChatID, Thread: models.ThreadDialog, Kind: "question", Title: "Когда был зал"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []models.AgentStep{
+		{Kind: models.StepModel, Name: "big", Tokens: models.Tokens{PromptTokens: 1000, CostUSD: 0.01}},
+		{Kind: models.StepModel, Name: "small", Tokens: models.Tokens{PromptTokens: 300, CostUSD: 0.001}},
+		{Kind: models.StepTool, Name: "get_journal"},
+		{Kind: models.StepModel, Name: "small", Model: "vendor/small", Tokens: models.Tokens{PromptTokens: 200, CostUSD: 0.0005}},
+		{Kind: models.StepModel, Name: "big", Tokens: models.Tokens{PromptTokens: 1500, CostUSD: 0.02}},
+	} {
+		if _, err := a.AddStep(ctx, run.ID, step); err != nil {
+			t.Fatal(err)
+		}
+	}
+	usage, err := a.Usage(ctx, testChatID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, m := range usage.Models {
+		got = append(got, fmt.Sprintf("%s %d %d %.4f", m.Model, m.ModelCalls, m.PromptTokens, m.CostUSD))
+	}
+	if want := "big 2 2500 0.0300, small 1 300 0.0010, vendor/small 1 200 0.0005"; strings.Join(got, ", ") != want {
+		t.Errorf("by model %v, want %s", got, want)
+	}
+	if usage.Today.ModelCalls != 4 || usage.Today.PromptTokens != 3000 {
+		t.Errorf("today %+v", usage.Today)
 	}
 }

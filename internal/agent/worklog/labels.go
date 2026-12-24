@@ -144,6 +144,7 @@ var argLabels = map[string]string{
 	"flags":                  "Особенности состава",
 	"guess":                  "Вес на глаз, г",
 	"photo":                  "Блок разбора фото",
+	"photos":                 "С фото из сообщения",
 	"piece_g":                "Оценка бота: вес одной штуки, г",
 	"pack_g":                 "Оценка бота: вес упаковки, г",
 	"verdict":                "Итог",
@@ -151,9 +152,11 @@ var argLabels = map[string]string{
 }
 
 var toolLabels = map[string]map[string]string{
+	"delegate":                 {"task": "Поручение"},
 	"log_body":                 {"fat": "Жир, %"},
 	"save_goal":                {"note": "Запись в ход цели", "start": "С чего начинаем"},
 	"nutrition_overview":       {"days": "Сколько дней"},
+	"meals_of_day":             {"date": "День"},
 	"pomodoro_start":           {"slot": "Слот плана"},
 	"tasks_topics":             {"name": "Новое название"},
 	"pomodoro_presets":         {"name": "Имя пресета"},

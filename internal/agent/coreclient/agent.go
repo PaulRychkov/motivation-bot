@@ -146,8 +146,8 @@ func (c *Client) ReviseMeal(ctx context.Context, chatID int64, in models.MealRev
 	return out, err
 }
 
-func (c *Client) DraftMeal(ctx context.Context, chatID int64, in models.MealReport) ([]models.MealLine, error) {
-	var out []models.MealLine
+func (c *Client) DraftMeal(ctx context.Context, chatID int64, in models.FormOpening) (models.MealDraft, error) {
+	var out models.MealDraft
 	err := c.ask(ctx, c.patient, http.MethodPost, fmt.Sprintf("/internal/v1/meals/%d/draft", chatID), in, &out)
 	return out, err
 }

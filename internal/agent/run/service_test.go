@@ -37,6 +37,7 @@ type script struct {
 	judge   func(matter string) string
 	table   func(matter string) string
 	foods   string
+	listed  []string
 	checks  []string
 	during  func()
 	refuse  error
@@ -50,6 +51,7 @@ func (s *script) gate(in openrouter.ChatRequest) (string, bool) {
 		return s.table(matter), true
 	}
 	if s.table != nil && strings.HasPrefix(in.Messages[0].Content, "Ты сверяешь список еды") {
+		s.listed = append(s.listed, matter)
 		return cmp.Or(s.foods, `{"wrong":[]}`), true
 	}
 	if !strings.HasPrefix(in.Messages[0].Content, "Ты проверяешь одно") {

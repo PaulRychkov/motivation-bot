@@ -77,11 +77,11 @@ func TestMissingPhoneNeverShowsZeroDistraction(t *testing.T) {
 	if r.PhoneMeasured || !r.Preliminary {
 		t.Fatalf("без телефона оценка предварительная: %+v", r)
 	}
-	if r.Score != nil || len(r.ScoreParts) != 0 {
-		t.Errorf("без телефона оценки нет: %v %+v", r.Score, r.ScoreParts)
+	if r.Score == nil || r.Pickups != nil {
+		t.Errorf("оценка ставится по известному, без выдуманного телефона: %v %v", r.Score, r.Pickups)
 	}
 	text := RenderDayReport(r)
-	if strings.Contains(text, "Отвлечени") || !strings.Contains(text, "без оценки") {
+	if strings.Contains(text, "Отвлечени") || !strings.Contains(text, "по неполным данным") {
 		t.Errorf("про отвлечения без телефона не говорится ничего:\n%s", text)
 	}
 	if !strings.Contains(text, "Не видно: телефон весь день") {

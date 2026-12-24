@@ -44,7 +44,7 @@ func ActionLabel(name string) string {
 	return actionLabels[name]
 }
 
-var patience = map[string]time.Duration{"log_meal": 4 * time.Minute, "revise_meal": time.Minute, "log_workout": time.Minute}
+var patience = map[string]time.Duration{"log_meal": 4 * time.Minute, "revise_meal": time.Minute, "log_workout": time.Minute, "delegate": 3 * time.Minute}
 
 func Patience(name string) time.Duration { return patience[name] }
 

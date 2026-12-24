@@ -28,7 +28,7 @@ var (
 	photoTables = sync.OnceValues(portion.DefaultTables)
 )
 
-func (s *Service) describePhotos(ctx context.Context, run *trace.Run, attachments []string, caption string) string {
+func (s *Service) attachmentImages(ctx context.Context, attachments []string) []string {
 	var images []string
 	for _, id := range attachments {
 		mime, body, err := s.Core.Attachment(ctx, id)
@@ -38,6 +38,11 @@ func (s *Service) describePhotos(ctx context.Context, run *trace.Run, attachment
 		}
 		images = append(images, "data:"+mime+";base64,"+base64.StdEncoding.EncodeToString(body))
 	}
+	return images
+}
+
+func (s *Service) describePhotos(ctx context.Context, run *trace.Run, attachments []string, caption string) string {
+	images := s.attachmentImages(ctx, attachments)
 	if len(images) == 0 {
 		return ""
 	}

@@ -27,7 +27,6 @@ const (
 	openEstimateWindow = 24 * time.Hour
 	historyDays        = 45
 	foodSearchTimeout  = 3 * time.Second
-	recordNumberLength = 8
 	dayLayout          = "2006-01-02"
 	verdictRevised     = "revised"
 	correctionTold     = 0.03
@@ -343,15 +342,6 @@ func possible(tables *portion.Tables, items []portion.Item) error {
 	return nil
 }
 
-func (a *App) DraftMeal(ctx context.Context, chatID int64, in models.MealReport) ([]models.MealLine, error) {
-	est, err := a.estimator(ctx, chatID, in.Record, time.Now().UTC())
-	if err != nil {
-		return nil, err
-	}
-	res := est.Estimate(ctx, est.Tables.SplitAll(linesOf(in.Items)))
-	return mealLines(res.Items), possible(est.Tables, res.Items)
-}
-
 func (a *App) rereadItems(ctx context.Context, chatID int64, est *portion.Estimate, record string, items []models.MealReviseItem, now time.Time) error {
 	for _, it := range items {
 		i, err := est.Find(it.Name)
@@ -397,6 +387,10 @@ func (a *App) reviseMealForm(ctx context.Context, db *gorm.DB, p models.ChatProf
 		return portion.Change{}, nil, err
 	}
 	change := portion.Change{Before: before, After: est.Totals()}
+	if len(est.Items) == 0 {
+		f.Drop()
+		return change, est, a.saveMealForm(ctx, db, p, f)
+	}
 	if len(reread) == 0 || rev.Verdict != "" || rev.TotalKcal > 0 || len(rev.Items) > 0 {
 		if change, err = est.Revise(rev, now); err != nil {
 			return portion.Change{}, nil, fmt.Errorf("%w: %v", models.ErrInvalid, err)
@@ -420,8 +414,6 @@ func (a *App) reviseFromButton(ctx context.Context, db *gorm.DB, p models.ChatPr
 	_, _, err := a.reviseMealForm(ctx, db, p, f, portion.Revision{Verdict: portion.Verdict(f.Verdict)}, nil)
 	return err
 }
-
-func mealNumber(record string) string { return record[:min(len(record), recordNumberLength)] }
 
 func (a *App) mealFormRow(ctx context.Context, db *gorm.DB, chatID int64, ref string) (models.Form, error) {
 	ref = strings.ToLower(strings.Trim(strings.TrimSpace(ref), "#№"))
@@ -493,7 +485,7 @@ func (a *App) ReviseMeal(ctx context.Context, chatID int64, in models.MealRevise
 	}
 	view := meal.View()
 	a.showForm(ctx, p, row, view)
-	out.Card = view.Plain()
+	out.Card, out.Beside = view.Plain(), a.mealsBesideShown(ctx, meal.Date, meal.Record)
 	meal.Verdict = in.Verdict
 	if meal.Verdict == "" {
 		meal.Verdict = verdictRevised
@@ -504,7 +496,7 @@ func (a *App) ReviseMeal(ctx context.Context, chatID int64, in models.MealRevise
 
 func revisionCard(meal *forms.Meal, est *portion.Estimate, change portion.Change) models.MealRevision {
 	out := models.MealRevision{
-		Record: meal.Record, Number: mealNumber(meal.Record), Title: meal.Title,
+		Record: meal.Record, Number: models.MealNumber(meal.Record), Title: meal.Title, Date: meal.Date, Deleted: meal.Gone(),
 		Before: macrosOf(change.Before), After: macrosOf(change.After), Answer: change.After.Answer(),
 	}
 	for _, it := range est.Items {
@@ -530,9 +522,10 @@ func (a *App) OpenEstimate(ctx context.Context, chatID int64) (models.OpenEstima
 	}
 	totals := est.Totals()
 	out := models.OpenEstimate{
-		Record: row.Record, Number: mealNumber(row.Record), Date: row.Date, RecordedAt: row.RecordedAt, RevisedAt: row.UpdatedAt,
+		Record: row.Record, Number: models.MealNumber(row.Record), Date: row.Date, RecordedAt: row.RecordedAt, RevisedAt: row.UpdatedAt,
 		Title: row.Title, Kcal: totals.Kcal, Protein: totals.Protein, Fat: totals.Fat, Carbs: totals.Carbs,
 		FirstKcal: row.FirstKcal, Closed: row.Closed, Verdicts: []models.EstimateVerdict{}, Lines: mealLines(est.Items),
+		Beside: a.mealsBesideShown(ctx, row.Date, row.Record),
 	}
 	if out.Title == "" {
 		out.Title = est.Names()

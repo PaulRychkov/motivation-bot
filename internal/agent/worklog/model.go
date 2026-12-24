@@ -10,6 +10,7 @@ import (
 const (
 	PurposePhoto   = "Разбираю фото"
 	PurposeMessage = "Пишу сообщение"
+	PurposeHelper  = "Помощник"
 
 	TitleActions = "Выбираю действия"
 	TitleAnswer  = "Пишу ответ"

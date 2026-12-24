@@ -51,6 +51,34 @@ func TestSoMuchForEachIsMultipliedByTheirNumber(t *testing.T) {
 	}
 }
 
+func TestWhatLiesOnEachPieceIsNotTheAmountOfTheDish(t *testing.T) {
+	tables := loaded(t)
+	const sandwich = "бутерброд с курицей"
+	for _, tc := range []struct{ amount, name, want string }{
+		{"2 бутерброда, на каждый 1 плавленый лист сыра, огурец и лист салата", sandwich, "2 бутерброда"},
+		{"2 бутерброда, на каждый 1 плавленый лист сыра, огурец и лист салата, 2 шт", sandwich, "2 бутерброда"},
+		{"2 бутерброда с курицей 1 плавленным листом сыра на каждый, огурец и лист салата", sandwich, "2 бутерброда с курицей"},
+		{"2 шт, на каждый лист салата", sandwich, "2 шт"},
+		{"два, на каждом по ломтику сыра", sandwich, "два"},
+		{"2 бутерброда, на каждый 1 лист сыра", "плавленый сыр", "2 бутерброда, на каждый 1 лист сыра"},
+		{"2 бутерброда, на каждый по 10 г масла", "масло сливочное", "2 бутерброда, на каждый по 10 г масла"},
+		{"1 лист на каждый", "сыр", "1 лист на каждый"},
+		{"1 лист на каждый из 2", "сыр", "1 лист на каждый из 2"},
+		{"по 2 ложки на каждый блин", "сметана", "по 2 ложки на каждый блин"},
+		{"3 пачки, в каждой 20 г", "чипсы", "3 пачки, в каждой 20 г"},
+		{"2 порции, в каждой 3 котлеты", "котлета", "2 порции, в каждой 3 котлеты"},
+		{"2 яйца на каждый день", "яйцо", "2 яйца на каждый день"},
+		{"2 бутерброда", sandwich, "2 бутерброда"},
+	} {
+		if got := tables.OwnAmount(tc.amount, tc.name); got != tc.want {
+			t.Errorf("%s, %q: got %q, want %q", tc.name, tc.amount, got, tc.want)
+		}
+	}
+	if hint := tables.EachOf("2 штуки сыра на каждый", 2); func() bool { _, of, _ := tables.PerEach(hint); return of != 2 }() {
+		t.Errorf("the hint is refused by the same rule: %q", hint)
+	}
+}
+
 func TestASauceNamedAfterADishIsASauce(t *testing.T) {
 	e := &Estimator{Tables: loaded(t)}
 	for _, name := range []string{"ПП соус бургер", "соус для шаурмы", "соус болоньезе", "чесночный соус", "соус"} {

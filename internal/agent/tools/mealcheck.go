@@ -11,6 +11,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/coreclient"
+	"github.com/PaulRychkov/motivation-bot/internal/core/forms"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 	"github.com/PaulRychkov/motivation-bot/internal/portion"
 )
@@ -59,7 +60,7 @@ func (s FormScope) comparedWithWords(ctx context.Context, in models.MealReport) 
 	if s.CheckMeal == nil || len(in.Items) == 0 {
 		return nil, false, nil
 	}
-	lines, err := s.Core.DraftMeal(ctx, s.ChatID, in)
+	draft, err := s.Core.DraftMeal(ctx, s.ChatID, models.FormOpening{Kind: forms.KindMeal, RunID: s.RunID, Meal: &in})
 	var refused *coreclient.StatusError
 	if errors.As(err, &refused) && refused.Status == http.StatusBadRequest {
 		return nil, false, err
@@ -68,12 +69,12 @@ func (s FormScope) comparedWithWords(ctx context.Context, in models.MealReport) 
 		s.logger().Warn("черновик еды не посчитан", zap.Error(err))
 		return nil, false, nil
 	}
-	for i := range lines {
-		if words := said(lines[i].Name, in.Items); words != "" {
-			lines[i].Said = words
+	for i := range draft.Lines {
+		if words := said(draft.Lines[i].Name, in.Items); words != "" {
+			draft.Lines[i].Said = words
 		}
 	}
-	faults, err := s.CheckMeal(ctx, lines)
+	faults, err := s.CheckMeal(ctx, draft)
 	if err != nil {
 		s.logger().Warn("таблица еды не сверена со словами", zap.Error(err))
 		return nil, false, nil
@@ -84,7 +85,7 @@ func (s FormScope) comparedWithWords(ctx context.Context, in models.MealReport) 
 		return nil, len(faults.Unseen) == 0, nil
 	}
 	if slices.ContainsFunc(mealCheckRounds, s.Desk.first) {
-		return nil, false, fmt.Errorf("ещё не записано, таблица расходится со словами Павла: %s. Исправь эти строки в amount, name, brand или flags его словами и вызови log_meal ещё раз со всеми строками", strings.Join(wrong, "; "))
+		return nil, false, fmt.Errorf("ещё не записано, таблица расходится со словами Павла: %s. Исправь эти строки в amount, name, brand или flags его словами и вызови log_meal ещё раз со всеми строками этой записи; еду, которая уже есть в другой записи дня, не повторяй", strings.Join(wrong, "; "))
 	}
 	return wrong, false, nil
 }
@@ -104,19 +105,19 @@ func (s FormScope) agreedOn(in reviseArgs) bool {
 	})
 }
 
-func (s FormScope) lines(ctx context.Context, record string) (string, []models.MealLine) {
+func (s FormScope) opened(ctx context.Context, record string) models.OpenEstimate {
 	open, found, err := s.Core.OpenEstimate(ctx, s.ChatID)
 	if err != nil || !found || record != "" && open.Record != record {
-		return "", nil
+		return models.OpenEstimate{}
 	}
-	return open.Record, open.Lines
+	return open
 }
 
-func (s FormScope) stillWrong(ctx context.Context, lines []models.MealLine) string {
-	if s.CheckMeal == nil || len(lines) == 0 || !slices.ContainsFunc(reviseCheckRounds, s.Desk.first) {
+func (s FormScope) stillWrong(ctx context.Context, open models.OpenEstimate) string {
+	if s.CheckMeal == nil || len(open.Lines) == 0 || !slices.ContainsFunc(reviseCheckRounds, s.Desk.first) {
 		return ""
 	}
-	faults, err := s.CheckMeal(ctx, lines)
+	faults, err := s.CheckMeal(ctx, open.Draft())
 	if err != nil {
 		s.logger().Warn("запись о еде не сверена со словами", zap.Error(err))
 		return ""
@@ -157,11 +158,10 @@ func LineText(l models.MealLine) string {
 
 func LinesText(lines []models.MealLine) string {
 	var b strings.Builder
-	var kcal, protein, fat, carbs float64
 	for _, l := range lines {
 		b.WriteString("- " + LineText(l) + "\n")
-		kcal, protein, fat, carbs = kcal+l.Kcal, protein+l.Protein, fat+l.Fat, carbs+l.Carbs
 	}
-	fmt.Fprintf(&b, "Итого: %.0f ккал, Б %.0f, Ж %.0f, У %.0f\n", kcal, protein, fat, carbs)
+	sum := totalOf(lines)
+	fmt.Fprintf(&b, "Итого: %.0f ккал, Б %.0f, Ж %.0f, У %.0f\n", sum.Kcal, sum.Protein, sum.Fat, sum.Carbs)
 	return b.String()
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -81,6 +82,30 @@ func (a *App) mealMoment(ctx context.Context, p models.ChatProfile, in models.Me
 	return out, nil
 }
 
+var (
+	titleDay      = regexp.MustCompile(`(^|\p{L}*[^\d\p{L}.,])(\d{1,2})\.(0[1-9]|1[0-2])($|[^\d])`)
+	otherDayAfter = []string{"с", "со", "от", "из", "как"}
+)
+
+func datedTitle(title, date string) string {
+	day, err := time.Parse(dayLayout, date)
+	if err != nil {
+		return title
+	}
+	return titleDay.ReplaceAllStringFunc(title, func(found string) string {
+		parts := titleDay.FindStringSubmatch(found)
+		if slices.Contains(otherDayAfter, strings.ToLower(strings.TrimSpace(parts[1]))) {
+			return found
+		}
+		for _, shift := range []int{-1, 1} {
+			if near := day.AddDate(0, 0, shift).Format(dayMarkLayout); near == parts[2]+"."+parts[3] || near == "0"+parts[2]+"."+parts[3] {
+				return parts[1] + day.Format(dayMarkLayout) + parts[4]
+			}
+		}
+		return found
+	})
+}
+
 func (a *App) reportedMeal(ctx context.Context, p models.ChatProfile, in models.MealReport, run *uuid.UUID) (*forms.Meal, error) {
 	for _, it := range in.Items {
 		if strings.TrimSpace(it.Name) == "" {
@@ -111,6 +136,7 @@ func (a *App) reportedMeal(ctx context.Context, p models.ChatProfile, in models.
 		return nil, err
 	}
 	f.Date, f.At, f.Clock, f.WholeDay = moment.date, moment.at.Format(time.RFC3339), moment.clock, moment.whole
+	f.Title = datedTitle(f.Title, moment.date)
 	switch {
 	case in.WholeDay:
 		f.Kind = ""

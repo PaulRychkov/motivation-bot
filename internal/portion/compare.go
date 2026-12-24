@@ -49,7 +49,7 @@ func (p Position) piece() float64 {
 }
 
 func (p Position) Settled() bool {
-	if strings.Contains(p.Basis, originLabel) {
+	if strings.Contains(p.Basis, originLabel) || strings.Contains(p.Basis, originByContents) {
 		return true
 	}
 	_, after, found := strings.Cut(p.Basis, originBase)

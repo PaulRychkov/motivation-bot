@@ -105,8 +105,8 @@ func factKinds() []string {
 	return out
 }
 
-func (s *Service) dialogTools(scope tools.FormScope, timezone string, checkEdit func(string) error) tools.Source {
-	sources := s.dialogSources(scope.ChatID, timezone)
+func (s *Service) dialogTools(scope tools.FormScope, at hours, checkEdit func(string) error) tools.Source {
+	sources := s.dialogSources(scope.ChatID, at)
 	if s.TasksBase != "" {
 		sources = append(sources, tools.NewFormTools(scope))
 	}
@@ -134,11 +134,11 @@ func (s *Service) recordWrite(chatID int64, step react.Step) {
 	)
 }
 
-func (s *Service) bodyContext(ctx context.Context, clock tools.Clock) string {
+func (s *Service) bodyContext(ctx context.Context, at hours) string {
 	if s.TasksBase == "" {
 		return ""
 	}
-	return tools.NewWellness(s.TasksBase, clock).Context(ctx)
+	return tools.NewWellness(s.TasksBase, at.now, at.today).Context(ctx)
 }
 
 func replyNote(history []models.DialogMessage, replyTo *int64) string {
@@ -172,26 +172,25 @@ func saidBy(history []models.DialogMessage, asked string) string {
 	return strings.Join(said, "\n")
 }
 
-func (s *Service) dialogSources(chatID int64, timezone string) []tools.Source {
-	clock := s.clockIn(timezone)
+func (s *Service) dialogSources(chatID int64, at hours) []tools.Source {
 	sources := []tools.Source{
 		tools.NewCoreTools(s.Core, chatID),
-		tools.NewJournalTool(s.Core, chatID, clock),
-		tools.NewChatTool(s.Core, chatID, clock),
+		tools.NewJournalTool(s.Core, chatID, at.today),
+		tools.NewChatTool(s.Core, chatID, at.today),
 	}
 	var resolve tools.TaskRef
 	if s.TasksBase != "" {
-		sources = append(sources, tools.NewTasksTools(s.TasksBase, clock), tools.NewWellness(s.TasksBase, clock).Tools())
-		resolve = tools.TaskResolver(s.TasksBase, clock)
+		sources = append(sources, tools.NewTasksTools(s.TasksBase, at.today), tools.NewWellness(s.TasksBase, at.now, at.today).Tools())
+		resolve = tools.TaskResolver(s.TasksBase, at.today)
 	}
 	if s.Knowledge != nil {
 		sources = append(sources, s.Knowledge.Tools(s.Research))
 	}
 	if s.PomodoroBase != "" {
-		sources = append(sources, tools.NewPomodoroTools(s.PomodoroBase, resolve, clock))
+		sources = append(sources, tools.NewPomodoroTools(s.PomodoroBase, resolve, at.today))
 	}
 	if s.Cfg.StudyURL != "" {
-		sources = append(sources, tools.NewStudyTools(s.Cfg.StudyURL, s.Cfg.StudyToken, clock))
+		sources = append(sources, tools.NewStudyTools(s.Cfg.StudyURL, s.Cfg.StudyToken, at.today))
 	}
 	return sources
 }

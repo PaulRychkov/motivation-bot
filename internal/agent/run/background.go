@@ -129,8 +129,9 @@ func (s *Service) surroundings(ctx context.Context, chatID int64, messages int) 
 	}
 	out.history = history
 	dialog := transcript.Text(history, out.loc, messages)
-	out.text = dateContext(now) + plan + journal + "\n## Последняя переписка\n" + dialog
-	out.check = verify.Check{Facts: append([]string{journal, dateContext(now)}, data.day.Facts...), Plans: []string{plan}, Minute: now.Hour()*60 + now.Minute(), Changes: 1}
+	date := dateContext(now, livedOn(data.day, now))
+	out.text = date + plan + journal + "\n## Последняя переписка\n" + dialog
+	out.check = verify.Check{Facts: append([]string{journal, date}, data.day.Facts...), Plans: []string{plan}, Minute: now.Hour()*60 + now.Minute(), Changes: 1}
 	for _, m := range history {
 		if m.Role == models.RoleUser {
 			out.check.Facts = append(out.check.Facts, m.Text())

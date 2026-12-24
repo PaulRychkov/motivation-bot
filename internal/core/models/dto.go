@@ -132,7 +132,9 @@ type PlanSlot struct {
 }
 
 type DaySnapshot struct {
-	Date     string           `json:"date"`
+	Date      string    `json:"date"`
+	StartedAt time.Time `json:"started_at,omitzero"`
+
 	Now      string           `json:"now"`
 	Tasks    []DayTask        `json:"tasks"`
 	Pomodoro *PomodoroSummary `json:"pomodoro,omitempty"`

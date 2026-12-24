@@ -120,6 +120,7 @@ type OpenEstimate struct {
 	Number     string            `json:"number"`
 	Date       string            `json:"date"`
 	RecordedAt time.Time         `json:"recorded_at"`
+	MadeAt     time.Time         `json:"made_at"`
 	RevisedAt  time.Time         `json:"revised_at"`
 	Title      string            `json:"title"`
 	Kcal       float64           `json:"kcal"`

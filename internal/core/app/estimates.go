@@ -240,7 +240,7 @@ func mealItems(items []portion.Item) []forms.Item {
 func basisOf(it portion.Item) string {
 	parts := []string{it.Basis}
 	if times := it.Corrected(); math.Abs(times-1) >= correctionTold {
-		parts = append(parts, fmt.Sprintf("с поправкой ×%s по твоим словам о порциях", strings.Replace(strconv.FormatFloat(times, 'f', 2, 64), ".", ",", 1)))
+		parts = append(parts, fmt.Sprintf("личная поправка ×%s по твоим прошлым отзывам о порциях", strings.Replace(strconv.FormatFloat(times, 'f', 2, 64), ".", ",", 1)))
 	}
 	if it.Origin != "" {
 		parts = append(parts, it.Origin)
@@ -522,7 +522,7 @@ func (a *App) OpenEstimate(ctx context.Context, chatID int64) (models.OpenEstima
 	}
 	totals := est.Totals()
 	out := models.OpenEstimate{
-		Record: row.Record, Number: models.MealNumber(row.Record), Date: row.Date, RecordedAt: row.RecordedAt, RevisedAt: row.UpdatedAt,
+		Record: row.Record, Number: models.MealNumber(row.Record), Date: row.Date, RecordedAt: row.RecordedAt, MadeAt: row.CreatedAt, RevisedAt: row.UpdatedAt,
 		Title: row.Title, Kcal: totals.Kcal, Protein: totals.Protein, Fat: totals.Fat, Carbs: totals.Carbs,
 		FirstKcal: row.FirstKcal, Closed: row.Closed, Verdicts: []models.EstimateVerdict{}, Lines: mealLines(est.Items),
 		Beside: a.mealsBesideShown(ctx, row.Date, row.Record),

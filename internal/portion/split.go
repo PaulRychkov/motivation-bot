@@ -55,7 +55,7 @@ func (r PortionRow) titled(part string) string {
 func (t *Tables) Split(line Line) []Line {
 	whole := []Line{line}
 	found := withPattern.FindStringSubmatch(strings.TrimSpace(line.Name))
-	if found == nil || !line.plain() || !t.ParseAmount(line.Amount).usual() {
+	if found == nil || !line.plain() || !t.ParseAmount(line.Amount).usual() || len(t.contents(line)) >= partsLeast {
 		return whole
 	}
 	if forms := t.wordings(line.Name, ""); len(forms) > 0 {

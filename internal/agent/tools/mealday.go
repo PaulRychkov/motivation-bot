@@ -48,7 +48,7 @@ func BesideText(lines []models.MealLine, beside []models.DayMeal) string {
 }
 
 func (w *Wellness) mealsOfDay(ctx context.Context, said string) (string, error) {
-	now := w.now()
+	now := w.today()
 	date, err := parsePastDay(said, now)
 	if err != nil {
 		return "", err

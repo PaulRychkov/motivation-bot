@@ -223,7 +223,7 @@ func (t *turn) compareFoods(ctx context.Context, draft models.MealDraft) error {
 }
 
 func (t *turn) hisFood() string {
-	return "## Сообщения Павла, последнее внизу\n" + t.said + "\n\n## На что бот отвечает сейчас\n" + strings.Join(t.attempt.order.Said, "\n")
+	return "## Сообщения Павла, последнее внизу\n" + t.days + "\n" + t.said + "\n\n## На что бот отвечает сейчас\n" + strings.Join(t.attempt.order.Said, "\n")
 }
 
 func hisOwn(history []models.DialogMessage) []models.DialogMessage {

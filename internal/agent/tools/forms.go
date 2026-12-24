@@ -138,6 +138,7 @@ type FormScope struct {
 	Photos  []string
 	Now     Clock
 	Told    time.Time
+	Today   string
 	Desk    *Desk
 	Silent  bool
 	MayAsk  func(ctx context.Context, tool, question string) error
@@ -177,18 +178,23 @@ func (s FormScope) told() time.Time {
 	return s.Told
 }
 
+func (s FormScope) today() time.Time { return LivedClock(s.told, s.Today)() }
+
 func (s FormScope) late() bool {
 	return !s.Told.IsZero() && s.Now().Sub(s.Told) > answeredLate
 }
 
 func (s FormScope) pastDay(date string) (string, error) {
-	told, date := s.told(), strings.TrimSpace(date)
-	if today := told.Format(isoDay); s.late() && date > today {
+	told, lived, date := s.told(), s.today(), strings.TrimSpace(date)
+	if date == told.Format(isoDay) {
+		date = lived.Format(isoDay)
+	}
+	if today := lived.Format(isoDay); s.late() && date > today {
 		if _, err := time.Parse(isoDay, date); err == nil {
 			return "", fmt.Errorf("Павел написал это %s в %s, позже этого дня он рассказать не мог: «сегодня» в его словах — %s; передай верный день и поправь title", dayWords(today), told.Format("15:04"), today)
 		}
 	}
-	return parsePastDay(date, told)
+	return parsePastDay(date, lived)
 }
 
 func (s FormScope) moment(date, clock string) (*time.Time, error) {
@@ -206,6 +212,11 @@ func (s FormScope) moment(date, clock string) (*time.Time, error) {
 	at, err := momentOn(clock, midnight, midnight)
 	if err != nil {
 		return nil, err
+	}
+	if _, notClock := ParseClock(clock); notClock == nil && day == s.today().Format(isoDay) && day != s.told().Format(isoDay) {
+		if next := at.AddDate(0, 0, 1); !next.After(s.told().Add(mealToldAhead)) {
+			at = next
+		}
 	}
 	return &at, nil
 }
@@ -359,7 +370,7 @@ func (s FormScope) addWorkout(to *Static) {
 			if err := decodeArgs(args, &in); err != nil {
 				return "", err
 			}
-			if err := s.ask(ctx, "ask_workout", workoutQuestion(in.Date, s.told())); err != nil {
+			if err := s.ask(ctx, "ask_workout", workoutQuestion(in.Date, s.today())); err != nil {
 				return "", err
 			}
 			return s.report(ctx, in, true)

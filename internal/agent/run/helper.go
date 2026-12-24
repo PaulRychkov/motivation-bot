@@ -13,7 +13,7 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/foodphoto"
 )
 
-func (s *Service) helper(a *attempt, clock tools.Clock) *helper.Helper {
+func (s *Service) helper(a *attempt, at hours) *helper.Helper {
 	return &helper.Helper{
 		Config: helper.Config{
 			Model: s.Cfg.LLMHelperModel, Vision: s.Cfg.LLMVisionModel, Steps: s.Cfg.HelperMaxSteps,
@@ -22,7 +22,7 @@ func (s *Service) helper(a *attempt, clock tools.Clock) *helper.Helper {
 		},
 		LLM:    s.LLM,
 		Prompt: s.Prompts.Get("helper"),
-		Read:   tools.NewCombined(s.dialogSources(a.chatID, a.profile.Timezone)...),
+		Read:   tools.NewCombined(s.dialogSources(a.chatID, at)...),
 		Photos: func(ctx context.Context) ([]string, error) {
 			images := s.attachmentImages(ctx, a.order.Attachments)
 			if len(images) == 0 {
@@ -31,7 +31,7 @@ func (s *Service) helper(a *attempt, clock tools.Clock) *helper.Helper {
 			return images, visionPace.Wait(ctx, foodphoto.Live)
 		},
 		Step: helperStep(a.run),
-		Now:  clock,
+		Now:  at.now,
 	}
 }
 

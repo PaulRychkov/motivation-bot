@@ -37,6 +37,9 @@ func parsePastDay(s string, now time.Time) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if day == strings.TrimSpace(s) {
+		return day, nil
+	}
 	at, err := time.ParseInLocation("2006-01-02", day, now.Location())
 	if err == nil && at.After(now) && at.Before(now.AddDate(0, 0, 8)) {
 		day = at.AddDate(0, 0, -7).Format("2006-01-02")

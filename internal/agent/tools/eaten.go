@@ -139,6 +139,49 @@ func (s FormScope) repairs(name string, like likeArgs) bool {
 	return same && like.Pieces == 0 && like.Times >= repairLeast && like.Times <= repairMost && s.Desk.misreads(name)
 }
 
+const (
+	unseenRecord       = "Павел написал свои слова раньше, чем увидел эту запись, оценить её числа он ещё не мог. verdict — только его оценка того, что он уже видел. Слова о размере передай в amount нужной строки; если строки посчитаны по его словам, ничего больше не меняй и ответь ему"
+	judgedAlready      = "%s: по этим словам Павла уже пересчитано, следующий шаг — только после его нового ответа. Остальное, что он назвал, исправь и ответь ему"
+	wholeRecord        = "вся запись"
+	compositionSettled = "%s: состав этой строки в этом ответе уже меняли, больше не меняй; скажи Павлу, чей состав взят"
+)
+
+var compositionRounds = []string{"composition 1 ", "composition 2 "}
+
+func (in reviseArgs) judged() (whole bool, items []string) {
+	for _, it := range in.Items {
+		if it.Verdict != "" {
+			items = append(items, it.Name)
+		}
+	}
+	return in.Verdict != "", items
+}
+
+func (s FormScope) judgedBySight(ctx context.Context, record string, in reviseArgs) error {
+	whole, items := in.judged()
+	if s.Told.IsZero() || !whole && len(items) == 0 {
+		return nil
+	}
+	open := s.opened(ctx, record)
+	if open.MadeAt.After(s.Told) {
+		return errors.New(unseenRecord)
+	}
+	for _, v := range open.Verdicts {
+		if !v.At.After(s.Told) {
+			continue
+		}
+		if whole && v.Item == "" {
+			return fmt.Errorf(judgedAlready, wholeRecord)
+		}
+		for _, item := range items {
+			if _, same := portion.Named([]string{v.Item}, item); same && v.Item != "" {
+				return fmt.Errorf(judgedAlready, v.Item)
+			}
+		}
+	}
+	return nil
+}
+
 const recordDropped = "Запись #%s удалена целиком, в ней больше нет строк. Было: %s."
 
 const (
@@ -266,6 +309,9 @@ func (s FormScope) revise(ctx context.Context, in reviseArgs) (models.MealRevisi
 		return models.MealRevision{}, nil, err
 	}
 	before, unread := s.recorded(ctx, in.Meal)
+	if err := s.judgedBySight(ctx, before.id, in); err != nil {
+		return models.MealRevision{}, nil, err
+	}
 	req := models.MealRevise{Meal: in.Meal, Verdict: in.Verdict, TotalKcal: in.TotalKcal}
 	how := map[string]string{}
 	for _, it := range in.Items {
@@ -288,6 +334,9 @@ func (s FormScope) revise(ctx context.Context, in reviseArgs) (models.MealRevisi
 			item.Name = was.Name
 			if item.Generic != "" && was.Settled() && !s.Desk.ofAnother(was.Name) && !portion.Mentioned(item.Generic, s.Asked+"\n"+s.Said) {
 				return models.MealRevision{}, nil, fmt.Errorf("%s: состав уже взят именно для этой еды (из базы или со страницы марки), а «%s» Павел не называл; вызови без generic", was.Name, item.Generic)
+			}
+			if item.Generic != "" && !slices.ContainsFunc(compositionRounds, func(round string) bool { return s.Desk.first(round + was.Name) }) {
+				return models.MealRevision{}, nil, fmt.Errorf(compositionSettled, was.Name)
 			}
 			if item.Amount != "" {
 				how[was.Name] = "по его словам «" + item.Amount + "»"

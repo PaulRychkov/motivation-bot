@@ -69,7 +69,7 @@ func renderJournal(j models.Journal, err error) string {
 
 var weekdaysRU = [...]string{"воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"}
 
-func dateContext(now time.Time) string {
+func dateContext(now time.Time, today string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n## Сейчас\n%s, %s (%s). Ближайшие дни:", now.Format("15:04"), weekdaysRU[now.Weekday()], now.Format("2006-01-02"))
 	for i := 1; i <= 7; i++ {
@@ -77,18 +77,20 @@ func dateContext(now time.Time) string {
 		fmt.Fprintf(&b, " %s %s;", weekdaysRU[d.Weekday()], d.Format("2006-01-02"))
 	}
 	b.WriteString("\n")
+	if date := now.Format(isoDay); today != date {
+		fmt.Fprintf(&b, "Павел ещё не ложился, поэтому у него продолжается день %s: %s. То, что только будет («сегодня в 8 утра»), — уже %s.\n", today, namedDays(today), date)
+	}
 	return b.String()
 }
 
-const relativeDays = "«Сегодня», «вчера» и «завтра» в сообщении Павла считай от даты в метке этого сообщения, а не от текущего времени.\n"
+const relativeDays = "«Сегодня», «вчера» и «завтра» в сообщении Павла считай от дня, который у него шёл, когда он это писал, а не от текущего времени: пока он не лёг спать, продолжается прежний день, даже после полуночи.\n"
 
-func toldContext(told, now time.Time) string {
+func toldContext(told, now time.Time, today string) string {
 	if now.Sub(told) <= answeredLate {
-		return relativeDays
+		return relativeDays + fmt.Sprintf("В сообщении, на которое ты отвечаешь, %s. Эти даты передавай в инструменты и пиши в названиях записей.\n", namedDays(today))
 	}
-	day := func(shift int) string { return told.AddDate(0, 0, shift).Format("2006-01-02") }
-	return relativeDays + fmt.Sprintf("Сообщение, на которое ты отвечаешь, Павел написал не сейчас, а %s в %s. В нём «сегодня» — %s, «вчера» — %s, «завтра» — %s, «через час» — от %s. Эти даты и передавай в инструменты.\n",
-		weekdaysRU[told.Weekday()]+", "+day(0), told.Format("15:04"), day(0), day(-1), day(1), told.Format("15:04"))
+	return relativeDays + fmt.Sprintf("Сообщение, на которое ты отвечаешь, Павел написал не сейчас, а %s, %s в %s. В нём %s, «через час» — от %s. Эти даты передавай в инструменты и пиши в названиях записей.\n",
+		weekdaysRU[told.Weekday()], told.Format(isoDay), told.Format("15:04"), namedDays(today), told.Format("15:04"))
 }
 
 func minutesToHHMM(m int) string {

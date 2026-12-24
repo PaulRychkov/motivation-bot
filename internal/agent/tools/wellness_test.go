@@ -16,7 +16,8 @@ func wellnessTools(t *testing.T, answers map[string]string) (*fakeService, *Stat
 	t.Helper()
 	fake, srv := newFake(t, answers)
 	zone := time.FixedZone("UTC+5", 5*3600)
-	return fake, NewWellness(srv.URL, func() time.Time { return time.Date(2026, 12, 14, 20, 0, 0, 0, zone) }).Tools()
+	evening := func() time.Time { return time.Date(2026, 12, 14, 20, 0, 0, 0, zone) }
+	return fake, NewWellness(srv.URL, evening, evening).Tools()
 }
 
 func used(t *testing.T, s *Static, name, args string) string {

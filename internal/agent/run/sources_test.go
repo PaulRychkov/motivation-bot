@@ -20,7 +20,7 @@ import (
 
 func TestDialogSourcesGiveFullToolset(t *testing.T) {
 	s := &Service{TasksBase: "http://tasks", PomodoroBase: "http://pomodoro", Cfg: config.Config{StudyURL: "http://study"}}
-	defs := tools.NewCombined(s.dialogSources(1, "Europe/Moscow")...).Definitions(context.Background())
+	defs := tools.NewCombined(s.dialogSources(1, s.hoursIn("Europe/Moscow", models.DaySnapshot{}))...).Definitions(context.Background())
 	have := map[string]bool{}
 	for _, d := range defs {
 		have[d.Function.Name] = true
@@ -36,7 +36,7 @@ func TestDialogSourcesGiveFullToolset(t *testing.T) {
 	}
 
 	bare := &Service{}
-	for _, d := range tools.NewCombined(bare.dialogSources(1, "")...).Definitions(context.Background()) {
+	for _, d := range tools.NewCombined(bare.dialogSources(1, bare.hoursIn("", models.DaySnapshot{}))...).Definitions(context.Background()) {
 		if strings.HasPrefix(d.Function.Name, "tasks_") || strings.HasPrefix(d.Function.Name, "pomodoro_") || strings.HasPrefix(d.Function.Name, "study_") {
 			t.Fatalf("без адресов сервисов их инструменты не нужны: %s", d.Function.Name)
 		}
@@ -74,11 +74,14 @@ func TestClockInUsesZoneAndFallsBack(t *testing.T) {
 }
 
 func TestDateContextNamesDays(t *testing.T) {
-	got := dateContext(time.Date(2026, 12, 11, 9, 5, 0, 0, time.UTC))
+	got := dateContext(time.Date(2026, 12, 11, 9, 5, 0, 0, time.UTC), "2026-12-11")
 	for _, want := range []string{"09:05, пятница (2026-12-11)", "суббота 2026-12-12", "четверг 2026-12-17"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("нет %q в %q", want, got)
 		}
+	}
+	if strings.Contains(got, "не ложился") {
+		t.Fatalf("днём сказано, что он не ложился: %q", got)
 	}
 }
 
@@ -101,7 +104,7 @@ func TestEveryToolAndSkillIsDescribedInRussianInTheWorkLog(t *testing.T) {
 	}
 	s := &Service{TasksBase: "http://tasks", PomodoroBase: "http://pomodoro", Skills: library, Knowledge: knowledge, Research: tools.NewResearch("")}
 	accept := func(string) error { return nil }
-	source := s.dialogTools(tools.FormScope{ChatID: 1}, "Europe/Moscow", accept)
+	source := s.dialogTools(tools.FormScope{ChatID: 1}, s.hoursIn("Europe/Moscow", models.DaySnapshot{}), accept)
 	var defs []openrouter.Tool
 	box := library.Box(source)
 	defs = append(defs, box.Definitions(context.Background())...)

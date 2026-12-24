@@ -56,6 +56,7 @@ type Food struct {
 	Per100   Nutrients     `json:"per_100"`
 	Portions []FoodPortion `json:"portions,omitempty"`
 	Match    float64       `json:"match"`
+	Contents []string      `json:"-"`
 }
 
 type Catalogue interface {
@@ -220,8 +221,14 @@ func (e *Estimator) search(ctx context.Context, line Line) ([]Food, error) {
 		}
 		slices.SortStableFunc(found, func(a, b Food) int { return cmp.Compare(b.Match, a.Match) })
 		if len(found) > 0 && found[0].Match >= foodSure {
-			break
+			return found, nil
 		}
+	}
+	if _, score := e.Tables.compositionOf(e.Tables.formsOf(line, group), group); score >= dishMatchSure {
+		return found, nil
+	}
+	if food, ok := e.mixture(ctx, line); ok {
+		found = append([]Food{food}, found...)
 	}
 	return found, nil
 }
@@ -671,11 +678,14 @@ func usualBasis(row PortionRow, grams float64, sizes []string) string {
 	if row.Context == contextCanteen {
 		kind = "столовская порция"
 	}
-	out := fmt.Sprintf("%s, %s г", kind, number(grams))
-	if len(sizes) > 0 {
-		out += " (" + strings.Join(sizes, ", ") + ")"
+	said := strings.Join(sizes, ", ")
+	switch {
+	case said == "":
+		return fmt.Sprintf("%s, %s г", kind, number(grams))
+	case number(grams) == number(row.Mid):
+		return fmt.Sprintf("%s, %s г (%s)", kind, number(grams), said)
 	}
-	return out
+	return fmt.Sprintf("%s %s г, со словами «%s» — %s г", kind, number(row.Mid), said, number(grams))
 }
 
 func countBasis(count, each float64, sizes []string, how string) string {
@@ -841,6 +851,9 @@ func (e *Estimator) per100(item *Item, r reading, info GroupInfo) {
 		if r.match < dishMatchSure {
 			sigma, item.Approx = sigmaMatch, true
 		}
+	case table != nil && len(table.Contents) > 0:
+		chosen, sigma, item.Origin, item.Approx = table.Per100.Clone(), sigmaMatch, originByContents+table.Name, true
+		lo, hi = 0, 0
 	case table != nil:
 		chosen, sigma, item.Origin = table.Per100.Clone(), sigmaTable, originTableUSDA+table.Name
 		mods = withoutNamedFat(apart(mods, table.Name), table.English)

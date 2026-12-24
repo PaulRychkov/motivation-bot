@@ -17,7 +17,8 @@ func TestParsePhoneAppHeartbeat(t *testing.T) {
 		{"id":"alarms","title":"Будильники","state":"warn","required":false},
 		{"id":"health_sleep","title":"Сон","state":"missing","required":true}],
 		"delivered":{"phone.usage.snapshot":"2026-12-12T10:00:00Z"},
-		"settings_pages":["com.oplus.battery/.StartupAppListActivity"],"opened_pages":{"autostart":"com.android.settings/.applications.InstalledAppDetails"}}`))
+		"settings_pages":["com.oplus.battery/.StartupAppListActivity"],"opened_pages":{"autostart":"com.android.settings/.applications.InstalledAppDetails"},
+		"diagnostics":{"band":{"attempts":[{"at":"2026-12-12T06:10:00Z","window":"wake","result":"delivered"}]}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,6 +34,9 @@ func TestParsePhoneAppHeartbeat(t *testing.T) {
 	}
 	if len(hb.SettingsPages) != 1 || hb.OpenedPages["autostart"] == "" {
 		t.Errorf("страницы настроек телефона потеряны: %v %v", hb.SettingsPages, hb.OpenedPages)
+	}
+	if !strings.Contains(string(hb.Diagnostics), `"window":"wake"`) {
+		t.Errorf("сведения для разбора потеряны: %s", hb.Diagnostics)
 	}
 	if _, err := ParsePhoneAppHeartbeat([]byte(`{"enabled":true}`)); err == nil {
 		t.Error("сигнал без chat_id должен отклоняться")

@@ -30,10 +30,11 @@ type Wellness struct {
 	c     *restClient
 	tasks *tasksclient.Client
 	now   Clock
+	today Clock
 }
 
-func NewWellness(base string, now Clock) *Wellness {
-	return &Wellness{c: newRestClient("tasks", base), tasks: tasksclient.New(base), now: now}
+func NewWellness(base string, now, today Clock) *Wellness {
+	return &Wellness{c: newRestClient("tasks", base), tasks: tasksclient.New(base), now: now, today: today}
 }
 
 func (w *Wellness) read(ctx context.Context, path string, query url.Values, out any) error {
@@ -228,7 +229,7 @@ func (w *Wellness) Context(ctx context.Context) string {
 	if w.read(ctx, "/body", nil, &body) == nil && body.Weight != nil {
 		b.WriteString("- " + body.words(loc) + "\n")
 	}
-	today := w.now().Format("2006-01-02")
+	today := w.today().Format(isoDay)
 	var food nutritionSummary
 	if w.read(ctx, "/nutrition/overview", url.Values{"from": {today}, "to": {today}}, &food) == nil && food.Targets.Values["kcal"] > 0 {
 		fmt.Fprintf(&b, "- Цель дня: %s ккал, белок %s г, жиры %s г, углеводы %s г, клетчатка %s г.", figure(food.Targets.Values["kcal"]), figure(food.Targets.Values["protein"]),
@@ -556,7 +557,7 @@ func (w *Wellness) nutritionText(ctx context.Context, days int, order string) (s
 	if days <= 0 {
 		days = 7
 	}
-	today := w.now()
+	today := w.today()
 	from, to := today.AddDate(0, 0, 1-min(days, 180)).Format("2006-01-02"), today.Format("2006-01-02")
 	var o nutritionSummary
 	if err := w.read(ctx, "/nutrition/overview", url.Values{"from": {from}, "to": {to}}, &o); err != nil {
@@ -698,15 +699,19 @@ func (w *Wellness) addBody(s *Static) {
 			if err := decodeArgs(args, &in); err != nil {
 				return "", err
 			}
-			at := w.now()
+			at, day := w.now(), w.today().Format(isoDay)
 			if strings.TrimSpace(in.Date) != "" || strings.TrimSpace(in.Time) != "" {
-				moment, err := FormScope{Now: w.now}.moment(in.Date, firstText(in.Time, "12:00"))
+				scope := FormScope{Now: w.now, Today: day}
+				moment, err := scope.moment(in.Date, firstText(in.Time, "12:00"))
 				if err != nil {
+					return "", err
+				}
+				if day, err = scope.pastDay(in.Date); err != nil {
 					return "", err
 				}
 				at = *moment
 			}
-			if _, err := w.write(ctx, http.MethodPost, "/records/body", map[string]any{"date": at.Format("2006-01-02"), "at": at, "data": map[string]any{
+			if _, err := w.write(ctx, http.MethodPost, "/records/body", map[string]any{"date": day, "at": at, "data": map[string]any{
 				"weight": in.Weight, "fat": in.Fat, "resting_hr": in.RestingHR, "estimate": in.Estimate, "source": sourceWords,
 			}}); err != nil {
 				return "", err
@@ -841,7 +846,7 @@ func (w *Wellness) saveGoal(ctx context.Context, args json.RawMessage) (string, 
 		entries, _ := data["log"].([]any)
 		data["log"] = append(entries, goalNote{At: w.now().UTC(), Text: note, Value: in.Value, By: authorBot})
 	}
-	saved, err := w.write(ctx, http.MethodPut, "/records/goal/"+id, map[string]any{"date": w.now().Format("2006-01-02"), "data": data})
+	saved, err := w.write(ctx, http.MethodPut, "/records/goal/"+id, map[string]any{"date": w.today().Format(isoDay), "data": data})
 	if err != nil {
 		return "", err
 	}

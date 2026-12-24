@@ -64,6 +64,7 @@ type Keeper struct {
 	Dialog  string
 	Earlier string
 	Food    string
+	Days    string
 	Gaps    []string
 
 	pressed int
@@ -149,6 +150,9 @@ func (k *Keeper) matter(work Work, draft string) string {
 		said = said[len(said)-saidShown:]
 	}
 	b.WriteString(strings.TrimSpace(strings.Join(said, "\n")) + "\n")
+	if k.Days != "" {
+		b.WriteString("(" + k.Days + ")\n")
+	}
 	b.WriteString("\n## Сделано инструментами после этих слов\n")
 	if len(work.Effects) == 0 {
 		b.WriteString(nothingDone + "\n")

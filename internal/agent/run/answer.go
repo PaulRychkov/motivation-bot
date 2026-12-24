@@ -50,11 +50,11 @@ type turn struct {
 	recordAudit *audit
 	compared    comparison
 	fed         bool
+	days        string
 }
 
 func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
-	clock := s.clockIn(a.profile.Timezone)
-	loc := clock().Location()
+	loc := location(a.profile.Timezone)
 	asked := strings.TrimSpace(strings.Join(a.order.Said, "\n"))
 	photos := s.describePhotos(ctx, a.run, a.order.Attachments, asked)
 
@@ -77,8 +77,14 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 	data := s.dayData(ctx, a.chatID)
 	matter, recorded := s.openMatter(ctx, a.chatID, loc)
 	told := toldAt(a.order, history).In(loc)
+	day := livedOn(data.day, told)
+	hours := s.hoursIn(a.profile.Timezone, data.day)
+	clock := hours.now
 
-	t := &turn{service: s, attempt: a, desk: &tools.Desk{}, said: transcript.Text(hisOwn(history), loc, saidInCheck)}
+	t := &turn{
+		service: s, attempt: a, desk: &tools.Desk{}, said: transcript.Text(hisOwn(history), loc, saidInCheck),
+		days: "Когда Павел писал последние слова, " + namedDays(day) + ": до сна у него продолжается прежний день, даже после полуночи.",
+	}
 	if len(recorded.Lines) > 0 {
 		aside, stop := context.WithCancel(ctx)
 		defer stop()
@@ -92,11 +98,11 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 
 	source := s.dialogTools(tools.FormScope{
 		Core: s.Core, Tasks: s.TasksBase, ChatID: a.chatID, Channel: a.order.Channel, RunID: a.run.ID(), Photos: a.order.Attachments,
-		Now: clock, Told: told, Desk: t.desk, MayAsk: t.mayAsk, CheckMeal: t.checkMeal,
+		Now: clock, Told: told, Today: day, Desk: t.desk, MayAsk: t.mayAsk, CheckMeal: t.checkMeal,
 		Said: saidBy(history, asked), Asked: asked, Brands: s.Brands, Log: s.Log,
-	}, a.profile.Timezone, editing(wrote(history)))
+	}, hours, editing(wrote(history)))
 	if s.Cfg.LLMHelperModel != "" && s.Cfg.LLMHelperModel != engine.Model {
-		source = tools.NewCombined(source, s.helper(a, clock).Source())
+		source = tools.NewCombined(source, s.helper(a, hours).Source())
 	}
 
 	box := s.Skills.Box(source)
@@ -104,8 +110,8 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 		a.run.Step(skillStep(skill, "открылся сам, когда понадобился инструмент «"+worklog.Tool(tool, "", "", "").Title+"»"))
 	}
 
-	plan, journal, body := renderDay(data.day, data.dayErr == nil), renderJournal(data.journal, data.jourErr), s.bodyContext(ctx, clock)
-	seen := body + plan + journal + matter + dateContext(clock()) + toldContext(told, clock())
+	plan, journal, body := renderDay(data.day, data.dayErr == nil), renderJournal(data.journal, data.jourErr), s.bodyContext(ctx, hours)
+	seen := body + plan + journal + matter + dateContext(clock(), livedOn(data.day, clock())) + toldContext(told, clock(), day)
 	system := s.buildSystemPrompt(a.profile, notes, a.created) + seen + foundEarlier(earlier) + alreadyDone(a.order.Effects)
 	msgs := append([]openrouter.Message{{Role: "system", Content: system}}, transcript.Messages(history, loc, historyLimit)...)
 	if msgs[len(msgs)-1].Role != models.RoleUser {
@@ -116,7 +122,7 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 	t.work.Effects = slices.Clone(a.order.Effects)
 	t.keeper = &gate.Keeper{
 		Ask: t.ask, Model: s.Cfg.LLMCheckModel, Prompt: s.Prompts.Get("judge"),
-		Order: a.order, Dialog: transcript.Text(history, loc, dialogInGate), Earlier: earlier, Food: matter,
+		Order: a.order, Dialog: transcript.Text(history, loc, dialogInGate), Earlier: earlier, Food: matter, Days: t.days,
 	}
 
 	_, err = engine.RunHooked(ctx, box, msgs, react.Hooks{

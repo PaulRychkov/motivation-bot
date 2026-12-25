@@ -9,6 +9,7 @@ import (
 
 const (
 	configFile     = ".env"
+	dataName       = "motivator-chat"
 	addressKey     = "CHAT_API_URL"
 	tokenKey       = "CHAT_TOKEN"
 	defaultAddress = "http://localhost:18084"
@@ -47,6 +48,14 @@ func readPairs(path string) map[string]string {
 		}
 	}
 	return out
+}
+
+func dataDir() string {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return programDir()
+	}
+	return filepath.Join(dir, dataName)
 }
 
 func programDir() string {

@@ -3,22 +3,25 @@ package main
 import (
 	"context"
 	"net/url"
+	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 type App struct {
-	ctx context.Context
-	cfg config
+	ctx  context.Context
+	cfg  config
+	page *pageWatch
 }
 
 func NewApp(cfg config) *App {
-	return &App{cfg: cfg}
+	return &App{cfg: cfg, page: newPageWatch(time.Now())}
 }
 
 func (a *App) Startup(ctx context.Context) {
 	a.ctx = ctx
+	go a.watchPage(ctx)
 }
 
 func (a *App) Address() string { return a.cfg.address }

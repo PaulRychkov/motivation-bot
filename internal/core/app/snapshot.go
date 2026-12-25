@@ -10,6 +10,7 @@ import (
 
 	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
+	"github.com/PaulRychkov/motivation-bot/internal/core/pomoclient"
 )
 
 func (a *App) DaySnapshot(ctx context.Context, chatID int64) (models.DaySnapshot, error) {
@@ -37,6 +38,9 @@ func (a *App) daySnapshot(ctx context.Context, p models.ChatProfile, loc *time.L
 	pomo, pomoErr := a.pomodoroSummary(ctx, today.From, now)
 	if pomoErr != nil {
 		a.Log.Warn("помидоры видны не полностью для снимка дня", zap.Error(pomoErr))
+	}
+	if pomo != nil {
+		pomo.Planned = plannedSlots(a.dayPlan(ctx, p.ChatID, localDate, pomo), snap.Tasks, true)
 	}
 	snap.Pomodoro = pomo
 	if logic.Muted(p.MutedUntil, now) {
@@ -90,9 +94,13 @@ func (a *App) creditedPomodoros(ctx context.Context, from, to time.Time) (float6
 	if err != nil {
 		return 0, err
 	}
+	return creditOf(sessions), nil
+}
+
+func creditOf(sessions []pomoclient.Session) float64 {
 	sum := 0.0
 	for _, s := range sessions {
 		sum += s.Credit()
 	}
-	return math.Round(sum*100) / 100, nil
+	return math.Round(sum*100) / 100
 }

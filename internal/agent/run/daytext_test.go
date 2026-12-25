@@ -34,6 +34,13 @@ func TestRenderDayMarksMovabilityAndEvents(t *testing.T) {
 	}
 }
 
+func TestTheEveningPlanDoesNotLookFinished(t *testing.T) {
+	text := renderDay(models.DaySnapshot{Date: "2026-12-25", Pomodoro: &models.PomodoroSummary{Planned: 23, Total: 4, Done: 4, Overflow: 12, Credit: 5}}, true)
+	if want := "пройдено 4 из 4 слотов плана, засчитано 5, а с начала дня по плану было 23: остальные по времени уже не помещаются."; !strings.Contains(text, want) {
+		t.Fatalf("no %q in:\n%s", want, text)
+	}
+}
+
 func TestRenderDayUnavailable(t *testing.T) {
 	text := renderDay(models.DaySnapshot{}, false)
 	if !strings.Contains(text, "недоступен") || strings.Contains(text, "Помидоры:") {

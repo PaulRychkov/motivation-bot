@@ -152,7 +152,7 @@ func TestALostPlanOfPomodorosIsNotAZero(t *testing.T) {
 	if text = RenderDayReport(BuildDayReport(in)); strings.Contains(text, "Помидоры 0") {
 		t.Errorf("an unknown score is not a zero:\n%s", text)
 	}
-	in.Pomodoro, in.PomodoroErr = &models.PomodoroSummary{Total: 9, Credit: 11}, ""
+	in.Pomodoro, in.PomodoroErr = &models.PomodoroSummary{Planned: 9, Credit: 11}, ""
 	if text = RenderDayReport(BuildDayReport(in)); !strings.Contains(text, "Помидоры 11 из 9") || strings.Contains(text, "план помидоров") {
 		t.Errorf("a known plan:\n%s", text)
 	}

@@ -970,9 +970,9 @@ func planStats(efforts []EffortLine, pomo *models.PomodoroSummary) PlanStats {
 	if pomo != nil {
 		stats.PomodoroCredit = pomo.Credit
 	}
-	if pomo != nil && pomo.Total > 0 {
-		stats.PomodoroTotal = pomo.Total
-		fractions = append(fractions, math.Min(pomo.Credit/float64(pomo.Total), 1))
+	if pomo != nil && pomo.Planned > 0 {
+		stats.PomodoroTotal = pomo.Planned
+		fractions = append(fractions, math.Min(pomo.Credit/float64(pomo.Planned), 1))
 	}
 	effortSum, largestLeft := 0.0, 0
 	for _, e := range efforts {

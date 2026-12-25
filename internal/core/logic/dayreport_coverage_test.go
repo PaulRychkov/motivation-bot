@@ -192,7 +192,7 @@ func TestSampleReport20261209(t *testing.T) {
 			{Title: "Работа", Kind: models.DayTaskWindow, Start: "10:00", End: "19:00", Status: "pending"},
 			{Title: "Английский", Kind: models.DayTaskEffort, EffortMinutes: 60, ProgressMinutes: 0, Status: "pending"},
 		},
-		Pomodoro: &models.PomodoroSummary{Total: 23, Credit: 5.5},
+		Pomodoro: &models.PomodoroSummary{Planned: 23, Credit: 5.5},
 		Sessions: []FocusSession{
 			{Title: "Работа", Start: local(10, 10), End: local(11, 40)},
 			{Title: "Работа", Start: local(14, 0), End: local(14, 43)},

@@ -180,11 +180,17 @@ func (a *App) dayReportInput(ctx context.Context, p models.ChatProfile, loc *tim
 			in.PomodoroErr = serviceReason(err)
 			a.Log.Warn("отчёт о дне: помидоры видны не полностью", zap.Error(err))
 		}
+		if pomo != nil {
+			pomo.Planned = plannedSlots(a.dayPlan(ctx, p.ChatID, date, pomo), in.Tasks, in.TasksOK)
+		}
 		in.Pomodoro = pomo
 	}
 	if sessions, err := a.sessions(ctx, from, to); err == nil {
 		in.Sessions = focusSessions(sessions, now)
 		in.SessionsOK = true
+		if !span.Has(now) {
+			in.Pomodoro = &models.PomodoroSummary{Credit: creditOf(sessions), Planned: plannedSlots(a.keptPlan(ctx, p.ChatID, date), in.Tasks, in.TasksOK)}
+		}
 	} else {
 		in.SessionsErr = serviceReason(err)
 		a.Log.Warn("отчёт о дне: сессии помидора недоступны", zap.Error(err))

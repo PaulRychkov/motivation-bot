@@ -64,7 +64,9 @@ func renderDay(day models.DaySnapshot, ok bool) string {
 		b.WriteString(fmt.Sprintf("\nПомидоры: за сегодня засчитано %s. План помидоров сейчас недоступен (приложение помидора на ноутбуке не на связи).\n", strconv.FormatFloat(p.Credit, 'f', -1, 64)))
 	} else if p != nil {
 		b.WriteString(fmt.Sprintf("\nПомидоры: пройдено %d из %d слотов плана, засчитано %s", p.Done, p.Total, strconv.FormatFloat(p.Credit, 'f', -1, 64)))
-		if p.Overflow > 0 {
+		if p.Planned > p.Total {
+			b.WriteString(fmt.Sprintf(", а с начала дня по плану было %d: остальные по времени уже не помещаются", p.Planned))
+		} else if p.Overflow > 0 {
 			b.WriteString(fmt.Sprintf(", сверх плана ещё %d", p.Overflow))
 		}
 		if p.Phase != "" && p.Phase != "idle" {

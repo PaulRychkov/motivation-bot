@@ -211,11 +211,20 @@ type DayStart struct {
 	UpdatedAt time.Time `json:"-"`
 }
 
+type DayPlan struct {
+	ChatID    int64          `gorm:"primaryKey;autoIncrement:false"`
+	Date      string         `gorm:"primaryKey"`
+	Slots     int            `gorm:"not null"`
+	Tasks     datatypes.JSON `gorm:"not null"`
+	UpdatedAt time.Time
+}
+
 func (AgentRun) TableName() string   { return "agent_runs" }
 func (AgentStep) TableName() string  { return "agent_steps" }
 func (Form) TableName() string       { return "forms" }
 func (Attachment) TableName() string { return "attachments" }
 func (DayStart) TableName() string   { return "day_starts" }
+func (DayPlan) TableName() string    { return "day_plans" }
 
 func (m *AgentRun) BeforeCreate(*gorm.DB) error {
 	ensureUUID(&m.ID)

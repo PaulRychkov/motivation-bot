@@ -69,7 +69,7 @@ func goodDayInput() DayReportInput {
 			{Title: "Английский", Kind: models.DayTaskEffort, EffortMinutes: 60, ProgressMinutes: 60, Status: "completed"},
 			{Title: "Печать", Kind: models.DayTaskEffort, EffortMinutes: 40, ProgressMinutes: 20, Status: "pending"},
 		},
-		Pomodoro: &models.PomodoroSummary{Total: 12, Credit: 10},
+		Pomodoro: &models.PomodoroSummary{Planned: 12, Credit: 10},
 		Sessions: []FocusSession{
 			focus("Работа", 7, 0, 8, 30),
 			focus("motivation-bot", 10, 0, 12, 0),
@@ -150,7 +150,7 @@ func TestPlanCompletionAloneDoesNotMakeGoodDay(t *testing.T) {
 		Date: "2026-12-10", Location: time.UTC, From: at(6, 0, 0), To: at(22, 0, 0),
 		TasksOK: true, SessionsOK: true,
 		Tasks:    []models.DayTask{{Title: "Английский", Kind: models.DayTaskEffort, EffortMinutes: 20, ProgressMinutes: 25, Status: "completed"}},
-		Pomodoro: &models.PomodoroSummary{Total: 2, Credit: 2},
+		Pomodoro: &models.PomodoroSummary{Planned: 2, Credit: 2},
 		Sessions: []FocusSession{focus("Английский", 9, 0, 9, 25), focus("Работа", 11, 0, 11, 25)},
 		Laptop:   &LaptopReport{Segments: 1},
 		Phone:    phoneOf(150, phoneApp("YouTube", "video", 13, 0, 16, 0)),

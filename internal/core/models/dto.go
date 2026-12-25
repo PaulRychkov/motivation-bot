@@ -106,6 +106,7 @@ type TaskSlots struct {
 }
 
 type PomodoroSummary struct {
+	Planned  int         `json:"planned,omitempty"`
 	Total    int         `json:"total"`
 	Done     int         `json:"done"`
 	Overflow int         `json:"overflow"`

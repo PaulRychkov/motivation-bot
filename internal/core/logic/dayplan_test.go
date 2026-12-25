@@ -45,6 +45,23 @@ func TestAPlanWithNothingAheadIsNotThePlanOfTheDay(t *testing.T) {
 	}
 }
 
+func TestThePlanSeenLateKeepsTheTimeAlreadyGone(t *testing.T) {
+	noon := planOf(1, models.PlanSlot{TaskID: "work", Title: "Работа", Done: true}, models.PlanSlot{TaskID: "work", Title: "Работа"})
+	noon.Planned = 23
+	evening := planOf(1, models.PlanSlot{TaskID: "work", Title: "Работа", Done: true})
+	evening.Planned = 23
+	for name, seen := range map[string]*models.PomodoroSummary{"noon": noon, "evening": evening} {
+		if plan := PlannedFrom(seen); plan.Slots() != 23 || plan[0].TaskID != "work" {
+			t.Errorf("%s: %+v", name, plan)
+		}
+	}
+	shrunk := planOf(1, models.PlanSlot{TaskID: "work", Title: "Работа", Done: true})
+	shrunk.Planned = 1
+	if plan := PlannedFrom(shrunk); plan.Slots() != 0 {
+		t.Errorf("a counter equal to what is done is not a plan: %+v", plan)
+	}
+}
+
 func TestSkippedAndDeletedTasksLeaveThePlan(t *testing.T) {
 	plan := PlannedDay{{TaskID: "work", Title: "Работа", Slots: 11}, {TaskID: "job", Title: "Поиск работы", Slots: 6}, {TaskID: "gone", Title: "Удалено", Slots: 2}, {Title: "почта", Slots: 1}}
 	left := plan.StillDue([]models.DayTask{{TaskID: "work", Status: "skipped"}, {TaskID: "job", Status: "completed"}})

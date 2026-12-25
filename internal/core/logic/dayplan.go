@@ -35,7 +35,7 @@ func (d PlannedDay) StillDue(tasks []models.DayTask) PlannedDay {
 }
 
 func PlannedFrom(seen *models.PomodoroSummary) PlannedDay {
-	if seen == nil || seen.PlanLost || seen.Total <= seen.Done {
+	if seen == nil || seen.PlanLost {
 		return nil
 	}
 	type key struct{ id, title string }
@@ -53,6 +53,12 @@ func PlannedFrom(seen *models.PomodoroSummary) PlannedDay {
 			out = append(out, PlannedTask{TaskID: sl.TaskID, Title: sl.Title})
 		}
 		out[i].Slots++
+	}
+	if gone := seen.Planned - out.Slots(); gone > 0 {
+		return append(out, PlannedTask{Slots: gone})
+	}
+	if seen.Total <= seen.Done {
+		return nil
 	}
 	return out
 }

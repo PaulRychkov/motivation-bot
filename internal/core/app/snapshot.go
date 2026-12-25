@@ -75,13 +75,14 @@ func (a *App) pomodoroSummary(ctx context.Context, from, now time.Time) (*models
 		return nil, nil
 	}
 	slots, planErr := a.Pomo.DayPlan(ctx)
-	credit, phase := 0.0, ""
+	credit, phase, planned := 0.0, "", 0
 	if st, err := a.Pomo.State(ctx); err == nil {
-		credit, phase = st.CreditToday, st.Phase
+		credit, phase, planned = st.CreditToday, st.Phase, st.DayTotal
 	} else if credit, err = a.creditedPomodoros(ctx, from, now); err != nil {
 		return nil, fmt.Errorf("счёт помидоров за день: %w", err)
 	}
 	s := logic.SummarizePomodoroPlan(slots, credit, phase)
+	s.Planned = planned
 	if planErr != nil {
 		s.PlanLost = true
 		return s, fmt.Errorf("план помидоров: %w", planErr)

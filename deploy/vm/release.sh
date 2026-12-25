@@ -61,9 +61,21 @@ FARGS=()
 IFS=',' read -ra FL <<< "$files"
 for f in "${FL[@]}"; do [ -n "$f" ] && FARGS+=(-f "$f"); done
 up() { (cd "$wd" && $COMPOSE -p "$proj" "${FARGS[@]}" up -d --no-deps --no-build --force-recreate "${SVCS[@]}"); }
+replaced() {
+  local s
+  for s in "${SVCS[@]}"; do
+    [ "$($D inspect -f '{{.Image}}' "bot-$s" 2>/dev/null)" = "$($D image inspect -f '{{.Id}}' "${IMG[$s]}")" ] || return 1
+  done
+}
 up || true
+if ! replaced; then
+  echo "a container still runs the previous image, replacing once more"
+  $D ps -a --filter status=created --format '{{.ID}} {{.Names}}' </dev/null | awk '$2 ~ /_bot-/ {print $1}' | xargs -r $D rm >/dev/null || true
+  up || true
+fi
 sleep 12
 bad=""
+replaced || bad=" previous-image"
 for s in "${SVCS[@]}"; do
   st=$($D inspect -f '{{.State.Status}} restarts={{.RestartCount}}' "bot-$s" 2>/dev/null) || st=missing
   echo "bot-$s: $st"

@@ -76,6 +76,7 @@ type MealLine struct {
 	Fat     float64  `json:"fat"`
 	Carbs   float64  `json:"carbs"`
 	Basis   string   `json:"basis"`
+	Judged  bool     `json:"-"`
 }
 
 type MealFaults struct {

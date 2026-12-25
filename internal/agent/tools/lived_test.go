@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -65,6 +66,8 @@ func TestTheLivedClockFollowsTheCalendarByDay(t *testing.T) {
 type judgedMeal struct {
 	made     time.Time
 	verdicts []models.EstimateVerdict
+	then     []models.EstimateVerdict
+	check    func(context.Context, models.MealDraft) (models.MealFaults, error)
 	revised  int
 }
 
@@ -73,7 +76,11 @@ func (j *judgedMeal) tool(t *testing.T, told time.Time) *Static {
 	const record = "5c1d0f9a-0000-4000-8000-000000000000"
 	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/open") {
-			_ = json.NewEncoder(w).Encode(map[string]any{"found": true, "estimate": models.OpenEstimate{Record: record, MadeAt: j.made, Verdicts: j.verdicts}})
+			open := models.OpenEstimate{Record: record, MadeAt: j.made, Verdicts: j.verdicts, Lines: []models.MealLine{{Name: "плов", Grams: 250}, {Name: "компот", Grams: 200}}}
+			if j.revised > 0 {
+				open.Verdicts = append(open.Verdicts, j.then...)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"found": true, "estimate": open})
 			return
 		}
 		j.revised++
@@ -91,7 +98,7 @@ func (j *judgedMeal) tool(t *testing.T, told time.Time) *Static {
 	}))
 	t.Cleanup(tasks.Close)
 	tool := NewStatic()
-	FormScope{Core: coreclient.New(core.URL), Tasks: tasks.URL, ChatID: 7, Desk: &Desk{}, Told: told, Now: func() time.Time { return told.Add(time.Minute) }}.addMeal(tool)
+	FormScope{Core: coreclient.New(core.URL), Tasks: tasks.URL, ChatID: 7, Desk: &Desk{}, Told: told, CheckMeal: j.check, Now: func() time.Time { return told.Add(time.Minute) }}.addMeal(tool)
 	return tool
 }
 
@@ -126,6 +133,32 @@ func TestABotDoesNotJudgeFiguresHeHasNotSeen(t *testing.T) {
 	}
 	if err := revise(answered, whole); err != nil {
 		t.Errorf("his word about the whole meal was refused after a row: %v", err)
+	}
+}
+
+func TestARowMovedByHisWordIsNotWeighedAgain(t *testing.T) {
+	told := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	for verdict, want := range map[models.EstimateVerdict][]string{
+		{Verdict: "item", Item: "плов"}:   {"плов"},
+		{Verdict: "reread", Item: "плов"}: nil,
+		{Verdict: "higher"}:               {"плов", "компот"},
+	} {
+		var spared []string
+		verdict.At = told.Add(30 * time.Second)
+		meal := &judgedMeal{made: told.Add(-time.Hour), then: []models.EstimateVerdict{verdict}, check: func(_ context.Context, draft models.MealDraft) (models.MealFaults, error) {
+			for _, line := range draft.Lines {
+				if line.Judged {
+					spared = append(spared, line.Name)
+				}
+			}
+			return models.MealFaults{}, nil
+		}}
+		if _, _, err := meal.tool(t, told).Execute(context.Background(), "revise_meal", json.RawMessage(`{"items":[{"name":"плов","verdict":"higher"}]}`)); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(spared, want) {
+			t.Errorf("%+v: not weighed again %v, want %v", verdict, spared, want)
+		}
 	}
 }
 

@@ -117,7 +117,13 @@ func (s FormScope) stillWrong(ctx context.Context, open models.OpenEstimate) str
 	if s.CheckMeal == nil || len(open.Lines) == 0 || !slices.ContainsFunc(reviseCheckRounds, s.Desk.first) {
 		return ""
 	}
-	faults, err := s.CheckMeal(ctx, open.Draft())
+	draft := open.Draft()
+	whole, judged := s.judgedNow(open)
+	for i := range draft.Lines {
+		_, named := portion.Named(judged, draft.Lines[i].Name)
+		draft.Lines[i].Judged = whole || named
+	}
+	faults, err := s.CheckMeal(ctx, draft)
 	if err != nil {
 		s.logger().Warn("запись о еде не сверена со словами", zap.Error(err))
 		return ""

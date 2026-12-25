@@ -105,6 +105,31 @@ func TestAMissingFoodIsFoundByTheListCheck(t *testing.T) {
 	}
 }
 
+func TestARowHeHasJudgedIsNotComparedAndOnlySpokenAmountsAreMisread(t *testing.T) {
+	svc, llm, _ := stand(t, &fakeCore{})
+	llm.table = func(matter string) string {
+		_, names := rulings(matter, nil)
+		wrong := map[string]string{}
+		for _, name := range names {
+			wrong[name] = "должно быть заметно меньше"
+		}
+		text, _ := rulings(matter, wrong)
+		return text
+	}
+	lines := dayOfFood(3)
+	lines[0].Judged, lines[1].Said = true, "полпорции"
+	got, err := asChecker(svc).checkMeal(context.Background(), draftOf(lines))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Wrong) != 2 || strings.Contains(strings.Join(got.Wrong, ";"), lines[0].Name) || len(got.Unseen) != 0 {
+		t.Errorf("a judged row was weighed again: %+v", got)
+	}
+	if !slices.Equal(got.Misread, []string{lines[1].Name}) {
+		t.Errorf("misread %v", got.Misread)
+	}
+}
+
 func TestTheListCheckKnowsTheOtherMealsOfTheDay(t *testing.T) {
 	svc, llm, _ := stand(t, &fakeCore{})
 	llm.table = func(matter string) string {

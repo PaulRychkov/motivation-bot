@@ -104,7 +104,7 @@ func (t *turn) checkMeal(ctx context.Context, draft models.MealDraft) (models.Me
 	lines := draft.Lines
 	var fresh []models.MealLine
 	for _, line := range lines {
-		if _, known := t.compared.verdict(line); !known {
+		if _, known := t.compared.verdict(line); !known && !line.Judged {
 			fresh = append(fresh, line)
 		}
 	}
@@ -144,13 +144,16 @@ func (t *turn) faults(draft models.MealDraft) models.MealFaults {
 	for _, line := range draft.Lines {
 		v, known := t.compared.verdict(line)
 		switch {
+		case line.Judged:
 		case !known:
 			out.Unseen = append(out.Unseen, line.Name)
 		case v.Foreign:
 			out.Foreign = append(out.Foreign, line.Name)
 			out.Wrong = append(out.Wrong, line.Name+": "+cmp.Or(v.Wrong, "состав взят от другой еды"))
 		case v.Wrong != "":
-			out.Misread = append(out.Misread, line.Name)
+			if line.Said != "" {
+				out.Misread = append(out.Misread, line.Name)
+			}
 			out.Wrong = append(out.Wrong, line.Name+": "+v.Wrong)
 		}
 	}

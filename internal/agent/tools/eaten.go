@@ -166,20 +166,32 @@ func (s FormScope) judgedBySight(ctx context.Context, record string, in reviseAr
 	if open.MadeAt.After(s.Told) {
 		return errors.New(unseenRecord)
 	}
-	for _, v := range open.Verdicts {
-		if !v.At.After(s.Told) {
-			continue
-		}
-		if whole && v.Item == "" {
-			return fmt.Errorf(judgedAlready, wholeRecord)
-		}
-		for _, item := range items {
-			if _, same := portion.Named([]string{v.Item}, item); same && v.Item != "" {
-				return fmt.Errorf(judgedAlready, v.Item)
-			}
+	wholeMoved, moved := s.judgedNow(open)
+	if whole && wholeMoved {
+		return fmt.Errorf(judgedAlready, wholeRecord)
+	}
+	for _, item := range items {
+		if at, same := portion.Named(moved, item); same {
+			return fmt.Errorf(judgedAlready, moved[at])
 		}
 	}
 	return nil
+}
+
+func (s FormScope) judgedNow(open models.OpenEstimate) (whole bool, items []string) {
+	if s.Told.IsZero() {
+		return false, nil
+	}
+	for _, v := range open.Verdicts {
+		switch {
+		case !v.At.After(s.Told):
+		case v.Item == "":
+			whole = true
+		case v.Verdict == string(portion.VerdictItem):
+			items = append(items, v.Item)
+		}
+	}
+	return whole, items
 }
 
 const recordDropped = "Запись #%s удалена целиком, в ней больше нет строк. Было: %s."

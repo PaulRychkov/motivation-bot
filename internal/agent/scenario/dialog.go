@@ -4,11 +4,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
-const tellingStep = 500
+const (
+	tellingStep  = 500
+	stepOutShown = 700
+)
 
 type dialogCall struct {
 	Name   string          `json:"name"`
@@ -59,7 +63,8 @@ func stepTimes(steps []models.AgentStep) []string {
 	var out []string
 	for _, step := range steps {
 		if step.DurationMs >= tellingStep {
-			out = append(out, fmt.Sprintf("+%.0f с, %.0f с, %s", step.StartedAt.Sub(steps[0].StartedAt).Seconds(), float64(step.DurationMs)/1000, step.Title))
+			said := []rune(strings.Join(strings.Fields(step.Output), " "))
+			out = append(out, fmt.Sprintf("+%.0f с, %.0f с, %s: %s", step.StartedAt.Sub(steps[0].StartedAt).Seconds(), float64(step.DurationMs)/1000, step.Title, string(said[:min(len(said), stepOutShown)])))
 		}
 	}
 	return out

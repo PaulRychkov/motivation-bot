@@ -8,6 +8,15 @@
         android:name="android.hardware.camera"
         android:required="false" />
 
+    <permission
+        android:name="dev.rychkov.permission.START_COLLECTOR"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="dev.rychkov.permission.START_COLLECTOR" />
+
+    <queries>
+        <package android:name="dev.rychkov.phonefocus" />
+    </queries>
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"

@@ -67,6 +67,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         web.onResume()
+        FocusCollector.ensure(applicationContext)
         if (broken) open()
     }
 

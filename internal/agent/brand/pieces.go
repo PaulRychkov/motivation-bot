@@ -3,6 +3,7 @@ package brand
 import (
 	"context"
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,20 +24,35 @@ const (
 4. Отвечай только JSON, без пояснений и текста вокруг.`
 	answerFormatForPieces = `{"pages":[{"url":"","title":"","piece_g":null,"pieces":null,"quote":""}]}`
 	pageFieldsForPieces   = `Поля страницы: url — адрес страницы из результатов поиска; title — заголовок; piece_g — вес одной штуки в граммах; pieces — сколько штук в упаковке; quote — дословный фрагмент страницы с этим числом. Чего нет на странице, то null.`
+	systemPromptForWeight = `Ты находишь в интернете, сколько весит продукт в магазинной упаковке. Пользуйся инструментом поиска: в запрос поставь название и слова «вес г купить».
+Правила:
+1. Вес бери только со страниц из результатов поиска и копируй так, как он напечатан. В магазинах он часто стоит прямо в названии товара. Никогда не считай, не вспоминай по памяти и не угадывай.
+2. Страница подходит, только если она про этот самый продукт этого производителя. 100 г, на которые даны калории, — не вес продукта.
+3. Если подходящих страниц нет, верни пустой список pages: это правильный ответ.
+4. Отвечай только JSON, без пояснений и текста вокруг.`
+	answerFormatForWeight = `{"pages":[{"url":"","title":"","piece_g":null,"pack_g":null,"pieces":null,"quote":""}]}`
+	pageFieldsForWeight   = `Поля страницы: url — адрес страницы из результатов поиска; title — заголовок; piece_g — вес одной штуки в граммах; pack_g — вес упаковки в граммах; pieces — сколько штук в упаковке; quote — дословный фрагмент страницы с этими числами. Чего нет на странице, то null.`
 	pieceAgreement        = 0.15
 	pieceWordReach        = 40
 )
 
-var pieceWords = []string{"шт", "штук", "pcs", "piece"}
+var (
+	pieceWords   = []string{"шт", "штук", "pcs", "piece"}
+	gramsPattern = regexp.MustCompile(`(?i)(\d+(?:[.,]\d+)?)[\s\p{Z}]*(?:г|гр|грамм\p{L}*|g|gr|grams?)(?:[^\p{L}]|$)`)
+)
 
 func (q Query) needsPiece(food models.BrandFood) bool {
 	return q.Counted && food.PackGrams > 0 && food.PieceGrams <= 0 && food.Pieces <= 1
 }
 
+func (q Query) needsWeight(food models.BrandFood) bool {
+	return q.Unweighed && food.PackGrams <= 0 && food.PieceGrams <= 0
+}
+
 func (f *Finder) addPieces(ctx context.Context, queries []Query, out []Found) {
 	byKey := map[string][]int{}
 	for i := range out {
-		if out[i].OK && queries[i].needsPiece(out[i].Food) {
+		if out[i].OK && (queries[i].needsPiece(out[i].Food) || queries[i].needsWeight(out[i].Food)) {
 			byKey[out[i].Food.Key] = append(byKey[out[i].Food.Key], i)
 		}
 	}
@@ -64,12 +80,16 @@ func piecesRequest(model string, q Query, food models.BrandFood) openrouter.Chat
 	if product == "" {
 		product = productName(q)
 	}
-	prompt := "Продукт: " + product + "\nКак написал пользователь: " + q.Said + "\nВес упаковки: " + strconv.FormatFloat(food.PackGrams, 'f', -1, 64) +
-		" г.\nНайди вес одной штуки или число штук в упаковке. Верни до 4 страниц.\n\nФормат ответа:\n" + answerFormatForPieces + "\n\n" + pageFieldsForPieces
+	system, prompt := systemPromptForPieces, "Продукт: "+product+"\nКак написал пользователь: "+q.Said+"\nВес упаковки: "+strconv.FormatFloat(food.PackGrams, 'f', -1, 64)+
+		" г.\nНайди вес одной штуки или число штук в упаковке. Верни до 4 страниц.\n\nФормат ответа:\n"+answerFormatForPieces+"\n\n"+pageFieldsForPieces
+	if q.needsWeight(food) {
+		system, prompt = systemPromptForWeight, "Продукт: "+strings.TrimSpace(q.Brand+" "+q.Product)+"\nКак написал пользователь: "+q.Said+"\nСтраница с его составом: "+product+
+			"\nНайди вес одной штуки или одной упаковки. Верни до 4 страниц с разных сайтов.\n\nФормат ответа:\n"+answerFormatForWeight+"\n\n"+pageFieldsForWeight
+	}
 	return openrouter.ChatRequest{
 		Model: model,
 		Messages: []openrouter.Message{
-			{Role: "system", Content: systemPromptForPieces},
+			{Role: "system", Content: system},
 			{Role: "user", Content: prompt},
 		},
 		Tools:     []openrouter.Tool{openrouter.ServerTool(searchToolType, map[string]any{"mode": searchToolMode})},
@@ -96,7 +116,7 @@ func (f *Finder) piecesOf(ctx context.Context, q Query, food models.BrandFood) (
 	weights := make([]float64, len(claims))
 	var wg sync.WaitGroup
 	for i := range claims[:min(len(claims), pagesAtMost)] {
-		wg.Go(func() { weights[i] = f.printedPiece(ctx, q, food.PackGrams, claims[i]) })
+		wg.Go(func() { weights[i] = f.printedPiece(ctx, q, food, claims[i]) })
 	}
 	wg.Wait()
 	var found []float64
@@ -118,17 +138,21 @@ func (f *Finder) piecesOf(ctx context.Context, q Query, food models.BrandFood) (
 		f.logger().Info("веса штуки расходятся", zap.String("key", food.Key), zap.Float64s("grams", found))
 		return food, false
 	}
-	food.PieceGrams = rounded(median(agreeing))
+	if found := rounded(median(agreeing)); q.needsWeight(food) && !q.Counted {
+		food.PackGrams = found
+	} else {
+		food.PieceGrams = found
+	}
 	for _, s := range sources {
 		if !slices.Contains(food.Sources, s) {
 			food.Sources = append(food.Sources, s)
 		}
 	}
-	f.logger().Info("вес штуки найден", zap.String("key", food.Key), zap.Float64("grams", food.PieceGrams), zap.Int("pages", len(agreeing)))
+	f.logger().Info("вес штуки найден", zap.String("key", food.Key), zap.Float64("grams", max(food.PieceGrams, food.PackGrams)), zap.Int("pages", len(agreeing)))
 	return food, true
 }
 
-func (f *Finder) printedPiece(ctx context.Context, q Query, pack float64, c claim) float64 {
+func (f *Finder) printedPiece(ctx context.Context, q Query, food models.BrandFood, c claim) float64 {
 	address, ok := pageAddress(string(c.URL))
 	if !ok {
 		return 0
@@ -137,7 +161,10 @@ func (f *Finder) printedPiece(ctx context.Context, q Query, pack float64, c clai
 	if err != nil || !found.about(q, address.String()) {
 		return 0
 	}
-	text := found.text
+	text, pack := found.text, food.PackGrams
+	if q.needsWeight(food) {
+		return c.printedWeight(text, q.Counted)
+	}
 	switch {
 	case c.PieceGrams.Set && c.PieceGrams.Value > 0 && c.PieceGrams.Value < pack && printedByPieces(text, c.PieceGrams.Value):
 		return c.PieceGrams.Value
@@ -145,6 +172,32 @@ func (f *Finder) printedPiece(ctx context.Context, q Query, pack float64, c clai
 		return pack / c.Pieces.Value
 	}
 	return 0
+}
+
+func (c claim) printedWeight(text string, counted bool) float64 {
+	pieces := c.Pieces.Value
+	several := pieces >= 2 && pieces <= piecesAtMost && pieces == math.Round(pieces)
+	switch {
+	case counted && printedInGrams(text, c.PieceGrams.Value):
+		return c.PieceGrams.Value
+	case !printedInGrams(text, c.PackGrams.Value):
+		return 0
+	case counted && several && printedByPieces(text, pieces):
+		return c.PackGrams.Value / pieces
+	case counted && several:
+		return 0
+	}
+	return c.PackGrams.Value
+}
+
+func printedInGrams(text string, value float64) bool {
+	if value <= 0 || value > packGramsAtMost {
+		return false
+	}
+	return slices.ContainsFunc(gramsPattern.FindAllStringSubmatch(text, -1), func(found []string) bool {
+		printed, err := strconv.ParseFloat(strings.Replace(found[1], ",", ".", 1), 64)
+		return err == nil && sameNumber(printed, value)
+	})
 }
 
 func printedByPieces(text string, value float64) bool {

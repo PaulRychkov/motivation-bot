@@ -47,6 +47,10 @@ func labelFact(label models.ProductLabel, per100 map[string]float64) string {
 	return fact + ", " + label.Source
 }
 
+func unweighed(tables *portion.Tables, label models.ProductLabel, row appraise.Row) bool {
+	return label.Pack <= 0 && label.Piece <= 0 && row.Told == (appraise.Told{}) && tables.ParseAmount(row.Said).Unweighed()
+}
+
 func knownFact(known *models.KnownDish) string {
 	if known == nil {
 		return ""

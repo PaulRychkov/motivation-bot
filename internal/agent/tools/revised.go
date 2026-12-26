@@ -336,7 +336,7 @@ func (s FormScope) reviewOf(tables *portion.Tables, in reviseArgs, open models.O
 			row.Was = &appraise.Before{}
 		}
 		row.Facts = facts(labelFact(label, per100), knownFact(line.Known))
-		row.Web = asked && label.Source == "" && (row.Brand != "" || line.Cafe)
+		row.Web = asked && (row.Brand != "" || line.Cafe) && (label.Source == "" || unweighed(tables, label, row))
 		out.sheet.Rows, out.asked, out.line = append(out.sheet.Rows, row), append(out.asked, asked), append(out.line, i)
 	}
 	return out

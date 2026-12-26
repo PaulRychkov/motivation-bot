@@ -209,7 +209,8 @@ func (s FormScope) brandQuery(tables *portion.Tables, name, amount, official, sa
 	size, counted := tables.SizeNames(amount), tables.ParseAmount(amount)
 	return brand.Query{
 		Brand: official, Said: said, Product: strings.Join(append([]string{name}, size...), " "), Message: s.Said,
-		Counted: counted.Count > 0 && !counted.Bare && !counted.Stated() && counted.Unit != portion.UnitPack && !counted.Unit.Volumetric(),
+		Counted:   counted.Count > 0 && !counted.Bare && counted.Unweighed() && counted.Unit != portion.UnitPack,
+		Unweighed: counted.Unweighed(),
 	}, len(size) > 0 || len(tables.SizeNames(name)) > 0
 }
 

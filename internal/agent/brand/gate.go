@@ -10,11 +10,12 @@ import (
 var ErrNotBrand = errors.New("это не продукт названного бренда")
 
 type Query struct {
-	Brand   string
-	Said    string
-	Product string
-	Message string
-	Counted bool
+	Brand     string
+	Said      string
+	Product   string
+	Message   string
+	Counted   bool
+	Unweighed bool
 }
 
 const (

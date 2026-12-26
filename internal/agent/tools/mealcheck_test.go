@@ -431,6 +431,34 @@ func TestAComplaintAboutTheWholeRecordIsAppraisedAnew(t *testing.T) {
 	contains(t, out, "салат цезарь: было 88 г, 112 ккал → стало 200 г, 280 ккал. Почему: столовская порция", "капучино: без изменений, 300 г, 130 ккал. Почему: вес из твоих слов", "круассан миндальный: без изменений, 90 г, 305 ккал. Почему: верно")
 }
 
+func TestAProductWithoutAPrintedWeightIsSearchedAgainOnAComplaint(t *testing.T) {
+	made := time.Date(2026, 12, 25, 18, 51, 0, 0, time.UTC)
+	core := judgedDay(made)
+	page := models.ProductLabel{Title: "Zorvex", Source: "https://zorvex.example"}
+	weighed := page
+	weighed.Pack = 32
+	core.open.Lines = []models.MealLine{
+		{Name: "батончик", Said: "1 батончик", Brand: "Zorvex", Label: page, Grams: 40, Kcal: 163, Appraised: true},
+		{Name: "вафли", Said: "1 штука", Brand: "Zorvex", Label: weighed, Grams: 32, Kcal: 130, Appraised: true},
+		{Name: "чипсы", Said: "40 г", Brand: "Zorvex", Label: page, Grams: 40, Kcal: 190, Appraised: true, Weighed: true},
+		{Name: "лимонад", Said: "стакан", Brand: "Zorvex", Label: page, Grams: 250, Kcal: 110, Appraised: true},
+		{Name: "печенье", Said: "1 штука", Label: page, Grams: 20, Kcal: 90, Appraised: true},
+	}
+	asked := &appraiser{give: func(row appraise.Row) appraise.Portion {
+		return appraise.Portion{Appraisal: models.Appraisal{Grams: row.Was.Grams, Kcal: row.Was.Kcal / row.Was.Grams * 100, Why: "верно"}}
+	}}
+	const words = "Половина чисел не похожа на правду"
+	tool := scopeOn(t, core, FormScope{Said: words, Asked: words, Told: made.Add(2 * time.Minute), Appraise: asked.appraise})
+	if _, _, err := tool.Execute(context.Background(), "revise_meal", json.RawMessage(`{"verdict":"wrong"}`)); err != nil || len(asked.sheets) != 1 {
+		t.Fatalf("%v, appraised %d times", err, len(asked.sheets))
+	}
+	for i, row := range asked.sheets[0].Rows {
+		if row.Web != (i == 0) {
+			t.Errorf("%s: searched %v", row.Name, row.Web)
+		}
+	}
+}
+
 func TestNumbersOfTheTablesAreAppraisedFromScratch(t *testing.T) {
 	made := time.Date(2026, 12, 25, 18, 51, 0, 0, time.UTC)
 	core := judgedDay(made)

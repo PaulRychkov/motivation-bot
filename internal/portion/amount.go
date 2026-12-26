@@ -75,6 +75,8 @@ type Amount struct {
 
 func (a Amount) Stated() bool { return a.Grams > 0 || a.ML > 0 }
 
+func (a Amount) Unweighed() bool { return !a.Stated() && !a.Unit.Volumetric() }
+
 func (a Amount) partOfOne() bool {
 	return a.Share < whole && a.Count == 0 && !a.OfPack && !a.Stated() && !slices.ContainsFunc(a.Sizing.Found, servedIn.MatchString)
 }

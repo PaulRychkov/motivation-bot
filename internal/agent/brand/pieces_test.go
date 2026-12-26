@@ -91,6 +91,53 @@ func TestNothingIsLookedUpWhenPavelDidNotCount(t *testing.T) {
 	}
 }
 
+func searchingWeight(product, weight string) *fakeLLM {
+	return &fakeLLM{answer: func(req openrouter.ChatRequest, _ int) (string, error) {
+		if strings.Contains(req.Messages[0].Content, "сколько весит продукт") {
+			return weight, nil
+		}
+		return product, nil
+	}}
+}
+
+func TestAProductWithoutAPrintedWeightIsLookedUpOnceMore(t *testing.T) {
+	product := replyWith([]pageClaim{goodClaim("http://" + siteA + "/zorvex")})
+	bar := pageClaim{"url": "http://" + siteB + "/zorvex", "title": "Зорвекс 32 г", "pack_g": 32, "quote": "Зорвекс 32 г"}
+	box := pageClaim{"url": "http://" + siteC + "/zorvex", "title": "Зорвекс 30 г х 5 шт", "piece_g": 30, "pack_g": 150, "pieces": 5, "quote": "30 г х 5 шт"}
+	for name, c := range map[string]struct {
+		counted     bool
+		pages       []pageClaim
+		pack, piece float64
+	}{
+		"counted pieces":           {counted: true, pages: []pageClaim{bar, box}, piece: 31},
+		"a pack":                   {pages: []pageClaim{bar}, pack: 32},
+		"a weight nobody printed":  {counted: true, pages: []pageClaim{bar.with("pack_g", 55)}},
+		"the hundred of the label": {counted: true, pages: []pageClaim{bar.with("pack_g", 454)}},
+	} {
+		w := newWorld(t, searchingWeight(product, piecesReply(c.pages...)))
+		w.site.serveHTML(siteA+"/zorvex", zorvexPage())
+		w.site.serveHTML(siteB+"/zorvex", "<html><body><h1>Сухарики зорвекс лосось сыр 32 г</h1><p>454 ккал</p></body></html>")
+		w.site.serveHTML(siteC+"/zorvex", "<html><body><h1>Зорвекс лосось и сыр 30 г х 5 шт.</h1></body></html>")
+		q := zorvexQuery()
+		q.Unweighed, q.Counted = true, c.counted
+		food, ok, err := w.finder.Find(context.Background(), q)
+		if err != nil || !ok || food.PackGrams != c.pack || food.PieceGrams != c.piece {
+			t.Errorf("%s: ok=%v err=%v pack %v piece %v", name, ok, err, food.PackGrams, food.PieceGrams)
+		}
+		if w.llm.calls() != 2 {
+			t.Errorf("%s: %d requests", name, w.llm.calls())
+		}
+	}
+}
+
+func TestAWeightHeNamedIsNotLookedUp(t *testing.T) {
+	w := newWorld(t, searchingWeight(replyWith([]pageClaim{goodClaim("http://" + siteA + "/zorvex")}), piecesReply()))
+	w.site.serveHTML(siteA+"/zorvex", zorvexPage())
+	if _, ok, err := w.finder.Find(context.Background(), zorvexQuery()); err != nil || !ok || w.llm.calls() != 1 {
+		t.Fatalf("ok=%v err=%v, %d requests", ok, err, w.llm.calls())
+	}
+}
+
 func TestTheKeyAndNameFollowPavelsWordsNotTheGuessedBrand(t *testing.T) {
 	guessed := Query{Brand: "Crembo", Said: "кремобон", Product: "кремобон", Message: "кремобон 3 штуки"}
 	right := Query{Brand: "Сдобная особа", Said: "Кремобон", Product: "кремобон", Message: "Кремобон 3 штуки"}

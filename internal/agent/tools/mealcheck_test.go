@@ -185,6 +185,25 @@ func TestAFoodLeftOutOfTheListIsAddedWithoutAnotherRound(t *testing.T) {
 	}
 }
 
+func TestANameThatIsNotAFoodIsSearchedEvenWhenNobodyCalledItAMark(t *testing.T) {
+	core, brands, asked := &draftCore{}, &oneBrand{}, &appraiser{}
+	const words = "Кремобон, плов, 2 баурсака\nборщь со сметаной"
+	tool := scopeOn(t, core, FormScope{Said: words, Asked: words, Brands: brands, Appraise: asked.appraise,
+		ReadFood: func(context.Context) []models.FoodWords {
+			return []models.FoodWords{{Words: "Кремобон", Food: "Кремобон"}, {Words: "плов", Food: "плов"}}
+		},
+	})
+	if _, err := logMeal(t, tool, `{"items":[{"name":"Кремобон","amount":""},{"name":"плов","amount":""},{"name":"баурсаки","amount":"2"},{"name":"борщь со сметаной","amount":""}]}`); err != nil {
+		t.Fatal(err)
+	}
+	if len(brands.asked) != 1 || brands.asked[0].Said != "кремобон" || brands.asked[0].Brand != "кремобон" {
+		t.Errorf("searched %+v", brands.asked)
+	}
+	if got := core.taken[0].Items[0].Brand; got != "кремобон" {
+		t.Errorf("the mark is recorded as %q", got)
+	}
+}
+
 func TestAMarkIsSearchedByTheWordHeWrote(t *testing.T) {
 	core, brands := &draftCore{}, &oneBrand{}
 	tool := scopeOn(t, core, FormScope{Said: "0.3 др пеппер", Asked: "0.3 др пеппер", Brands: brands})

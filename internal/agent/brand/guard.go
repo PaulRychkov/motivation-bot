@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"syscall"
 	"time"
 )
@@ -72,24 +73,20 @@ func (f *Finder) addressesOf(ctx context.Context, host string) ([]net.IP, error)
 	return out, nil
 }
 
-func (f *Finder) checkReachable(ctx context.Context, host string) error {
+func (f *Finder) checkedAddresses(ctx context.Context, host string) ([]net.IP, error) {
 	addresses, err := f.addressesOf(ctx, host)
 	if err != nil {
-		return err
-	}
-	if len(addresses) == 0 {
-		return ErrPrivateAddress
+		return nil, err
 	}
 	allowed := f.addressPolicy()
-	for _, ip := range addresses {
-		if !allowed(ip) {
-			return ErrPrivateAddress
-		}
+	if len(addresses) == 0 || slices.ContainsFunc(addresses, func(ip net.IP) bool { return !allowed(ip) }) {
+		return nil, ErrPrivateAddress
 	}
-	return nil
+	return addresses, nil
 }
 
-func guardedClient(allowed func(net.IP) bool) *http.Client {
+func (f *Finder) guardedClient() *http.Client {
+	allowed := f.addressPolicy()
 	dialer := &net.Dialer{
 		Timeout: dialTimeout,
 		Control: func(_, address string, _ syscall.RawConn) error {

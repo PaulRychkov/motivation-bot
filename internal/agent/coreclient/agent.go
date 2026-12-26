@@ -89,6 +89,9 @@ func (c *Client) Journal(ctx context.Context, chatID int64, in models.JournalQue
 	if in.LeastMinutes > 0 {
 		q.Set("least_minutes", strconv.Itoa(in.LeastMinutes))
 	}
+	if in.Last > 0 {
+		q.Set("last", strconv.Itoa(in.Last))
+	}
 	var out models.Journal
 	err := c.do(ctx, http.MethodGet, fmt.Sprintf("/internal/v1/journal/%d?%s", chatID, q.Encode()), nil, &out)
 	return out, err

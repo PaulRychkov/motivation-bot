@@ -38,7 +38,7 @@ func labelFact(label models.ProductLabel, per100 map[string]float64) string {
 	}
 	fact := fmt.Sprintf("страница продукта «%s»: на 100 г %.0f ккал, Б %.1f, Ж %.1f, У %.1f", label.Title, per100[portion.Kcal], per100[portion.Protein], per100[portion.Fat], per100[portion.Carbs])
 	if label.Pack > 0 {
-		fact += fmt.Sprintf(", упаковка %.0f г", label.Pack)
+		fact += fmt.Sprintf(", порция или упаковка %.0f г", label.Pack)
 	}
 	if label.Piece > 0 {
 		fact += fmt.Sprintf(", штука %.0f г", label.Piece)

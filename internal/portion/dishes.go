@@ -157,7 +157,35 @@ func (v vocabulary) has(word string) bool {
 	return false
 }
 
+func (v vocabulary) misspelt(word string) bool {
+	written := []rune(word)
+	if len(written) < typoLeast {
+		return false
+	}
+	for _, words := range v {
+		for _, known := range words {
+			if k := []rune(known); len(k) >= typoLeast && k[0] == written[0] && slipped(written, k) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func slipped(a, b []rune) bool {
+	head, tail := 0, 0
+	for head < min(len(a), len(b)) && a[head] == b[head] {
+		head++
+	}
+	for tail < min(len(a), len(b))-head && a[len(a)-1-tail] == b[len(b)-1-tail] {
+		tail++
+	}
+	return max(len(a), len(b))-head-tail <= oneSlip
+}
+
 const (
+	typoLeast    = 6
+	oneSlip      = 1
 	shortWord    = 6
 	endingShared = 2
 )

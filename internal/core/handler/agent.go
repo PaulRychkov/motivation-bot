@@ -373,6 +373,7 @@ func (h *Handler) journal(c *gin.Context) {
 		q.Kinds = strings.Split(kinds, ",")
 	}
 	q.LeastMinutes, _ = strconv.Atoi(c.Query("least_minutes"))
+	q.Last, _ = strconv.Atoi(c.Query("last"))
 	journal, err := h.svc.Journal(c.Request.Context(), chatID, q)
 	h.answer(c, http.StatusOK, journal, err)
 }

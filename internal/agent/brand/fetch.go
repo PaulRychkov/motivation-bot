@@ -24,38 +24,31 @@ var (
 
 const (
 	pageBytesAtMost   = 2 << 20
+	pdfBytesAtMost    = 12 << 20
 	redirectsAtMost   = 5
 	charsetProbeBytes = 4096
 	pageUserAgent     = "nutrition-check/1.0"
-	pageAccept        = "text/html,application/xhtml+xml,text/plain;q=0.9"
+	pageAccept        = "text/html,application/xhtml+xml,application/pdf;q=0.9,text/plain;q=0.9"
 	pageLanguages     = "ru,en;q=0.8"
 )
 
 var metaCharset = regexp.MustCompile(`(?i)<meta[^>]+charset\s*=\s*["']?([\w-]+)`)
 
-func (f *Finder) pageClient() *http.Client {
-	f.clientOnce.Do(func() {
-		base := f.HTTP
-		if base == nil {
-			base = guardedClient(f.addressPolicy())
-		}
-		client := *base
-		client.Jar = nil
-		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-		f.client = &client
-	})
-	return f.client
-}
-
 func (f *Finder) fetchPage(ctx context.Context, address string) (page, error) {
 	ctx, cancel := context.WithTimeout(ctx, f.pageTimeout())
 	defer cancel()
+	return overRoutes(f.pageRoutes(), f.routeHeadStart(), func(client *http.Client) (page, error) {
+		return f.fetchOver(ctx, client, address)
+	})
+}
+
+func (f *Finder) fetchOver(ctx context.Context, client *http.Client, address string) (page, error) {
 	current, err := url.Parse(address)
 	if err != nil {
 		return page{}, err
 	}
 	for hop := 0; hop <= redirectsAtMost; hop++ {
-		resp, err := f.get(ctx, current)
+		resp, err := f.get(ctx, client, current)
 		if err != nil {
 			return page{}, err
 		}
@@ -69,11 +62,11 @@ func (f *Finder) fetchPage(ctx context.Context, address string) (page, error) {
 	return page{}, errTooManyRedirects
 }
 
-func (f *Finder) get(ctx context.Context, target *url.URL) (*http.Response, error) {
+func (f *Finder) get(ctx context.Context, client *http.Client, target *url.URL) (*http.Response, error) {
 	if target.Scheme != "http" && target.Scheme != "https" {
 		return nil, errBadScheme
 	}
-	if err := f.checkReachable(ctx, target.Hostname()); err != nil {
+	if _, err := f.checkedAddresses(ctx, target.Hostname()); err != nil {
 		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
@@ -83,7 +76,7 @@ func (f *Finder) get(ctx context.Context, target *url.URL) (*http.Response, erro
 	req.Header.Set("User-Agent", pageUserAgent)
 	req.Header.Set("Accept", pageAccept)
 	req.Header.Set("Accept-Language", pageLanguages)
-	return f.pageClient().Do(req)
+	return client.Do(req)
 }
 
 func redirectTarget(resp *http.Response, from *url.URL) (*url.URL, bool) {
@@ -137,6 +130,10 @@ func readPage(resp *http.Response) (page, error) {
 		return page{}, pageStatusError{code: resp.StatusCode}
 	}
 	contentType := resp.Header.Get("Content-Type")
+	if portable(contentType, resp.Request) {
+		text, err := readPDF(resp.Body)
+		return page{text: text}, err
+	}
 	if !textual(contentType) {
 		return page{}, errNotHTML
 	}
@@ -146,6 +143,14 @@ func readPage(resp *http.Response) (page, error) {
 	}
 	markup := decodePage(body, contentType)
 	return page{name: pageName(markup), text: visibleText(markup)}, nil
+}
+
+func portable(contentType string, asked *http.Request) bool {
+	kind, _, err := mime.ParseMediaType(contentType)
+	if err == nil && kind == "application/pdf" {
+		return true
+	}
+	return (err != nil || kind == "application/octet-stream") && asked != nil && strings.HasSuffix(strings.ToLower(asked.URL.Path), ".pdf")
 }
 
 func textual(contentType string) bool {

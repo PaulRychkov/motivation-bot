@@ -72,7 +72,14 @@ func (g group) fetched() group {
 	return out
 }
 
+func (c candidate) official() bool { return c.Confirmed && c.Maker && c.Local }
+
+func (g group) official() bool { return slices.ContainsFunc(g, candidate.official) }
+
 func outranks(a, b group) bool {
+	if a.official() != b.official() {
+		return a.official()
+	}
 	if (len(a.confirmed()) > 0) != (len(b.confirmed()) > 0) {
 		return len(a.confirmed()) > 0
 	}
@@ -104,7 +111,7 @@ func bestGroup(pool []candidate, accepted func(group) bool) (group, bool) {
 func seconded(g group) bool { return g.sites() >= 2 && len(g.fetched()) > 0 }
 
 func crossChecked(g group, pool []candidate) (group, bool) {
-	if g.sites() >= 2 {
+	if g.sites() >= 2 || g.official() {
 		return g, true
 	}
 	claimed := medianNutrition(g).Kcal
@@ -175,9 +182,9 @@ func foodOf(key string, q Query, g group, at time.Time) models.BrandFood {
 		Fat:        values.Fat,
 		Carbs:      values.Carbs,
 		Fiber:      values.Fiber,
-		PackGrams:  medianOfPositive(g, func(c candidate) float64 { return c.PackGrams }),
-		PieceGrams: medianOfPositive(g, func(c candidate) float64 { return c.PieceGrams }),
-		Pieces:     int(math.Round(medianOfPositive(g, func(c candidate) float64 { return c.Pieces }))),
+		PackGrams:  g.printed(func(c candidate) float64 { return c.PackGrams }),
+		PieceGrams: g.printed(func(c candidate) float64 { return c.PieceGrams }),
+		Pieces:     int(math.Round(g.printed(func(c candidate) float64 { return c.Pieces }))),
 		Source:     source.URL,
 		Sources:    sourcesOf(g),
 		FoundAt:    at,
@@ -211,12 +218,14 @@ func (g group) source() candidate { return g.ordered()[0] }
 func (g group) ordered() group {
 	standing := func(c candidate) int {
 		switch {
-		case c.Confirmed:
+		case c.official():
 			return 0
-		case c.Named:
+		case c.Confirmed:
 			return 1
+		case c.Named:
+			return 2
 		}
-		return 2
+		return 3
 	}
 	out := slices.Clone(g)
 	slices.SortStableFunc(out, func(a, b candidate) int { return standing(a) - standing(b) })
@@ -251,7 +260,10 @@ func medianNutrition(g group) nutrition {
 	}
 }
 
-func medianOfPositive(g group, field func(candidate) float64) float64 {
+func (g group) printed(field func(candidate) float64) float64 {
+	if source := g.source(); source.official() && field(source) > 0 {
+		return field(source)
+	}
 	var values []float64
 	for _, c := range g {
 		if v := field(c); v > 0 {

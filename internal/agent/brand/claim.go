@@ -91,6 +91,8 @@ type claim struct {
 	Title       looseText `json:"title"`
 	SameProduct looseBool `json:"same_product"`
 	Variant     looseBool `json:"variant"`
+	Maker       looseBool `json:"maker"`
+	Local       looseBool `json:"local"`
 	Kcal        number    `json:"kcal"`
 	Protein     number    `json:"protein"`
 	Fat         number    `json:"fat"`
@@ -116,6 +118,8 @@ type candidate struct {
 	Site        string
 	Title       string
 	Variant     bool
+	Maker       bool
+	Local       bool
 	Quote       string
 	Printed     printedFigures
 	Per100      nutrition
@@ -185,6 +189,8 @@ func screen(c claim) (candidate, bool) {
 		Site:    siteOf(address.Hostname()),
 		Title:   strings.TrimSpace(string(c.Title)),
 		Variant: variant,
+		Maker:   bool(c.Maker),
+		Local:   bool(c.Local),
 		Quote:   string(c.Quote),
 		Printed: printedFigures{Kcal: c.Kcal.Value, Protein: c.Protein.Value, Fat: c.Fat.Value, Carbs: c.Carbs.Value, Base: base},
 		Per100:  per100(c, base),

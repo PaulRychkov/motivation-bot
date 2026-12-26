@@ -14,9 +14,10 @@ import (
 )
 
 const (
-	dialogPage    = 40
-	dialogPageMax = 200
-	editsPerRun   = 4
+	dialogPage     = 40
+	dialogPageMax  = 200
+	journalLastMax = 50
+	editsPerRun    = 4
 )
 
 type period struct {
@@ -103,21 +104,23 @@ func periodProps(extra map[string]any) map[string]any {
 func NewJournalTool(core *coreclient.Client, chatID int64, now Clock) *Static {
 	s := NewStatic()
 	s.Add("get_journal",
-		"Журнал того, что было на самом деле, с датой, временем начала и конца каждого события и источником: сон, тренировки, события дня, помидоры, ноутбук, телефон, видео, задачи, сообщения, еда, вес. Без аргументов — текущий день от пробуждения. День считается до сна.",
+		"Журнал того, что было на самом деле, с датой, временем начала и конца каждого события и источником: сон, тренировки, события дня, помидоры, ноутбук, телефон, видео, задачи, сообщения, еда, вес. Без аргументов — текущий день от пробуждения. День считается до сна. «Когда в последний раз» — один вызов с last и kinds, дни не перебирай.",
 		obj(periodProps(map[string]any{
 			"kinds":         map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": logic.JournalKinds}, "description": "только эти виды; пусто — все"},
 			"least_minutes": prop("integer", "не показывать события короче стольких минут"),
+			"last":          prop("integer", "столько последних событий этих видов, в какой бы день они ни были; date не нужна"),
 		})),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			var in struct {
 				period
 				Kinds        []string `json:"kinds"`
 				LeastMinutes int      `json:"least_minutes"`
+				Last         int      `json:"last"`
 			}
 			if err := decodeArgs(args, &in); err != nil {
 				return "", err
 			}
-			q := models.JournalQuery{Kinds: in.Kinds, LeastMinutes: in.LeastMinutes}
+			q := models.JournalQuery{Kinds: in.Kinds, LeastMinutes: in.LeastMinutes, Last: min(in.Last, journalLastMax)}
 			switch {
 			case strings.TrimSpace(in.From) != "" || strings.TrimSpace(in.To) != "":
 				from, to, err := in.bounds(now())

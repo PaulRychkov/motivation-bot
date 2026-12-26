@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"go.uber.org/zap"
@@ -15,6 +16,7 @@ import (
 
 const (
 	journalMaxDays    = 31
+	journalLastDays   = 300
 	journalMessageLen = 160
 	journalRowLimit   = 300
 )
@@ -29,6 +31,9 @@ func (a *App) Journal(ctx context.Context, chatID int64, q models.JournalQuery) 
 		return models.Journal{}, fmt.Errorf("таймзона профиля %q: %w", p.Timezone, err)
 	}
 	now := time.Now().UTC()
+	if q.Last > 0 {
+		return a.lastJournal(ctx, p, loc, q, now), nil
+	}
 	from, to := q.From, q.To
 	if q.Date != "" || from.IsZero() {
 		span := a.dayAt(ctx, chatID, loc, now, now)
@@ -48,49 +53,114 @@ func (a *App) Journal(ctx context.Context, chatID int64, q models.JournalQuery) 
 	if to.Sub(from) > journalMaxDays*24*time.Hour {
 		return models.Journal{}, fmt.Errorf("%w: период больше %d дней", models.ErrInvalid, journalMaxDays)
 	}
-	entries, missing := a.journal(ctx, p, loc, from, to, now)
+	entries, missing := a.journalOf(ctx, p, loc, q, from, to, now)
+	return journalText(p, loc, entries, missing, from, to), nil
+}
+
+func journalText(p models.ChatProfile, loc *time.Location, entries []models.JournalEntry, missing []string, from, to time.Time) models.Journal {
+	return models.Journal{
+		From: from.In(loc), To: to.In(loc), Timezone: p.Timezone,
+		Entries: entries, Text: logic.JournalText(entries, loc), Missing: missing,
+	}
+}
+
+func (a *App) lastJournal(ctx context.Context, p models.ChatProfile, loc *time.Location, q models.JournalQuery, now time.Time) models.Journal {
+	to := now
+	if !q.To.IsZero() && q.To.Before(now) {
+		to = q.To
+	}
+	var entries []models.JournalEntry
+	var missing []string
+	from, until := to, to
+	for days := 1; days < journalLastDays && len(entries) < q.Last && ctx.Err() == nil; days *= 2 {
+		until, from = from, from.AddDate(0, 0, -min(days, journalMaxDays))
+		if !q.From.IsZero() && from.Before(q.From) {
+			from = q.From
+		}
+		if !until.After(from) {
+			break
+		}
+		found, lacks := a.journalOf(ctx, p, loc, q, from, until, now)
+		entries = append(slices.DeleteFunc(found, func(e models.JournalEntry) bool {
+			return e.End != nil && e.End.After(until) && until.Before(to)
+		}), entries...)
+		for _, lack := range lacks {
+			if !slices.Contains(missing, lack) {
+				missing = append(missing, lack)
+			}
+		}
+	}
+	return journalText(p, loc, entries[max(0, len(entries)-q.Last):], missing, from, to)
+}
+
+func (a *App) journalOf(ctx context.Context, p models.ChatProfile, loc *time.Location, q models.JournalQuery, from, to, now time.Time) ([]models.JournalEntry, []string) {
+	entries, missing := a.journal(ctx, p, loc, q.Kinds, from, to, now)
 	entries = logic.JournalOf(entries, q.Kinds)
 	if q.LeastMinutes > 0 {
 		entries = logic.JournalLongerThan(entries, time.Duration(q.LeastMinutes)*time.Minute)
 	}
-	return models.Journal{
-		From: from.In(loc), To: to.In(loc), Timezone: p.Timezone,
-		Entries: entries, Text: logic.JournalText(entries, loc), Missing: missing,
-	}, nil
+	return entries, missing
 }
 
-func (a *App) journal(ctx context.Context, p models.ChatProfile, loc *time.Location, from, to, now time.Time) ([]models.JournalEntry, []string) {
+func (a *App) journal(ctx context.Context, p models.ChatProfile, loc *time.Location, kinds []string, from, to, now time.Time) ([]models.JournalEntry, []string) {
 	in := logic.JournalInput{From: from, To: to, Now: now}
 	var missing []string
 	lack := func(what string, err error) {
 		missing = append(missing, what+": "+serviceReason(err))
 		a.Log.Warn("журнал: "+what, zap.Error(err))
 	}
-	health, err := a.healthSessions(ctx, p.ChatID, from.Add(-logic.HealthLookback), to)
-	if err != nil {
-		lack("сон и тренировки", err)
+	wanted := func(any ...string) bool {
+		return len(kinds) == 0 || slices.ContainsFunc(any, func(kind string) bool { return slices.Contains(kinds, kind) })
 	}
-	in.Health = health
-	for _, date := range datesBetween(from, to, loc) {
-		until := a.journalDay(ctx, p, loc, date, now, &in, lack)
-		if silence := logic.LaptopSilence(until, now, loc); silence != "" && date == logic.LocalDate(now, loc) && until.Before(to) {
-			missing = append(missing, "ноутбук: "+silence)
+	if wanted(logic.JournalSleep, logic.JournalWorkout) {
+		health, err := a.healthSessions(ctx, p.ChatID, from.Add(-logic.HealthLookback), to)
+		if err != nil {
+			lack("сон и тренировки", err)
+		}
+		in.Health = health
+	}
+	events, laptop := wanted(logic.JournalEvent), wanted(logic.JournalLaptop)
+	if events || laptop {
+		for _, date := range datesBetween(from, to, loc) {
+			if events {
+				a.journalEvents(ctx, p, loc, date, now, &in, lack)
+			}
+			if !laptop {
+				continue
+			}
+			until := a.journalLaptop(ctx, loc, date, &in, lack)
+			if silence := logic.LaptopSilence(until, now, loc); silence != "" && date == logic.LocalDate(now, loc) && until.Before(to) {
+				missing = append(missing, "ноутбук: "+silence)
+			}
 		}
 	}
-	if phone, err := a.phoneTimeline(ctx, p.ChatID, from, to, loc); err == nil {
-		in.Phone, in.Media = phone.Apps, phone.Media
-	} else {
-		lack("телефон", err)
-	}
-	if sessions, err := a.sessions(ctx, from, to); err == nil {
-		for _, s := range sessions {
-			in.Sessions = append(in.Sessions, journalSession(s))
+	if wanted(logic.JournalPhone, logic.JournalMedia) {
+		if phone, err := a.phoneTimeline(ctx, p.ChatID, from, to, loc); err == nil {
+			in.Phone, in.Media = phone.Apps, phone.Media
+		} else {
+			lack("телефон", err)
 		}
-	} else {
-		lack("помидоры", err)
 	}
-	in.Extra = append(a.journalMessages(ctx, p, from, to), a.journalTasks(ctx, from, to)...)
-	return a.journalRecords(ctx, loc, from, to, logic.BuildJournal(in)), missing
+	if wanted(logic.JournalPomodoro) {
+		if sessions, err := a.sessions(ctx, from, to); err == nil {
+			for _, s := range sessions {
+				in.Sessions = append(in.Sessions, journalSession(s))
+			}
+		} else {
+			lack("помидоры", err)
+		}
+	}
+	if wanted(logic.JournalMessage) {
+		in.Extra = append(in.Extra, a.journalMessages(ctx, p, from, to)...)
+	}
+	if wanted(logic.JournalTask) {
+		in.Extra = append(in.Extra, a.journalTasks(ctx, from, to)...)
+	}
+	entries := logic.BuildJournal(in)
+	if wanted(logic.JournalWorkout, logic.JournalMeal, logic.JournalBody) {
+		entries = a.journalRecords(ctx, loc, from, to, entries)
+	}
+	return entries, missing
 }
 
 func datesBetween(from, to time.Time, loc *time.Location) []string {
@@ -102,13 +172,17 @@ func datesBetween(from, to time.Time, loc *time.Location) []string {
 	return out
 }
 
-func (a *App) journalDay(ctx context.Context, p models.ChatProfile, loc *time.Location, date string, now time.Time, in *logic.JournalInput, lack func(string, error)) *time.Time {
-	if occs, err := a.Tasks.Occurrences(ctx, date, date, ""); err == nil {
-		byID, planOccs := occurrencePlan(occs)
-		in.Phases = append(in.Phases, a.eventDay(ctx, p, loc, now, date, byID, planOccs).Phases...)
-	} else {
+func (a *App) journalEvents(ctx context.Context, p models.ChatProfile, loc *time.Location, date string, now time.Time, in *logic.JournalInput, lack func(string, error)) {
+	occs, err := a.Tasks.Occurrences(ctx, date, date, "")
+	if err != nil {
 		lack("события дня "+date, err)
+		return
 	}
+	byID, planOccs := occurrencePlan(occs)
+	in.Phases = append(in.Phases, a.eventDay(ctx, p, loc, now, date, byID, planOccs).Phases...)
+}
+
+func (a *App) journalLaptop(ctx context.Context, loc *time.Location, date string, in *logic.JournalInput, lack func(string, error)) *time.Time {
 	raw, err := a.PomoReport.LaptopReport(ctx, date, loc.String())
 	if err != nil {
 		lack("ноутбук "+date, err)

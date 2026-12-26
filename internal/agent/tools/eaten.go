@@ -103,7 +103,7 @@ func (s FormScope) eaten(ctx context.Context, items []mealItemArgs, listed ...st
 			return nil, nil, fmt.Errorf("%s: в словах Павла нет числа %s; в amount идут только его слова о количестве, дословно", it.Name, figure)
 		}
 		out = append(out, models.MealItem{
-			Name: strings.TrimSpace(it.Name), English: it.English, Brand: strings.TrimSpace(it.Brand + " " + it.BrandSaid), Amount: it.Amount,
+			Name: strings.TrimSpace(it.Name), English: it.English, Brand: markWords(it.Brand, it.BrandSaid), Amount: it.Amount,
 			Addition: it.Addition, Group: it.Group, State: it.State, Flags: it.Flags, Cafe: it.Cafe,
 		})
 		if s.Brands != nil && strings.TrimSpace(it.Brand) != "" && strings.TrimSpace(it.BrandSaid) != "" {
@@ -137,6 +137,7 @@ func (s FormScope) eaten(ctx context.Context, items []mealItemArgs, listed ...st
 }
 
 func (s FormScope) nameBrands(ctx context.Context, tables *portion.Tables, items []mealItemArgs) {
+	defer s.nameUnknown(tables, items)
 	if s.ReadFood == nil {
 		return
 	}
@@ -152,6 +153,21 @@ func (s FormScope) nameBrands(ctx context.Context, tables *portion.Tables, items
 			}
 		}
 	}
+}
+
+func (s FormScope) nameUnknown(tables *portion.Tables, items []mealItemArgs) {
+	for i, it := range items {
+		if strings.TrimSpace(it.Brand) != "" && strings.TrimSpace(it.BrandSaid) != "" {
+			continue
+		}
+		if mark := s.unknownMark(tables, it.Name); mark != "" {
+			items[i].Brand, items[i].BrandSaid = cmp.Or(strings.TrimSpace(it.Brand), mark), mark
+		}
+	}
+}
+
+func (s FormScope) unknownMark(tables *portion.Tables, name string) string {
+	return cmp.Or(tables.MarkByName(name, s.Asked), tables.MarkByName(name, s.Said))
 }
 
 func (s FormScope) markAsWritten(official, said string) string {
@@ -194,6 +210,14 @@ func writtenMark(food models.FoodWords) string {
 func notUnderstood(it mealItemArgs, food models.FoodWords) bool {
 	return strings.TrimSpace(it.Amount) != "" && strings.EqualFold(strings.TrimSpace(it.Amount), strings.TrimSpace(food.Words)) &&
 		strings.TrimSpace(food.Food) != "" && !portion.Mentioned(it.Name, food.Words)
+}
+
+func markWords(official, said string) string {
+	official, said = strings.TrimSpace(official), strings.TrimSpace(said)
+	if strings.EqualFold(official, said) {
+		return said
+	}
+	return strings.TrimSpace(official + " " + said)
 }
 
 func served(tables *portion.Tables, before []mealItemArgs, read []models.MealItem) float64 {
@@ -243,7 +267,7 @@ func (s FormScope) searchMarked(ctx context.Context, in reviseArgs, rows []model
 			}
 		}
 		query, sized := s.brandQuery(tables, rows[i].Name, amount, it.Brand, said)
-		rows[i].Brand, rows[i].Label.Sized = strings.TrimSpace(it.Brand+" "+said), sized
+		rows[i].Brand, rows[i].Label.Sized = markWords(it.Brand, said), sized
 		queries, at = append(queries, query), append(at, i)
 	}
 	if len(queries) == 0 {
@@ -273,7 +297,11 @@ func (s FormScope) searchDisputed(ctx context.Context, tables *portion.Tables, i
 	var disputed []models.MealLine
 	var sizes []bool
 	for _, line := range lines {
-		said := portion.WordsOfMark(s.Said, line.Brand)
+		mark := line.Brand
+		if mark == "" {
+			mark = s.unknownMark(tables, line.Name)
+		}
+		said := portion.WordsOfMark(s.Said, mark)
 		at := rowOf(rows, line.Name)
 		if s.Brands == nil || said == "" || !in.disputes(rows, line.Name) || at >= 0 && (rows[at].Remove || rows[at].Brand != "") {
 			continue
@@ -282,7 +310,7 @@ func (s FormScope) searchDisputed(ctx context.Context, tables *portion.Tables, i
 		if at >= 0 && rows[at].Amount != "" {
 			amount = rows[at].Amount
 		}
-		query, sized := s.brandQuery(tables, line.Name, amount, line.Brand, said)
+		query, sized := s.brandQuery(tables, line.Name, amount, mark, said)
 		queries, disputed, sizes = append(queries, query), append(disputed, line), append(sizes, sized)
 	}
 	pages := map[string]productPage{}

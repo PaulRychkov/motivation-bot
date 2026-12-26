@@ -55,3 +55,22 @@ func TestTheWordsOfAMarkAreTakenAsHeWroteThem(t *testing.T) {
 		}
 	}
 }
+
+func TestAWordThatIsNotAFoodIsAMark(t *testing.T) {
+	tables, err := DefaultTables()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"кремобон": "кремобон", "батончик сникерс": "сникерс", "йогурт актимель клубничный": "актимель", "чипсы доритос сырные": "доритос", "растишка": "растишка",
+		"бешбармак": "", "баурсаки": "", "вартушка с творогом": "", "киш с лососем": "", "боул с тунцом": "", "пахлава": "", "том ям с креветками": "", "сырники со сметаной": "",
+		"куриная ножка запечённая": "", "салат греческий": "", "омлет с сыром": "", "тварожок с малиной": "", "батончик протеиновый": "", "картофельное пюре": "", "плов с говядиной": "",
+	} {
+		if got := tables.MarkByName(name, "съел "+name+" и чай"); got != want {
+			t.Errorf("%q: the mark is %q, want %q", name, got, want)
+		}
+	}
+	if got := tables.MarkByName("кремобон", "съел пирожное"); got != "" {
+		t.Errorf("a mark he did not write: %q", got)
+	}
+}

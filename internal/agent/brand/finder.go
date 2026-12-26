@@ -35,28 +35,32 @@ type Finder struct {
 	Model   string
 	Core    Store
 	HTTP    *http.Client
+	Detour  *http.Client
 	Generic func(word string) bool
 	Now     func() time.Time
 	Log     *zap.Logger
 
 	SearchTimeout time.Duration
 	PageTimeout   time.Duration
+	HeadStart     time.Duration
 	MissingTTL    time.Duration
 	FoundTTL      time.Duration
 
 	Resolve      func(ctx context.Context, host string) ([]net.IP, error)
 	AllowAddress func(ip net.IP) bool
 
-	clientOnce sync.Once
-	client     *http.Client
+	routesOnce sync.Once
+	routes     []*http.Client
 
 	mu      sync.Mutex
 	flights map[string]*flight
+	makers  map[string]*makerSite
 }
 
 const (
 	defaultSearchTimeout = 45 * time.Second
-	defaultPageTimeout   = 10 * time.Second
+	defaultPageTimeout   = 12 * time.Second
+	defaultHeadStart     = 2 * time.Second
 	defaultMissingTTL    = 24 * time.Hour
 	defaultFoundTTL      = 180 * 24 * time.Hour
 	searchesInParallel   = 6
@@ -80,6 +84,7 @@ type job struct {
 	key    string
 	query  Query
 	flight *flight
+	maker  []claim
 	seen   []candidate
 	heard  bool
 }
@@ -90,6 +95,10 @@ func (f *Finder) searchTimeout() time.Duration {
 
 func (f *Finder) pageTimeout() time.Duration {
 	return durationOr(f.PageTimeout, defaultPageTimeout)
+}
+
+func (f *Finder) routeHeadStart() time.Duration {
+	return durationOr(f.HeadStart, defaultHeadStart)
 }
 
 func (f *Finder) missingTTL() time.Duration {
@@ -248,12 +257,18 @@ func (f *Finder) fresh(row models.BrandFood) bool {
 func (f *Finder) discover(ctx context.Context, j job) {
 	ctx, cancel := context.WithTimeout(ctx, f.searchTimeout()+f.pageTimeout())
 	defer cancel()
-	for left := searchAttempts - 1; !f.attempt(ctx, &j, left == 0 || ctx.Err() != nil); left-- {
+	var printed []claim
+	var wg sync.WaitGroup
+	wg.Go(func() { printed = f.makerClaims(ctx, j.query) })
+	answer, err := f.ask(ctx, j.query)
+	wg.Wait()
+	j.maker, j.heard = printed, len(printed) > 0
+	for left := searchAttempts - 1; !f.attempt(ctx, &j, answer, err, left == 0 || ctx.Err() != nil); left-- {
+		answer, err = f.ask(ctx, j.query)
 	}
 }
 
-func (f *Finder) attempt(ctx context.Context, j *job, last bool) bool {
-	answer, err := f.ask(ctx, j.query)
+func (f *Finder) attempt(ctx context.Context, j *job, answer []claim, err error, last bool) bool {
 	if err != nil {
 		f.logger().Warn("поиск продукта бренда не удался", zap.String("key", j.key), zap.Error(err))
 		if !last && worthRepeating(err) {
@@ -284,7 +299,7 @@ func gathered(seen, fresh []candidate) []candidate {
 }
 
 func (f *Finder) conclude(ctx context.Context, j *job, claims []claim, last bool) bool {
-	j.seen = gathered(j.seen, screenAll(claims))
+	j.seen = gathered(gathered(j.seen, screenAll(j.maker)), screenAll(claims))
 	f.confirm(ctx, j.query, j.seen)
 	unreachable := slices.ContainsFunc(j.seen, func(c candidate) bool { return c.Unreachable })
 	food, ok, contested := settle(j.key, j.query, j.seen, f.now())

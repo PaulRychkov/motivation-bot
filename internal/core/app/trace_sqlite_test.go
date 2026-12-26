@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/jpeg"
 	"image/png"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -471,6 +472,37 @@ func TestTheJournalTellsWhenEverythingHappened(t *testing.T) {
 	}
 	if _, err := a.Journal(ctx, testChatID, models.JournalQuery{Date: "2030-01-01"}); !errors.Is(err, models.ErrInvalid) {
 		t.Errorf("a day that has not come: %v", err)
+	}
+}
+
+func TestTheLastEventIsFoundWhateverItsDay(t *testing.T) {
+	a := sqliteApp(t, "")
+	ctx := context.Background()
+	if _, _, err := a.EnsureProfile(ctx, testChatID); err != nil {
+		t.Fatal(err)
+	}
+	bed := func(days int) time.Time { return time.Now().UTC().AddDate(0, 0, -days).Truncate(time.Hour) }
+	for _, days := range []int{70, 23, 1} {
+		from, to := bed(days), bed(days).Add(7*time.Hour)
+		slept := fmt.Sprintf(`{"t":%q,"kind":"sleep","package":"com.mi.health","label":"Mi Fitness","end":%q,"record_id":"s%d","modified_ms":1}`, from.Format(time.RFC3339), to.Format(time.RFC3339), days)
+		healthBatch(t, a, fmt.Sprintf("h%d", days), slept)
+	}
+	for last, want := range map[int][]int{1: {1}, 2: {23, 1}, 3: {70, 23, 1}, 9: {70, 23, 1}} {
+		journal, err := a.Journal(ctx, testChatID, models.JournalQuery{Kinds: []string{logic.JournalSleep}, Last: last})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []int
+		for _, e := range journal.Entries {
+			got = append(got, int(time.Since(e.At).Hours()/24+0.5))
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("last %d: nights %v days ago, want %v\n%s", last, got, want, journal.Text)
+		}
+	}
+	journal, err := a.Journal(ctx, testChatID, models.JournalQuery{Kinds: []string{logic.JournalMeal}, Last: 1})
+	if err != nil || len(journal.Entries) != 0 || time.Since(journal.From) < 90*24*time.Hour {
+		t.Errorf("nothing was eaten, yet the journal says %+v, %v", journal, err)
 	}
 }
 

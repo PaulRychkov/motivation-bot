@@ -19,6 +19,11 @@ func (t *Tables) MarkedIn(name, said string) bool {
 	return len(own) == 0 || coverage(contentWords(name), own) >= sameStem || WordsOfMark(name, strings.Join(t.Unknown(said), " ")) != ""
 }
 
+func (t *Tables) MarkByName(name, said string) string {
+	unknown := slices.DeleteFunc(t.Unknown(name), t.vocabulary.misspelt)
+	return WordsOfMark(said, strings.Join(unknown, " "))
+}
+
 func WordsOfMark(text, brand string) string {
 	marks := contentWords(brand)
 	var out []string

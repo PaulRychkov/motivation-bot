@@ -122,19 +122,38 @@ func windowHolds(numbers []foundNumber, anchor int, p printedFigures) bool {
 }
 
 func (p page) about(q Query, address string) bool {
-	if p.name == "" {
-		return mentionsBrand(p.text, q)
-	}
 	where, _, _ := strings.Cut(address, "?")
+	if p.name == "" {
+		return mentionsBrand(p.text+" "+where, q)
+	}
 	return mentionsBrand(p.name+" "+where, q)
 }
 
 func mentionsBrand(text string, q Query) bool {
-	squashed := squash(text)
+	squashed := sounded(text)
 	for _, name := range []string{q.Brand, q.Said} {
-		if needle := squash(name); needle != "" && strings.Contains(squashed, needle) {
+		if needle := sounded(name); needle != "" && strings.Contains(squashed, needle) {
 			return true
 		}
 	}
 	return false
+}
+
+var latinSounds = strings.NewReplacer(
+	"а", "a", "б", "b", "в", "v", "г", "g", "д", "d", "е", "e", "ж", "zh", "з", "z", "и", "i", "й", "i", "к", "k", "л", "l", "м", "m",
+	"н", "n", "о", "o", "п", "p", "р", "r", "с", "s", "т", "t", "у", "u", "ф", "f", "х", "h", "ц", "ts", "ч", "ch", "ш", "sh", "щ", "sh",
+	"ъ", "", "ы", "i", "ь", "", "э", "e", "ю", "iu", "я", "ia",
+	"ck", "k", "ch", "ch", "ph", "f", "c", "k", "q", "k", "w", "v", "x", "ks", "y", "i",
+)
+
+func sounded(text string) string {
+	var b strings.Builder
+	var last rune
+	for _, r := range latinSounds.Replace(squash(text)) {
+		if r != last {
+			b.WriteRune(r)
+		}
+		last = r
+	}
+	return b.String()
 }

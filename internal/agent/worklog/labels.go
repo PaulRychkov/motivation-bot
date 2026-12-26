@@ -62,6 +62,7 @@ var argLabels = map[string]string{
 	"kinds":                  "Виды событий",
 	"label":                  "Метка",
 	"least_minutes":          "Не короче, мин",
+	"last":                   "Сколько последних",
 	"limit":                  "Сколько",
 	"long_break_minutes":     "Длинный перерыв, мин",
 	"meal":                   "Запись о еде",

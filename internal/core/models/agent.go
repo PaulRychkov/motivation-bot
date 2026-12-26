@@ -315,6 +315,7 @@ type JournalQuery struct {
 	To           time.Time
 	Kinds        []string
 	LeastMinutes int
+	Last         int
 }
 
 type OutgoingMessage struct {

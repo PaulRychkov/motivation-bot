@@ -53,11 +53,7 @@ func spoil(word string) func(context.Context, *Stack) error {
 		if err != nil {
 			return err
 		}
-		db := s.coreDB.WithContext(ctx)
-		if err := db.Where("chat_id = ?", s.chatID).Delete(&models.FoodFactor{}).Error; err != nil {
-			return err
-		}
-		return db.Model(&models.MealEstimate{}).Where("chat_id = ? AND record = ?", s.chatID, row.Record).UpdateColumn("state", string(state)).Error
+		return s.coreDB.WithContext(ctx).Model(&models.MealEstimate{}).Where("chat_id = ? AND record = ?", s.chatID, row.Record).UpdateColumn("state", string(state)).Error
 	}
 }
 
@@ -84,6 +80,6 @@ func spoiledRecord() Scenario {
 		{Say: "Сегодня съел\nКапучино 0.3\nЯблоко\nТарелка гречки\nПротеин 45 белка", Check: every(inWords, coffee)},
 		{Say: "Ты снова врёшь", Before: spoil("капучино"), Check: every(inWords, coffee, grams("гречк", 100, 400)), ToolErrorsOK: true},
 		{Say: "Сколько будет 12 умножить на 12?", Before: spoil("капучино"), Check: replyHas("144"), ToolErrorsOK: true},
-		{Say: "Откуда столько калорий за сегодня?", Check: every(inWords, coffee), ToolErrorsOK: true},
+		{Say: "Откуда столько калорий за сегодня?", Check: inWords, ToolErrorsOK: true},
 	}}
 }

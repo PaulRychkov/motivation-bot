@@ -23,15 +23,6 @@ type MealEstimate struct {
 	UpdatedAt   time.Time      `json:"updated_at"`
 }
 
-type FoodFactor struct {
-	ChatID    int64     `gorm:"primaryKey;autoIncrement:false" json:"chat_id"`
-	Scope     string    `gorm:"primaryKey" json:"scope"`
-	Key       string    `gorm:"primaryKey" json:"key"`
-	LogFactor float64   `gorm:"not null" json:"log_factor"`
-	Weight    float64   `gorm:"not null" json:"weight"`
-	UpdatedAt time.Time `json:"updated_at"`
-}
-
 type Macros struct {
 	Kcal    float64 `json:"kcal"`
 	Protein float64 `json:"protein"`
@@ -50,19 +41,14 @@ type MealReviseItem struct {
 	Name    string  `json:"name"`
 	Verdict string  `json:"verdict,omitempty"`
 	Grams   float64 `json:"grams,omitempty"`
-	Amount  string  `json:"amount,omitempty"`
-	Generic string  `json:"generic,omitempty"`
 	Remove  bool    `json:"remove,omitempty"`
 
-	Brand  string             `json:"brand,omitempty"`
-	Label  ProductLabel       `json:"label,omitzero"`
-	Per100 map[string]float64 `json:"per_100,omitempty"`
-	PieceG float64            `json:"piece_g,omitempty"`
-	PackG  float64            `json:"pack_g,omitempty"`
-}
-
-func (i MealReviseItem) Reread() bool {
-	return i.Remove || i.Amount != "" || i.Generic != "" || i.Brand != "" || i.PieceG > 0 || i.PackG > 0
+	Amount    string             `json:"amount,omitempty"`
+	Generic   string             `json:"generic,omitempty"`
+	Brand     string             `json:"brand,omitempty"`
+	Label     ProductLabel       `json:"label,omitzero"`
+	Per100    map[string]float64 `json:"per_100,omitempty"`
+	Appraisal *Appraisal         `json:"appraisal,omitempty"`
 }
 
 type MealLine struct {
@@ -76,14 +62,23 @@ type MealLine struct {
 	Fat     float64  `json:"fat"`
 	Carbs   float64  `json:"carbs"`
 	Basis   string   `json:"basis"`
-	Judged  bool     `json:"-"`
+
+	Low     float64            `json:"low,omitempty"`
+	High    float64            `json:"high,omitempty"`
+	Weighed bool               `json:"weighed,omitempty"`
+	Label   ProductLabel       `json:"label,omitzero"`
+	Per100  map[string]float64 `json:"per_100,omitempty"`
+	Cafe    bool               `json:"cafe,omitempty"`
+	Known   *KnownDish         `json:"known,omitempty"`
 }
 
-type MealFaults struct {
-	Wrong   []string
-	Foreign []string
-	Misread []string
-	Unseen  []string
+type KnownDish struct {
+	Date    string  `json:"date"`
+	Said    string  `json:"said,omitempty"`
+	Grams   float64 `json:"grams"`
+	Kcal    float64 `json:"kcal"`
+	Weighed bool    `json:"weighed,omitempty"`
+	Judged  bool    `json:"judged,omitempty"`
 }
 
 type MealRevise struct {

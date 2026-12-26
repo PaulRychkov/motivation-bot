@@ -388,29 +388,6 @@ func TestPhotoRangeWithOneBoundIsCompleted(t *testing.T) {
 	}
 }
 
-func TestPersonalFactorsApplyOnceToPhotoEvidence(t *testing.T) {
-	factors := FactorSet{All: Factor{Log: math.Log(1.2), Weight: 1}}
-	est := &Estimator{Tables: defaultTables(t), Factors: factors}
-	line := Line{Name: "рис", Group: "refined_grains", State: "boiled", Guess: 200, GuessLow: 150, GuessHigh: 300}
-	it := est.Estimate(context.Background(), []Line{line}).Items[0]
-	if !near(it.Factor, 1.2, 1e-9) || !near(it.Kcal()/it.BaseKcal, 1.2, 0.01) {
-		t.Errorf("factor %v, kcal %v, base %v", it.Factor, it.Kcal(), it.BaseKcal)
-	}
-	plain := (&Estimator{Tables: defaultTables(t)}).Estimate(context.Background(), []Line{line}).Items[0]
-	if plain.Factor != 1 || !near(plain.Kcal(), it.BaseKcal, 0.01) {
-		t.Errorf("plain %+v, with factor base %v", plain, it.BaseKcal)
-	}
-}
-
-func TestStatedPackWeightIsNotShiftedByPersonalFactors(t *testing.T) {
-	factors := FactorSet{All: Factor{Log: math.Log(1.2), Weight: 1}}
-	est := &Estimator{Tables: defaultTables(t), Factors: factors}
-	it := est.Estimate(context.Background(), []Line{{Name: "йогурт", Group: "dairy", Grams: 330}}).Items[0]
-	if it.Evidence != EvidenceStated || it.Grams.Mid != 330 || it.Factor != 1 {
-		t.Errorf("item %+v", it)
-	}
-}
-
 func TestOilSeenOnAReadyDishIsPartOfItsRecipe(t *testing.T) {
 	items := `{"id":"a","name_ru":"пицца с ветчиной","group":"ready_dishes","state":"fried","photo":1,"grams":{"likely":270},"visible_fat":"glossy"},
 {"id":"b","name_ru":"брокколи жареная","group":"vegetables_other","state":"fried","photo":1,"grams":{"likely":90},"visible_fat":"glossy"}`

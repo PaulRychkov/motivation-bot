@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"strconv"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,13 +23,11 @@ import (
 )
 
 const (
-	factorWindowDays   = 180
 	openEstimateWindow = 24 * time.Hour
 	historyDays        = 45
 	foodSearchTimeout  = 3 * time.Second
 	dayLayout          = "2006-01-02"
 	verdictRevised     = "revised"
-	correctionTold     = 0.03
 )
 
 type foodCatalogue struct{ tasks *tasksclient.Client }
@@ -50,7 +48,12 @@ func (c foodCatalogue) Search(ctx context.Context, query string, limit int) ([]p
 	return out, nil
 }
 
-func (a *App) pastPortions(ctx context.Context, chatID int64, skip string, before time.Time) portion.History {
+type pastMeal struct {
+	date string
+	est  *portion.Estimate
+}
+
+func (a *App) pastMeals(ctx context.Context, chatID int64, skip string, before time.Time) []pastMeal {
 	var rows []models.MealEstimate
 	err := a.DB.WithContext(ctx).
 		Where("chat_id = ? AND record <> ? AND recorded_at >= ? AND recorded_at <= ?", chatID, skip, before.UTC().AddDate(0, 0, -historyDays), before.UTC()).
@@ -59,15 +62,42 @@ func (a *App) pastPortions(ctx context.Context, chatID int64, skip string, befor
 		a.Log.Warn("прошлые порции", zap.Error(err))
 		return nil
 	}
-	list := make([]*portion.Estimate, 0, len(rows))
+	out := make([]pastMeal, 0, len(rows))
 	for _, row := range rows {
 		var est portion.Estimate
 		if err := json.Unmarshal(row.State, &est); err != nil {
 			continue
 		}
-		list = append(list, &est)
+		out = append(out, pastMeal{date: row.Date, est: &est})
+	}
+	return out
+}
+
+func historyOf(past []pastMeal) portion.History {
+	list := make([]*portion.Estimate, len(past))
+	for i, meal := range past {
+		list[i] = meal.est
 	}
 	return portion.NewEstimateHistory(list)
+}
+
+func knownDish(past []pastMeal, dish string) *models.KnownDish {
+	if dish == "" {
+		return nil
+	}
+	for _, meal := range past {
+		for _, it := range meal.est.Items {
+			measured := it.Evidence == portion.EvidenceAppraised || it.Evidence.Stated()
+			if it.Dish != dish || it.Grams.Mid <= 0 || !measured {
+				continue
+			}
+			return &models.KnownDish{
+				Date: meal.date, Said: it.Words(), Grams: math.Round(it.Grams.Mid), Kcal: math.Round(it.Kcal()),
+				Weighed: it.Evidence.Stated(), Judged: meal.est.Judged(it.Name),
+			}
+		}
+	}
+	return nil
 }
 
 func (a *App) estimator(ctx context.Context, chatID int64, skip string, before time.Time) (*portion.Estimator, error) {
@@ -76,104 +106,8 @@ func (a *App) estimator(ctx context.Context, chatID int64, skip string, before t
 		return nil, fmt.Errorf("таблицы порций: %w", err)
 	}
 	return &portion.Estimator{
-		Tables: tables, Foods: foodCatalogue{a.Tasks}, History: a.pastPortions(ctx, chatID, skip, before),
-		Factors: a.factorsBesides(ctx, chatID, skip), SearchTimeout: foodSearchTimeout,
+		Tables: tables, Foods: foodCatalogue{a.Tasks}, History: historyOf(a.pastMeals(ctx, chatID, skip, before)), SearchTimeout: foodSearchTimeout,
 	}, nil
-}
-
-func (a *App) foodFactors(ctx context.Context, db *gorm.DB, chatID int64) portion.FactorSet {
-	set := portion.FactorSet{Groups: map[portion.Group]portion.Factor{}, Dishes: map[string]portion.Factor{}}
-	var rows []models.FoodFactor
-	if err := db.WithContext(ctx).Where("chat_id = ?", chatID).Find(&rows).Error; err != nil {
-		a.Log.Warn("поправки порций", zap.Error(err))
-		return set
-	}
-	for _, r := range rows {
-		f := portion.Factor{Log: r.LogFactor, Weight: r.Weight, At: r.UpdatedAt}
-		switch r.Scope {
-		case portion.ScopeAll:
-			set.All = f
-		case portion.ScopeGroup:
-			set.Groups[portion.Group(r.Key)] = f
-		case portion.ScopeDish:
-			set.Dishes[r.Key] = f
-		}
-	}
-	return set
-}
-
-func (a *App) factorsBesides(ctx context.Context, chatID int64, record string) portion.FactorSet {
-	if record == "" {
-		return a.foodFactors(ctx, a.DB, chatID)
-	}
-	now := time.Now().UTC()
-	taught, err := a.contributions(ctx, a.DB, chatID, record, now)
-	if err != nil {
-		a.Log.Warn("поправки порций", zap.Error(err))
-		return portion.FactorSet{}
-	}
-	return portion.FitFactors(taught, now)
-}
-
-func (a *App) contributions(ctx context.Context, db *gorm.DB, chatID int64, besides string, now time.Time) ([]portion.Contribution, error) {
-	var rows []models.MealEstimate
-	if err := db.WithContext(ctx).Where("chat_id = ? AND record <> ? AND revised = ? AND updated_at >= ?", chatID, besides, true, now.AddDate(0, 0, -factorWindowDays)).Find(&rows).Error; err != nil {
-		return nil, fmt.Errorf("оценки еды: %w", err)
-	}
-	var out []portion.Contribution
-	for _, row := range rows {
-		var est portion.Estimate
-		if err := json.Unmarshal(row.State, &est); err != nil {
-			a.Log.Warn("оценка еды не читается", zap.String("record", row.Record), zap.Error(err))
-			continue
-		}
-		out = append(out, est.Contributions(row.UpdatedAt)...)
-	}
-	return out, nil
-}
-
-func (a *App) RefitFactors(ctx context.Context) {
-	var chats []int64
-	if err := a.DB.WithContext(ctx).Model(&models.MealEstimate{}).Distinct().Pluck("chat_id", &chats).Error; err != nil {
-		a.Log.Warn("поправки порций", zap.Error(err))
-		return
-	}
-	for _, chatID := range chats {
-		if err := a.refitFactors(ctx, a.DB, chatID); err != nil {
-			a.Log.Warn("поправки порций", zap.Error(err))
-		}
-	}
-}
-
-func (a *App) refitFactors(ctx context.Context, db *gorm.DB, chatID int64) error {
-	now := time.Now().UTC()
-	taught, err := a.contributions(ctx, db, chatID, "", now)
-	if err != nil {
-		return err
-	}
-	set := portion.FitFactors(taught, now)
-	var out []models.FoodFactor
-	add := func(scope, key string, f portion.Factor) {
-		if f.Weight > 0 {
-			out = append(out, models.FoodFactor{ChatID: chatID, Scope: scope, Key: key, LogFactor: f.Log, Weight: f.Weight, UpdatedAt: now})
-		}
-	}
-	add(portion.ScopeAll, portion.ScopeAll, set.All)
-	for g, f := range set.Groups {
-		add(portion.ScopeGroup, string(g), f)
-	}
-	for d, f := range set.Dishes {
-		add(portion.ScopeDish, d, f)
-	}
-	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("chat_id = ?", chatID).Delete(&models.FoodFactor{}).Error; err != nil {
-			return fmt.Errorf("поправки порций: %w", err)
-		}
-		if len(out) == 0 {
-			return nil
-		}
-		return tx.Create(&out).Error
-	})
 }
 
 func (a *App) loadEstimate(ctx context.Context, db *gorm.DB, chatID int64, record string) (*portion.Estimate, bool, error) {
@@ -223,7 +157,7 @@ func (a *App) dropEstimate(ctx context.Context, db *gorm.DB, chatID int64, recor
 	if err := db.WithContext(ctx).Where("chat_id = ? AND record = ?", chatID, record).Delete(&models.MealEstimate{}).Error; err != nil {
 		return fmt.Errorf("оценка еды: %w", err)
 	}
-	return a.refitFactors(ctx, db, chatID)
+	return nil
 }
 
 func mealItems(items []portion.Item) []forms.Item {
@@ -231,20 +165,14 @@ func mealItems(items []portion.Item) []forms.Item {
 	for _, it := range items {
 		out = append(out, forms.Item{
 			Name: it.Name, Grams: math.Round(it.Grams.Mid), FoodID: it.FoodID, Basis: basisOf(it),
-			Estimated: !it.Evidence.Stated(), Approx: it.Approx, Nutrients: map[string]float64(it.Nutrients()),
+			Estimated: !it.Evidence.Stated(), Approx: it.Approx, Nutrients: forms.WholeNutrients(it.Nutrients()),
 		})
 	}
 	return out
 }
 
 func basisOf(it portion.Item) string {
-	parts := []string{it.Basis}
-	if times := it.Corrected(); math.Abs(times-1) >= correctionTold {
-		parts = append(parts, fmt.Sprintf("личная поправка ×%s по твоим прошлым отзывам о порциях", strings.Replace(strconv.FormatFloat(times, 'f', 2, 64), ".", ",", 1)))
-	}
-	if it.Origin != "" {
-		parts = append(parts, it.Origin)
-	}
+	parts := slices.DeleteFunc([]string{it.Basis, it.Origin}, func(part string) bool { return part == "" })
 	return strings.Join(parts, "; ")
 }
 
@@ -291,16 +219,15 @@ func (a *App) saveMealForm(ctx context.Context, db *gorm.DB, p models.ChatProfil
 		return err
 	}
 	syncEstimate(est, f, time.Now().UTC())
-	if err := a.storeEstimate(ctx, db, p.ChatID, f, est); err != nil {
-		return err
-	}
-	return a.refitFactors(ctx, db, p.ChatID)
+	return a.storeEstimate(ctx, db, p.ChatID, f, est)
 }
+
+func changesRow(it models.MealReviseItem) bool { return it.Remove || it.Appraisal != nil }
 
 func revisionFrom(in models.MealRevise) portion.Revision {
 	out := portion.Revision{Verdict: portion.Verdict(in.Verdict), TotalKcal: in.TotalKcal}
 	for _, it := range in.Items {
-		if it.Reread() {
+		if changesRow(it) {
 			continue
 		}
 		out.Items = append(out.Items, portion.ItemRevision{Name: it.Name, Verdict: portion.Verdict(it.Verdict), Grams: it.Grams})
@@ -308,10 +235,10 @@ func revisionFrom(in models.MealRevise) portion.Revision {
 	return out
 }
 
-func rereadOf(in models.MealRevise) []models.MealReviseItem {
+func rowChangesOf(in models.MealRevise) []models.MealReviseItem {
 	var out []models.MealReviseItem
 	for _, it := range in.Items {
-		if it.Reread() {
+		if changesRow(it) {
 			out = append(out, it)
 		}
 	}
@@ -326,11 +253,26 @@ func mealLines(items []portion.Item) []models.MealLine {
 	out := make([]models.MealLine, 0, len(items))
 	for _, it := range items {
 		n := it.Nutrients()
-		out = append(out, models.MealLine{
+		line := models.MealLine{
 			Name: it.Name, Grams: math.Round(it.Grams.Mid), Kcal: math.Round(n[portion.Kcal]), Protein: math.Round(n[portion.Protein]),
 			Fat: math.Round(n[portion.Fat]), Carbs: math.Round(n[portion.Carbs]), Basis: basisOf(it), Flags: it.Flags,
 			Brand: it.Marked(), Said: it.Words(),
-		})
+			Low: math.Round(it.Grams.Low), High: math.Round(it.Grams.High), Weighed: it.Evidence.Stated(), Per100: macrosPer100(it.Per100),
+		}
+		if it.Told != nil {
+			line.Label, line.Cafe = models.ProductLabel(it.Told.Label), it.Told.Cafe
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+func macrosPer100(n portion.Nutrients) map[string]float64 {
+	out := map[string]float64{}
+	for _, key := range []string{portion.Kcal, portion.Protein, portion.Fat, portion.Carbs, portion.Fiber} {
+		if v, ok := n[key]; ok {
+			out[key] = v
+		}
 	}
 	return out
 }
@@ -342,29 +284,52 @@ func possible(tables *portion.Tables, items []portion.Item) error {
 	return nil
 }
 
-func (a *App) rereadItems(ctx context.Context, chatID int64, est *portion.Estimate, record string, items []models.MealReviseItem, now time.Time) error {
-	for _, it := range items {
-		i, err := est.Find(it.Name)
+func reworded(was portion.Item, in models.MealReviseItem) portion.Line {
+	line := was.AsTold()
+	if in.Amount != "" {
+		line.Amount, line.Grams, line.Count = in.Amount, 0, 0
+		line.Guess, line.GuessLow, line.GuessHigh = 0, 0, 0
+	}
+	if in.Brand != "" {
+		line.Brand = in.Brand
+	}
+	if in.Generic != "" {
+		line.Generic = in.Generic
+		line.Group, line.State, line.English, line.Query, line.Label, line.Per100 = "", "", "", "", portion.Label{}, nil
+	}
+	if in.Label != (models.ProductLabel{}) {
+		line.Label, line.Per100 = portion.Label(in.Label), nil
+	}
+	if len(in.Per100) > 0 {
+		line.Per100 = portion.Nutrients(in.Per100)
+	}
+	line.Appraisal = (*portion.Appraisal)(in.Appraisal)
+	return line
+}
+
+func (a *App) changeRows(ctx context.Context, chatID int64, est *portion.Estimate, record string, changes []models.MealReviseItem, now time.Time) error {
+	if len(changes) == 0 {
+		return nil
+	}
+	reader, err := a.estimator(ctx, chatID, record, now)
+	if err != nil {
+		return err
+	}
+	for _, change := range changes {
+		i, err := est.Find(change.Name)
 		if err != nil {
 			return fmt.Errorf("%w: %v", models.ErrInvalid, err)
 		}
-		if it.Remove {
+		if change.Remove {
 			est.Forget(i)
 			continue
 		}
-		reader, err := a.estimator(ctx, chatID, record, now)
-		if err != nil {
-			return err
-		}
-		est.Reread(i, portion.Reading{
-			Amount: it.Amount, Generic: it.Generic, Brand: it.Brand, Label: portion.Label(it.Label), Per100: portion.Nutrients(it.Per100),
-			PieceGuess: it.PieceG, PackGuess: it.PackG,
-		}, func(line portion.Line) portion.Item { return reader.Estimate(ctx, []portion.Line{line}).Items[0] }, now)
+		est.Replace(i, reader.Estimate(ctx, []portion.Line{reworded(est.Items[i], change)}).Items[0], now)
 	}
 	return nil
 }
 
-func (a *App) reviseMealForm(ctx context.Context, db *gorm.DB, p models.ChatProfile, f *forms.Meal, rev portion.Revision, reread []models.MealReviseItem) (portion.Change, *portion.Estimate, error) {
+func (a *App) reviseMealForm(ctx context.Context, db *gorm.DB, p models.ChatProfile, f *forms.Meal, rev portion.Revision, changes []models.MealReviseItem) (portion.Change, *portion.Estimate, error) {
 	tables, err := portion.DefaultTables()
 	if err != nil {
 		return portion.Change{}, nil, fmt.Errorf("таблицы порций: %w", err)
@@ -383,7 +348,7 @@ func (a *App) reviseMealForm(ctx context.Context, db *gorm.DB, p models.ChatProf
 		est = estimateOfMeal(tables, f)
 	}
 	before := est.Totals()
-	if err := a.rereadItems(ctx, p.ChatID, est, f.Record, reread, now); err != nil {
+	if err := a.changeRows(ctx, p.ChatID, est, f.Record, changes, now); err != nil {
 		return portion.Change{}, nil, err
 	}
 	change := portion.Change{Before: before, After: est.Totals()}
@@ -391,7 +356,7 @@ func (a *App) reviseMealForm(ctx context.Context, db *gorm.DB, p models.ChatProf
 		f.Drop()
 		return change, est, a.saveMealForm(ctx, db, p, f)
 	}
-	if len(reread) == 0 || rev.Verdict != "" || rev.TotalKcal > 0 || len(rev.Items) > 0 {
+	if len(changes) == 0 || rev.Verdict != "" || rev.TotalKcal > 0 || len(rev.Items) > 0 {
 		if change, err = est.Revise(rev, now); err != nil {
 			return portion.Change{}, nil, fmt.Errorf("%w: %v", models.ErrInvalid, err)
 		}
@@ -404,10 +369,7 @@ func (a *App) reviseMealForm(ctx context.Context, db *gorm.DB, p models.ChatProf
 	if err := a.saveMeal(ctx, f); err != nil {
 		return portion.Change{}, nil, err
 	}
-	if err := a.storeEstimate(ctx, db, p.ChatID, f, est); err != nil {
-		return portion.Change{}, nil, err
-	}
-	return change, est, a.refitFactors(ctx, db, p.ChatID)
+	return change, est, a.storeEstimate(ctx, db, p.ChatID, f, est)
 }
 
 func (a *App) reviseFromButton(ctx context.Context, db *gorm.DB, p models.ChatProfile, f *forms.Meal) error {
@@ -464,7 +426,7 @@ func (a *App) ReviseMeal(ctx context.Context, chatID int64, in models.MealRevise
 			return fmt.Errorf("%w: это не запись о еде", models.ErrInvalid)
 		}
 		meal.Show()
-		change, est, err := a.reviseMealForm(ctx, tx, p, meal, revisionFrom(in), rereadOf(in))
+		change, est, err := a.reviseMealForm(ctx, tx, p, meal, revisionFrom(in), rowChangesOf(in))
 		if err != nil {
 			return err
 		}
@@ -505,11 +467,15 @@ func revisionCard(meal *forms.Meal, est *portion.Estimate, change portion.Change
 	return out
 }
 
-func (a *App) OpenEstimate(ctx context.Context, chatID int64) (models.OpenEstimate, bool, error) {
+func (a *App) OpenEstimate(ctx context.Context, chatID int64, record string) (models.OpenEstimate, bool, error) {
+	query := a.DB.WithContext(ctx).Where("chat_id = ?", chatID)
+	if record == "" {
+		query = query.Where("updated_at >= ?", time.Now().UTC().Add(-openEstimateWindow))
+	} else {
+		query = query.Where("record = ?", record)
+	}
 	var rows []models.MealEstimate
-	err := a.DB.WithContext(ctx).Where("chat_id = ? AND updated_at >= ?", chatID, time.Now().UTC().Add(-openEstimateWindow)).
-		Order("updated_at DESC").Limit(1).Find(&rows).Error
-	if err != nil {
+	if err := query.Order("updated_at DESC").Limit(1).Find(&rows).Error; err != nil {
 		return models.OpenEstimate{}, false, fmt.Errorf("оценка еды: %w", err)
 	}
 	if len(rows) == 0 {
@@ -520,11 +486,15 @@ func (a *App) OpenEstimate(ctx context.Context, chatID int64) (models.OpenEstima
 	if err := json.Unmarshal(row.State, &est); err != nil {
 		return models.OpenEstimate{}, false, fmt.Errorf("оценка еды %s: %w", row.Record, err)
 	}
+	lines, past := mealLines(est.Items), a.pastMeals(ctx, chatID, row.Record, row.RecordedAt)
+	for i, it := range est.Items {
+		lines[i].Known = knownDish(past, it.Dish)
+	}
 	totals := est.Totals()
 	out := models.OpenEstimate{
 		Record: row.Record, Number: models.MealNumber(row.Record), Date: row.Date, RecordedAt: row.RecordedAt, MadeAt: row.CreatedAt, RevisedAt: row.UpdatedAt,
 		Title: row.Title, Kcal: totals.Kcal, Protein: totals.Protein, Fat: totals.Fat, Carbs: totals.Carbs,
-		FirstKcal: row.FirstKcal, Closed: row.Closed, Verdicts: []models.EstimateVerdict{}, Lines: mealLines(est.Items),
+		FirstKcal: row.FirstKcal, Closed: row.Closed, Verdicts: []models.EstimateVerdict{}, Lines: lines,
 		Beside: a.mealsBesideShown(ctx, row.Date, row.Record),
 	}
 	if out.Title == "" {

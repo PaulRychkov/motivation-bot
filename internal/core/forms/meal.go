@@ -2,7 +2,9 @@ package forms
 
 import (
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -38,6 +40,18 @@ type Item struct {
 	Estimated bool               `json:"estimated,omitempty"`
 	Approx    bool               `json:"approx,omitempty"`
 	Nutrients map[string]float64 `json:"nutrients"`
+}
+
+var shownNutrients = []string{"kcal", "protein", "fat", "carbs", "fiber"}
+
+func WholeNutrients(nutrients map[string]float64) map[string]float64 {
+	out := maps.Clone(nutrients)
+	for _, key := range shownNutrients {
+		if v, known := out[key]; known {
+			out[key] = math.Round(v)
+		}
+	}
+	return out
 }
 
 func (i *Item) weigh(grams float64) {
@@ -93,13 +107,18 @@ func (m *Meal) Answer() string {
 	if len(m.Items) == 0 {
 		return ""
 	}
+	sum := m.total()
+	return fmt.Sprintf("%s ккал · Б %s · Ж %s · У %s", number(sum["kcal"]), number(sum["protein"]), number(sum["fat"]), number(sum["carbs"]))
+}
+
+func (m *Meal) total() map[string]float64 {
 	sum := map[string]float64{}
 	for _, it := range m.Items {
-		for key, v := range it.Nutrients {
+		for key, v := range WholeNutrients(it.Nutrients) {
 			sum[key] += v
 		}
 	}
-	return fmt.Sprintf("%s ккал · Б %s · Ж %s · У %s", number(math.Round(sum["kcal"])), number(math.Round(sum["protein"])), number(math.Round(sum["fat"])), number(math.Round(sum["carbs"])))
+	return sum
 }
 
 func (m *Meal) Offer(dishes []Dish) { m.Dishes, m.Screen = dishes, screenPick }
@@ -216,16 +235,11 @@ func (m *Meal) pressItem(act string) (Event, error) {
 
 func (m *Meal) table() *Table {
 	t := &Table{Head: []string{"", "г", "ккал", "Б", "Ж", "У", "Кл"}}
-	total := Item{}
-	sum := map[string]float64{}
+	total := Item{Nutrients: m.total()}
 	for _, it := range m.Items {
 		t.Rows = append(t.Rows, it.cells(it.Name))
 		total.Grams += it.Grams
-		for key, v := range it.Nutrients {
-			sum[key] += v
-		}
 	}
-	total.Nutrients = sum
 	if len(m.Items) > 1 {
 		t.Total = total.cells("Итого")
 	}
@@ -238,7 +252,7 @@ func (i Item) cells(name string) []string {
 		grams = approxSign + grams
 	}
 	out := []string{name, grams}
-	for _, key := range []string{"kcal", "protein", "fat", "carbs", "fiber"} {
+	for _, key := range shownNutrients {
 		v, known := i.Nutrients[key]
 		if !known {
 			out = append(out, "?")
@@ -256,10 +270,8 @@ func (m *Meal) heading() string {
 			title = k.Title + ": " + title
 		}
 	}
-	if m.Clock != "" {
-		title = m.Clock + " " + title
-	}
-	return title
+	marks := slices.DeleteFunc(strings.Fields(m.Clock), func(mark string) bool { return strings.Contains(title, mark) })
+	return strings.Join(append(marks, title), " ")
 }
 
 func (m *Meal) View() View {

@@ -2,6 +2,7 @@ package portion
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strings"
@@ -21,6 +22,7 @@ const (
 	groupDensitySigma  = 0.25
 	anyDensitySigma    = 0.40
 	unitMatchLeast     = 0.6
+	wateryApart        = 0.07
 )
 
 type DensityRow struct {
@@ -46,6 +48,13 @@ const (
 	originGroup = "group"
 	originKind  = "kind"
 )
+
+func (d Density) weightOf(statedML float64) float64 {
+	if math.Abs(d.GramsPerML-1) <= wateryApart {
+		return statedML
+	}
+	return statedML * d.GramsPerML
+}
 
 func (t *Tables) readDensities(text string) error {
 	rows, err := parseTable(text)

@@ -161,10 +161,9 @@ func productName(q Query) string {
 }
 
 func foodOf(key string, q Query, g group, at time.Time) models.BrandFood {
-	source := g[0]
-	values := medianNutrition(g)
-	if confirmed := g.confirmed(); len(confirmed) > 0 {
-		source, values = confirmed[0], confirmed[0].Per100
+	source, values := g.source(), medianNutrition(g)
+	if source.Confirmed {
+		values = source.Per100
 	}
 	return models.BrandFood{
 		Key:        key,
@@ -207,8 +206,25 @@ func clipped(title string) string {
 	return string([]rune(title)[:titleRunesAtMost])
 }
 
+func (g group) source() candidate { return g.ordered()[0] }
+
+func (g group) ordered() group {
+	standing := func(c candidate) int {
+		switch {
+		case c.Confirmed:
+			return 0
+		case c.Named:
+			return 1
+		}
+		return 2
+	}
+	out := slices.Clone(g)
+	slices.SortStableFunc(out, func(a, b candidate) int { return standing(a) - standing(b) })
+	return out
+}
+
 func sourcesOf(g group) []string {
-	ordered := append(g.confirmed(), unconfirmed(g)...)
+	ordered := g.ordered()
 	var urls []string
 	for _, c := range ordered {
 		if !slices.Contains(urls, c.URL) {
@@ -216,16 +232,6 @@ func sourcesOf(g group) []string {
 		}
 	}
 	return urls
-}
-
-func unconfirmed(g group) group {
-	var out group
-	for _, c := range g {
-		if !c.Confirmed {
-			out = append(out, c)
-		}
-	}
-	return out
 }
 
 func medianNutrition(g group) nutrition {

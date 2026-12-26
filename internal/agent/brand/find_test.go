@@ -256,6 +256,20 @@ func TestClaimsThatFailVerificationNeverReachThePages(t *testing.T) {
 	}
 }
 
+func TestTheSourceIsThePageAboutTheBrand(t *testing.T) {
+	const neighbour = "<html><head><title>Milkis</title></head><body><h1>Milkis</h1></body></html>"
+	w := newWorld(t, answering(replyWith([]pageClaim{goodClaim("http://" + siteA + "/milkis"), goodClaim("http://" + siteB + "/zorvex")})))
+	w.site.serveHTML(siteA+"/milkis", neighbour)
+	w.site.serveHTML(siteB+"/zorvex", pageWithoutNumbers)
+	food, ok, err := w.finder.Find(context.Background(), zorvexQuery())
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if food.Source != "http://"+siteB+"/zorvex" || len(food.Sources) != 2 || food.Sources[0] != food.Source {
+		t.Errorf("the page about the brand was expected first: %+v", food)
+	}
+}
+
 func TestPageWithoutTheBrandIsNotConfirmed(t *testing.T) {
 	w := newWorld(t, answering(replyWith([]pageClaim{goodClaim("http://" + siteA + "/p")})))
 	w.site.serveHTML(siteA+"/p", "<html><body><p>Сухарики. Пищевая ценность на 100 г</p><p>Белки 12,5 Жиры 20 Углеводы 55 ккал 452</p></body></html>")

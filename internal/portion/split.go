@@ -14,7 +14,7 @@ var (
 )
 
 func (l Line) plain() bool {
-	return l.Grams == 0 && l.Count == 0 && l.Guess == 0 && l.Brand == "" && l.Query == "" && !l.Per100.Known() && !l.Label.Known()
+	return l.Appraisal == nil && l.Grams == 0 && l.Count == 0 && l.Guess == 0 && l.Brand == "" && l.Query == "" && !l.Per100.Known() && !l.Label.Known()
 }
 
 func (a Amount) usual() bool {

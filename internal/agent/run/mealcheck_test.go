@@ -2,144 +2,124 @@ package run
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/PaulRychkov/motivation-bot/internal/agent/appraise"
+	"github.com/PaulRychkov/motivation-bot/internal/agent/react"
+	"github.com/PaulRychkov/motivation-bot/internal/agent/skills"
+	"github.com/PaulRychkov/motivation-bot/internal/agent/tools"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
-var numbered = regexp.MustCompile(`(?m)^(\d+)\. ([^:\n]+):`)
-
-func dayOfFood(n int) []models.MealLine {
+func dayOfFood(n int) models.MealDraft {
 	lines := make([]models.MealLine, n)
 	for i := range lines {
-		lines[i] = models.MealLine{Name: fmt.Sprintf("еда %d", i+1), Grams: 100, Kcal: 200, Basis: "обычная порция, 100 г"}
+		lines[i] = models.MealLine{Name: fmt.Sprintf("еда %d", i+1)}
 	}
-	return lines
+	return models.MealDraft{Lines: lines}
 }
-
-func draftOf(lines []models.MealLine) models.MealDraft { return models.MealDraft{Lines: lines} }
 
 func asChecker(svc *Service) *turn {
-	return &turn{service: svc, attempt: &attempt{order: models.Order{Said: []string{"съел за день"}}, run: svc.tracer().Start(models.AgentRun{ChatID: testChat})}, said: "съел за день"}
-}
-
-func rulings(matter string, wrong map[string]string, skipped ...string) (string, []string) {
-	var rows, names []string
-	for _, m := range numbered.FindAllStringSubmatch(matter, -1) {
-		names = append(names, m[2])
-		if !slices.Contains(skipped, m[2]) {
-			rows = append(rows, fmt.Sprintf(`{"row":%s,"wrong":%q,"foreign":%v}`, m[1], wrong[m[2]], strings.Contains(wrong[m[2]], "чужой")))
-		}
-	}
-	return `{"rows":[` + strings.Join(rows, ",") + `]}`, names
-}
-
-func TestEveryRowGetsItsOwnVerdict(t *testing.T) {
-	svc, llm, _ := stand(t, &fakeCore{})
-	wrong := map[string]string{"еда 2": "сказал 300 мл, в таблице 93 г", "еда 15": "чужой состав"}
-	var seen []string
-	most := 0
-	llm.table = func(matter string) string {
-		text, names := rulings(matter, wrong)
-		seen, most = append(seen, names...), max(most, len(names))
-		return text
-	}
-	check, lines := asChecker(svc), dayOfFood(15)
-	got, err := check.checkMeal(context.Background(), draftOf(lines))
-	if err != nil || len(seen) != 15 || most > rowsPerCheck {
-		t.Fatalf("%v, checked %d rows, %d at once", err, len(seen), most)
-	}
-	if len(got.Unseen) > 0 || !slices.Equal(got.Foreign, []string{"еда 15"}) || !slices.Equal(got.Wrong, []string{"еда 2: сказал 300 мл, в таблице 93 г", "еда 15: чужой состав"}) {
-		t.Errorf("faults %+v", got)
-	}
-
-	seen, wrong = nil, nil
-	lines[1].Grams, lines[1].Said = 300, "0.3"
-	got, err = check.checkMeal(context.Background(), draftOf(lines))
-	if err != nil || !slices.Equal(seen, []string{"еда 2 [слова о количестве"}) && !slices.Equal(seen, []string{"еда 2"}) {
-		t.Errorf("%v, only the corrected row had to be read again, read %q", err, seen)
-	}
-	if !slices.Equal(got.Wrong, []string{"еда 15: чужой состав"}) {
-		t.Errorf("the row nobody corrected is still wrong: %+v", got)
-	}
-}
-
-func TestARowWithoutAVerdictIsAskedAgainAndNeverPassesSilently(t *testing.T) {
-	svc, llm, _ := stand(t, &fakeCore{})
-	silent := 0
-	llm.table = func(matter string) string {
-		text, names := rulings(matter, nil, "еда 3", "еда 6")
-		if slices.Contains(names, "еда 3") {
-			silent++
-		}
-		if slices.Equal(names, []string{"еда 6"}) {
-			text, _ = rulings(matter, nil)
-		}
-		return text
-	}
-	got, err := asChecker(svc).checkMeal(context.Background(), draftOf(dayOfFood(7)))
-	if err != nil || silent != rowTries || len(got.Wrong) > 0 || !slices.Equal(got.Unseen, []string{"еда 3"}) {
-		t.Errorf("%v, asked %d times, %+v", err, silent, got)
+	return &turn{
+		service: svc, model: "main", said: "съел за день",
+		attempt: &attempt{order: models.Order{Said: []string{"съел за день"}}, run: svc.tracer().Start(models.AgentRun{ChatID: testChat})},
 	}
 }
 
 func TestAMissingFoodIsFoundByTheListCheck(t *testing.T) {
 	svc, llm, _ := stand(t, &fakeCore{})
-	llm.foods = `{"wrong":["кетчупа нет в записи"]}`
+	llm.foods = `{"wrong":[{"row":2,"fault":"раздели на суп; хлеб"},{"row":0,"fault":"кетчупа нет"}]}`
 	marked := dayOfFood(1)
-	marked[0].Brand = "Doritos"
-	if key := foodsKey(draftOf(marked)); key == foodsKey(draftOf(dayOfFood(1))) || !strings.Contains(key, "марка: Doritos") {
+	marked.Lines[0].Brand = "Doritos"
+	if key := foodsKey(marked); key == foodsKey(dayOfFood(1)) || !strings.Contains(key, "марка: Doritos") {
 		t.Errorf("the list check does not see the mark: %q", key)
 	}
-	llm.table = func(matter string) string {
-		text, _ := rulings(matter, nil)
-		return text
-	}
-	got, err := asChecker(svc).checkMeal(context.Background(), draftOf(dayOfFood(2)))
-	if err != nil || !slices.Equal(got.Wrong, []string{"кетчупа нет в записи"}) {
+	got, err := asChecker(svc).checkList(context.Background(), dayOfFood(2))
+	if err != nil || !slices.Equal(got.Wrong, []string{"строка «еда 2»: раздели на суп; хлеб"}) || len(got.Missed) != 0 {
 		t.Errorf("%v, %+v", err, got)
 	}
 }
 
-func TestARowHeHasJudgedIsNotComparedAndOnlySpokenAmountsAreMisread(t *testing.T) {
+func TestEveryFoodHeNamedHasItsOwnRow(t *testing.T) {
 	svc, llm, _ := stand(t, &fakeCore{})
-	llm.table = func(matter string) string {
-		_, names := rulings(matter, nil)
-		wrong := map[string]string{}
-		for _, name := range names {
-			wrong[name] = "должно быть заметно меньше"
+	draft := models.MealDraft{Lines: []models.MealLine{{Name: "капучино", Said: "0.3"}, {Name: "капучино", Said: "стакан"}}}
+	for answer, want := range map[string][]string{
+		`{"foods":[{"words":"капучино 0.3","means":"капучино","row":1},{"words":"0.3 др пеппер","means":"Dr Pepper","row":0}],"wrong":[]}`: {
+			"строка «капучино»: такой еды он не называл", "он написал «0.3 др пеппер», это Dr Pepper: такой строки нет"},
+		`{"foods":[{"words":"капучино 0.3","means":"капучино","row":1},{"words":"ещё один","means":"капучино","row":2}],"wrong":[]}`: nil,
+	} {
+		llm.foods = answer
+		llm.read = `{"foods":[{"words":"0.3 др пеппер","odd":"др: сокращение","food":"Dr Pepper 0,3 л","brand":"Dr Pepper"}]}`
+		got, err := asChecker(svc).checkList(context.Background(), draft)
+		if err != nil || !slices.Equal(got.Wrong, want) || len(got.Missed) != 0 {
+			t.Errorf("%v, %+v", err, got)
 		}
-		text, _ := rulings(matter, wrong)
-		return text
 	}
-	lines := dayOfFood(3)
-	lines[0].Judged, lines[1].Said = true, "полпорции"
-	got, err := asChecker(svc).checkMeal(context.Background(), draftOf(lines))
-	if err != nil {
-		t.Fatal(err)
+	if last := llm.listed[len(llm.listed)-1]; !strings.Contains(last, "2. капучино [без марки] [его слова о количестве: стакан]") {
+		t.Errorf("the check does not see the words of the row: %q", last)
+	} else if !strings.Contains(last, "## Прочитано без списка\n- «0.3 др пеппер» — Dr Pepper 0,3 л [марка: Dr Pepper]; др: сокращение") {
+		t.Errorf("the check does not see how his words were read: %q", last)
 	}
-	if len(got.Wrong) != 2 || strings.Contains(strings.Join(got.Wrong, ";"), lines[0].Name) || len(got.Unseen) != 0 {
-		t.Errorf("a judged row was weighed again: %+v", got)
+}
+
+func TestARowUnderAnotherNameIsReplaced(t *testing.T) {
+	svc, llm, _ := stand(t, &fakeCore{})
+	llm.read = `{"foods":[{"words":"чай 0.3","food":"чай","amount":"0.3"},{"words":"0.5 бар жоми","food":"вода Боржоми","amount":"0.5","brand":"Боржоми"}]}`
+	llm.foods = `{"foods":[{"words":"чай 0.3","means":"чай","row":1},{"words":"0.5 бар жоми","means":"вода Боржоми","row":0}],"wrong":[{"row":2,"fault":"это Боржоми, а не чай"}]}`
+	got, err := asChecker(svc).checkList(context.Background(), models.MealDraft{Lines: []models.MealLine{{Name: "чай", Said: "0.3"}, {Name: "чай", Said: "0.5 бар жоми"}}})
+	if err != nil || len(got.Wrong) != 0 || len(got.Missed) != 1 || got.Missed[0].Instead != 2 || got.Missed[0].Brand != "Боржоми" {
+		t.Errorf("%v, %+v", err, got)
 	}
-	if !slices.Equal(got.Misread, []string{lines[1].Name}) {
-		t.Errorf("misread %v", got.Misread)
+}
+
+func TestAFoodLeftOutOfTheListIsNamedWithItsAmount(t *testing.T) {
+	svc, llm, _ := stand(t, &fakeCore{})
+	llm.read = `{"foods":[{"words":"мёд 10г","food":"мёд","amount":"10г"},{"words":"Орехи 20г","food":"орехи","amount":"20г","brand":""}]}`
+	llm.foods = `{"foods":[{"words":"мёд 10г","means":"мёд","row":1},{"words":"орехи 20г","means":"орехи","row":0},{"words":"чай","means":"чай","row":2},{"words":"сушка","means":"сушка","row":0}],"wrong":[]}`
+	got, err := asChecker(svc).checkList(context.Background(), models.MealDraft{Lines: []models.MealLine{{Name: "мёд"}, {Name: "чай"}}})
+	want := []models.MissedFood{
+		{FoodWords: models.FoodWords{Words: "Орехи 20г", Food: "орехи", Amount: "20г"}, After: 1},
+		{FoodWords: models.FoodWords{Words: "сушка", Food: "сушка", Amount: "сушка"}, After: 2},
+	}
+	if err != nil || len(got.Wrong) != 0 || !slices.Equal(got.Missed, want) {
+		t.Errorf("%v, %+v", err, got)
+	}
+}
+
+func TestHisWordsAreReadOnceAndBeforeTheListIsReady(t *testing.T) {
+	svc, llm, _ := stand(t, &fakeCore{})
+	llm.read = `{"foods":[{"words":"суп","food":"суп"}]}`
+	check := asChecker(svc)
+	check.box = svc.Skills.Box(tools.NewStatic())
+	open := react.Step{Kind: react.StepTool, Name: skills.OpenTool}
+	check.readAhead(context.Background(), open)
+	check.words.ahead.Wait()
+	if check.words.foods != nil {
+		t.Fatal("his words were read before a food skill was opened")
+	}
+	for _, s := range []string{"nutrition", "nutrition"} {
+		if _, _, err := check.box.Execute(context.Background(), skills.OpenTool, json.RawMessage(`{"name":"`+s+`"}`)); err != nil {
+			t.Fatal(err)
+		}
+		check.readAhead(context.Background(), open)
+	}
+	check.words.ahead.Wait()
+	llm.read = `{"foods":[]}`
+	if got := check.readWords(context.Background()); len(got) != 1 || got[0].Food != "суп" {
+		t.Errorf("read %+v", got)
 	}
 }
 
 func TestTheListCheckKnowsTheOtherMealsOfTheDay(t *testing.T) {
 	svc, llm, _ := stand(t, &fakeCore{})
-	llm.table = func(matter string) string {
-		text, _ := rulings(matter, nil)
-		return text
-	}
-	check, draft := asChecker(svc), draftOf(dayOfFood(1))
+	check, draft := asChecker(svc), dayOfFood(1)
 	draft.Beside = []models.DayMeal{{Number: "3c51ab20", Lines: []models.MealLine{{Name: "овсянка"}, {Name: "суп"}}}}
 	for range 2 {
-		if _, err := check.checkMeal(context.Background(), draft); err != nil {
+		if _, err := check.checkList(context.Background(), draft); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -147,7 +127,18 @@ func TestTheListCheckKnowsTheOtherMealsOfTheDay(t *testing.T) {
 		t.Errorf("the check read %q", llm.listed)
 	}
 	draft.Beside = nil
-	if _, err := check.checkMeal(context.Background(), draft); err != nil || len(llm.listed) != 2 {
+	if _, err := check.checkList(context.Background(), draft); err != nil || len(llm.listed) != 2 {
 		t.Errorf("%v, a verdict for another day was reused, asked %d times", err, len(llm.listed))
+	}
+}
+
+func TestPortionsAreAppraisedByTheMainModelWithItsOwnPrompt(t *testing.T) {
+	svc, llm, _ := stand(t, &fakeCore{})
+	got, err := asChecker(svc).appraise(context.Background(), appraise.Sheet{Said: "суп", Rows: []appraise.Row{{Name: "суп"}}})
+	if err != nil || len(got) != 1 || got[0].Grams != 150 || len(llm.weighed) != appraise.Opinions {
+		t.Fatalf("%v, %+v, asked %d times", err, got, len(llm.weighed))
+	}
+	if first := llm.weighed[0]; first.Model != "main" {
+		t.Errorf("asked %q", first.Model)
 	}
 }

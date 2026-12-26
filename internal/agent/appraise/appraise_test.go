@@ -1,0 +1,255 @@
+package appraise
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
+	"github.com/PaulRychkov/motivation-bot/internal/portion"
+)
+
+type model struct {
+	mu      sync.Mutex
+	asked   []openrouter.ChatRequest
+	answers []string
+	found   string
+	slow    time.Duration
+}
+
+func (m *model) ask(ctx context.Context, _ string, req openrouter.ChatRequest) (openrouter.Message, error) {
+	m.mu.Lock()
+	at := len(m.asked)
+	m.asked = append(m.asked, req)
+	searched := len(req.Tools) > 0
+	own := 0
+	for _, r := range m.asked[:at] {
+		if len(r.Tools) == 0 {
+			own++
+		}
+	}
+	m.mu.Unlock()
+	if searched {
+		if m.found == "" {
+			return openrouter.Message{}, errors.New("поиск не ответил")
+		}
+		return openrouter.Message{Content: m.found}, nil
+	}
+	answer := m.answers[min(own, len(m.answers)-1)]
+	if answer == "" {
+		select {
+		case <-ctx.Done():
+			return openrouter.Message{}, ctx.Err()
+		case <-time.After(m.slow):
+			return openrouter.Message{}, errors.New("нет ответа")
+		}
+	}
+	return openrouter.Message{Content: answer}, nil
+}
+
+func row(n int, grams, kcal100, protein, fat, carbs float64) string {
+	return fmt.Sprintf(`{"n":%d,"grams":%g,"low":%g,"high":%g,"kcal100":%g,"protein100":%g,"fat100":%g,"carbs100":%g,"kcal":%g,"why":"порция %g г"}`, n, grams, grams*0.8, grams*1.2, kcal100, protein, fat, carbs, grams*kcal100/100, grams)
+}
+
+func answer(rows ...string) string { return `{"items":[` + strings.Join(rows, ",") + `]}` }
+
+func soup(grams float64) string { return row(1, grams, 50, 4, 2, 4) }
+
+func appraised(t *testing.T, m *model, sheet Sheet) []Portion {
+	t.Helper()
+	a := Appraiser{Ask: m.ask, Model: "main", Prompt: "Ты нутрициолог", Patience: 2 * time.Second, Grace: 30 * time.Millisecond}
+	got, err := a.Appraise(context.Background(), sheet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(sheet.Rows) {
+		t.Fatalf("%d portions for %d rows", len(got), len(sheet.Rows))
+	}
+	return got
+}
+
+func near(t *testing.T, what string, got, want float64) {
+	t.Helper()
+	if math.Abs(got-want) > 0.01*max(1, math.Abs(want)) {
+		t.Errorf("%s: %.1f, want %.1f", what, got, want)
+	}
+}
+
+func TestTheMiddleOfThreeOpinionsIsTaken(t *testing.T) {
+	m := &model{answers: []string{answer(soup(900)), answer(soup(300)), answer(soup(250))}}
+	got := appraised(t, m, Sheet{Said: "суп", Rows: []Row{{Name: "суп"}}})
+	near(t, "grams", got[0].Grams, 300)
+	if len(m.asked) != Opinions || got[0].Weighed || got[0].Low <= 0 || got[0].High <= got[0].Grams {
+		t.Errorf("asked %d times, %+v", len(m.asked), got[0])
+	}
+}
+
+func TestTwoOpinionsAreEnoughWhenTheThirdIsStuck(t *testing.T) {
+	m := &model{answers: []string{answer(soup(300)), answer(soup(280)), ""}, slow: time.Minute}
+	began := time.Now()
+	got := appraised(t, m, Sheet{Rows: []Row{{Name: "суп"}}})
+	if took := time.Since(began); took > time.Second {
+		t.Errorf("waited %v for the third opinion", took)
+	}
+	near(t, "grams", got[0].Grams, 280)
+}
+
+func TestWithoutAnyOpinionThereIsAnError(t *testing.T) {
+	m := &model{answers: []string{"не знаю"}}
+	a := Appraiser{Ask: m.ask, Patience: time.Second}
+	if got, err := a.Appraise(context.Background(), Sheet{Rows: []Row{{Name: "суп"}}}); err == nil {
+		t.Errorf("an appraisal out of nothing: %+v", got)
+	}
+	if want := Opinions * opinionTries; len(m.asked) != want {
+		t.Errorf("asked %d times, want %d", len(m.asked), want)
+	}
+}
+
+func TestAnAnswerWithAnotherNumberOfRowsIsAskedAgain(t *testing.T) {
+	whole := answer(soup(300), row(2, 100, 200, 5, 5, 34))
+	m := &model{answers: []string{answer(soup(300)), answer(soup(300)), answer(soup(300)), whole}}
+	got := appraised(t, m, Sheet{Rows: []Row{{Name: "суп"}, {Name: "хлеб"}}})
+	near(t, "bread", got[1].Grams, 100)
+}
+
+func TestFaultsAreNamedToTheModelAndCorrected(t *testing.T) {
+	wrong := answer(row(1, 500, 380, 75, 7, 5))
+	m := &model{answers: []string{wrong, wrong, wrong, answer(row(1, 60, 380, 75, 7, 5))}}
+	got := appraised(t, m, Sheet{Rows: []Row{{Name: "протеин", Said: "45 белка", Told: Told{Nutrient: portion.StatedNutrient{Key: portion.Protein, Grams: 45, Word: "белка"}}}}})
+	near(t, "grams", got[0].Grams, 60)
+	told := slices.ContainsFunc(m.asked, func(req openrouter.ChatRequest) bool {
+		return strings.Contains(req.Messages[len(req.Messages)-1].Content, "он сам назвал 45 г белка, а в строке 375")
+	})
+	if !told {
+		t.Error("the model was not told what is wrong")
+	}
+}
+
+func TestHisOwnFiguresWinWhateverTheModelAnswers(t *testing.T) {
+	stubborn := func(rows ...string) *model { return &model{answers: []string{answer(rows...)}} }
+	for name, tc := range map[string]struct {
+		row   Row
+		said  string
+		grams float64
+		kcal  float64
+	}{
+		"grams":           {Row{Name: "доритос", Told: Told{Grams: 40}}, row(1, 90, 500, 6, 26, 58), 40, 200},
+		"millilitres":     {Row{Name: "капучино", Told: Told{ML: 300, Poured: 300}}, row(1, 309, 45, 2.5, 2.3, 3.5), 300, 135},
+		"protein":         {Row{Name: "протеин", Told: Told{Nutrient: portion.StatedNutrient{Key: portion.Protein, Grams: 45, Word: "белка"}}}, row(1, 200, 380, 75, 7, 5), 60, 228},
+		"kcal per 100 g":  {Row{Name: "хлеб", Told: Told{Kcal100: 210}}, row(1, 100, 420, 12, 4, 84), 100, 210},
+		"kcal altogether": {Row{Name: "лапша", Told: Told{Kcal: 500}}, row(1, 100, 100, 3, 4, 13), 500, 500},
+	} {
+		got := appraised(t, stubborn(tc.said), Sheet{Rows: []Row{tc.row}})[0]
+		near(t, name+", grams", got.Grams, tc.grams)
+		near(t, name+", kcal", got.total(), tc.kcal)
+	}
+}
+
+func TestADirectionHeNamedIsKeptWhateverTheModelAnswers(t *testing.T) {
+	was := &Before{Grams: 200, Kcal: 300}
+	m := &model{answers: []string{answer(row(1, 220, 150, 5, 8, 14), row(2, 200, 150, 5, 8, 14))}}
+	got := appraised(t, m, Sheet{Said: "кекс завышен, салат занижен", Rows: []Row{{Name: "кекс", Was: was, Want: Lower}, {Name: "салат", Was: was, Want: Higher}}})
+	near(t, "cake", got[0].total(), 300*(1-movedByCode))
+	near(t, "salad", got[1].total(), 300*(1+movedByCode))
+}
+
+func TestAComplaintAboutTheWholeRecordMovesTheWhole(t *testing.T) {
+	was := func(kcal float64) *Before { return &Before{Grams: 200, Kcal: kcal} }
+	m := &model{answers: []string{answer(row(1, 200, 150, 5, 8, 14), row(2, 100, 200, 5, 10, 22))}}
+	got := appraised(t, m, Sheet{Want: Lower, Rows: []Row{{Name: "кекс", Was: was(300)}, {Name: "доритос", Was: was(200), Told: Told{Grams: 100}}}})
+	near(t, "the whole", got[0].total()+got[1].total(), 500*(1-movedByCode))
+	near(t, "the weight he named", got[1].Grams, 100)
+}
+
+func TestImpossibleFoodIsBroughtToTheLimits(t *testing.T) {
+	m := &model{answers: []string{answer(`{"n":1,"grams":100,"kcal100":1500,"protein100":60,"fat100":60,"carbs100":60}`)}}
+	got := appraised(t, m, Sheet{Rows: []Row{{Name: "орехи"}}})[0]
+	if got.Protein+got.Fat+got.Carbs > macrosMost+0.01 || got.Kcal > kcalMost || got.Low <= 0 || got.High <= 0 {
+		t.Errorf("%+v", got)
+	}
+}
+
+func TestOnlyMarkedRowsAreSearchedAndOnlyAPageIsTaken(t *testing.T) {
+	sheet := Sheet{Said: "круассан из кофейни и суп", Rows: []Row{{Name: "круассан", Web: true}, {Name: "суп"}}}
+	own := answer(row(1, 60, 400, 8, 20, 47), row(2, 300, 50, 4, 2, 4))
+	page := `{"n":1,"grams":90,"kcal100":420,"protein100":8,"fat100":22,"carbs100":47,"kcal":378,"source":"https://cafe.example"}`
+	m := &model{answers: []string{own}, found: answer(page, row(2, 900, 50, 4, 2, 4))}
+	got := appraised(t, m, sheet)
+	near(t, "croissant", got[0].Grams, 90)
+	near(t, "soup", got[1].Grams, 300)
+	if got[0].Source != "https://cafe.example" || got[1].Source != "" {
+		t.Errorf("sources %+v", got)
+	}
+	searches := 0
+	for _, req := range m.asked {
+		if len(req.Tools) == 0 {
+			continue
+		}
+		searches++
+		if text := req.Messages[len(req.Messages)-1].Content; !strings.Contains(text, "только для строк 1 —") {
+			t.Errorf("the search was asked for %q", text)
+		}
+	}
+	if searches != 1 {
+		t.Errorf("%d searches", searches)
+	}
+
+	m = &model{answers: []string{own}, found: answer(row(1, 500, 400, 8, 20, 47), row(2, 300, 50, 4, 2, 4))}
+	near(t, "without a page", appraised(t, m, sheet)[0].Grams, 60)
+	m = &model{answers: []string{own}}
+	near(t, "without a search", appraised(t, m, sheet)[0].Grams, 60)
+
+	sheet.Rows[0].Web = false
+	m = &model{answers: []string{own}, found: own}
+	appraised(t, m, sheet)
+	if len(m.asked) != Opinions {
+		t.Errorf("ordinary food was searched, %d requests", len(m.asked))
+	}
+}
+
+func TestTheSheetTellsWordsFactsAndWhatWasBefore(t *testing.T) {
+	text := Sheet{Earlier: "вчера кекс", Said: "кекс как 4 батончика", Want: Higher, Rows: []Row{{
+		Name: "кекс", Told: Told{ML: 300, Poured: 309}, Said: "как 4 батончика", Brand: "Хлебница", Flags: []string{"пп"}, Facts: []string{"страница продукта"}, Low: 100, High: 200,
+		Was: &Before{Grams: 60, Kcal: 160, Why: "обычная порция"}, Want: Higher,
+	}}}.text()
+	for _, want := range []string{
+		"## Что он писал раньше\nвчера кекс", "## Что он ответил, увидев запись\nкекс как 4 батончика", "1. кекс (Хлебница), пп — «как 4 батончика»",
+		"факт: по фото вес от 100 до 200 г", "факт: страница продукта", "факт: он назвал объём: 300 мл, это 309 г", "было: 60 г, 160 ккал; обычная порция", "он сказал: должно стать больше", "Вся запись (было 160 ккал) должно стать больше.",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in:\n%s", want, text)
+		}
+	}
+}
+
+func TestFiberAloneGivesEnergy(t *testing.T) {
+	bran := answered{Grams: 10, Fiber: 90, Carbs: 5}
+	if faults := bran.faults(Row{}); len(faults) == 0 {
+		t.Error("pure fiber without energy was accepted")
+	}
+	if got := bran.settled(Row{}); math.Abs(got.Kcal-190) > 1 {
+		t.Errorf("fiber gives %v kcal per 100 g", got.Kcal)
+	}
+}
+
+func TestTheReasonNamesTheRecordedEnergy(t *testing.T) {
+	cases := map[string]string{
+		"кусок ~170 ккал на 100 г":                  "кусок 180 ккал на 100 г",
+		"на молоке, ≈ 53,5 ккал/100 мл":             "на молоке, 180 ккал/100 мл",
+		"обычный выход блюда":                       "обычный выход блюда",
+		"не 300 ккал на 100 г, а 180 ккал на 100 г": "не 300 ккал на 100 г, а 180 ккал на 100 г",
+	}
+	for why, want := range cases {
+		p := Portion{}
+		p.Kcal, p.Why = 180, why
+		if got := explained([]Portion{p})[0].Why; got != want {
+			t.Errorf("%q стало %q, нужно %q", why, got, want)
+		}
+	}
+}

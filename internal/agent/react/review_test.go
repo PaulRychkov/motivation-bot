@@ -40,7 +40,7 @@ func only(want string) func(context.Context, string) (Ruling, error) {
 		if draft == want {
 			return Ruling{Pass: true, Text: draft}, nil
 		}
-		return Ruling{Note: "не то: " + draft, Reasons: []string{"нет «" + want + "»"}, Act: strings.Contains(draft, "обещаю")}, nil
+		return Ruling{Note: "не то: " + draft, Reasons: []string{"нет «" + want + "»"}}, nil
 	}
 }
 
@@ -119,18 +119,6 @@ func TestAnUnfulfilledTaskSaysWhatIsMissing(t *testing.T) {
 	var unfulfilled *Unfulfilled
 	if !errors.As(err, &unfulfilled) || len(unfulfilled.Reasons) != 1 || unfulfilled.Reasons[0] != "нет «1480»" {
 		t.Fatalf("%v", err)
-	}
-}
-
-func TestAPromiseIsAnsweredWithADemandToAct(t *testing.T) {
-	looked := 0
-	llm := &scripted{answers: []openrouter.Message{said("обещаю посмотреть"), call("look"), said("Сон с 02:41.")}}
-	if _, err := (&Engine{LLM: llm}).RunHooked(context.Background(), looking(&looked), []openrouter.Message{{Role: "user", Content: "?"}}, Hooks{Gate: only("Сон с 02:41.")}); err != nil {
-		t.Fatal(err)
-	}
-	choices := []any{llm.asked[0].ToolChoice, llm.asked[1].ToolChoice, llm.asked[2].ToolChoice}
-	if !slices.Equal(choices, []any{choiceAuto, choiceRequired, choiceAuto}) || looked != 1 {
-		t.Fatalf("choices %q, looked %d", choices, looked)
 	}
 }
 

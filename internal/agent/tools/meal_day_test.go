@@ -69,7 +69,7 @@ func weighed(t *testing.T, items []models.MealItem) []portion.Item {
 	for _, it := range items {
 		lines = append(lines, portion.Line{
 			Name: it.Name, English: it.English, Brand: it.Brand, Amount: it.Amount, Addition: it.Addition, Label: portion.Label(it.Label), Grams: it.Grams, Group: it.Group, State: it.State,
-			Flags: it.Flags, Per100: portion.Nutrients(it.Per100), PieceGuess: it.PieceG,
+			Flags: it.Flags, Per100: portion.Nutrients(it.Per100),
 		})
 	}
 	estimator := &portion.Estimator{Tables: tables, Foods: drinkOnlyCatalogue{}}
@@ -280,7 +280,11 @@ func (d *recordedDay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/records/meal":
 		_ = json.NewEncoder(w).Encode([]any{record})
 	case r.Method == http.MethodGet && r.URL.Path == "/internal/v1/estimates/7/open":
-		_ = json.NewEncoder(w).Encode(map[string]any{"found": true, "estimate": models.OpenEstimate{Record: recordedID, Number: recordedID[:8]}})
+		open := models.OpenEstimate{Record: recordedID, Number: recordedID[:8]}
+		for _, item := range d.items {
+			open.Lines = append(open.Lines, models.MealLine{Name: item["name"].(string), Grams: item["grams"].(float64), Kcal: item["nutrients"].(map[string]float64)["kcal"]})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"found": true, "estimate": open})
 	case r.Method == http.MethodPost && r.URL.Path == "/internal/v1/meals/7/revise":
 		var in models.MealRevise
 		_ = json.NewDecoder(r.Body).Decode(&in)
@@ -334,99 +338,25 @@ func revise(t *testing.T, tool *Static, args string) (string, error) {
 	return out, err
 }
 
-func TestAComparisonIsCountedByCodeFromTheRecord(t *testing.T) {
-	for said, tc := range map[string]struct {
-		args  string
-		grams float64
-		how   string
-	}{
-		"Объем пп десерта как 4 батончика": {`{"items":[{"name":"пп пирог-кекс с орехами","like":{"name":"батончик","pieces":4,"volume":true}}]}`, 128, "4 × батончик 7 Days"},
-		"пирог вдвое больше круассана":     {`{"items":[{"name":"пирог-кекс","like":{"name":"круассан","times":2}}]}`, 112, "круассан миндальный"},
-		"пирог как половина той порции":    {`{"items":[{"name":"пирог-кекс","like":{"name":"пирог-кекс","times":0.5}}]}`, 14.5, "пирог-кекс"},
-		"пирог размером как 3 котлеты":     {`{"items":[{"name":"пирог-кекс","like":{"name":"котлета","pieces":3}}]}`, 240, "3 × котлета по 80 г"},
-		"пирог как два яблока":             {`{"items":[{"name":"пирог-кекс","like":{"name":"яблоко","pieces":2}}]}`, 400, "2 × яблоко"},
-		"пирог на треть больше круассана":  {`{"items":[{"name":"пирог-кекс","like":{"name":"круассан","times":1.3333}}]}`, 74.7, "круассан миндальный"},
-	} {
-		tool, day := newRecordedDay(t, said)
-		out, err := revise(t, tool, tc.args)
-		if err != nil {
-			t.Errorf("%q: %v", said, err)
-			continue
-		}
-		if len(day.revised) != 1 || len(day.revised[0].Items) != 1 || math.Abs(day.revised[0].Items[0].Grams-tc.grams) > 0.6 || day.revised[0].Items[0].Verdict != "" {
-			t.Errorf("%q: core was asked %+v, want %.1f g", said, day.revised, tc.grams)
-			continue
-		}
-		if day.revised[0].Meal != recordedID[:8] {
-			t.Errorf("%q: the record the grams were counted from is not the record revised: %q", said, day.revised[0].Meal)
-		}
-		var result map[string]any
-		if err := json.Unmarshal([]byte(out), &result); err != nil {
-			t.Fatal(err)
-		}
-		answer, _ := result["answer"].(string)
-		for _, want := range []string{"пп пирог-кекс с орехами: было 29 г, 95 ккал", fmt.Sprintf("стало %.0f г", math.Round(tc.grams)), tc.how} {
-			if !strings.Contains(answer, want) {
-				t.Errorf("%q: the answer %q lacks %q", said, answer, want)
-			}
-		}
-		if !strings.HasPrefix(answer, "1100 ккал · Б 50") {
-			t.Errorf("%q: the totals no longer open the answer: %q", said, answer)
-		}
-	}
-}
-
-func TestAComparisonThatCannotBeCountedIsAnHonestError(t *testing.T) {
-	for said, tc := range map[string]struct{ args, want string }{
-		"пирог как 4 батончика":      {`{"items":[{"name":"пирог-кекс","like":{"name":"батончик","pieces":5}}]}`, "5"},
-		"пирог как 4 зюмзика":        {`{"items":[{"name":"пирог-кекс","like":{"name":"зюмзик","pieces":4}}]}`, "зюмзик"},
-		"торт как 4 батончика":       {`{"items":[{"name":"торт","like":{"name":"батончик","pieces":4}}]}`, "торт"},
-		"Объем десерта как батончик": {`{"items":[{"name":"пирог-кекс","grams":32}]}`, "like"},
-		"пирог как 4":                {`{"items":[{"name":"пирог-кекс","like":{"name":"батончик"}}]}`, "pieces"},
-	} {
-		tool, day := newRecordedDay(t, said)
-		if _, err := revise(t, tool, tc.args); err == nil || !strings.Contains(err.Error(), tc.want) || len(day.revised) != 0 {
-			t.Errorf("%q: error %v, revised %+v", said, err, day.revised)
-		}
-	}
-}
-
 func TestEveryRevisionSaysWhatItChanged(t *testing.T) {
 	tool, _ := newRecordedDay(t, "пирога было 100 г")
 	out, err := revise(t, tool, `{"items":[{"name":"пп пирог-кекс с орехами","grams":100}]}`)
 	if err != nil || !strings.Contains(out, "было 29 г, 95 ккал → стало 100 г") {
 		t.Errorf("%s %v", out, err)
 	}
-	tool, _ = newRecordedDay(t, "пирога было больше")
-	out, err = revise(t, tool, `{"items":[{"name":"пп пирог-кекс с орехами","verdict":"higher"}]}`)
-	if err != nil || !strings.Contains(out, "не изменились") {
-		t.Errorf("a step that moved nothing must be said: %s %v", out, err)
-	}
-	tool, _ = newRecordedDay(t, "пирога было 29 г")
-	out, err = revise(t, tool, `{"items":[{"name":"пирог-кекс","amount":"29 г"}]}`)
-	if err != nil || !strings.Contains(out, "по его словам «29 г» выходит столько же, строка уже верна") {
-		t.Errorf("a row that already follows his words must be called right: %s %v", out, err)
-	}
 }
 
 func TestARevisionTakesOnlyTheWordsHeSaidAboutThatFood(t *testing.T) {
 	const told = "Пп пирог кекс с орехами\n\nНебольшая котлета\n\nКруасан миндальный"
-	for name, tc := range map[string]struct{ asked, args, amount, refused string }{
-		"a size said about another food":   {"Нереалистичный бред", `{"items":[{"name":"пп пирог-кекс с орехами","amount":"небольшой кусок"}]}`, "", "небольшой"},
-		"a size said about this food":      {"Нереалистичный бред", `{"items":[{"name":"котлета","amount":"небольшая"}]}`, "небольшая", ""},
-		"a size said just now":             {"пирог был маленький", `{"items":[{"name":"пп пирог-кекс с орехами","amount":"маленький"}]}`, "маленький", ""},
-		"a figure he never said":           {"пирог был маленький", `{"items":[{"name":"пп пирог-кекс с орехами","amount":"50 г"}]}`, "", "50"},
-		"a size in a message with no name": {"нет, он был маленький", `{"items":[{"name":"пп пирог-кекс с орехами","amount":"маленький"}]}`, "маленький", ""},
+	for name, tc := range map[string]struct{ asked, args, amount string }{
+		"a size said about another food":   {"Нереалистичный бред", `{"items":[{"name":"пп пирог-кекс с орехами","amount":"небольшой кусок"}]}`, ""},
+		"a size said about this food":      {"Нереалистичный бред", `{"items":[{"name":"котлета","amount":"небольшая"}]}`, "небольшая"},
+		"a size said just now":             {"пирог был маленький", `{"items":[{"name":"пп пирог-кекс с орехами","amount":"маленький"}]}`, "маленький"},
+		"a figure he never said":           {"пирог был маленький", `{"items":[{"name":"пп пирог-кекс с орехами","amount":"50 г"}]}`, ""},
+		"a size in a message with no name": {"нет, он был маленький", `{"items":[{"name":"пп пирог-кекс с орехами","amount":"маленький"}]}`, "маленький"},
 	} {
 		tool, day := newSpokenDay(t, told+"\n"+tc.asked, tc.asked)
-		_, err := revise(t, tool, tc.args)
-		if tc.refused != "" {
-			if err == nil || !strings.Contains(err.Error(), tc.refused) || len(day.revised) != 0 {
-				t.Errorf("%s: error %v, revised %+v", name, err, day.revised)
-			}
-			continue
-		}
-		if err != nil || len(day.revised) != 1 || day.revised[0].Items[0].Amount != tc.amount {
+		if _, err := revise(t, tool, tc.args); err != nil || len(day.revised) != 1 || day.revised[0].Items[0].Amount != tc.amount {
 			t.Errorf("%s: error %v, revised %+v", name, err, day.revised)
 		}
 	}
@@ -439,7 +369,7 @@ func TestAnUnfoundBrandStillKeepsTheVolumeHeSaid(t *testing.T) {
 		t.Cleanup(srv.Close)
 		tool := NewStatic()
 		FormScope{Core: coreclient.New(srv.URL), ChatID: 7, Desk: &Desk{}, Said: listedDay, Asked: listedDay, Brands: brandsByName{}}.addMeal(tool)
-		args := `{"title":"Еда","items":[{"name":"` + name + `","english":"Dr Pepper","amount":"0.3","brand":"Dr Pepper","brand_said":"др Пеппер","generic":"кола","group":"drinks"}]}`
+		args := `{"title":"Еда","items":[{"name":"` + name + `","english":"Dr Pepper","amount":"0.3","brand":"Dr Pepper","brand_said":"др Пеппер","group":"drinks"}]}`
 		if _, err := logMeal(t, tool, args); err != nil {
 			t.Fatal(err)
 		}

@@ -83,26 +83,55 @@ func (a *App) mealMoment(ctx context.Context, p models.ChatProfile, in models.Me
 }
 
 var (
-	titleDay      = regexp.MustCompile(`(^|\p{L}*[^\d\p{L}.,])(\d{1,2})\.(0[1-9]|1[0-2])($|[^\d])`)
+	titleDate     = regexp.MustCompile(`(^|\p{L}*[^\d\p{L}.,])(\d{1,2})\.(0[1-9]|1[0-2])(\.(?:20\d{2}|\d{2}))?($|[^\d])`)
+	titleMonth    = regexp.MustCompile(`(?i)(^|[^\p{L}])(за\s+)\d{1,2}\s+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)(?:\s+20\d{2}(?:\s+года)?)?($|[^\p{L}])`)
+	titleDayWord  = regexp.MustCompile(`(?i)(^|\p{L}*[^\p{L}])(сегодня|позавчера|вчера)($|[^\p{L}])`)
 	otherDayAfter = []string{"с", "со", "от", "из", "как"}
 )
+
+const dayOfFoodAfter = "за"
+
+func wordBefore(lead string) string { return strings.ToLower(strings.TrimSpace(lead)) }
+
+func nextDoor(day time.Time, dayOfMonth, month string) bool {
+	return slices.ContainsFunc([]int{-1, 1}, func(shift int) bool {
+		near := day.AddDate(0, 0, shift).Format(dayMarkLayout)
+		return near == dayOfMonth+"."+month || near == "0"+dayOfMonth+"."+month
+	})
+}
+
+func markedLike(day time.Time, year string) string {
+	switch len(year) {
+	case len(".2006"):
+		return day.Format(dayMarkLayout + ".2006")
+	case len(".06"):
+		return day.Format(dayMarkLayout + ".06")
+	}
+	return day.Format(dayMarkLayout)
+}
 
 func datedTitle(title, date string) string {
 	day, err := time.Parse(dayLayout, date)
 	if err != nil {
 		return title
 	}
-	return titleDay.ReplaceAllStringFunc(title, func(found string) string {
-		parts := titleDay.FindStringSubmatch(found)
-		if slices.Contains(otherDayAfter, strings.ToLower(strings.TrimSpace(parts[1]))) {
+	title = titleDate.ReplaceAllStringFunc(title, func(found string) string {
+		parts := titleDate.FindStringSubmatch(found)
+		lead, dayOfMonth, month, year, tail := parts[1], parts[2], parts[3], parts[4], parts[5]
+		before := wordBefore(lead)
+		surelyADate := year != "" || before == dayOfFoodAfter || nextDoor(day, dayOfMonth, month)
+		if slices.Contains(otherDayAfter, before) || !surelyADate {
 			return found
 		}
-		for _, shift := range []int{-1, 1} {
-			if near := day.AddDate(0, 0, shift).Format(dayMarkLayout); near == parts[2]+"."+parts[3] || near == "0"+parts[2]+"."+parts[3] {
-				return parts[1] + day.Format(dayMarkLayout) + parts[4]
-			}
+		return lead + markedLike(day, year) + tail
+	})
+	title = titleMonth.ReplaceAllString(title, "${1}${2}"+day.Format(dayMarkLayout)+"${3}")
+	return titleDayWord.ReplaceAllStringFunc(title, func(found string) string {
+		parts := titleDayWord.FindStringSubmatch(found)
+		if slices.Contains(otherDayAfter, wordBefore(parts[1])) {
+			return found
 		}
-		return found
+		return parts[1] + day.Format(dayMarkLayout) + parts[3]
 	})
 }
 
@@ -180,11 +209,6 @@ func (a *App) reportedMeal(ctx context.Context, p models.ChatProfile, in models.
 	}
 	if err := a.storeEstimate(ctx, a.DB, p.ChatID, f, portion.NewEstimate(res.Items)); err != nil {
 		return nil, err
-	}
-	if in.Record != "" {
-		if err := a.refitFactors(ctx, a.DB, p.ChatID); err != nil {
-			a.Log.Warn("поправки порций", zap.Error(err))
-		}
 	}
 	return f, nil
 }
@@ -342,7 +366,7 @@ func linesOf(items []models.MealItem) []portion.Line {
 		out = append(out, portion.Line{
 			Name: strings.TrimSpace(it.Name), English: it.English, Brand: it.Brand, Amount: it.Amount, Addition: it.Addition, Label: portion.Label(it.Label), Grams: it.Grams, Count: it.Count, Group: it.Group, State: it.State,
 			Flags: it.Flags, Per100: portion.Nutrients(it.Per100), Guess: it.Guess, GuessLow: it.GuessLow, GuessHigh: it.GuessHigh, PieceGuess: it.PieceG, PackGuess: it.PackG,
-			Query: strings.TrimSpace(it.Food), Generic: it.Generic,
+			Query: strings.TrimSpace(it.Food), Generic: it.Generic, Cafe: it.Cafe, Appraisal: (*portion.Appraisal)(it.Appraisal),
 		})
 	}
 	return out

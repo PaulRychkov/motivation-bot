@@ -203,7 +203,7 @@ func TestRecordedMealOffersVerdictsAndOneLineAnswer(t *testing.T) {
 	if len(rows) != 2 || len(rows[0]) != 3 || rows[0][0].Text != "Меньше" || rows[0][1].Text != "Больше" || rows[0][2].Text != "Верно" || rows[1][0].Text != "Исправить" {
 		t.Fatalf("buttons %+v", rows)
 	}
-	if got := m.Answer(); got != "432 ккал · Б 53 · Ж 7 · У 40" {
+	if got := m.Answer(); got != "432 ккал · Б 54 · Ж 6 · У 40" {
 		t.Errorf("the one-line answer is %q", got)
 	}
 	m.Items[0].Estimated = true
@@ -245,5 +245,30 @@ func TestChoiceWithCheckboxes(t *testing.T) {
 	}
 	if _, err := NewChoice("Один?", []string{"да"}, false); err == nil {
 		t.Error("a question with one option")
+	}
+}
+
+func TestRowsOnTheCardAddUpToItsTotal(t *testing.T) {
+	meal := &Meal{Screen: screenDone}
+	for range 3 {
+		meal.Items = append(meal.Items, Item{Name: "еда", Grams: 100, Nutrients: map[string]float64{"kcal": 100.4, "protein": 1.4}})
+	}
+	if total := meal.table().Total; total[2] != "300" || total[3] != "3" || meal.Answer() != "300 ккал · Б 3 · Ж 0 · У 0" {
+		t.Errorf("total %v, answer %q", total, meal.Answer())
+	}
+	if whole := WholeNutrients(map[string]float64{"kcal": 100.4, "vitamin_c": 0.4}); whole["kcal"] != 100 || whole["vitamin_c"] != 0.4 {
+		t.Errorf("whole %v", whole)
+	}
+}
+
+func TestTheDayIsNamedOnceInTheHeading(t *testing.T) {
+	for want, meal := range map[string]Meal{
+		"Еда за 14.12":        {Clock: "14.12", Title: "Еда за 14.12"},
+		"14.12 13:05 Борщ":    {Clock: "14.12 13:05", Title: "Борщ"},
+		"13:05 Обед за 14.12": {Clock: "14.12 13:05", Title: "Обед за 14.12"},
+	} {
+		if got := meal.heading(); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
 	}
 }

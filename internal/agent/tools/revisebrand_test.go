@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/PaulRychkov/motivation-bot/internal/agent/appraise"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/brand"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/coreclient"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
@@ -29,6 +30,9 @@ func (b *oneBrand) FindAll(_ context.Context, queries []brand.Query) []brand.Fou
 
 func recordedCandy(t *testing.T, words string, brands Brands) (*Static, *[]models.MealRevise) {
 	t.Helper()
+	asked := &appraiser{give: func(row appraise.Row) appraise.Portion {
+		return appraise.Portion{Appraisal: models.Appraisal{Grams: 15, Kcal: 500}, Plain: "кукурузные чипсы"}
+	}}
 	const record = "7d4c50f7-c9dc-52c5-977f-1738a14b17fe"
 	var sent []models.MealRevise
 	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -50,14 +54,14 @@ func recordedCandy(t *testing.T, words string, brands Brands) (*Static, *[]model
 	}))
 	t.Cleanup(tasks.Close)
 	tool := NewStatic()
-	FormScope{Core: coreclient.New(core.URL), Tasks: tasks.URL, ChatID: 7, Desk: &Desk{}, Said: words, Asked: words, Now: time.Now, Brands: brands}.addMeal(tool)
+	FormScope{Core: coreclient.New(core.URL), Tasks: tasks.URL, ChatID: 7, Desk: &Desk{}, Said: words, Asked: words, Now: time.Now, Brands: brands, Appraise: asked.appraise}.addMeal(tool)
 	return tool, &sent
 }
 
 func TestAMarkMissedInTheRecordIsSearchedByTheCorrection(t *testing.T) {
 	brands := &oneBrand{}
 	tool, sent := recordedCandy(t, "Чокобой 1/3 маленькой пачки, Доритос 15г", brands)
-	_, _, err := tool.Execute(context.Background(), "revise_meal", json.RawMessage(`{"meal":"7d4c50f7","items":[{"name":"Чокобой","brand":"Choco Boy","brand_said":"Чокобой","generic":"печенье с шоколадом"}]}`))
+	_, _, err := tool.Execute(context.Background(), "revise_meal", json.RawMessage(`{"meal":"7d4c50f7","items":[{"name":"Чокобой","brand":"Choco Boy","brand_said":"Чокобой"}]}`))
 	if err != nil || len(*sent) != 1 || len(brands.asked) != 1 || !strings.Contains(brands.asked[0].Product, "маленьк") {
 		t.Fatalf("%v, sent %+v, searched %+v", err, *sent, brands.asked)
 	}
@@ -65,7 +69,7 @@ func TestAMarkMissedInTheRecordIsSearchedByTheCorrection(t *testing.T) {
 		t.Errorf("the page did not reach the record: %+v", it)
 	}
 
-	out, _, err := tool.Execute(context.Background(), "revise_meal", json.RawMessage(`{"meal":"7d4c50f7","items":[{"name":"Доритос","brand":"Doritos","brand_said":"Доритос","generic":"кукурузные чипсы"}]}`))
+	out, _, err := tool.Execute(context.Background(), "revise_meal", json.RawMessage(`{"meal":"7d4c50f7","items":[{"name":"Доритос","brand":"Doritos","brand_said":"Доритос"}]}`))
 	if err != nil || !strings.Contains(out, brandAbsent) || (*sent)[1].Items[0].Generic != "кукурузные чипсы" || (*sent)[1].Items[0].Brand == "" {
 		t.Errorf("a mark nobody found must be told: %v, %s, %+v", err, out, (*sent)[1:])
 	}
@@ -76,8 +80,5 @@ func TestTheGramsOfOneFoodAreNotGivenToAnother(t *testing.T) {
 	_, _, err := tool.Execute(context.Background(), "revise_meal", json.RawMessage(`{"meal":"7d4c50f7","items":[{"name":"Чокобой","grams":15}]}`))
 	if err == nil || !strings.Contains(err.Error(), "Доритос") || len(*sent) != 0 {
 		t.Errorf("the grams of the chips were written to the candy: %v, %+v", err, *sent)
-	}
-	if _, _, err := tool.Execute(context.Background(), "revise_meal", json.RawMessage(`{"meal":"7d4c50f7","items":[{"name":"Чокобой","pack_g":45}]}`)); err != nil || len(*sent) != 1 || (*sent)[0].Items[0].PackG != 45 {
-		t.Errorf("the guess of the pack: %v, %+v", err, *sent)
 	}
 }

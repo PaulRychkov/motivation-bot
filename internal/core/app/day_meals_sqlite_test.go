@@ -37,7 +37,7 @@ func TestADraftSeesTheOtherMealsOfItsDay(t *testing.T) {
 	}
 
 	toldMeal(t, a, added)
-	open, found, err := a.OpenEstimate(ctx, testChatID)
+	open, found, err := a.OpenEstimate(ctx, testChatID, "")
 	if err != nil || !found || len(open.Beside) != 1 || len(open.Beside[0].Lines) != 2 {
 		t.Errorf("the open estimate: %+v %v %v", open, found, err)
 	}
@@ -58,7 +58,7 @@ func TestAMealWithoutRowsIsDeletedAndCanBeReturned(t *testing.T) {
 	if !gone.Deleted || gone.After.Kcal != 0 || gone.Before.Kcal <= 0 || len(gone.Beside) != 1 || recordCount(tasks) != 1 {
 		t.Errorf("%d records left, %+v", recordCount(tasks), gone)
 	}
-	if open, found, err := a.OpenEstimate(ctx, testChatID); err != nil || !found || open.Record == gone.Record {
+	if open, found, err := a.OpenEstimate(ctx, testChatID, ""); err != nil || !found || open.Record == gone.Record {
 		t.Errorf("the deleted meal is still open: %+v %v %v", open, found, err)
 	}
 	act(t, a, card.ID, "back")

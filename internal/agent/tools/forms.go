@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 
+	"github.com/PaulRychkov/motivation-bot/internal/agent/appraise"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/coreclient"
 	"github.com/PaulRychkov/motivation-bot/internal/core/forms"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
@@ -26,33 +27,10 @@ import (
 const formShown = "Форма уже показана Павлу, он видит её целиком:\n%s\nНе пересказывай форму. Если в его сообщении есть вопрос или сведения, которых в форме нет (например, почему так вышло), ответь на это коротко; если сказать сверх формы нечего — ответь одним словом ГОТОВО."
 
 type Desk struct {
-	mu      sync.Mutex
-	shown   []string
-	told    map[string]bool
-	brands  []searched
-	foreign []string
-	misread []string
-}
-
-func (d *Desk) Doubt(faults models.MealFaults) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.foreign = append(d.foreign, faults.Foreign...)
-	d.misread = append(d.misread, faults.Misread...)
-}
-
-func (d *Desk) ofAnother(food string) bool {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	_, found := portion.Named(d.foreign, food)
-	return found
-}
-
-func (d *Desk) misreads(food string) bool {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	_, found := portion.Named(d.misread, food)
-	return found
+	mu     sync.Mutex
+	shown  []string
+	told   map[string]bool
+	brands []searched
 }
 
 func (d *Desk) first(what string) bool {
@@ -66,17 +44,6 @@ func (d *Desk) first(what string) bool {
 	}
 	d.told[what] = true
 	return true
-}
-
-func (d *Desk) any(fits func(string) bool) bool {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	for what := range d.told {
-		if fits(what) {
-			return true
-		}
-	}
-	return false
 }
 
 func (d *Desk) Cards() []string {
@@ -143,13 +110,16 @@ type FormScope struct {
 	Silent  bool
 	MayAsk  func(ctx context.Context, tool, question string) error
 
-	CheckMeal func(ctx context.Context, draft models.MealDraft) (models.MealFaults, error)
+	ReadFood  func(ctx context.Context) []models.FoodWords
+	CheckMeal func(ctx context.Context, draft models.MealDraft) (models.FoodCheck, error)
+	Appraise  func(ctx context.Context, sheet appraise.Sheet) ([]appraise.Portion, error)
 
-	Shelf  *foodphoto.Shelf
-	Said   string
-	Asked  string
-	Brands Brands
-	Log    *zap.Logger
+	Shelf   *foodphoto.Shelf
+	Said    string
+	Asked   string
+	Earlier string
+	Brands  Brands
+	Log     *zap.Logger
 
 	BrandTimeout time.Duration
 }
@@ -400,13 +370,11 @@ type mealItemArgs struct {
 	Amount    string   `json:"amount"`
 	Brand     string   `json:"brand"`
 	BrandSaid string   `json:"brand_said"`
-	Generic   string   `json:"generic"`
+	Cafe      bool     `json:"cafe"`
 	Addition  bool     `json:"addition"`
 	Group     string   `json:"group"`
 	State     string   `json:"state"`
 	Flags     []string `json:"flags"`
-	PieceG    float64  `json:"piece_g"`
-	PackG     float64  `json:"pack_g"`
 }
 
 type mealArgs struct {
@@ -420,33 +388,12 @@ type mealArgs struct {
 	Items []mealItemArgs `json:"items"`
 }
 
-type reviseArgs struct {
-	Meal      string  `json:"meal"`
-	Verdict   string  `json:"verdict"`
-	TotalKcal float64 `json:"total_kcal"`
-	Items     []struct {
-		Name      string    `json:"name"`
-		Verdict   string    `json:"verdict"`
-		Grams     float64   `json:"grams"`
-		Amount    string    `json:"amount"`
-		Brand     string    `json:"brand"`
-		BrandSaid string    `json:"brand_said"`
-		Generic   string    `json:"generic"`
-		PieceG    float64   `json:"piece_g"`
-		PackG     float64   `json:"pack_g"`
-		Remove    bool      `json:"remove"`
-		Like      *likeArgs `json:"like"`
-	} `json:"items"`
-}
-
 const (
 	mealToldAhead = time.Hour
 	answeredLate  = 10 * time.Minute
 	isoDay        = "2006-01-02"
 	wholeDay      = "day"
-	answerRule    = "Павлу уже показана карточка, не пересказывай её. Если он только рассказал, что ел, скажи одной фразой, что записано и сколько ккал. Если он пояснил или поправил, скажи, что именно изменилось: было и стало. Если он о чём-то спросил или сказал, как отвечать, ответь на это и так, как он велел. brands_not_found — у этих марок состав не взят, причина рядом, посчитан обычный продукт: скажи это прямо и причину не меняй. doubts — что в таблице сомнительно: тоже скажи. rows — строки записи и откуда каждое число: объясняй по ним и не приписывай себе ошибок, которых в них нет. day — остальные записи того же дня и итог всего дня: просит весь список или итог за день — перечисли строки всех записей и назови этот итог, сам не складывай."
-	pieceGuess    = "если Павел назвал число штук («2», «3 штуки», «пара») или долю целой («пол пиццы», «четверть арбуза», «половина торта»), твоя оценка веса одной целой штуки в граммах по тому, что ты знаешь об этой еде; код возьмёт её, только если вес штуки не найден ни в базе, ни у производителя; иначе 0"
-	packGuess     = "если Павел назвал упаковку без веса («1/3 маленькой пачки», «банка»), твоя оценка веса целой такой упаковки этой еды в граммах; код возьмёт её, только если вес упаковки не найден у производителя; иначе 0"
+	answerRule    = "Павлу уже показана карточка: в ней день, все строки с числами и итог дня, не повторяй их. Если он только рассказал, что ел, скажи одной-двумя фразами то, чего в карточке нет: у каких строк вес оценён (в rows у них «вес оценён»), а какие посчитаны по его числам; об удачном поиске не отчитывайся. Если он поправил или пожаловался, скажи по строкам из answer, что было, что стало и почему. Если он о чём-то спросил или сказал, как отвечать, ответь на это и так, как он велел. rows — строки записи и откуда каждое число: объясняй по ним, своих чисел и причин не добавляй. brands_not_found — у этих марок страница не нашлась: скажи прямо. doubts — что осталось сомнительным: тоже скажи. day — остальные записи того же дня и итог всего дня: просит весь список или итог за день — перечисли строки всех записей и назови этот итог, сам не складывай."
 	itemStates    = "raw dry boiled steamed stewed fried deep_fried baked grilled canned cured"
 )
 
@@ -471,7 +418,7 @@ func (s FormScope) token(args json.RawMessage) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (s FormScope) openMeal(ctx context.Context, in models.FormOpening, gaps, doubts []string, agreed bool) (string, error) {
+func (s FormScope) openMeal(ctx context.Context, in models.FormOpening, gaps, doubts []string) (string, error) {
 	in.RunID = s.RunID
 	card, err := s.Core.OpenForm(ctx, s.ChatID, s.Channel, in)
 	if err != nil {
@@ -486,9 +433,6 @@ func (s FormScope) openMeal(ctx context.Context, in models.FormOpening, gaps, do
 		out["rows"] = LinesText(open.Lines)
 		if beside := BesideText(open.Lines, open.Beside); beside != "" {
 			out["day"] = beside
-		}
-		if agreed {
-			s.Desk.first(agreedPrefix + open.Record)
 		}
 	}
 	if in.Meal != nil {
@@ -563,22 +507,22 @@ func rowsText(rows []models.MealRow) string {
 }
 
 func (s FormScope) addMeal(to *Static) {
+	brandArg := prop("string", "официальное название марки, сети или производителя латиницей или как на упаковке, только если Павел её назвал; у обычной еды пусто")
+	brandSaidArg := prop("string", "эта марка так, как её написал Павел")
 	item := obj(map[string]any{
-		"name":       prop("string", "что это и как приготовлено, словами Павла, без количества и не переименовывая: «протеин» — это «протеин», а не «протеиновый коктейль»: «рис отварной», «котлета в томатном соусе», «печенье овсяное»; если еда названа маркой («Кремобон», «Бомбар»), его слово и есть название, не заменяй его своим описанием"),
-		"english":    prop("string", "то же коротко по-английски для поиска в таблице продуктов: «rice, cooked», «meat patty with tomato sauce»"),
-		"amount":     prop("string", "всё, что он сказал о количестве этой еды, дословно и целиком, со всеми числами: «250мл», «2», «чуть-чуть», «большой кусок», «упаковка 90г, половина», «1/4 от пачки», «60ккал 100мл выпито 0.5», «как вчера»; не сказал — пустая строка"),
-		"brand":      prop("string", "официальное название марки, сети или производителя латиницей или как на упаковке, только если Павел её назвал; у обычной еды пусто"),
-		"brand_said": prop("string", "эта марка так, как её написал Павел"),
-		"generic":    prop("string", "если назвал марку: что это за обычный продукт без марки, по-русски, как в справочнике: «кола», «бургер с курицей», «кукурузные чипсы», «кекс с кремом»; понадобится, если состав марки не найдётся"),
+		"name":       prop("string", "что это и как приготовлено, словами Павла, полностью и не переименовывая: «протеин» — это «протеин», а не «протеиновый коктейль»; «пирожок с капустой печёный», «чизкейк с ягодным соусом»; если еда названа маркой («Сникерс», «Активиа»), его слово и есть название"),
+		"english":    prop("string", "то же коротко по-английски для поиска витаминов в таблице продуктов: «rice, cooked», «meat patty with tomato sauce»"),
+		"amount":     prop("string", "всё, что он сказал о количестве и размере этой еды, дословно и целиком, со всеми числами: «250мл», «2 маленьких», «размером с ладонь», «чуть-чуть», «упаковка 90г, половина», «1/4 от пачки», «30 белка», «как вчера»; не сказал — пустая строка"),
+		"brand":      brandArg,
+		"brand_said": brandSaidArg,
+		"cafe":       prop("boolean", "true, если он сказал, что эта еда из кофейни, кафе, ресторана, пекарни или фастфуда"),
 		"addition":   prop("boolean", "true, если это посыпка или добавка внутри другого блюда: мёд в твороге, тёртый сыр на супе, ягоды сверху"),
 		"group":      prop("string", "группа продукта, одно из: "+strings.Join(groupIDs(), ", ")),
 		"state":      prop("string", "как приготовлено, одно из: "+strings.Join(strings.Fields(itemStates), ", ")),
-		"flags":      listOf(prop("string", ""), "слова Павла о составе как он их сказал: пп, диетический, без масла, без сахара, без бульона, во фритюре, жирный"),
-		"piece_g":    prop("number", pieceGuess),
-		"pack_g":     prop("number", packGuess),
+		"flags":      listOf(prop("string", ""), "слова Павла о составе как он их сказал: пп, диетический, без масла, без сахара, во фритюре, жирный"),
 	}, "name", "english", "amount", "group")
 	to.Add("log_meal",
-		"Записать еду и показать Павлу таблицу по продуктам с калориями, БЖУ и клетчаткой; витамины и минералы посчитаются сами. Каждый продукт отдельной строкой. Ты только разбираешь слова Павла: вес порции, калории и БЖУ берёт код из базы блюд, у названной марки — со страницы производителя. Фото из сообщения прикрепится само. Если фото разобрано и в сообщении есть блок, передай его номер в photo: продукты, веса и состав возьмутся из блока, items тогда только для нового продукта или когда Павел сам назвал вес или количество. До записи таблица сверяется со словами Павла: вернулась ошибка с расхождениями — исправь названные строки.",
+		"Записать еду и показать Павлу таблицу по продуктам с калориями, БЖУ и клетчаткой; витамины и минералы посчитаются сами. Каждый продукт отдельной строкой. Ты раскладываешь его слова на строки, а вес и состав каждой строки оценивает нутрициолог внутри инструмента: он видит все сообщения Павла, страницы марок и прежние записи. Своих чисел не передавай. Фото из сообщения прикрепится само. Если фото разобрано и в сообщении есть блок, передай его номер в photo: продукты и веса возьмутся из блока, items тогда только для нового продукта или когда Павел сам назвал вес или количество. До записи список сверяется со словами Павла: вернулась ошибка с расхождениями — исправь названные строки.",
 		obj(map[string]any{
 			"photo": prop("integer", "номер блока из разбора фото («Запиши: вызови log_meal с photo=1»); items блока переписывать не надо"),
 			"items": listOf(item, "всё съеденное по продуктам, передаётся сразу первым же вызовом; с photo — только новый продукт или слова Павла о весе и количестве, если их нет — пустой список"),
@@ -621,8 +565,8 @@ func (s FormScope) addMeal(to *Static) {
 			if len(s.Photos) > 0 {
 				out.Photo = s.Photos[0]
 			}
-			var gaps []string
-			if out.Items, gaps, err = s.eaten(ctx, in.Items); err != nil {
+			var missed []unfound
+			if out.Items, missed, err = s.eaten(ctx, in.Items); err != nil {
 				return "", err
 			}
 			if in.Photo != 0 {
@@ -631,57 +575,44 @@ func (s FormScope) addMeal(to *Static) {
 			if err := s.keepsRecorded(ctx, out.Record, out.Items); err != nil {
 				return "", err
 			}
-			doubts, agreed, err := s.comparedWithWords(ctx, out)
+			doubts, absent, err := s.weighed(ctx, &out)
 			if err != nil {
 				return "", err
 			}
-			return s.openMeal(ctx, models.FormOpening{Kind: forms.KindMeal, Meal: &out}, gaps, doubts, agreed)
+			missed = slices.DeleteFunc(append(missed, absent...), func(m unfound) bool {
+				return !slices.ContainsFunc(out.Items, func(it models.MealItem) bool { return it.Name == m.name })
+			})
+			return s.openMeal(ctx, models.FormOpening{Kind: forms.KindMeal, Meal: &out}, unfoundWords(missed, sourcedItems(out.Items)), doubts)
 		})
 	to.Add("revise_meal",
-		"Пересчитать записанную еду по словам Павла о итоге: «меньше», «больше», «верно», «всего было 1500», «гречки было меньше». Не спрашивай и не торгуйся: вызови и скажи, что изменилось. Без meal берётся последняя записанная еда.",
+		"Изменить записанную еду, когда Павел о ней высказался: поправил, пояснил, сравнил с другой едой, пожаловался на числа, подтвердил, назвал общую калорийность. Нутрициолог внутри инструмента прочитает его слова целиком и оценит названные строки заново. Не спрашивай и не торгуйся: вызови и скажи, что изменилось. Без meal берётся последняя записанная еда.",
 		obj(map[string]any{
 			"meal":       prop("string", "номер записи; пусто — последняя записанная еда"),
-			"verdict":    prop("string", "lower — всего было меньше, higher — больше, right — теперь верно"),
-			"total_kcal": prop("number", "если Павел назвал итог в ккал"),
+			"verdict":    enumProp([]string{verdictWrong, makeLess, makeMore, forms.VerdictRight}, "обо всей записи: wrong — числа неверны, но не сказано, в какую сторону («бред», «у половины позиций»); make_less — числа надо уменьшить: завышено, слишком много, съел меньше; make_more — числа надо увеличить: занижено, слишком мало, съел больше; right — теперь верно. Говорит только об отдельной еде — оставь пустым"),
+			"total_kcal": prop("number", "если Павел сам назвал общий итог в ккал"),
 			"items": listOf(obj(map[string]any{
 				"name":       prop("string", "продукт из таблицы"),
-				"verdict":    prop("string", "про этот продукт: lower, higher или right — только когда он не назвал ни веса, ни сравнения"),
-				"amount":     prop("string", "его слова о количестве именно этой еды дословно и целиком, если их надо прочитать заново: «45 белка», «0.3», «около 500кк, часть соуса не выпита»; пересчитается только эта строка"),
-				"brand":      prop("string", "эта еда — марка, а поиск по ней не сделан: официальное название марки; код найдёт состав и вес упаковки в интернете"),
-				"brand_said": prop("string", "эта марка так, как её написал Павел"),
-				"piece_g":    prop("number", pieceGuess),
-				"pack_g":     prop("number", packGuess),
-				"generic":    prop("string", "состав взят неверно (бургер посчитан как мясо, газировка с жиром): как называется обычный такой продукт по-русски — «бургер с говядиной», «кола», «картофель фри»; граммы останутся, состав возьмётся из базы. Чисел не придумывай и у Павла их не спрашивай"),
-				"remove":     prop("boolean", "true — этой еды не было, убрать строку; убраны все строки — запись удалится целиком"),
-				"grams":      prop("number", "вес этого продукта, только если Павел сам назвал граммы; из сравнения граммы не считай, для него like"),
-				"like": obj(map[string]any{
-					"name":   prop("string", "с чем Павел сравнил: другой продукт этой еды или любая еда; сам этот продукт, если речь о доле от него же или строка посчитана не так, как он сказал"),
-					"pieces": prop("number", "сколько штук того продукта он назвал: «как две котлеты» — 2; вместо times"),
-					"times":  prop("number", "во сколько раз от всей записанной позиции того продукта: «вдвое больше круассана» — 2, «половина той порции» — 0.5, «на треть больше» — 1.33; вместо pieces"),
-					"volume": prop("boolean", "true, если он сравнил объём или размер, а не вес"),
-				}, "name"),
-			}, "name"), "если он говорит про отдельный продукт; сравнил его с другой едой («объём как две котлеты») — передай like, граммы посчитает код"),
+				"verdict":    enumProp([]string{verdictWrong, makeLess, makeMore, forms.VerdictRight}, "что сделать с числом этой еды: make_less — уменьшить (завышено, слишком много, столько не было); make_more — увеличить (занижено, слишком мало, было больше); wrong — неверно без направления или сравнил с другой едой; right — верно"),
+				"amount":     prop("string", "его слова о количестве именно этой еды, если записано не так, как он сказал, или он сказал новое: «30 белка», «0.5», «объём как два яблока»; дословно"),
+				"grams":      prop("number", "вес, только если Павел сам назвал граммы"),
+				"brand":      brandArg,
+				"brand_said": brandSaidArg,
+				"remove":     prop("boolean", "true — этой еды не было или она записана дважды, убрать строку; убраны все строки — запись удалится целиком"),
+			}, "name"), "только еда, о которой он говорит; остальные строки не изменятся"),
 		}),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			var in reviseArgs
 			if err := decodeArgs(args, &in); err != nil {
 				return "", err
 			}
-			if in.Verdict == "" && in.TotalKcal <= 0 && len(in.Items) == 0 {
-				return "", fmt.Errorf("нужен verdict, total_kcal или items")
-			}
-			if s.agreedOn(in) {
-				return answerJSON(map[string]any{"answer": agreedAnswer})
-			}
-			done, gaps, err := s.revise(ctx, in)
+			done, gaps, err := s.revise(ctx, in.plain())
 			if err != nil {
 				return "", err
 			}
-			s.Desk.put(done.Card)
-			out := map[string]any{
-				"answer": done.Answer, "before": macrosLine(done.Before), "after": macrosLine(done.After),
-				"table": rowsText(done.Rows), "card": done.Card, "rule": answerRule,
+			if done.Card != "" {
+				s.Desk.put(done.Card)
 			}
+			out := map[string]any{"answer": done.Answer, "before": macrosLine(done.Before), "after": macrosLine(done.After), "table": rowsText(done.Rows), "rule": answerRule}
 			open := s.opened(ctx, done.Record)
 			if len(open.Lines) > 0 {
 				out["rows"] = LinesText(open.Lines)
@@ -692,9 +623,6 @@ func (s FormScope) addMeal(to *Static) {
 			}
 			if len(gaps) > 0 {
 				out["brands_not_found"] = gaps
-			}
-			if wrong := s.stillWrong(ctx, open); wrong != "" {
-				out["still_wrong"] = "В записи остались расхождения с его словами, исправь их сейчас через revise_meal одним вызовом: " + wrong
 			}
 			return answerJSON(out)
 		})

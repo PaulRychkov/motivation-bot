@@ -38,7 +38,7 @@ type AgentStore interface {
 	FormByID(ctx context.Context, chatID int64, id uuid.UUID) (models.FormCard, error)
 	ReviseMeal(ctx context.Context, chatID int64, in models.MealRevise) (models.MealRevision, error)
 	DraftMeal(ctx context.Context, chatID int64, in models.FormOpening) (models.MealDraft, error)
-	OpenEstimate(ctx context.Context, chatID int64) (models.OpenEstimate, bool, error)
+	OpenEstimate(ctx context.Context, chatID int64, record string) (models.OpenEstimate, bool, error)
 	LatestOrder(ctx context.Context, chatID int64) (models.Order, bool, error)
 	RecentOrders(ctx context.Context, chatID int64, limit int) ([]models.Order, error)
 	GetOrder(ctx context.Context, chatID int64, id uuid.UUID) (models.Order, error)
@@ -395,7 +395,7 @@ func (h *Handler) openEstimate(c *gin.Context) {
 	if !ok {
 		return
 	}
-	est, found, err := h.svc.OpenEstimate(c.Request.Context(), chatID)
+	est, found, err := h.svc.OpenEstimate(c.Request.Context(), chatID, c.Query("record"))
 	h.answer(c, http.StatusOK, gin.H{"found": found, "estimate": est}, err)
 }
 

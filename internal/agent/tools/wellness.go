@@ -235,7 +235,7 @@ func (w *Wellness) Context(ctx context.Context) string {
 		fmt.Fprintf(&b, "- Цель дня: %s ккал, белок %s г, жиры %s г, углеводы %s г, клетчатка %s г.", figure(food.Targets.Values["kcal"]), figure(food.Targets.Values["protein"]),
 			figure(food.Targets.Values["fat"]), figure(food.Targets.Values["carbs"]), figure(food.Targets.Values["fiber"]))
 		if len(food.Days) > 0 {
-			fmt.Fprintf(&b, " Сегодня записано: %s.", macros(food.Days[0].Total))
+			fmt.Fprintf(&b, " Сегодня записано: %s. %s", macros(food.Days[0].Total), leftText(food.Targets.Values["kcal"], food.Days[0].Total["kcal"]))
 		} else {
 			b.WriteString(" Сегодня еда не записана.")
 		}

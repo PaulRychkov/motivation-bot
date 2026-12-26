@@ -127,7 +127,6 @@ type Ruling struct {
 	Text    string
 	Note    string
 	Reasons []string
-	Act     bool
 }
 
 type Hooks struct {
@@ -174,9 +173,8 @@ func (e *Engine) RunHooked(ctx context.Context, src tools.Source, messages []ope
 }
 
 const (
-	choiceAuto     = "auto"
-	choiceNone     = "none"
-	choiceRequired = "required"
+	choiceAuto = "auto"
+	choiceNone = "none"
 
 	restartEvery = 2
 	resultsShown = 8000
@@ -304,9 +302,6 @@ func (t *turn) deliver(ctx context.Context) (string, error) {
 
 func (t *turn) retry(resp openrouter.Message, ruling Ruling, held int) {
 	note := openrouter.Message{Role: "system", Content: ruling.Note}
-	if ruling.Act {
-		t.choice = choiceRequired
-	}
 	if held%restartEvery != 0 {
 		if strings.TrimSpace(resp.Content) != "" {
 			t.msgs = append(t.msgs, openrouter.Message{Role: "assistant", Content: resp.Content})

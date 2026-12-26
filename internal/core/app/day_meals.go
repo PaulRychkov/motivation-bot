@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 	"github.com/PaulRychkov/motivation-bot/internal/core/tasksclient"
+	"github.com/PaulRychkov/motivation-bot/internal/portion"
 )
 
 func (a *App) mealsBeside(ctx context.Context, date, record string) ([]models.DayMeal, error) {
@@ -95,10 +97,22 @@ func (a *App) DraftMeal(ctx context.Context, chatID int64, in models.FormOpening
 	if err != nil {
 		return models.MealDraft{}, err
 	}
-	est, err := a.estimator(ctx, chatID, report.Record, moment.at)
+	tables, err := portion.DefaultTables()
 	if err != nil {
-		return models.MealDraft{}, err
+		return models.MealDraft{}, fmt.Errorf("таблицы порций: %w", err)
 	}
-	res := est.Estimate(ctx, est.Tables.SplitAll(linesOf(report.Items)))
-	return models.MealDraft{Date: moment.date, Lines: mealLines(res.Items), Beside: beside}, possible(est.Tables, res.Items)
+	past := a.pastMeals(ctx, chatID, report.Record, moment.at)
+	return models.MealDraft{Date: moment.date, Lines: draftLines(tables, past, report.Items), Beside: beside}, nil
+}
+
+func draftLines(tables *portion.Tables, past []pastMeal, items []models.MealItem) []models.MealLine {
+	out := make([]models.MealLine, 0, len(items))
+	for _, it := range items {
+		name := strings.TrimSpace(it.Name)
+		out = append(out, models.MealLine{
+			Name: name, Brand: it.Brand, Said: it.Amount, Flags: it.Flags, Label: it.Label, Cafe: it.Cafe,
+			Known: knownDish(past, portion.DishKey(tables, name)),
+		})
+	}
+	return out
 }

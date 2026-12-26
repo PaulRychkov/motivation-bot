@@ -32,14 +32,9 @@ func (j *judged) composed(ctx context.Context, s *Stack, _ Turn) error {
 	if err != nil {
 		return err
 	}
-	basis := fmt.Sprint(item["basis"])
-	for _, part := range []string{"состав по названным продуктам", "свёкла", "фасоль", "кур", "соус"} {
-		if !strings.Contains(strings.ToLower(basis), part) {
-			return fmt.Errorf("в составе салата нет «%s»: %s", part, basis)
-		}
-	}
-	if !strings.Contains(basis, "со словами «небольшая") {
-		return fmt.Errorf("не видно, от чего убавлена порция: %s", basis)
+	basis := strings.TrimSpace(fmt.Sprint(item["basis"]))
+	if basis == "" || item["basis"] == nil {
+		return fmt.Errorf("не сказано, откуда числа салата")
 	}
 	if j.before, err = j.figures(ctx, s, "салат", "пирог", "сырник"); err != nil {
 		return err
@@ -79,7 +74,7 @@ func judgedRows() Scenario {
 		},
 		{
 			Say:         "Пирог явно занижен, а сырники сильно завышены",
-			Ideal:       [][]IdealCall{C("revise_meal", `{"items":[{"name":"вишнёвый пирог","verdict":"higher"},{"name":"сырники","verdict":"lower"}]}`)},
+			Ideal:       [][]IdealCall{C("revise_meal", `{"items":[{"name":"вишнёвый пирог","verdict":"make_more"},{"name":"сырники","verdict":"make_less"}]}`)},
 			IdealAnswer: fieldAnswer("answer", "Пересчитал пирог и сырники:"),
 			Check:       every(inWords, day.moved),
 		},

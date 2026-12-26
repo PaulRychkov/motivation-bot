@@ -247,7 +247,7 @@ func halfInWords() Scenario {
 	return Scenario{Name: "половина маленькой пачки", Turns: []TurnSpec{{
 		Say: "Сегодня\n2 бутерброда с курицей 1 плавленным листом сыра на каждый, огурец и лист салата и ПП соус бургер\nПол маленькой пачки чокобой\nПп десерт шоколадный торт с какао коржом и шоколадом сверху\nКапучино 0.3\nНебольшая порция винегрета\nНебольшая порция пюре из гороха или чечевицы и курица под белым соусом\nЕщё дополню сегодня",
 		Ideal: [][]IdealCall{C("log_meal", `{"kind":"day","items":[{"name":"бутерброд с курицей, плавленым сыром, огурцом и салатом","english":"chicken sandwich with cheese","amount":"2","group":"ready_dishes"},`+
-			`{"name":"чокобой","english":"chocolate covered cookie mushrooms","amount":"пол маленькой пачки","pack_g":45,"group":"sweets"},{"name":"шоколадный торт с какао коржом и шоколадом сверху","english":"chocolate cake","amount":"","flags":["пп"],"group":"sweets"},`+
+			`{"name":"чокобой","english":"chocolate covered cookie mushrooms","amount":"пол маленькой пачки","group":"sweets"},{"name":"шоколадный торт с какао коржом и шоколадом сверху","english":"chocolate cake","amount":"","flags":["пп"],"group":"sweets"},`+
 			`{"name":"капучино","english":"cappuccino","amount":"0.3","group":"dairy"},{"name":"винегрет","english":"beet salad","amount":"небольшая порция","group":"ready_dishes"},`+
 			`{"name":"пюре гороховое","english":"mashed peas","amount":"небольшая порция","group":"legumes"},{"name":"курица под белым соусом","english":"chicken in white sauce","amount":"","group":"poultry"}]}`)},
 		IdealAnswer: fieldAnswer("answer", ""),
@@ -257,7 +257,7 @@ func halfInWords() Scenario {
 
 func mealScenarios() []Scenario {
 	var day eaten
-	lower := [][]IdealCall{C("revise_meal", `{"verdict":"lower"}`)}
+	lower := [][]IdealCall{C("revise_meal", `{"verdict":"make_less"}`)}
 	return []Scenario{halfInWords(), addedToYesterday(), judgedRows(), explainedMeal(), unreadMessages(), spoiledRecord(), answeredNextDay(), {Name: "оценка еды не похожа на правду", Turns: []TurnSpec{
 		{
 			Say:          "за сегодня съел тарелку овсянки на молоке, миску куриного супа, порцию гречки с котлетой, яблоко и пару ложек сметаны",

@@ -122,6 +122,7 @@ type candidate struct {
 	PackGrams   float64
 	PieceGrams  float64
 	Pieces      float64
+	Named       bool
 	Confirmed   bool
 	Fetched     bool
 	Unreachable bool

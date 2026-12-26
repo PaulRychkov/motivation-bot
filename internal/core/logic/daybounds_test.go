@@ -8,7 +8,9 @@ import (
 func TestTheDayLastsUntilSleep(t *testing.T) {
 	loc := time.FixedZone("t", 5*3600)
 	midnight := time.Date(2026, 12, 14, 0, 0, 0, 0, loc)
-	at := func(h, m int) time.Time { return midnight.Add(time.Duration(h)*time.Hour + time.Duration(m)*time.Minute) }
+	at := func(h, m int) time.Time {
+		return midnight.Add(time.Duration(h)*time.Hour + time.Duration(m)*time.Minute)
+	}
 	sleep := func(from, to time.Time) HealthSession { return HealthSession{Kind: PhoneSleep, Start: from, End: to} }
 	cases := []struct {
 		name   string

@@ -21,18 +21,15 @@ const (
 )
 
 const (
-	firstStepLeast    = 0.12
-	nextStepLeast     = 0.08
-	slackStep         = 0.1625
-	itemStepLeast     = 0.12
-	itemMatchMoreThan = 0.5
-	solveRounds       = 80
-	solveReach        = 80.0
-	widenGuard        = 40
-	kcalTolerance     = 0.4
-	minGramsAfterSet  = 1.0
-	closedWeight      = 3.0
-	ownShare          = 0.1
+	firstStepLeast   = 0.12
+	nextStepLeast    = 0.08
+	slackStep        = 0.1625
+	itemStepLeast    = 0.12
+	solveRounds      = 80
+	solveReach       = 80.0
+	widenGuard       = 40
+	kcalTolerance    = 0.4
+	minGramsAfterSet = 1.0
 )
 
 var (
@@ -149,9 +146,7 @@ func (e *Estimate) reviseItem(r ItemRevision, now time.Time) error {
 	case r.Verdict == VerdictHigher:
 		it.setKcal(it.Kcal() * (1 + max(itemStepLeast, math.Exp(math.Sqrt(it.Variance()))-1)))
 		e.Closed = false
-	case r.Verdict == VerdictRight:
-		it.Sure = true
-	default:
+	case r.Verdict != VerdictRight:
 		return fmt.Errorf("%w: для «%s» нужен вердикт или граммы", ErrUnknownVerdict, r.Name)
 	}
 	e.Lower, e.Upper = 0, 0
@@ -187,68 +182,7 @@ func (e *Estimate) Find(name string) (int, error) {
 	return i, nil
 }
 
-type Reading struct {
-	Amount     string
-	Generic    string
-	Brand      string
-	Label      Label
-	Per100     Nutrients
-	PieceGuess float64
-	PackGuess  float64
-}
-
-func (r Reading) weighs() bool { return r.Label.Known() || r.PieceGuess > 0 || r.PackGuess > 0 }
-
-func (i Item) Line(r Reading) Line {
-	out := i.told()
-	if r.Amount != "" {
-		out.Amount, out.Grams, out.Count = r.Amount, 0, 0
-		out.Guess, out.GuessLow, out.GuessHigh = 0, 0, 0
-	}
-	if r.PieceGuess > 0 {
-		out.PieceGuess = r.PieceGuess
-	}
-	if r.PackGuess > 0 {
-		out.PackGuess = r.PackGuess
-	}
-	if r.Brand != "" {
-		out.Brand = r.Brand
-	}
-	if r.Generic != "" {
-		out.Generic = r.Generic
-	}
-	switch {
-	case r.Label.Known():
-		out.Label, out.Per100 = r.Label, r.Per100
-	case r.Generic != "":
-		out.Group, out.State, out.English, out.Query, out.Label, out.Per100 = "", "", "", "", Label{}, nil
-	}
-	return out
-}
-
-func (e *Estimate) Reread(index int, r Reading, read func(Line) Item, now time.Time) {
-	if index < 0 || index >= len(e.Items) {
-		return
-	}
-	was := e.Items[index]
-	line := was.Line(r)
-	anew := r.Amount != "" || r.weighs() && was.Told != nil && !e.judged(was.Name)
-	if !anew {
-		line.Grams = was.Grams.Mid
-	}
-	item := read(line)
-	if !anew {
-		item = item.WeighedAs(was)
-		if was.Told != nil {
-			told := *item.Told
-			told.Grams = was.Told.Grams
-			item.Told = &told
-		}
-	}
-	e.Replace(index, item, now)
-}
-
-func (i Item) told() Line {
+func (i Item) AsTold() Line {
 	if i.Told != nil {
 		out := *i.Told
 		out.Name = i.Name
@@ -462,19 +396,16 @@ func (it *Item) SetGrams(grams float64) {
 	if it.Told != nil {
 		told := *it.Told
 		told.Amount, told.Grams, told.Count = "", grams, 0
+		if told.Appraisal != nil {
+			weighed := *told.Appraisal
+			weighed.Grams, weighed.Low, weighed.High, weighed.Weighed = grams, 0, 0, true
+			told.Appraisal = &weighed
+		}
 		it.Told = &told
 	}
 }
 
-func (it *Item) Shift(f float64) {
-	a := it.gramsShare()
-	gk, pk := math.Pow(f, a), math.Pow(f, 1-a)
-	it.Grams.Low, it.Grams.Mid, it.Grams.High = it.Grams.Low*gk, it.Grams.Mid*gk, it.Grams.High*gk
-	it.Per100 = it.Per100.Scale(pk)
-	it.Per100Lo, it.Per100Hi = it.Per100Lo*pk, it.Per100Hi*pk
-}
-
-func (e *Estimate) judged(name string) bool {
+func (e *Estimate) Judged(name string) bool {
 	judged := false
 	for _, s := range e.History {
 		switch s.Verdict {
@@ -487,21 +418,6 @@ func (e *Estimate) judged(name string) bool {
 		}
 	}
 	return judged
-}
-
-func (e *Estimate) Contributions(at time.Time) []Contribution {
-	var out []Contribution
-	for _, it := range e.Items {
-		if !it.Taught() || !e.judged(it.Name) || it.BaseKcal <= 0 || it.Kcal() <= 0 {
-			continue
-		}
-		w := 1.0
-		if e.Closed || it.Sure {
-			w = closedWeight
-		}
-		out = append(out, Contribution{Dish: it.Dish, Group: it.Group, R: math.Log(it.Kcal() / it.BaseKcal), W: w, At: at})
-	}
-	return out
 }
 
 func (e *Estimate) Names() string {

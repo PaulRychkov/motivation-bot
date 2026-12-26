@@ -43,19 +43,19 @@ func loadFixture(t *testing.T) fixture {
 	return fx
 }
 
-func newEstimator(t *testing.T, fx fixture, factors FactorSet) *Estimator {
+func newEstimator(t *testing.T, fx fixture) *Estimator {
 	t.Helper()
 	tables, err := DefaultTables()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Estimator{Tables: tables, Foods: fakeCatalogue(fx.Catalogue), Factors: factors}
+	return &Estimator{Tables: tables, Foods: fakeCatalogue(fx.Catalogue)}
 }
 
-func dayItems(t *testing.T, factors FactorSet) []Item {
+func dayItems(t *testing.T) []Item {
 	t.Helper()
 	fx := loadFixture(t)
-	res := newEstimator(t, fx, factors).Estimate(context.Background(), fx.Lines)
+	res := newEstimator(t, fx).Estimate(context.Background(), fx.Lines)
 	if len(res.SearchErrors) != 0 {
 		t.Fatal(res.SearchErrors)
 	}
@@ -305,7 +305,7 @@ func TestTheBotsGuessOfOnePieceIsUsedOnlyWhenNothingElseKnowsIt(t *testing.T) {
 }
 
 func TestFixtureFirstEstimate(t *testing.T) {
-	items := dayItems(t, FactorSet{})
+	items := dayItems(t)
 	chips := itemNamed(t, items, "чипсы")
 	if chips.Evidence != EvidenceCount || chips.Grams.Mid < 6 || chips.Grams.Mid > 16 {
 		t.Errorf("four chips: %+v", chips.Grams)
@@ -405,62 +405,33 @@ func (l lastPortions) Last(dish string, _ bool) (LastPortion, bool) {
 	return v, ok
 }
 
-type storedDay struct {
-	est *Estimate
-	at  time.Time
-}
-
-func replayCorrectedDay(t *testing.T, confirmEveryDay bool) {
-	t.Helper()
+func TestCorrectedDayHoldsWithHistory(t *testing.T) {
 	fx := loadFixture(t)
 	tables, err := DefaultTables()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var stored []storedDay
+	var newestFirst []*Estimate
 	start := time.Date(2026, 12, 15, 22, 0, 0, 0, time.UTC)
-	previousAll := 0.0
 	for day := 0; day < 10; day++ {
 		at := start.Add(time.Duration(day) * 24 * time.Hour)
-		var contributions []Contribution
-		newestFirst := make([]*Estimate, 0, len(stored))
-		for i := len(stored) - 1; i >= 0; i-- {
-			contributions = append(contributions, stored[i].est.Contributions(stored[i].at)...)
-			newestFirst = append(newestFirst, stored[i].est)
-		}
-		factors := FitFactors(contributions, at)
-		e := &Estimator{Tables: tables, Foods: fakeCatalogue(fx.Catalogue), History: NewEstimateHistory(newestFirst), Factors: factors}
+		e := &Estimator{Tables: tables, Foods: fakeCatalogue(fx.Catalogue), History: NewEstimateHistory(newestFirst)}
 		est := NewEstimate(e.Estimate(context.Background(), fx.Lines).Items)
-		switch {
-		case day == 0:
-			if _, err := est.Revise(Revision{TotalKcal: 1500}, at); err != nil {
-				t.Fatal(err)
-			}
-		default:
-			if math.Abs(est.Kcal()-1500) > 1500*0.05 {
-				t.Errorf("day %d (confirmed daily: %v): %.0f kcal instead of 1500", day+1, confirmEveryDay, est.Kcal())
-			}
-			if day >= 2 && math.Abs(factors.All.Log-previousAll) > 0.02 {
-				t.Errorf("day %d (confirmed daily: %v): the common factor drifted from %.3f to %.3f", day+1, confirmEveryDay, previousAll, factors.All.Log)
-			}
-			if confirmEveryDay {
-				if _, err := est.Revise(Revision{Verdict: VerdictRight}, at); err != nil {
-					t.Fatal(err)
-				}
-			}
+		revision := Revision{Verdict: VerdictRight}
+		if day == 0 {
+			revision = Revision{TotalKcal: 1500}
+		} else if math.Abs(est.Kcal()-1500) > 1500*0.05 {
+			t.Errorf("day %d: %.0f kcal instead of 1500", day+1, est.Kcal())
 		}
-		previousAll = factors.All.Log
-		stored = append(stored, storedDay{est: est, at: at})
+		if _, err := est.Revise(revision, at); err != nil {
+			t.Fatal(err)
+		}
+		newestFirst = append([]*Estimate{est}, newestFirst...)
 	}
 }
 
-func TestCorrectedDayHoldsWithHistory(t *testing.T) {
-	replayCorrectedDay(t, false)
-	replayCorrectedDay(t, true)
-}
-
 func TestUnconfirmedRecordIsWeakSource(t *testing.T) {
-	items := dayItems(t, FactorSet{})
+	items := dayItems(t)
 	raw := NewEstimate(items)
 	history := NewEstimateHistory([]*Estimate{raw})
 	if _, ok := history.Last(items[0].Dish, false); ok {
@@ -478,7 +449,7 @@ func TestUnconfirmedRecordIsWeakSource(t *testing.T) {
 }
 
 func TestLowerThreeTimes(t *testing.T) {
-	est := NewEstimate(cloneItems(dayItems(t, FactorSet{})))
+	est := NewEstimate(cloneItems(dayItems(t)))
 	juice := itemNamed(t, est.Items, "сок")
 	now := time.Date(2026, 12, 15, 22, 0, 0, 0, time.UTC)
 	prev := est.Kcal()
@@ -504,7 +475,7 @@ func TestLowerThreeTimes(t *testing.T) {
 }
 
 func TestHigherMirrorsLower(t *testing.T) {
-	est := NewEstimate(cloneItems(dayItems(t, FactorSet{})))
+	est := NewEstimate(cloneItems(dayItems(t)))
 	now := time.Now()
 	prev := est.Kcal()
 	for step := 1; step <= 3; step++ {
@@ -520,7 +491,7 @@ func TestHigherMirrorsLower(t *testing.T) {
 }
 
 func TestTotalKcalIsExactAndMovesUncertainItems(t *testing.T) {
-	est := NewEstimate(cloneItems(dayItems(t, FactorSet{})))
+	est := NewEstimate(cloneItems(dayItems(t)))
 	before := cloneItems(est.Items)
 	if _, err := est.Revise(Revision{TotalKcal: 1500}, time.Now()); err != nil {
 		t.Fatal(err)
@@ -544,7 +515,7 @@ func TestTotalKcalIsExactAndMovesUncertainItems(t *testing.T) {
 }
 
 func TestVerdictForOneItemMovesOnlyIt(t *testing.T) {
-	est := NewEstimate(cloneItems(dayItems(t, FactorSet{})))
+	est := NewEstimate(cloneItems(dayItems(t)))
 	before := cloneItems(est.Items)
 	if _, err := est.Revise(Revision{Items: []ItemRevision{{Name: "рис с индейкой", Verdict: VerdictLower}}}, time.Now()); err != nil {
 		t.Fatal(err)
@@ -564,64 +535,13 @@ func TestVerdictForOneItemMovesOnlyIt(t *testing.T) {
 }
 
 func TestGramsOfItemAreStatedAndScaleNutrients(t *testing.T) {
-	est := NewEstimate(cloneItems(dayItems(t, FactorSet{})))
+	est := NewEstimate(cloneItems(dayItems(t)))
 	if _, err := est.Revise(Revision{Items: []ItemRevision{{Name: "каша", Grams: 150}}}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	porridge := itemNamed(t, est.Items, "каша")
-	if porridge.Evidence != EvidenceStated || porridge.Grams.Mid != 150 || !porridge.Taught() {
+	if porridge.Evidence != EvidenceStated || porridge.Grams.Mid != 150 {
 		t.Errorf("porridge after the edit: %+v %s", porridge.Grams, porridge.Evidence)
-	}
-}
-
-func TestRightTeachesNextDay(t *testing.T) {
-	est := NewEstimate(cloneItems(dayItems(t, FactorSet{})))
-	now := time.Date(2026, 12, 15, 22, 0, 0, 0, time.UTC)
-	if _, err := est.Revise(Revision{TotalKcal: 1500}, now); err != nil {
-		t.Fatal(err)
-	}
-	factors := FitFactors(est.Contributions(now), now.Add(24*time.Hour))
-	next := Sum(dayItems(t, factors)).Kcal
-	if math.Abs(next-1500) > 1500*0.05 {
-		t.Errorf("next day %.0f instead of 1500", next)
-	}
-}
-
-func TestStatedGramsNeverTeach(t *testing.T) {
-	tables, err := DefaultTables()
-	if err != nil {
-		t.Fatal(err)
-	}
-	e := &Estimator{Tables: tables}
-	it := e.One(Line{Name: "гречка", Amount: "200 г", Group: "whole_grains", Per100: Nutrients{Kcal: 110, Protein: 4, Fat: 1, Carbs: 21}}, nil)
-	est := NewEstimate([]Item{it})
-	if _, err := est.Revise(Revision{Verdict: VerdictLower}, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if got := est.Contributions(time.Now()); len(got) != 0 {
-		t.Errorf("stated grams taught portions: %+v", got)
-	}
-}
-
-func TestFactorsAreClipped(t *testing.T) {
-	now := time.Now()
-	set := FitFactors([]Contribution{{Dish: "а", Group: Dairy, R: -5, W: 300, At: now}}, now)
-	if f := set.For("а", Dairy); f < factorLeast-1e-9 || f > factorLeast+1e-6 {
-		t.Errorf("factor %.3f is not 0.4", f)
-	}
-	set = FitFactors([]Contribution{{Dish: "б", Group: Dairy, R: 5, W: 300, At: now}}, now)
-	if f := set.For("б", Dairy); f > factorMost+1e-9 {
-		t.Errorf("factor %.3f is above 2", f)
-	}
-}
-
-func TestDeletionTakesEvidenceBack(t *testing.T) {
-	now := time.Now()
-	one := []Contribution{{Dish: "каша", Group: WholeGrains, R: -0.3, W: 3, At: now}}
-	with := FitFactors(one, now).For("каша", WholeGrains)
-	without := FitFactors(nil, now).For("каша", WholeGrains)
-	if with >= without || without != 1 {
-		t.Errorf("with the record %.3f, without it %.3f", with, without)
 	}
 }
 
@@ -649,37 +569,27 @@ func simulatedDay(rng *rand.Rand) []Line {
 	return out
 }
 
-func TestSimulationConverges(t *testing.T) {
+func TestVerdictsBringAnEstimateToTheTruth(t *testing.T) {
 	tables, err := DefaultTables()
 	if err != nil {
 		t.Fatal(err)
 	}
 	rng := rand.New(rand.NewSource(11))
 	const owners, days = 5, 10
-	var firstErr, tenthErr float64
 	for owner := 0; owner < owners; owner++ {
 		scale := math.Exp(rng.Float64()*math.Log(1.5/0.65) + math.Log(0.65))
-		var learned []Contribution
 		start := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 		for day := 0; day < days; day++ {
 			at := start.Add(time.Duration(day) * 24 * time.Hour)
-			factors := FitFactors(learned, at)
-			e := &Estimator{Tables: tables, Factors: factors}
+			e := &Estimator{Tables: tables}
 			lines := simulatedDay(rng)
 			items := make([]Item, len(lines))
 			truth := 0.0
 			for i, l := range lines {
 				items[i] = e.One(l, nil)
-				truth += items[i].BaseKcal * scale * math.Exp(rng.NormFloat64()*0.08)
+				truth += items[i].Kcal() * scale * math.Exp(rng.NormFloat64()*0.08)
 			}
 			est := NewEstimate(items)
-			miss := math.Abs(est.Kcal()/truth - 1)
-			if day == 0 {
-				firstErr += miss
-			}
-			if day == days-1 {
-				tenthErr += miss
-			}
 			for verdicts := 0; verdicts < 6; verdicts++ {
 				ratio := est.Kcal() / truth
 				var rev Revision
@@ -701,11 +611,7 @@ func TestSimulationConverges(t *testing.T) {
 			if final := math.Abs(est.Kcal()/truth - 1); final > 0.07 {
 				t.Errorf("owner %d, day %d: after six verdicts the miss is %.1f%%", owner, day+1, final*100)
 			}
-			learned = append(learned, est.Contributions(at)...)
 		}
-	}
-	if tenthErr*2 > firstErr {
-		t.Errorf("the tenth day is not twice as close: first %.3f, tenth %.3f", firstErr/owners, tenthErr/owners)
 	}
 }
 

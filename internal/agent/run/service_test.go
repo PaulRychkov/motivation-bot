@@ -4,8 +4,10 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -35,9 +37,10 @@ type script struct {
 	answers []openrouter.Message
 	asked   []openrouter.ChatRequest
 	judge   func(matter string) string
-	table   func(matter string) string
 	foods   string
+	read    string
 	listed  []string
+	weighed []openrouter.ChatRequest
 	checks  []string
 	during  func()
 	refuse  error
@@ -45,12 +48,26 @@ type script struct {
 
 const approved = `{"done":true,"missing":""}`
 
+var sheetRow = regexp.MustCompile(`(?m)^\d+\. `)
+
+func usualPortions(sheet string) string {
+	rows := make([]string, len(sheetRow.FindAllString(sheet, -1)))
+	for i := range rows {
+		rows[i] = fmt.Sprintf(`{"n":%d,"grams":150,"kcal100":200,"protein100":10,"fat100":10,"carbs100":17,"kcal":300,"why":"обычная порция"}`, i+1)
+	}
+	return `{"items":[` + strings.Join(rows, ",") + `]}`
+}
+
 func (s *script) gate(in openrouter.ChatRequest) (string, bool) {
 	matter := in.Messages[len(in.Messages)-1].Content
-	if s.table != nil && strings.HasPrefix(in.Messages[0].Content, "Ты сверяешь строки таблицы еды") {
-		return s.table(matter), true
+	if strings.HasPrefix(in.Messages[0].Content, "Ты нутрициолог") {
+		s.weighed = append(s.weighed, in)
+		return usualPortions(matter), true
 	}
-	if s.table != nil && strings.HasPrefix(in.Messages[0].Content, "Ты сверяешь список еды") {
+	if strings.HasPrefix(in.Messages[0].Content, "Человек написал с телефона, что он съел") {
+		return cmp.Or(s.read, `{"foods":[]}`), true
+	}
+	if strings.HasPrefix(in.Messages[0].Content, "Ты сверяешь список еды") {
 		s.listed = append(s.listed, matter)
 		return cmp.Or(s.foods, `{"wrong":[]}`), true
 	}

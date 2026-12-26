@@ -19,7 +19,7 @@ func NewEstimateHistory(newestFirst []*Estimate) *EstimateHistory {
 			if _, ok := h.seen[it.Dish]; !ok {
 				h.seen[it.Dish] = last
 			}
-			if _, ok := h.confirmed[it.Dish]; !ok && (last.Measured || est.judged(it.Name)) {
+			if _, ok := h.confirmed[it.Dish]; !ok && (last.Measured || est.Judged(it.Name)) {
 				h.confirmed[it.Dish] = last
 			}
 		}

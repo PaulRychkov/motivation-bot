@@ -64,12 +64,27 @@ type ProductLabel struct {
 	Sized  bool    `json:"sized,omitempty"`
 }
 
+type Appraisal struct {
+	Grams   float64 `json:"grams"`
+	Low     float64 `json:"low,omitempty"`
+	High    float64 `json:"high,omitempty"`
+	Kcal    float64 `json:"kcal"`
+	Protein float64 `json:"protein"`
+	Fat     float64 `json:"fat"`
+	Carbs   float64 `json:"carbs"`
+	Fiber   float64 `json:"fiber,omitempty"`
+	Why     string  `json:"why,omitempty"`
+	Source  string  `json:"source,omitempty"`
+	Weighed bool    `json:"weighed,omitempty"`
+}
+
 type MealItem struct {
 	Name      string             `json:"name"`
 	English   string             `json:"english,omitempty"`
 	Brand     string             `json:"brand,omitempty"`
 	Amount    string             `json:"amount,omitempty"`
 	Addition  bool               `json:"addition,omitempty"`
+	Cafe      bool               `json:"cafe,omitempty"`
 	Label     ProductLabel       `json:"label,omitzero"`
 	Grams     float64            `json:"grams,omitempty"`
 	Count     float64            `json:"count,omitempty"`
@@ -84,4 +99,5 @@ type MealItem struct {
 	Food      string             `json:"food,omitempty"`
 	Generic   string             `json:"generic,omitempty"`
 	Per100    map[string]float64 `json:"per_100,omitempty"`
+	Appraisal *Appraisal         `json:"appraisal,omitempty"`
 }

@@ -25,8 +25,8 @@ const (
 	alcoholTrace     = 0.5
 	englishSizes     = "small medium large big little mini standard portion piece serving"
 	englishCuts      = "slice slices pieces chunk chunks cube cubes wedge wedges stick sticks strip strips fillet fillets filet half halves ring rings floret florets segment segments bite bites leaf leaves"
-	photoSigmaLeast  = 0.08
-	photoSigmaMost   = 0.7
+	rangedSigmaLeast = 0.08
+	rangedSigmaMost  = 0.7
 	packLeeway       = 1.5
 	howLast          = "как в прошлый раз"
 	howGuessed       = "вес штуки — оценка бота"
@@ -119,6 +119,8 @@ type Line struct {
 	Query      string     `json:"query,omitempty"`
 	Processing Processing `json:"processing,omitempty"`
 	Generic    string     `json:"generic,omitempty"`
+	Cafe       bool       `json:"cafe,omitempty"`
+	Appraisal  *Appraisal `json:"appraisal,omitempty"`
 }
 
 func (l Line) known() (name, brand string) {
@@ -143,7 +145,6 @@ type Estimator struct {
 	Tables        *Tables
 	Foods         Catalogue
 	History       History
-	Factors       FactorSet
 	SearchTimeout time.Duration
 }
 
@@ -249,19 +250,9 @@ func (e *Estimator) searchForms(ctx context.Context, forms []wording) ([][]Food,
 }
 
 func (e *Estimator) One(line Line, found []Food) Item {
-	item := e.build(line, found, e.History)
-	item.FirstEvidence = item.Evidence
-	switch {
-	case item.Evidence == EvidenceLast:
-		item.BaseKcal = e.build(line, found, nil).Kcal()
-	case item.Evidence.Stated():
-		item.BaseKcal = item.Kcal()
-	default:
-		item.BaseKcal = item.Kcal()
-		if f := e.Factors.For(item.Dish, item.Group); f != 1 {
-			item.Factor = f
-			item.Shift(f)
-		}
+	item := e.build(line, found)
+	if line.Appraisal.usable() {
+		item.appraise(*line.Appraisal)
 	}
 	return item
 }
@@ -288,7 +279,7 @@ type reading struct {
 	left     float64
 }
 
-func (e *Estimator) read(line Line, found []Food, history History) (reading, Item) {
+func (e *Estimator) read(line Line, found []Food) (reading, Item) {
 	t := e.Tables
 	nameMods, nameRest := t.FindModifiers(words(line.Name))
 	nameSizing := t.ReadSizes(nameRest)
@@ -311,7 +302,7 @@ func (e *Estimator) read(line Line, found []Food, history History) (reading, Ite
 	r.readLeftLiquid()
 	item := Item{
 		Name: strings.TrimSpace(line.Name), Dish: DishKey(t, line.Name), Group: t.groupOf(line), State: ParseState(line.State),
-		Processing: line.Processing, Flags: line.Flags, Factor: 1, Generic: strings.TrimSpace(line.Generic), Told: &line,
+		Processing: line.Processing, Flags: line.Flags, Generic: strings.TrimSpace(line.Generic), Told: &line,
 	}
 	r.powder, r.dry, r.drunk = t.formOf(line, amount)
 	switch {
@@ -342,7 +333,7 @@ func (e *Estimator) read(line Line, found []Food, history History) (reading, Ite
 	case r.portions:
 		item.Group = r.portion.Group
 	}
-	r.last, r.known = lastOf(history, item.Dish, r.same)
+	r.last, r.known = lastOf(e.History, item.Dish, r.same)
 	r.known = r.known && (!r.last.Per100.Known() || r.sameForm(r.last.Per100))
 	if r.last.Measured && !r.same && (amount.Sizing.scaled() || nameSizing.scaled()) {
 		r.known = false
@@ -390,8 +381,8 @@ func distinct(mods []ModifierRow) []ModifierRow {
 	return out
 }
 
-func (e *Estimator) build(line Line, found []Food, history History) Item {
-	r, item := e.read(line, found, history)
+func (e *Estimator) build(line Line, found []Food) Item {
+	r, item := e.read(line, found)
 	info, _ := e.Tables.Group(item.Group)
 	e.per100(&item, r, info)
 	e.grams(&item, r)
@@ -451,6 +442,12 @@ func (r reading) millilitres() float64 {
 	return r.amount.ML
 }
 
+func (t *Tables) AmountOf(line Line) (said Amount, poured float64) {
+	r, item := (&Estimator{Tables: t}).read(line, nil)
+	r.amount.ML = r.millilitres()
+	return r.amount, t.Density([]string{item.Name}, item.Group, item.State, KindLiquid).weightOf(r.amount.ML)
+}
+
 func countOrOne(count float64) float64 {
 	if count > 0 {
 		return count
@@ -485,7 +482,7 @@ func (e *Estimator) grams(item *Item, r reading) {
 		if d.Origin != originTable {
 			sigma = math.Hypot(sigmaStated, d.LogSigma)
 		}
-		set(EvidenceStated, ml*d.GramsPerML, sigma, fmt.Sprintf("%s мл", number(ml)))
+		set(EvidenceStated, d.weightOf(ml), sigma, fmt.Sprintf("%s мл", number(ml)))
 		return
 	}
 	if mid, basis := e.labelled(item, r, count); mid > 0 {
@@ -524,7 +521,7 @@ func (e *Estimator) grams(item *Item, r reading) {
 		}
 	}
 	if line.Guess > 0 && (line.GuessLow > 0 || line.GuessHigh > 0) {
-		item.Evidence, item.Grams = EvidencePhoto, photoInterval(line.Guess, line.GuessLow, line.GuessHigh)
+		item.Evidence, item.Grams = EvidencePhoto, rangedInterval(line.Guess, line.GuessLow, line.GuessHigh)
 		item.Basis = fmt.Sprintf("по фото, %s г (%s–%s)", number(item.Grams.Mid), number(item.Grams.Low), number(item.Grams.High))
 		return
 	}
@@ -653,7 +650,7 @@ func (e *Estimator) addition(item *Item, r reading) (float64, string) {
 	return grams, fmt.Sprintf("добавка к блюду, столовая ложка %s г", number(grams))
 }
 
-func photoInterval(likely, low, high float64) Interval {
+func rangedInterval(likely, low, high float64) Interval {
 	switch {
 	case low <= 0:
 		low = likely * likely / max(high, likely)
@@ -661,7 +658,7 @@ func photoInterval(likely, low, high float64) Interval {
 		high = likely * likely / min(low, likely)
 	}
 	low, high = min(low, likely), max(high, likely)
-	sigma := max(photoSigmaLeast, min(math.Log(high/low)/(2*intervalZ), photoSigmaMost))
+	sigma := max(rangedSigmaLeast, min(math.Log(high/low)/(2*intervalZ), rangedSigmaMost))
 	return Interval{Low: low, Mid: likely, High: high, Sigma: sigma}
 }
 

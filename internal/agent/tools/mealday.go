@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -12,7 +14,15 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/core/tasksclient"
 )
 
-const daysAround = 3
+const (
+	daysAround   = 3
+	kcalPerCarbs = 4.0
+	kcalPerFat   = 9.0
+	leastSnack   = 100.0
+
+	dayIsFull  = "Калории дня уже набраны (цель %.0f): доесть сверх этого не советуй, только чем заменить съеденное в другой день."
+	dayHasRoom = "До цели осталось %.0f ккал из %.0f, это не больше %.0f г углеводов или белка либо %.0f г жира: всё, что советуешь доесть сегодня, вместе укладывается в этот остаток."
+)
 
 func totalOf(lines []models.MealLine) models.Macros {
 	var out models.Macros
@@ -47,6 +57,14 @@ func BesideText(lines []models.MealLine, beside []models.DayMeal) string {
 	return b.String()
 }
 
+func leftText(goal, eaten float64) string {
+	left := math.Round(goal - eaten)
+	if left < leastSnack {
+		return fmt.Sprintf(dayIsFull, goal)
+	}
+	return fmt.Sprintf(dayHasRoom, left, goal, left/kcalPerCarbs, left/kcalPerFat)
+}
+
 func (w *Wellness) mealsOfDay(ctx context.Context, said string) (string, error) {
 	now := w.today()
 	date, err := parsePastDay(said, now)
@@ -79,7 +97,12 @@ func (w *Wellness) mealsOfDay(ctx context.Context, said string) (string, error) 
 		}
 		b.WriteString(mealText(m))
 	}
-	fmt.Fprintf(&b, "Весь день: %s\n", macrosLine(dayTotal(meals)))
+	total := dayTotal(meals)
+	fmt.Fprintf(&b, "Весь день: %s\n", macrosLine(total))
+	var day nutritionSummary
+	if w.read(ctx, "/nutrition/overview", url.Values{"from": {date}, "to": {date}}, &day) == nil && day.Targets.Values["kcal"] > 0 {
+		b.WriteString(leftText(day.Targets.Values["kcal"], total.Kcal) + "\n")
+	}
 	return b.String(), nil
 }
 

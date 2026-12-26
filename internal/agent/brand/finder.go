@@ -341,7 +341,8 @@ func (f *Finder) check(ctx context.Context, q Query, c *candidate) {
 	}
 	c.Fetched = true
 	numbers := numbersIn(found.text)
-	c.Confirmed = found.about(q, c.URL) && printedTogether(numbers, c.Printed)
+	c.Named = found.about(q, c.URL)
+	c.Confirmed = c.Named && printedTogether(numbers, c.Printed)
 	c.PackGrams, c.PieceGrams, c.Pieces = printedWeights(*c, numbers)
 }
 

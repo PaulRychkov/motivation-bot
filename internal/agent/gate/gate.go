@@ -24,8 +24,6 @@ const (
 	wordlessFood = "К таблице еды нужен ответ словами: что записано или что изменилось, итог, где взята обычная порция вместо его слов, какие марки не нашлись в интернете."
 	notDone      = "Просьба Павла не выполнена."
 	onlyAsksBack = "Ответ только просит Павла самого назвать ошибку или подтвердить данные. Ответь по существу: что он сказал и что записано."
-	spoiled      = "Запись о еде расходится с его словами, исправь её через revise_meal и отвечай уже по новой записи: "
-	pressesMost  = 2
 	fulfilled    = "просьба Павла выполнена"
 	nothingDone  = "Инструменты ничего не меняли."
 )
@@ -52,10 +50,6 @@ type Work struct {
 	Asking  bool
 }
 
-func (w Work) triedFood() bool {
-	return w.touchedFood() || slices.ContainsFunc(w.Failed, func(f Failure) bool { return AboutFood(f.Tool) })
-}
-
 type Keeper struct {
 	Ask     Ask
 	Model   string
@@ -65,25 +59,20 @@ type Keeper struct {
 	Earlier string
 	Food    string
 	Days    string
-	Gaps    []string
-
-	pressed int
 }
 
 type Ruling struct {
 	Permit  *models.Permit
 	Text    string
 	Reasons []string
-	Act     bool
 }
 
 func (r Ruling) Passed() bool { return r.Permit != nil }
 
 type verdict struct {
-	AboutFood bool    `json:"about_food"`
-	AsksBack  phrases `json:"asks_back"`
-	Done      bool    `json:"done"`
-	Missing   string  `json:"missing"`
+	AsksBack phrases `json:"asks_back"`
+	Done     bool    `json:"done"`
+	Missing  string  `json:"missing"`
 }
 
 type phrases []string
@@ -108,10 +97,6 @@ func (k *Keeper) Rule(ctx context.Context, work Work, draft string) (Ruling, err
 	got, err := askObject[verdict](ctx, k.Ask, k.Model, PurposeJudge, k.Prompt, k.matter(work, draft))
 	if err != nil {
 		return Ruling{}, fmt.Errorf("проверка ответа: %w", err)
-	}
-	if got.AboutFood && len(k.Gaps) > 0 && !work.triedFood() && k.pressed < pressesMost {
-		k.pressed++
-		return Ruling{Reasons: []string{spoiled + strings.Join(k.Gaps, "; ")}, Act: true}, nil
 	}
 	if got.Done {
 		if !work.Asking {
@@ -140,9 +125,6 @@ func (k *Keeper) matter(work Work, draft string) string {
 	}
 	if k.Food != "" {
 		b.WriteString("\n" + strings.TrimSpace(k.Food) + "\n(состояние до этого ответа; что изменилось — в разделе «Сделано инструментами»)\n")
-	}
-	if len(k.Gaps) > 0 {
-		b.WriteString("\n## Запись расходится с его словами\n- " + strings.Join(k.Gaps, "\n- ") + "\n")
 	}
 	b.WriteString("\n## Новые слова Павла, на которые отвечает бот\n")
 	said := k.Order.Said

@@ -10,12 +10,13 @@ import (
 type Evidence string
 
 const (
-	EvidenceStated Evidence = "stated"
-	EvidenceCount  Evidence = "count"
-	EvidencePhoto  Evidence = "photo"
-	EvidenceLast   Evidence = "last"
-	EvidenceUsual  Evidence = "usual"
-	EvidenceGuess  Evidence = "guess"
+	EvidenceStated    Evidence = "stated"
+	EvidenceAppraised Evidence = "appraised"
+	EvidenceCount     Evidence = "count"
+	EvidencePhoto     Evidence = "photo"
+	EvidenceLast      Evidence = "last"
+	EvidenceUsual     Evidence = "usual"
+	EvidenceGuess     Evidence = "guess"
 )
 
 const (
@@ -42,34 +43,30 @@ func NewInterval(mid, sigma float64) Interval {
 }
 
 type Item struct {
-	Name          string
-	Dish          string
-	Group         Group
-	State         State
-	Processing    Processing
-	Evidence      Evidence
-	FirstEvidence Evidence
-	Grams         Interval
-	Per100        Nutrients
-	Per100Sigma   float64
-	Per100Lo      float64
-	Per100Hi      float64
-	Basis         string
-	FoodID        string
-	FoodName      string
-	Flags         []string
-	Approx        bool
-	Factor        float64
-	BaseKcal      float64
-	LowSlack      float64
-	HighSlack     float64
-	Sure          bool
-	Pieces        float64
-	Origin        string
-	Scale         float64
-	Generic       string
-	Told          *Line     `json:",omitempty"`
-	Table         Nutrients `json:"-"`
+	Name        string
+	Dish        string
+	Group       Group
+	State       State
+	Processing  Processing
+	Evidence    Evidence
+	Grams       Interval
+	Per100      Nutrients
+	Per100Sigma float64
+	Per100Lo    float64
+	Per100Hi    float64
+	Basis       string
+	FoodID      string
+	FoodName    string
+	Flags       []string
+	Approx      bool
+	LowSlack    float64
+	HighSlack   float64
+	Pieces      float64
+	Origin      string
+	Scale       float64
+	Generic     string
+	Told        *Line     `json:",omitempty"`
+	Table       Nutrients `json:"-"`
 }
 
 func (i Item) portionScale() float64 {
@@ -93,11 +90,6 @@ func (i Item) Variance() float64 {
 	return g*g + i.Per100Sigma*i.Per100Sigma
 }
 
-func (i Item) WeighedAs(before Item) Item {
-	i.Grams, i.Evidence, i.Basis, i.Pieces, i.Scale = before.Grams, before.Evidence, before.Basis, before.Pieces, before.Scale
-	return i
-}
-
 func (i Item) Words() string {
 	if i.Told == nil {
 		return ""
@@ -115,15 +107,6 @@ func (i Item) Marked() string {
 	}
 	return ""
 }
-
-func (i Item) Corrected() float64 {
-	if i.Locked() || i.Evidence == EvidenceLast || i.BaseKcal <= 0 || i.Kcal() <= 0 {
-		return 1
-	}
-	return i.Kcal() / i.BaseKcal
-}
-
-func (i Item) Taught() bool { return !i.FirstEvidence.Stated() }
 
 type Totals struct {
 	Kcal, Protein, Fat, Carbs, Fiber float64
@@ -164,14 +147,13 @@ func ItemFromTotals(t *Tables, name string, grams float64, n Nutrients) Item {
 	group := OtherFood
 	info, _ := t.Group(group)
 	it := Item{
-		Name: name, Dish: DishKey(t, name), Group: group, Evidence: EvidenceUsual, FirstEvidence: EvidenceUsual,
-		Grams: NewInterval(grams, sigmaGuess), Per100: per100, Per100Sigma: sigmaMatch, Factor: 1,
+		Name: name, Dish: DishKey(t, name), Group: group, Evidence: EvidenceUsual,
+		Grams: NewInterval(grams, sigmaGuess), Per100: per100, Per100Sigma: sigmaMatch,
 	}
 	it.Per100Lo = max(info.KcalPerGram[0]*100, per100[Kcal]*math.Exp(-intervalZ*sigmaMatch))
 	it.Per100Hi = min(info.KcalPerGram[1]*100, per100[Kcal]*math.Exp(intervalZ*sigmaMatch))
 	if it.Per100Lo > it.Per100Hi {
 		it.Per100Lo, it.Per100Hi = per100[Kcal]*math.Exp(-intervalZ*sigmaMatch), per100[Kcal]*math.Exp(intervalZ*sigmaMatch)
 	}
-	it.BaseKcal = it.Kcal()
 	return it
 }

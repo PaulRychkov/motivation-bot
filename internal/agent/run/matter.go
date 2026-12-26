@@ -19,22 +19,18 @@ const (
 )
 
 var verdictWords = map[string]string{
-	"lower": "меньше", "higher": "больше", "right": "верно", "total": "назвал общую калорийность", "item": "поправил продукт", "edit": "поправил граммы",
+	"lower": "меньше", "higher": "больше", "right": "верно", "total": "назвал общую калорийность", "item": "поправил продукт", "edit": "поправил граммы", "reread": "оценено заново по его словам",
 }
 
-func (s *Service) openMatter(ctx context.Context, chatID int64, loc *time.Location) (string, models.MealDraft) {
-	estimate, found, err := s.Core.OpenEstimate(ctx, chatID)
+func (s *Service) openMatter(ctx context.Context, chatID int64, loc *time.Location) string {
+	estimate, found, err := s.Core.OpenEstimate(ctx, chatID, "")
 	if err != nil {
 		s.Log.Warn("оценка еды недоступна", zap.Error(err))
-		return "", models.MealDraft{}
 	}
-	if !found {
-		return "", models.MealDraft{}
+	if err != nil || !found {
+		return ""
 	}
-	if estimate.Closed {
-		return matterText(estimate, s.now(), loc), models.MealDraft{}
-	}
-	return matterText(estimate, s.now(), loc), estimate.Draft()
+	return matterText(estimate, s.now(), loc)
 }
 
 func matterText(e models.OpenEstimate, now time.Time, loc *time.Location) string {
@@ -72,6 +68,6 @@ func matterText(e models.OpenEstimate, now time.Time, loc *time.Location) string
 	if beside := tools.BesideText(e.Lines, e.Beside); beside != "" {
 		b.WriteString("\n" + beside + "Просит дополнить этот день — в log_meal передай только новую еду: записанное уже есть. Просит список или итог за день — строки всех записей и итог дня отсюда.")
 	}
-	fmt.Fprintf(&b, "\nЕсли он пишет, что это много, мало, верно, что ничего не изменилось, что числа должны быть меньше или больше, называет общую калорийность или поправляет продукт, открой навык nutrition и вызови %s с meal=%s. Сам ничего не пересчитывай, весов не проси и не спорь.", reviseTool, e.Number)
+	fmt.Fprintf(&b, "\nЕсли он пишет, что это много, мало, верно, бред, что ничего не изменилось, что числа должны быть меньше или больше, называет общую калорийность или поправляет продукт, открой навык nutrition и вызови %s с meal=%s. Сам ничего не пересчитывай, весов не проси и не спорь.", reviseTool, e.Number)
 	return b.String()
 }

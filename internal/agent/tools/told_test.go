@@ -2,8 +2,6 @@ package tools
 
 import (
 	"context"
-	"encoding/json"
-	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -84,81 +82,6 @@ func (b brandsByProduct) FindAll(_ context.Context, queries []brand.Query) []bra
 	return out
 }
 
-func TestAPageOfAnotherFoodCanBeReplaced(t *testing.T) {
-	const record = "7d4c50f7-c9dc-52c5-977f-1738a14b17fe"
-	revised := 0
-	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/open") {
-			_ = json.NewEncoder(w).Encode(map[string]any{"found": false})
-			return
-		}
-		revised++
-		_ = json.NewEncoder(w).Encode(models.MealRevision{Record: record, Answer: "350 ккал", Card: "card"})
-	}))
-	t.Cleanup(core.Close)
-	tasks := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		data, _ := json.Marshal(map[string]any{"items": []map[string]any{{"name": "Хардис маленький бургер", "grams": 117, "basis": "обычная порция, 117 г; состав от производителя: https://fries.example"}}})
-		_ = json.NewEncoder(w).Encode([]map[string]any{{"id": record, "kind": "meal", "data": json.RawMessage(data)}})
-	}))
-	t.Cleanup(tasks.Close)
-	desk, tool := &Desk{}, NewStatic()
-	FormScope{Core: coreclient.New(core.URL), Tasks: tasks.URL, ChatID: 7, Desk: desk, Said: "Хардис маленький залапенио", Asked: "Хардис маленький залапенио", Now: time.Now}.addMeal(tool)
-	swap := func() error {
-		_, _, err := tool.Execute(context.Background(), "revise_meal", json.RawMessage(`{"meal":"7d4c50f7","items":[{"name":"Хардис маленький бургер","generic":"бургер с говядиной"}]}`))
-		return err
-	}
-	if err := swap(); err == nil || revised != 0 {
-		t.Fatalf("a page nobody doubts was thrown away: %v", err)
-	}
-	desk.Doubt(models.MealFaults{Foreign: []string{"Хардис маленький бургер"}})
-	if err := swap(); err != nil || revised != 1 {
-		t.Errorf("the check called it another food and it stayed: %v, %d revisions", err, revised)
-	}
-}
-
-func TestARowReadWrongIsRepairedByAShareOfItself(t *testing.T) {
-	const record = "8a31ddc0-49cc-5df2-9da3-19e5c2c2158a"
-	var sent models.MealRevise
-	grams := 45.0
-	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/open") {
-			_ = json.NewEncoder(w).Encode(map[string]any{"found": false})
-			return
-		}
-		sent = models.MealRevise{}
-		_ = json.NewDecoder(r.Body).Decode(&sent)
-		if sent.Items[0].Grams > 0 {
-			grams = sent.Items[0].Grams
-		}
-		_ = json.NewEncoder(w).Encode(models.MealRevision{Record: record, Answer: "готово", Card: "card", Rows: []models.MealRow{{Name: "Чокобой", Grams: grams, Kcal: grams * 5}}})
-	}))
-	t.Cleanup(core.Close)
-	tasks := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		data, _ := json.Marshal(map[string]any{"items": []map[string]any{{"name": "Чокобой", "grams": 45, "basis": "1 уп. по 45 г", "nutrients": map[string]float64{"kcal": 225}}}})
-		_ = json.NewEncoder(w).Encode([]map[string]any{{"id": record, "kind": "meal", "data": json.RawMessage(data)}})
-	}))
-	t.Cleanup(tasks.Close)
-	const words = "горстка чокобоя"
-	desk, tool := &Desk{}, NewStatic()
-	FormScope{Core: coreclient.New(core.URL), Tasks: tasks.URL, ChatID: 7, Desk: desk, Said: words, Asked: words, Now: time.Now}.addMeal(tool)
-	revise := func(args string) (string, error) {
-		out, _, err := tool.Execute(context.Background(), "revise_meal", json.RawMessage(`{"meal":"8a31ddc0","items":[`+args+`]}`))
-		return out, err
-	}
-	const share = `{"name":"Чокобой","like":{"name":"чокобой","times":0.4}}`
-	if _, err := revise(share); err == nil || sent.Items != nil {
-		t.Fatalf("a share he never said was applied to a row nobody doubts: %v", err)
-	}
-	desk.Doubt(models.MealFaults{Wrong: []string{"Чокобой: горстка, а не вся пачка"}, Misread: []string{"Чокобой"}})
-	again, err := revise(`{"name":"Чокобой","amount":"горстка чокобоя"}`)
-	if err != nil || strings.Contains(again, "уже верна") || !strings.Contains(again, "times") {
-		t.Errorf("a dead end instead of a way to repair the row: %v, %s", err, again)
-	}
-	if out, err := revise(share); err != nil || len(sent.Items) != 1 || sent.Items[0].Grams != 18 || !strings.Contains(out, "стало 18 г") {
-		t.Errorf("the misread row was not repaired: %v, %+v, %s", err, sent, out)
-	}
-}
-
 func TestAnAdditionForEachIsCountedForAllOfThem(t *testing.T) {
 	const words = "Сегодня\n2 бутерброда с курицей 1 плавленным листом сыра на каждый, огурец\nкапучино 0.3"
 	for _, amount := range []string{"1 на каждый", "1 лист", ""} {
@@ -166,7 +89,7 @@ func TestAnAdditionForEachIsCountedForAllOfThem(t *testing.T) {
 		srv := httptest.NewServer(forms)
 		tool := NewStatic()
 		FormScope{Core: coreclient.New(srv.URL), ChatID: 7, Desk: &Desk{}, Said: words, Asked: words, Now: time.Now}.addMeal(tool)
-		_, err := logMeal(t, tool, `{"items":[{"name":"бутерброд с курицей","english":"chicken sandwich","amount":"2","group":"ready_dishes"},{"name":"плавленый сыр","english":"processed cheese","amount":"`+amount+`","piece_g":17,"addition":true,"group":"cheese"},{"name":"капучино","english":"cappuccino","amount":"0.3","group":"dairy"}]}`)
+		_, err := logMeal(t, tool, `{"items":[{"name":"бутерброд с курицей","english":"chicken sandwich","amount":"2","group":"ready_dishes"},{"name":"плавленый сыр","english":"processed cheese","amount":"`+amount+`","addition":true,"group":"cheese"},{"name":"капучино","english":"cappuccino","amount":"0.3","group":"dairy"}]}`)
 		srv.Close()
 		if err != nil {
 			t.Fatalf("%q: %v", amount, err)

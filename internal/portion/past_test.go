@@ -1,69 +1,24 @@
 package portion
 
 import (
-	"math"
 	"strings"
 	"testing"
 	"time"
 )
 
-func meatballs(t *testing.T, factors FactorSet, history History) Item {
-	t.Helper()
-	e := &Estimator{Tables: loaded(t), Factors: factors, History: history}
-	return e.One(Line{Name: "фрикадельки", Group: "ready_dishes", Per100: Nutrients{Kcal: 180, Protein: 11, Fat: 11, Carbs: 9}}, nil)
-}
-
-func TestARowReadAgainTeachesNothing(t *testing.T) {
+func TestARowReadAgainIsNotHisUsualPortion(t *testing.T) {
 	now := time.Now()
-	learned := FactorSet{Groups: map[Group]Factor{ReadyDishes: {Log: math.Log(1.25)}}}
-	item := meatballs(t, learned, nil)
+	item := (&Estimator{Tables: loaded(t)}).One(Line{Name: "фрикадельки", Group: "ready_dishes", Per100: Nutrients{Kcal: 180, Protein: 11, Fat: 11, Carbs: 9}}, nil)
 	est := NewEstimate([]Item{item})
 	est.Replace(0, item, now)
-	if got := est.Contributions(now); len(got) != 0 {
-		t.Errorf("a row the bot read again confirmed its own factor: %+v", got)
-	}
-	if _, ok := NewEstimateHistory([]*Estimate{est}).Last(item.Dish, false); ok {
+	if _, ok := NewEstimateHistory([]*Estimate{est}).Last(item.Dish, false); ok || est.Judged(item.Name) {
 		t.Error("a row the bot read again became his usual portion")
 	}
-	if _, err := est.Revise(Revision{Verdict: VerdictHigher}, now); err != nil {
+	if _, err := est.Revise(Revision{Items: []ItemRevision{{Name: "фрикадельки", Verdict: VerdictRight}}}, now); err != nil {
 		t.Fatal(err)
 	}
-	if got := est.Contributions(now); len(got) != 1 {
-		t.Errorf("his own word taught %d dishes", len(got))
-	}
-	est.Replace(0, item, now)
-	if got := est.Contributions(now); len(got) != 0 {
-		t.Errorf("the row was read again after his word and still teaches: %+v", got)
-	}
-}
-
-func TestAWordAboutOneFoodTeachesOnlyIt(t *testing.T) {
-	e, now := &Estimator{Tables: loaded(t)}, time.Now()
-	est := NewEstimate([]Item{e.One(Line{Name: "гречка", Group: "whole_grains"}, nil), e.One(Line{Name: "омлет", Group: "eggs"}, nil)})
-	if _, err := est.Revise(Revision{Items: []ItemRevision{{Name: "гречка", Verdict: VerdictLower}}}, now); err != nil {
-		t.Fatal(err)
-	}
-	if got := est.Contributions(now); len(got) != 1 || got[0].Group != WholeGrains {
-		t.Errorf("a word about buckwheat taught %+v", got)
-	}
-}
-
-func TestOneDishDoesNotSpeakForItsWholeGroup(t *testing.T) {
-	now := time.Now()
-	one := []Contribution{{Dish: "фрикадельки", Group: ReadyDishes, R: 0.54, W: 1, At: now}}
-	for i, dish := range []string{"омлет", "рис", "курица", "салат"} {
-		one = append(one, Contribution{Dish: dish, Group: []Group{Eggs, WholeGrains, Poultry, VegetablesOther}[i], R: 0.02, W: 1, At: now})
-	}
-	set := FitFactors(one, now)
-	if burger := set.For("бургер", ReadyDishes); burger > 1.15 {
-		t.Errorf("meatballs made a burger %.2f times bigger", burger)
-	}
-	if again := set.For("фрикадельки", ReadyDishes); again < 1.25 {
-		t.Errorf("the dish he corrected got only %.2f", again)
-	}
-	two := append(one, Contribution{Dish: "плов", Group: ReadyDishes, R: 0.5, W: 1, At: now})
-	if burger := FitFactors(two, now).For("бургер", ReadyDishes); burger < 1.15 {
-		t.Errorf("two dishes of the group taught it only %.2f", burger)
+	if _, ok := NewEstimateHistory([]*Estimate{est}).Last(item.Dish, false); !ok || !est.Judged(item.Name) {
+		t.Error("his own word did not make the row his usual portion")
 	}
 }
 
@@ -99,7 +54,7 @@ func TestALabelledFoodIsWeighedAsItsOrdinaryKind(t *testing.T) {
 	if !strings.Contains(fries.Origin, "fries.example") || fries.Per100[Kcal] != 288.7 {
 		t.Errorf("the page lost to the ordinary food: %s, %v kcal", fries.Origin, fries.Per100[Kcal])
 	}
-	again := e.One(fries.Line(Reading{Amount: "маленькая"}), nil)
+	again := e.One(saidAnew(fries, "маленькая"), nil)
 	if again.Grams.Mid != fries.Grams.Mid || again.Per100[Kcal] != 288.7 {
 		t.Errorf("read again: %.0f g, %v kcal instead of %.0f g", again.Grams.Mid, again.Per100[Kcal], fries.Grams.Mid)
 	}

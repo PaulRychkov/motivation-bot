@@ -70,16 +70,24 @@ func (d *Desk) lookup(ctx context.Context, brands Brands, queries []brand.Query)
 	return out
 }
 
-var figureInName = regexp.MustCompile(`^(.*\p{L}.*?)[\s,]+(\d+(?:[.,]\d+)?\s*(?:г|гр|мл|л|шт)?\.?)$`)
+var (
+	figureAfterName  = regexp.MustCompile(`^(.*\p{L}.*?)[\s,]+(\d+(?:[.,]\d+)?\s*(?:г|гр|мл|л|шт)?\.?)$`)
+	figureBeforeName = regexp.MustCompile(`^(\d+(?:[.,]\d+)?\s*(?:г|гр|мл|л|шт)\.?|\d+[.,]\d+)\s+(.*\p{L}.*)$`)
+)
 
 func figureOutOfName(name, amount, brandWords string) (string, string) {
 	name = strings.TrimSpace(name)
-	found := figureInName.FindStringSubmatch(name)
-	if found == nil || strings.Contains(strings.ToLower(brandWords), strings.ToLower(name)) {
+	if strings.Contains(strings.ToLower(brandWords), strings.ToLower(name)) {
 		return name, amount
 	}
-	if strings.TrimSpace(amount) == "" {
-		amount = found[2]
+	bare, figure := name, ""
+	if found := figureAfterName.FindStringSubmatch(name); found != nil {
+		bare, figure = found[1], found[2]
+	} else if found := figureBeforeName.FindStringSubmatch(name); found != nil {
+		bare, figure = found[2], found[1]
 	}
-	return strings.TrimSpace(found[1]), amount
+	if strings.TrimSpace(amount) == "" {
+		amount = figure
+	}
+	return strings.TrimSpace(bare), amount
 }

@@ -152,11 +152,15 @@ func (c *Client) DraftMeal(ctx context.Context, chatID int64, in models.FormOpen
 	return out, err
 }
 
-func (c *Client) OpenEstimate(ctx context.Context, chatID int64) (models.OpenEstimate, bool, error) {
+func (c *Client) OpenEstimate(ctx context.Context, chatID int64, record string) (models.OpenEstimate, bool, error) {
 	var out struct {
 		Found    bool                `json:"found"`
 		Estimate models.OpenEstimate `json:"estimate"`
 	}
-	err := c.do(ctx, http.MethodGet, fmt.Sprintf("/internal/v1/estimates/%d/open", chatID), nil, &out)
+	path := fmt.Sprintf("/internal/v1/estimates/%d/open", chatID)
+	if record != "" {
+		path += "?record=" + url.QueryEscape(record)
+	}
+	err := c.do(ctx, http.MethodGet, path, nil, &out)
 	return out.Estimate, out.Found, err
 }

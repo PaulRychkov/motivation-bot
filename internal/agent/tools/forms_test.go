@@ -43,6 +43,10 @@ type openedForms struct {
 }
 
 func (o *openedForms) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if strings.HasSuffix(r.URL.Path, "/draft") {
+		_ = json.NewEncoder(w).Encode(models.MealDraft{})
+		return
+	}
 	var in models.FormOpening
 	_ = json.NewDecoder(r.Body).Decode(&in)
 	o.mu.Lock()
@@ -259,7 +263,7 @@ func TestNumbersTheUserDidNotSayAreRefused(t *testing.T) {
 func TestOnlyANamedBrandIsLookedUp(t *testing.T) {
 	shelf := &brandShelf{found: map[string]brand.Found{"Krokko": {OK: true, Food: models.BrandFood{Title: "Krokko cheese", Kcal: 480, Protein: 6, Fat: 24, Carbs: 60, PackGrams: 90, Source: "https://krokko.example"}}}}
 	tool, forms := scopeWith(t, "полпачки крокко сырных и куриная ножка", shelf)
-	args := `{"items":[{"name":"чипсы сырные","amount":"полпачки","brand":"Krokko","brand_said":"крокко","group":"other"},{"name":"куриная ножка запечённая","amount":"","group":"poultry","piece_g":120}]}`
+	args := `{"items":[{"name":"чипсы сырные","amount":"полпачки","brand":"Krokko","brand_said":"крокко","group":"other"},{"name":"куриная ножка запечённая","amount":"","group":"poultry"}]}`
 	if _, err := logMeal(t, tool, args); err != nil {
 		t.Fatal(err)
 	}
@@ -267,26 +271,11 @@ func TestOnlyANamedBrandIsLookedUp(t *testing.T) {
 		t.Fatalf("looked up %+v", shelf.asked)
 	}
 	items := forms.meals()[0].Items
-	if items[1].PieceG != 120 {
-		t.Errorf("the guess of one piece was lost: %+v", items[1])
-	}
 	if items[0].Per100["kcal"] != 480 || items[0].Label.Pack != 90 || items[0].Label.Source == "" || items[0].Name != "крокко чипсы сырные" {
 		t.Errorf("chips %+v", items[0])
 	}
 	if len(items[1].Per100) != 0 || items[1].Label.Source != "" {
 		t.Errorf("leg %+v", items[1])
-	}
-}
-
-func TestWordsOutsideTheBaseAreAskedAboutOnce(t *testing.T) {
-	tool, forms := scopeWith(t, "гурмелло шоколадное и ватрушка с творогом", &brandShelf{})
-	args := `{"items":[{"name":"гурмелло шоколадное","amount":"","group":"sweets"},{"name":"ватрушка с творогом","amount":"","group":"sweets"}]}`
-	_, err := logMeal(t, tool, args)
-	if err == nil || !strings.Contains(err.Error(), "гурмелло") || strings.Contains(err.Error(), "ватрушка") || len(forms.meals()) != 0 {
-		t.Fatalf("error %v, %d forms", err, len(forms.meals()))
-	}
-	if _, err := logMeal(t, tool, args); err != nil || len(forms.meals()) != 1 {
-		t.Errorf("the second call: %v, %d forms", err, len(forms.meals()))
 	}
 }
 

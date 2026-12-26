@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/coreclient"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
@@ -21,9 +22,9 @@ func recordedBefore() []models.DayMeal {
 func TestTheRestOfTheDayIsCheckedAndTold(t *testing.T) {
 	core := &draftCore{beside: recordedBefore()}
 	var saw models.MealDraft
-	tool := checkedTool(t, core, func(_ context.Context, draft models.MealDraft) (models.MealFaults, error) {
+	tool := checkedTool(t, core, func(_ context.Context, draft models.MealDraft) (models.FoodCheck, error) {
 		saw = draft
-		return models.MealFaults{}, nil
+		return models.FoodCheck{}, nil
 	})
 	out, err := logMeal(t, tool, proteinMeal)
 	if err != nil || core.opened != 1 {
@@ -47,7 +48,7 @@ func TestAMealWithEveryRowRemovedIsReportedAsDeleted(t *testing.T) {
 	tasks := httptest.NewServer(&recordedDay{items: []map[string]any{recordedItem("овсянка", 250, 230, ""), recordedItem("куриный суп", 300, 150, "")}})
 	t.Cleanup(tasks.Close)
 	tool := NewStatic()
-	FormScope{Core: coreclient.New(core.URL), Tasks: tasks.URL, ChatID: 7, Desk: &Desk{}}.addMeal(tool)
+	FormScope{Core: coreclient.New(core.URL), Tasks: tasks.URL, ChatID: 7, Desk: &Desk{}, Now: time.Now}.addMeal(tool)
 	out, _, err := tool.Execute(context.Background(), "revise_meal", json.RawMessage(`{"meal":"`+recordedID[:8]+`","items":[{"name":"овсянка","remove":true},{"name":"куриный суп","remove":true}]}`))
 	if err != nil {
 		t.Fatal(err)
@@ -66,4 +67,13 @@ func TestMealsOfOneDay(t *testing.T) {
 		t.Errorf("another day got in:\n%s", out)
 	}
 	contains(t, used(t, s, "meals_of_day", `{}`), "За 2026-12-14 еда не записана. Рядом еда есть за: 2026-12-12, 2026-12-13.")
+}
+
+func TestTheRestOfTheDayIsCounted(t *testing.T) {
+	if got := leftText(2770, 2701); !strings.Contains(got, "уже набраны") {
+		t.Errorf("при остатке 69 ккал: %s", got)
+	}
+	if got := leftText(2770, 1970); !strings.Contains(got, "осталось 800 ккал") || !strings.Contains(got, "200 г углеводов") || !strings.Contains(got, "89 г жира") {
+		t.Errorf("при остатке 800 ккал: %s", got)
+	}
 }

@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
 type Ask func(ctx context.Context, purpose string, req openrouter.ChatRequest) (openrouter.Message, error)
@@ -57,37 +59,84 @@ func askObject[T any](ctx context.Context, ask Ask, model, purpose, system, user
 	return out, failure
 }
 
-type RowVerdict struct {
-	Row     int    `json:"row"`
-	Wrong   string `json:"wrong"`
-	Foreign bool   `json:"foreign"`
+func Reading(ctx context.Context, ask Ask, model, purpose, prompt, matter string) ([]models.FoodWords, error) {
+	got, err := askObject[struct {
+		Foods []models.FoodWords `json:"foods"`
+	}](ctx, ask, model, purpose, prompt, matter)
+	return got.Foods, err
 }
 
-func Rows(ctx context.Context, ask Ask, model, purpose, prompt, matter string) ([]RowVerdict, error) {
-	got, err := askObject[struct {
-		Rows []RowVerdict `json:"rows"`
-	}](ctx, ask, model, purpose, prompt, matter)
-	for i := range got.Rows {
-		got.Rows[i].Wrong = strings.TrimSpace(got.Rows[i].Wrong)
+type NamedFood struct {
+	Words string `json:"words"`
+	Means string `json:"means"`
+	Row   int    `json:"row"`
+}
+
+type RowFault struct {
+	Row   int    `json:"row"`
+	Fault string `json:"fault"`
+}
+
+type FoodList struct {
+	Foods []NamedFood `json:"foods"`
+	Wrong []RowFault  `json:"wrong"`
+}
+
+func Foods(ctx context.Context, ask Ask, model, purpose, prompt, matter string) (FoodList, error) {
+	return askObject[FoodList](ctx, ask, model, purpose, prompt, matter)
+}
+
+func (l FoodList) Check(rows []models.MealLine) models.FoodCheck {
+	taken, last := make([]bool, len(rows)), 0
+	var missed []models.MissedFood
+	for _, food := range l.Foods {
+		if food.Row >= 1 && food.Row <= len(rows) {
+			taken[food.Row-1], last = true, food.Row
+			continue
+		}
+		missed = append(missed, models.MissedFood{FoodWords: models.FoodWords{Words: food.Words, Food: food.Means}, After: last})
 	}
-	return got.Rows, err
-}
-
-func Mistakes(ctx context.Context, ask Ask, model, purpose, prompt, matter string) ([]string, error) {
-	got, err := askObject[struct {
-		Wrong []string `json:"wrong"`
-	}](ctx, ask, model, purpose, prompt, matter)
-	return filled(got.Wrong), err
-}
-
-func filled(lines []string) []string {
-	var out []string
-	for _, line := range lines {
-		if line = strings.TrimSpace(line); line != "" {
-			out = append(out, line)
+	for i, food := range missed {
+		if at := misnamed(rows, taken, food.Words); at >= 0 {
+			taken[at], missed[i].Instead = true, at+1
 		}
 	}
+	renamed := func(row int) bool {
+		return slices.ContainsFunc(missed, func(food models.MissedFood) bool { return food.Instead == row })
+	}
+	var out models.FoodCheck
+	faulty := make([]bool, len(rows))
+	for _, wrong := range l.Wrong {
+		if fault := strings.TrimSpace(wrong.Fault); fault != "" && wrong.Row >= 1 && wrong.Row <= len(rows) && !renamed(wrong.Row) {
+			faulty[wrong.Row-1] = true
+			out.Wrong = append(out.Wrong, "строка «"+rows[wrong.Row-1].Name+"»: "+fault)
+		}
+	}
+	strange := false
+	for i, row := range rows {
+		if len(l.Foods) > 0 && !taken[i] && !faulty[i] {
+			strange = true
+			out.Wrong = append(out.Wrong, "строка «"+row.Name+"»: такой еды он не называл")
+		}
+	}
+	for _, food := range missed {
+		if strange && food.Instead == 0 {
+			out.Wrong = append(out.Wrong, fmt.Sprintf("он написал «%s», это %s: такой строки нет", food.Words, food.Food))
+			continue
+		}
+		out.Missed = append(out.Missed, food)
+	}
 	return out
+}
+
+func misnamed(rows []models.MealLine, taken []bool, words string) int {
+	words = strings.ToLower(words)
+	for i, row := range rows {
+		if said := strings.ToLower(strings.TrimSpace(row.Said)); !taken[i] && said != "" && strings.Contains(words, said) {
+			return i
+		}
+	}
+	return -1
 }
 
 func clip(text string, limit int) string {

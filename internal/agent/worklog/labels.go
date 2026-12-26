@@ -137,7 +137,7 @@ var argLabels = map[string]string{
 	"english":                "Название для таблицы продуктов",
 	"brand":                  "Марка",
 	"brand_said":             "Марка, как написал Павел",
-	"generic":                "Обычный аналог",
+	"cafe":                   "Из кофейни или кафе",
 	"addition":               "Добавка внутри блюда",
 	"group":                  "Группа продукта",
 	"state":                  "Как приготовлено",
@@ -145,8 +145,6 @@ var argLabels = map[string]string{
 	"guess":                  "Вес на глаз, г",
 	"photo":                  "Блок разбора фото",
 	"photos":                 "С фото из сообщения",
-	"piece_g":                "Оценка бота: вес одной штуки, г",
-	"pack_g":                 "Оценка бота: вес упаковки, г",
 	"verdict":                "Итог",
 	"total_kcal":             "Итог, ккал",
 }
@@ -171,7 +169,7 @@ var toolLabels = map[string]map[string]string{
 	"pomodoro_set_slot":        {"label": "Метка"},
 	"pomodoro_relabel_session": {"label": "Новая метка", "task": "Новая задача"},
 	"set_intervention_outcome": {"outcome": "Реакция"},
-	"revise_meal":              {"meal": "Запись о еде", "items": "Продукты", "grams": "Вес продукта, г", "name": "Продукт из таблицы", "amount": "Сколько, словами", "generic": "Обычный аналог", "remove": "Убрать", "like": "Сравнил с", "pieces": "Штук для сравнения", "times": "Во сколько раз", "volume": "Сравнил объём"},
+	"revise_meal":              {"meal": "Запись о еде", "items": "Продукты", "grams": "Вес продукта, г", "name": "Продукт из таблицы", "amount": "Сколько, словами", "remove": "Убрать"},
 }
 
 var enumArgs = map[string]bool{
@@ -225,7 +223,7 @@ var toolWords = map[string]map[string]string{
 	"save_goal":     {"done": "достигнута"},
 	"delete_record": {"workout": "тренировка", "meal": "запись о еде", "body": "запись о весе", "goal": "цель"},
 	"get_journal":   {"body": "вес", "meal": "еда", "workout": "тренировки", "task": "задачи"},
-	"revise_meal":   {"lower": "всего было меньше", "higher": "всего было больше", "right": "теперь верно"},
+	"revise_meal":   {"make_less": "было меньше", "make_more": "было больше", "lower": "было меньше", "higher": "было больше", "right": "теперь верно", "wrong": "числа неверны"},
 }
 
 func valueWord(tool, value string) (string, bool) {

@@ -13,6 +13,7 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/agent/gate"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/react"
+	"github.com/PaulRychkov/motivation-bot/internal/agent/skills"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/tools"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/transcript"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/worklog"
@@ -33,6 +34,8 @@ const (
 	askedPrefix     = "Вопрос Павлу кнопками: "
 	doneWord        = "готово"
 	answeredLate    = 10 * time.Minute
+	saidInAppraisal = 12
+	saidBefore      = 40 * time.Hour
 	stillUnanswered = "[ответа на эти слова Павла ещё не было, ответь на них сейчас, с учётом всего, что написано выше]\n"
 )
 
@@ -43,14 +46,15 @@ type turn struct {
 	attempt *attempt
 	desk    *tools.Desk
 	keeper  *gate.Keeper
+	box     *skills.Box
 	work    gate.Work
 	reply   reply
 	said    string
 
-	recordAudit *audit
-	compared    comparison
-	fed         bool
-	days        string
+	model  string
+	listed listing
+	words  reading
+	days   string
 }
 
 func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
@@ -75,7 +79,7 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 	}
 	earlier := recalled(recent, a.order, loc)
 	data := s.dayData(ctx, a.chatID)
-	matter, recorded := s.openMatter(ctx, a.chatID, loc)
+	matter := s.openMatter(ctx, a.chatID, loc)
 	told := toldAt(a.order, history).In(loc)
 	day := livedOn(data.day, told)
 	hours := s.hoursIn(a.profile.Timezone, data.day)
@@ -85,27 +89,24 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 		service: s, attempt: a, desk: &tools.Desk{}, said: transcript.Text(hisOwn(history), loc, saidInCheck),
 		days: "Когда Павел писал последние слова, " + namedDays(day) + ": до сна у него продолжается прежний день, даже после полуночи.",
 	}
-	if len(recorded.Lines) > 0 {
-		aside, stop := context.WithCancel(ctx)
-		defer stop()
-		t.recordAudit = t.audit(aside, recorded)
-	}
 	engine := *s.Engine
 	engine.MaxIterations = max(engine.MaxIterations, stepsPerAttempt)
 	if a.order.Attempts%2 == 1 && s.Cfg.LLMFallbackModel != "" {
 		engine.Model = s.Cfg.LLMFallbackModel
 	}
+	t.model = engine.Model
 
 	source := s.dialogTools(tools.FormScope{
 		Core: s.Core, Tasks: s.TasksBase, ChatID: a.chatID, Channel: a.order.Channel, RunID: a.run.ID(), Photos: a.order.Attachments,
-		Now: clock, Told: told, Today: day, Desk: t.desk, MayAsk: t.mayAsk, CheckMeal: t.checkMeal,
-		Said: saidBy(history, asked), Asked: asked, Brands: s.Brands, Log: s.Log,
+		Now: clock, Told: told, Today: day, Desk: t.desk, MayAsk: t.mayAsk, ReadFood: t.readWords, CheckMeal: t.checkList, Appraise: t.appraise,
+		Said: saidBy(history, asked), Asked: asked, Earlier: transcript.Text(saidShortlyBefore(history, a.order, told), loc, saidInAppraisal), Brands: s.Brands, Log: s.Log,
 	}, hours, editing(wrote(history)))
 	if s.Cfg.LLMHelperModel != "" && s.Cfg.LLMHelperModel != engine.Model {
 		source = tools.NewCombined(source, s.helper(a, hours).Source())
 	}
 
 	box := s.Skills.Box(source)
+	t.box = box
 	box.OnOpen = func(skill, tool string) {
 		a.run.Step(skillStep(skill, "открылся сам, когда понадобился инструмент «"+worklog.Tool(tool, "", "", "").Title+"»"))
 	}
@@ -125,8 +126,11 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 		Order: a.order, Dialog: transcript.Text(history, loc, dialogInGate), Earlier: earlier, Food: matter, Days: t.days,
 	}
 
+	ahead, stop := context.WithCancel(ctx)
+	defer t.words.ahead.Wait()
+	defer stop()
 	_, err = engine.RunHooked(ctx, box, msgs, react.Hooks{
-		Step:  func(step react.Step) { t.take(ctx, step) },
+		Step:  func(step react.Step) { t.take(ctx, step); t.readAhead(ahead, step) },
 		Gate:  t.rule,
 		Stale: func() bool { return s.lanes.interrupted(a.chatID) },
 	})
@@ -141,6 +145,12 @@ func toldAt(order models.Order, history []models.DialogMessage) time.Time {
 		}
 	}
 	return told
+}
+
+func saidShortlyBefore(history []models.DialogMessage, order models.Order, told time.Time) []models.DialogMessage {
+	return slices.DeleteFunc(hisOwn(history), func(m models.DialogMessage) bool {
+		return m.CreatedAt.Before(told.Add(-saidBefore)) || slices.Contains(order.Said, m.Text())
+	})
 }
 
 func recalled(orders []models.Order, current models.Order, loc *time.Location) string {
@@ -196,7 +206,6 @@ func (t *turn) ask(ctx context.Context, purpose string, req openrouter.ChatReque
 }
 
 func (t *turn) mayAsk(ctx context.Context, _, question string) error {
-	t.keeper.Gaps = t.unsettled(ctx)
 	work := t.work
 	work.Asking = true
 	ruling, err := t.keeper.Rule(ctx, work, askedPrefix+question)
@@ -241,7 +250,6 @@ func (t *turn) take(ctx context.Context, step react.Step) {
 func (t *turn) changed(ctx context.Context, step react.Step) {
 	effect := models.OrderEffect{Tool: step.Name, Input: clipped(step.Input, inputKept), Output: clipped(step.Output, effectKept), At: step.Started.UTC()}
 	t.work.Effects = append(t.work.Effects, effect)
-	t.fed = t.fed || gate.AboutFood(step.Name)
 	t.attempt.order.Effects = append(t.attempt.order.Effects, effect)
 	t.service.keep(context.WithoutCancel(ctx), t.attempt)
 }
@@ -254,7 +262,6 @@ func (t *turn) rule(ctx context.Context, draft string) (react.Ruling, error) {
 	if len(t.work.Shown) > 0 && saysDone(text) {
 		text = ""
 	}
-	t.keeper.Gaps = t.unsettled(ctx)
 	ruling, err := t.keeper.Rule(ctx, t.work, text)
 	if err != nil {
 		return react.Ruling{}, err
@@ -266,7 +273,7 @@ func (t *turn) rule(ctx context.Context, draft string) (react.Ruling, error) {
 	if text != "" && !slices.Contains(t.attempt.order.Rejected, text) {
 		t.attempt.order.Rejected = append(t.attempt.order.Rejected, clipped(text, outputKept))
 	}
-	return react.Ruling{Note: gate.Note(ruling), Reasons: ruling.Reasons, Act: ruling.Act}, nil
+	return react.Ruling{Note: gate.Note(ruling), Reasons: ruling.Reasons}, nil
 }
 
 func saysDone(text string) bool {

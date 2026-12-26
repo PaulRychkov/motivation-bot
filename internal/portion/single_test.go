@@ -44,15 +44,8 @@ func TestAnUnbrandedBarIsNotADessertPortion(t *testing.T) {
 	}
 }
 
-func TestTheSizeOfFourBars(t *testing.T) {
-	tables := loaded(t)
-	e := &Estimator{Tables: tables}
-	bar := e.Estimate(context.Background(), []Line{{Name: "7 days батончик", Brand: "7DAYS 7 days", Amount: "батончик", Group: "sweets", Per100: Nutrients{Kcal: 454, Protein: 5, Fat: 22, Carbs: 57}, Label: boxOfBars()}}).Items[0]
-	meal := []Position{{Name: "кекс с орехами", Grams: 140}, {Name: bar.Name, Grams: bar.Grams.Mid, Basis: bar.Basis}}
-	got, err := tables.Compare(meal, 0, Comparison{Name: "батончик", Pieces: 4, Volume: true})
-	if err != nil || got.Grams < 90 || got.Grams > 150 {
-		t.Errorf("four bars of 30 g are %v g, %v", got.Grams, err)
-	}
+func TestACakeToldByTheSizeOfFourBars(t *testing.T) {
+	e := &Estimator{Tables: loaded(t)}
 	cake := e.Estimate(context.Background(), []Line{{Name: "кекс с орехами", Amount: "объём как 4 батончика", Group: "sweets"}}).Items[0]
 	if cake.Grams.Mid < 100 || cake.Grams.Mid > 240 {
 		t.Errorf("a cake as big as four bars weighs %v g (%s)", cake.Grams.Mid, cake.Basis)
@@ -70,21 +63,5 @@ func TestAShareOfAPackOfUnknownWeightIsNotAShareOfAPortion(t *testing.T) {
 	line.Label.Pack = 180
 	if got := e.Estimate(context.Background(), []Line{line}).Items[0]; got.Grams.Mid != 60 {
 		t.Errorf("a third of 180 g is %v g (%s)", got.Grams.Mid, got.Basis)
-	}
-}
-
-func TestACompositionTakenByItsOwnNameIsSettled(t *testing.T) {
-	for name, tc := range map[string]struct {
-		row  Position
-		want bool
-	}{
-		"the same food":       {Position{Name: "капучино", Basis: "300 мл; состав из базы блюд: капучино"}, true},
-		"a part of a name":    {Position{Name: "кекс с орехами", Basis: "обычная порция, 140 г; состав из базы блюд: кекс"}, false},
-		"a page of the brand": {Position{Name: "Др Пеппер", Basis: "300 мл; состав от производителя: https://pepper.example"}, true},
-		"another source":      {Position{Name: "бургер", Basis: "обычная порция, 117 г; состав: таблица USDA, Beef"}, false},
-	} {
-		if tc.row.Settled() != tc.want {
-			t.Errorf("%s: settled %v", name, !tc.want)
-		}
 	}
 }

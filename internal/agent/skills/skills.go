@@ -154,6 +154,13 @@ func (b *Box) owner(tool string) (Skill, bool) {
 	return owner, found
 }
 
+func (b *Box) Unlocked(tool string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s, owned := b.owner(tool)
+	return owned && b.opened[s.Name]
+}
+
 func (b *Box) Definitions(ctx context.Context) []openrouter.Tool {
 	b.mu.Lock()
 	defer b.mu.Unlock()

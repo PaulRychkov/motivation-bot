@@ -94,7 +94,7 @@ func TestASlowBrandLookupNeitherBlocksTheRecordNorVanishes(t *testing.T) {
 		Brands: stuckBrands{}, BrandTimeout: 50 * time.Millisecond, Log: zap.New(core),
 	}.addMeal(tool)
 	started := time.Now()
-	args := `{"items":[{"name":"чипсы сырные","amount":"полпачки","brand":"Krokko","brand_said":"крокко","generic":"картофельные чипсы","group":"other"}]}`
+	args := `{"items":[{"name":"чипсы сырные","amount":"полпачки","brand":"Krokko","brand_said":"крокко","group":"other"}]}`
 	if _, err := logMeal(t, tool, args); err != nil {
 		t.Fatal(err)
 	}

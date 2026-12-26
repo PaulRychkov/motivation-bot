@@ -223,18 +223,11 @@ func TestSoupsAndKefirAreToldInLitresToo(t *testing.T) {
 	}
 }
 
-func TestAsYesterdayWithACountCarriesTheFactorOnce(t *testing.T) {
+func TestAsYesterdayWithACountCarriesTheWeightOfAPiece(t *testing.T) {
 	tables := loaded(t)
 	name := "хрустяшки"
-	history := lastPortions{DishKey(tables, name): {Grams: 240, Piece: 80}}
-	plain := &Estimator{Tables: tables, History: history}
-	learned := &Estimator{Tables: tables, History: history, Factors: FactorSet{All: Factor{Log: math.Log(1.5), Weight: 3}}}
-	line := Line{Name: name, Amount: "2, как вчера"}
-	first, second := plain.One(line, nil), learned.One(line, nil)
-	if first.Grams.Mid != 160 || first.Evidence != EvidenceLast {
-		t.Fatalf("two pieces of 80 g: %+v %s", first.Grams, first.Evidence)
-	}
-	if second.Grams.Mid != first.Grams.Mid || second.Factor != 1 {
-		t.Errorf("the factor was applied to a portion that already has it: %v g against %v g, factor %v", second.Grams.Mid, first.Grams.Mid, second.Factor)
+	e := &Estimator{Tables: tables, History: lastPortions{DishKey(tables, name): {Grams: 240, Piece: 80}}}
+	if got := e.One(Line{Name: name, Amount: "2, как вчера"}, nil); got.Grams.Mid != 160 || got.Evidence != EvidenceLast {
+		t.Fatalf("two pieces of 80 g: %+v %s", got.Grams, got.Evidence)
 	}
 }

@@ -37,15 +37,6 @@ func storedKcal(t *testing.T, tasks *fakeTasks) float64 {
 	return total
 }
 
-func factorCount(t *testing.T, a *App) int64 {
-	t.Helper()
-	var n int64
-	if err := a.DB.Model(&models.FoodFactor{}).Where("chat_id = ?", testChatID).Count(&n).Error; err != nil {
-		t.Fatal(err)
-	}
-	return n
-}
-
 func TestMealIsRevisedByWordsAndByButtons(t *testing.T) {
 	a, _, tasks := formsApp(t)
 	ctx := context.Background()
@@ -53,7 +44,7 @@ func TestMealIsRevisedByWordsAndByButtons(t *testing.T) {
 	if card.Answer == "" || card.Status != models.FormDone {
 		t.Fatalf("the recorded card has no answer or no verdict buttons: %+v", card)
 	}
-	open, found, err := a.OpenEstimate(ctx, testChatID)
+	open, found, err := a.OpenEstimate(ctx, testChatID, "")
 	if err != nil || !found {
 		t.Fatalf("the open estimate: %v %v", found, err)
 	}
@@ -76,7 +67,7 @@ func TestMealIsRevisedByWordsAndByButtons(t *testing.T) {
 	}
 
 	act(t, a, card.ID, forms.VerdictHigher)
-	open, _, err = a.OpenEstimate(ctx, testChatID)
+	open, _, err = a.OpenEstimate(ctx, testChatID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,12 +87,9 @@ func TestMealIsRevisedByWordsAndByButtons(t *testing.T) {
 	if _, err := a.ReviseMeal(ctx, testChatID, models.MealRevise{Verdict: forms.VerdictRight}); err != nil {
 		t.Fatal(err)
 	}
-	open, _, err = a.OpenEstimate(ctx, testChatID)
+	open, _, err = a.OpenEstimate(ctx, testChatID, "")
 	if err != nil || !open.Closed || len(open.Verdicts) != 4 {
 		t.Errorf("after the right verdict: %+v %v", open, err)
-	}
-	if factorCount(t, a) == 0 {
-		t.Error("a revised meal taught nothing")
 	}
 	if _, err := a.ReviseMeal(ctx, testChatID, models.MealRevise{Meal: "zzzz"}); err == nil {
 		t.Error("a meal that does not exist was revised")
@@ -126,7 +114,7 @@ func TestSameCallIsRecordedOnce(t *testing.T) {
 	}
 }
 
-func TestDeletedMealTakesItsEvidenceBack(t *testing.T) {
+func TestADeletedMealIsNotOpenForRevision(t *testing.T) {
 	a, _, _ := formsApp(t)
 	ctx := context.Background()
 	card := openLunch(t, a, "to-delete")
@@ -135,16 +123,10 @@ func TestDeletedMealTakesItsEvidenceBack(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if factorCount(t, a) == 0 {
-		t.Fatal("the revisions taught nothing")
-	}
 	if gone := act(t, a, card.ID, "edit", "del"); gone.Status != models.FormCancelled {
 		t.Fatalf("the meal is still there: %+v", gone)
 	}
-	if n := factorCount(t, a); n != 0 {
-		t.Errorf("%d factors outlived the meal that taught them", n)
-	}
-	if _, found, err := a.OpenEstimate(ctx, testChatID); err != nil || found {
+	if _, found, err := a.OpenEstimate(ctx, testChatID, ""); err != nil || found {
 		t.Errorf("a deleted meal is still open for revision: %v %v", found, err)
 	}
 }

@@ -41,9 +41,6 @@ func TestASaladIsMadeOfWhatHeNamed(t *testing.T) {
 	if item.Grams.Mid < 100 || item.Grams.Mid > 250 {
 		t.Errorf("a serving weighs %.0f", item.Grams.Mid)
 	}
-	if !(Position{Name: item.Name, Basis: item.Basis + "; " + item.Origin}).Settled() {
-		t.Error("a composition of named foods may be thrown away for a guess")
-	}
 }
 
 func TestAnUnknownSauceIsNotLost(t *testing.T) {

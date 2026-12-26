@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/agent/brand"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/coreclient"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
+	"github.com/PaulRychkov/motivation-bot/internal/portion"
 )
 
 type draftCore struct {
@@ -431,30 +433,91 @@ func TestAComplaintAboutTheWholeRecordIsAppraisedAnew(t *testing.T) {
 	contains(t, out, "салат цезарь: было 88 г, 112 ккал → стало 200 г, 280 ккал. Почему: столовская порция", "капучино: без изменений, 300 г, 130 ккал. Почему: вес из твоих слов", "круассан миндальный: без изменений, 90 г, 305 ккал. Почему: верно")
 }
 
-func TestAProductWithoutAPrintedWeightIsSearchedAgainOnAComplaint(t *testing.T) {
+func TestADisputedMarkIsSearchedAgain(t *testing.T) {
 	made := time.Date(2026, 12, 25, 18, 51, 0, 0, time.UTC)
 	core := judgedDay(made)
 	page := models.ProductLabel{Title: "Zorvex", Source: "https://zorvex.example"}
-	weighed := page
-	weighed.Pack = 32
 	core.open.Lines = []models.MealLine{
 		{Name: "батончик", Said: "1 батончик", Brand: "Zorvex", Label: page, Grams: 40, Kcal: 163, Appraised: true},
-		{Name: "вафли", Said: "1 штука", Brand: "Zorvex", Label: weighed, Grams: 32, Kcal: 130, Appraised: true},
-		{Name: "чипсы", Said: "40 г", Brand: "Zorvex", Label: page, Grams: 40, Kcal: 190, Appraised: true, Weighed: true},
-		{Name: "лимонад", Said: "стакан", Brand: "Zorvex", Label: page, Grams: 250, Kcal: 110, Appraised: true},
-		{Name: "печенье", Said: "1 штука", Label: page, Grams: 20, Kcal: 90, Appraised: true},
+		{Name: "лимонад", Said: "стакан", Brand: "Lumino", Label: page, Grams: 250, Kcal: 110, Appraised: true},
+		{Name: "печенье", Said: "1 штука", Grams: 20, Kcal: 90, Appraised: true},
 	}
 	asked := &appraiser{give: func(row appraise.Row) appraise.Portion {
+		if strings.Contains(strings.Join(row.Facts, "\n"), "упаковка 32 г") {
+			return appraise.Portion{Appraisal: models.Appraisal{Grams: 32, Kcal: 430, Why: "вес с упаковки"}}
+		}
 		return appraise.Portion{Appraisal: models.Appraisal{Grams: row.Was.Grams, Kcal: row.Was.Kcal / row.Was.Grams * 100, Why: "верно"}}
 	}}
+	brands := &brandShelf{found: map[string]brand.Found{"Zorvex": {OK: true, Food: models.BrandFood{Title: "Zorvex 32 г", Kcal: 430, Protein: 5, Fat: 20, Carbs: 57, PackGrams: 32, Source: "https://shop.example"}}}}
 	const words = "Половина чисел не похожа на правду"
-	tool := scopeOn(t, core, FormScope{Said: words, Asked: words, Told: made.Add(2 * time.Minute), Appraise: asked.appraise})
-	if _, _, err := tool.Execute(context.Background(), "revise_meal", json.RawMessage(`{"verdict":"wrong"}`)); err != nil || len(asked.sheets) != 1 {
+	tool := scopeOn(t, core, FormScope{Said: "Zorvex батончик, стакан Lumino и печенье\n" + words, Asked: words, Told: made.Add(2 * time.Minute), Appraise: asked.appraise, Brands: brands, Place: "Europe/Paris"})
+	out, _, err := tool.Execute(context.Background(), "revise_meal", json.RawMessage(`{"verdict":"wrong"}`))
+	if err != nil || len(brands.asked) != 2 || brands.asked[0].Place != "Europe/Paris" || len(core.sent) != 1 {
+		t.Fatalf("%v, searched %+v, sent %+v", err, brands.asked, core.sent)
+	}
+	if sent := core.sent[0].Items; len(sent) != 1 || sent[0].Name != "батончик" || sent[0].Label.Pack != 32 || sent[0].Label.Source != "https://shop.example" || sent[0].Appraisal.Grams != 32 {
+		t.Errorf("only the product with a new page is rewritten: %+v", sent)
+	}
+	contains(t, out, "батончик: было 40 г, 163 ккал → стало 32 г, 138 ккал. Почему: вес с упаковки")
+}
+
+func TestOnlyThePortionHeCorrectedMoves(t *testing.T) {
+	made := time.Date(2026, 12, 25, 18, 51, 0, 0, time.UTC)
+	core, asked := judgedDay(made), &appraiser{give: func(appraise.Row) appraise.Portion {
+		return appraise.Portion{Appraisal: models.Appraisal{Grams: 200, Kcal: 268, Why: "порция больше"}}
+	}}
+	core.open.Lines[1].Per100 = map[string]float64{portion.Kcal: 268, portion.Protein: 7, portion.Fat: 9, portion.Carbs: 38}
+	const words = "Кекс был большой"
+	tool := scopeOn(t, core, FormScope{Said: words, Asked: words, Told: made.Add(time.Minute), Appraise: asked.appraise})
+	if _, _, err := tool.Execute(context.Background(), "revise_meal", json.RawMessage(`{"items":[{"name":"кекс","amount":"большой"}]}`)); err != nil || len(asked.sheets) != 1 {
 		t.Fatalf("%v, appraised %d times", err, len(asked.sheets))
 	}
-	for i, row := range asked.sheets[0].Rows {
-		if row.Web != (i == 0) {
-			t.Errorf("%s: searched %v", row.Name, row.Web)
+	for _, row := range asked.sheets[0].Rows {
+		if (row.Recipe != nil) != (row.Name == "кекс") {
+			t.Errorf("%s: the recipe %+v", row.Name, row.Recipe)
+		}
+	}
+	if recipe := asked.sheets[0].Rows[1].Recipe; recipe == nil || recipe.Kcal != 268 || recipe.Protein != 7 {
+		t.Errorf("the recorded recipe did not reach the appraiser: %+v", recipe)
+	}
+}
+
+func TestTheSameFoodInTheSameWordsHasTheSameFigures(t *testing.T) {
+	page := models.ProductLabel{Title: "Zorvex", Source: "https://zorvex.example"}
+	known := func(said string, grams float64, label models.ProductLabel, flags ...string) models.KnownDish {
+		return models.KnownDish{Date: "2026-12-13", Said: said, Grams: grams, Label: label, Flags: flags, Appraisal: &models.Appraisal{Grams: grams, Low: grams - 20, High: grams + 20, Kcal: 160, Protein: 9, Fat: 6, Carbs: 17, Why: "порция столовой"}}
+	}
+	core := &draftCore{known: map[string]models.KnownDish{
+		"сырники": known("порция", 150, models.ProductLabel{}), "кефир": known("0.5", 500, models.ProductLabel{}), "суп": known("порция", 300, models.ProductLabel{}),
+		"каша": known("порция", 250, models.ProductLabel{}, "пп"), "Zorvex батончик": known("1 батончик", 40, page),
+	}}
+	asked := &appraiser{give: func(appraise.Row) appraise.Portion {
+		return appraise.Portion{Appraisal: models.Appraisal{Grams: 77, Kcal: 100, Why: "новая оценка"}}
+	}}
+	brands := &brandShelf{found: map[string]brand.Found{"Zorvex": {OK: true, Food: models.BrandFood{Title: "Zorvex 32 г", Kcal: 430, Protein: 5, Fat: 20, Carbs: 57, PackGrams: 32, Source: "https://shop.example"}}}}
+	const words = "Сырники порция, кефир 200 мл, суп немного, каша порция, Zorvex 1 батончик"
+	tool := scopeOn(t, core, FormScope{Said: words, Asked: words, Appraise: asked.appraise, Brands: brands})
+	_, err := logMeal(t, tool, `{"items":[{"name":"сырники","amount":"порция","group":"dairy"},{"name":"кефир","amount":"200 мл","group":"dairy"},{"name":"суп","amount":"немного","group":"ready_dishes"},{"name":"каша","amount":"порция","group":"ready_dishes"},{"name":"батончик","amount":"1 батончик","brand":"Zorvex","brand_said":"Zorvex","group":"sweets"}]}`)
+	if err != nil || len(asked.sheets) != 1 || len(core.taken) != 1 {
+		t.Fatalf("%v, appraised %d times, recorded %d", err, len(asked.sheets), len(core.taken))
+	}
+	var rows []string
+	for _, row := range asked.sheets[0].Rows {
+		rows = append(rows, row.Name)
+	}
+	if got := strings.Join(rows, ", "); got != "суп, каша, Zorvex батончик" {
+		t.Errorf("appraised again: %s", got)
+	}
+	items := core.taken[0].Items
+	if got := items[0].Appraisal; got == nil || *got != *core.known["сырники"].Appraisal {
+		t.Errorf("the same words gave other figures: %+v", got)
+	}
+	if got := items[1].Appraisal; got == nil || math.Abs(got.Grams-206) > 6 || got.Kcal != 160 || !got.Weighed || !strings.Contains(got.Why, "состав как в записи") {
+		t.Errorf("another volume of the same drink: %+v", got)
+	}
+	for _, i := range []int{2, 3, 4} {
+		if got := items[i].Appraisal; got == nil || got.Grams != 77 {
+			t.Errorf("%s keeps the old figures: %+v", items[i].Name, got)
 		}
 	}
 }

@@ -161,7 +161,7 @@ func (t *turn) checkList(ctx context.Context, draft models.MealDraft) (models.Fo
 }
 
 func (t *turn) appraise(ctx context.Context, sheet appraise.Sheet) ([]appraise.Portion, error) {
-	appraiser := appraise.Appraiser{Ask: t.ask, Model: t.model, Prompt: t.service.Prompts.Get("appraise"), Log: t.service.Log}
+	appraiser := appraise.Appraiser{Ask: t.ask, Model: t.model, Prompt: t.service.Prompts.Get("appraise"), Place: t.attempt.profile.Timezone, Log: t.service.Log}
 	return appraiser.Appraise(ctx, sheet)
 }
 

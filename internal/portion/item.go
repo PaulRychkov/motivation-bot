@@ -3,6 +3,7 @@ package portion
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -125,8 +126,10 @@ func Sum(items []Item) Totals {
 	return t
 }
 
+var servedAt = regexp.MustCompile(`(?i)(?:^|\s)(?:из|в)\s+(?:кофейн|столов|кафе|ресторан|магазин|пекарн|буфет|кулинари)\p{L}*`)
+
 func DishKey(t *Tables, name string) string {
-	tokens := dropStop(t.ReadSizes(words(name)).Remain)
+	tokens := dropStop(t.ReadSizes(words(servedAt.ReplaceAllString(name, " "))).Remain)
 	var kept []string
 	for _, tok := range tokens {
 		if len([]rune(tok)) < 3 || tok[0] >= '0' && tok[0] <= '9' {

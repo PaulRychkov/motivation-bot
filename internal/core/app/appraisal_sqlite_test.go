@@ -79,14 +79,15 @@ func TestADraftKnowsHowADishWasMeasuredBefore(t *testing.T) {
 	if porridge.Name != "гречка" || porridge.Said != "немного" || porridge.Brand != "Uvelka" || !porridge.Cafe || porridge.Label.Pack != 400 || len(porridge.Flags) != 1 || porridge.Grams != 0 || porridge.Kcal != 0 {
 		t.Errorf("the line only repeats what was told: %+v", porridge)
 	}
-	if want := (models.KnownDish{Date: lunch.Date, Said: "тарелка", Grams: 230, Kcal: 230}); porridge.Known == nil || *porridge.Known != want {
-		t.Errorf("the appraised porridge is known as %+v", porridge.Known)
+	recorded := *appraisedItem("Гречка", "тарелка", 230).Appraisal
+	if got := porridge.Known; got == nil || got.Date != lunch.Date || got.Said != "тарелка" || got.Grams != 230 || got.Kcal != 230 || got.Weighed || got.Judged || got.Appraisal == nil || *got.Appraisal != recorded {
+		t.Errorf("the appraised porridge is known as %+v", got)
 	}
 	if got := draft.Lines[1].Known; got != nil {
 		t.Errorf("a guess from the tables became knowledge: %+v", got)
 	}
-	if got := draft.Lines[2].Known; got == nil || !got.Weighed || got.Said != "300 мл" || got.Judged {
-		t.Errorf("the drink with a stated volume: %+v", got)
+	if got := draft.Lines[2].Known; got != nil {
+		t.Errorf("a composition from the tables became knowledge: %+v", got)
 	}
 
 	if _, err := a.ReviseMeal(ctx, testChatID, models.MealRevise{Meal: lunch.Number, Verdict: forms.VerdictRight}); err != nil {

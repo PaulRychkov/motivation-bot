@@ -62,11 +62,19 @@ func (a *App) pastMeals(ctx context.Context, chatID int64, skip string, before t
 		a.Log.Warn("прошлые порции", zap.Error(err))
 		return nil
 	}
+	tables, err := portion.DefaultTables()
+	if err != nil {
+		a.Log.Warn("таблицы порций", zap.Error(err))
+		return nil
+	}
 	out := make([]pastMeal, 0, len(rows))
 	for _, row := range rows {
 		var est portion.Estimate
 		if err := json.Unmarshal(row.State, &est); err != nil {
 			continue
+		}
+		for i, it := range est.Items {
+			est.Items[i].Dish = portion.DishKey(tables, it.Name)
 		}
 		out = append(out, pastMeal{date: row.Date, est: &est})
 	}
@@ -87,17 +95,29 @@ func knownDish(past []pastMeal, dish string) *models.KnownDish {
 	}
 	for _, meal := range past {
 		for _, it := range meal.est.Items {
-			measured := it.Evidence == portion.EvidenceAppraised || it.Evidence.Stated()
-			if it.Dish != dish || it.Grams.Mid <= 0 || !measured {
+			judged := meal.est.Judged(it.Name)
+			if it.Dish != dish || it.Grams.Mid <= 0 || !it.Appraised() && !judged {
 				continue
 			}
-			return &models.KnownDish{
+			known := &models.KnownDish{
 				Date: meal.date, Said: it.Words(), Grams: math.Round(it.Grams.Mid), Kcal: math.Round(it.Kcal()),
-				Weighed: it.Evidence.Stated(), Judged: meal.est.Judged(it.Name),
+				Weighed: it.Appraised() && it.Evidence.Stated(), Judged: judged, Flags: it.Flags,
 			}
+			if it.Appraised() {
+				known.Appraisal, known.Label, known.Generic = recordedAs(it), models.ProductLabel(it.Told.Label), it.Told.Generic
+			}
+			return known
 		}
 	}
 	return nil
+}
+
+func recordedAs(it portion.Item) *models.Appraisal {
+	return &models.Appraisal{
+		Grams: it.Grams.Mid, Low: it.Grams.Low, High: it.Grams.High,
+		Kcal: it.Per100[portion.Kcal], Protein: it.Per100[portion.Protein], Fat: it.Per100[portion.Fat], Carbs: it.Per100[portion.Carbs], Fiber: it.Per100[portion.Fiber],
+		Why: it.Told.Appraisal.Why, Source: it.Told.Appraisal.Source, Weighed: it.Evidence.Stated(),
+	}
 }
 
 func (a *App) estimator(ctx context.Context, chatID int64, skip string, before time.Time) (*portion.Estimator, error) {

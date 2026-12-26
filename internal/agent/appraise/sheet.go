@@ -49,6 +49,19 @@ type Row struct {
 	Web   bool
 	Was   *Before
 	Want  Direction
+
+	Recipe *models.Appraisal
+}
+
+func (r Row) Recalled(known models.Appraisal, sameWords bool) (models.Appraisal, bool) {
+	if r.Low > 0 || r.Told.Kcal > 0 || r.Told.Kcal100 > 0 {
+		return known, false
+	}
+	if r.Told == (Told{}) {
+		return known, sameWords
+	}
+	p := r.Told.kept(Portion{Appraisal: known})
+	return p.Appraisal, p.Weighed
 }
 
 type Sheet struct {
@@ -157,6 +170,9 @@ func (r Row) text() string {
 		if word, known := directionWords[r.Want]; known {
 			b.WriteString("\n   он сказал: " + word)
 		}
+	}
+	if r.Recipe != nil {
+		fmt.Fprintf(&b, "\n   факт: состав прежний, %.0f ккал на 100 г: сейчас он уточнил только порцию", r.Recipe.Kcal)
 	}
 	return b.String()
 }

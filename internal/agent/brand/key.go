@@ -15,7 +15,11 @@ var wordEndings = []string{
 const stemRunesLeft = 3
 
 func (q Query) Key() string {
-	return squash(q.Said) + "|" + strings.Join(q.ownStems(), " ")
+	key := squash(q.Said) + "|" + strings.Join(q.ownStems(), " ")
+	if q.Place != "" {
+		key += "|" + q.Place
+	}
+	return key
 }
 
 func (q Query) ownStems() []string {

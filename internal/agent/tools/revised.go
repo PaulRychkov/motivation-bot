@@ -299,11 +299,35 @@ func toldAs(tables *portion.Tables, line models.MealLine, amount string) apprais
 	return appraise.ToldIn(tables, portion.Line{Name: line.Name, Brand: line.Brand, Flags: line.Flags, Amount: amount})
 }
 
-func (s FormScope) reviewOf(tables *portion.Tables, in reviseArgs, open models.OpenEstimate, rows []models.MealReviseItem) review {
-	whole := reviews(in.Verdict)
+func rowOf(rows []models.MealReviseItem, name string) int {
+	return slices.IndexFunc(rows, func(r models.MealReviseItem) bool { return r.Name == name })
+}
+
+func (in reviseArgs) disputes(rows []models.MealReviseItem, name string) bool {
+	whole, at := reviews(in.Verdict), rowOf(rows, name)
+	if at < 0 {
+		return whole
+	}
+	if rows[at].Grams > 0 {
+		return rows[at].Label.Source != ""
+	}
+	return whole && in.Items[at].Verdict != forms.VerdictRight || in.Items[at].reviewed()
+}
+
+func onlyPortion(line models.MealLine, row models.MealReviseItem, told appraise.Told) bool {
+	return row.Amount != "" && row.Brand == "" && line.Appraised && line.Per100[portion.Kcal] > 0 && told.Kcal == 0 && told.Kcal100 == 0 && told.Nutrient.Grams == 0
+}
+
+func recipeOf(per100 map[string]float64) *models.Appraisal {
+	return &models.Appraisal{
+		Kcal: per100[portion.Kcal], Protein: per100[portion.Protein], Fat: per100[portion.Fat], Carbs: per100[portion.Carbs], Fiber: per100[portion.Fiber],
+	}
+}
+
+func (s FormScope) reviewOf(tables *portion.Tables, in reviseArgs, open models.OpenEstimate, rows []models.MealReviseItem, pages map[string]productPage) review {
 	out := review{sheet: appraise.Sheet{Earlier: s.context(), Said: s.Asked, Want: directionOf(in.Verdict)}}
 	for i, line := range open.Lines {
-		at := slices.IndexFunc(rows, func(r models.MealReviseItem) bool { return r.Name == line.Name })
+		at := rowOf(rows, line.Name)
 		if at >= 0 && rows[at].Remove {
 			continue
 		}
@@ -315,15 +339,18 @@ func (s FormScope) reviewOf(tables *portion.Tables, in reviseArgs, open models.O
 		if line.Weighed && row.Told == (appraise.Told{}) {
 			row.Told.Grams = line.Grams
 		}
-		asked := whole
+		page, renewed := pages[line.Name]
+		if renewed {
+			label, per100 = page.label, page.per100
+		}
+		asked := in.disputes(rows, line.Name)
 		if at >= 0 {
-			it := in.Items[at]
-			asked, row.Want = asked && it.Verdict != forms.VerdictRight || it.reviewed(), directionOf(it.Verdict)
+			row.Want = directionOf(in.Items[at].Verdict)
 			if rows[at].Amount != "" {
 				row.Said, row.Told = rows[at].Amount, toldAs(tables, line, rows[at].Amount)
 			}
 			if rows[at].Grams > 0 {
-				row.Told, asked = appraise.Told{Grams: rows[at].Grams}, rows[at].Label.Source != ""
+				row.Told = appraise.Told{Grams: rows[at].Grams}
 			}
 			if rows[at].Label.Source != "" {
 				label, per100 = rows[at].Label, rows[at].Per100
@@ -331,21 +358,28 @@ func (s FormScope) reviewOf(tables *portion.Tables, in reviseArgs, open models.O
 			if rows[at].Brand != "" {
 				row.Brand = rows[at].Brand
 			}
+			if !renewed && onlyPortion(line, rows[at], row.Told) {
+				row.Recipe = recipeOf(line.Per100)
+			}
 		}
 		if asked && !line.Appraised && row.Want == "" && out.sheet.Want == "" {
 			row.Was = &appraise.Before{}
 		}
 		row.Facts = facts(labelFact(label, per100), knownFact(line.Known))
-		row.Web = asked && (row.Brand != "" || line.Cafe) && (label.Source == "" || unweighed(tables, label, row))
+		row.Web = asked && label.Source == "" && (row.Brand != "" || line.Cafe)
 		out.sheet.Rows, out.asked, out.line = append(out.sheet.Rows, row), append(out.asked, asked), append(out.line, i)
 	}
 	return out
 }
 
 func (s FormScope) reappraised(ctx context.Context, tables *portion.Tables, in reviseArgs, open models.OpenEstimate, rows []models.MealReviseItem) ([]models.MealReviseItem, map[string]string, error) {
-	r := s.reviewOf(tables, in, open, rows)
 	why := map[string]string{}
-	if s.Appraise == nil || !slices.Contains(r.asked, true) {
+	if s.Appraise == nil {
+		return rows, why, nil
+	}
+	pages := s.searchDisputed(ctx, tables, in, open.Lines, rows)
+	r := s.reviewOf(tables, in, open, rows, pages)
+	if !slices.Contains(r.asked, true) {
 		return rows, why, nil
 	}
 	portions, err := s.Appraise(ctx, r.sheet)
@@ -358,8 +392,9 @@ func (s FormScope) reappraised(ctx context.Context, tables *portion.Tables, in r
 			continue
 		}
 		why[line.Name] = p.Why
-		at := slices.IndexFunc(rows, func(row models.MealReviseItem) bool { return row.Name == line.Name })
-		if at < 0 && line.Appraised && r.sheet.Want == "" && sameEnough(p.Grams*p.Kcal/100, line.Kcal) {
+		at := rowOf(rows, line.Name)
+		page, renewed := pages[line.Name]
+		if at < 0 && !renewed && line.Appraised && r.sheet.Want == "" && sameEnough(p.Grams*p.Kcal/100, line.Kcal) {
 			why[line.Name] = cmp.Or(line.Basis, p.Why)
 			continue
 		}
@@ -368,6 +403,9 @@ func (s FormScope) reappraised(ctx context.Context, tables *portion.Tables, in r
 		}
 		rows[at].Appraisal, rows[at].Grams = &p.Appraisal, 0
 		label := line.Label
+		if renewed {
+			label, rows[at].Label, rows[at].Per100 = page.label, page.label, page.per100
+		}
 		if rows[at].Label.Source != "" {
 			label = rows[at].Label
 		}
@@ -462,14 +500,14 @@ func changes(before []models.MealLine, rows []models.MealRow, why map[string]str
 		}
 		switch {
 		case math.Abs(row.Grams-was.Grams) >= movedAtLeast || math.Abs(row.Kcal-was.Kcal) >= movedAtLeast:
-			out = append(out, fmt.Sprintf("- %s: было %s г, %s ккал → стало %s г, %s ккал.%s", row.Name, figure(was.Grams), figure(was.Kcal), figure(row.Grams), figure(row.Kcal), reason))
+			out = append(out, fmt.Sprintf("- %s: было %s г, %.0f ккал → стало %s г, %.0f ккал.%s", row.Name, figure(was.Grams), was.Kcal, figure(row.Grams), row.Kcal, reason))
 		case reason != "":
-			out = append(out, fmt.Sprintf("- %s: без изменений, %s г, %s ккал.%s", row.Name, figure(row.Grams), figure(row.Kcal), reason))
+			out = append(out, fmt.Sprintf("- %s: без изменений, %s г, %.0f ккал.%s", row.Name, figure(row.Grams), row.Kcal, reason))
 		}
 	}
 	for i, was := range before {
 		if !taken[i] {
-			out = append(out, fmt.Sprintf("- %s: убрано, было %s г, %s ккал.", was.Name, figure(was.Grams), figure(was.Kcal)))
+			out = append(out, fmt.Sprintf("- %s: убрано, было %s г, %.0f ккал.", was.Name, figure(was.Grams), was.Kcal))
 		}
 	}
 	return strings.Join(out, "\n")

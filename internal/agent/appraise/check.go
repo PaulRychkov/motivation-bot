@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 	"github.com/PaulRychkov/motivation-bot/internal/portion"
 )
 
@@ -115,6 +116,11 @@ func (p Portion) energised(kcal float64) Portion {
 	return p
 }
 
+func (p Portion) cooked(recipe models.Appraisal) Portion {
+	p.Kcal, p.Protein, p.Fat, p.Carbs, p.Fiber = recipe.Kcal, recipe.Protein, recipe.Fat, recipe.Carbs, recipe.Fiber
+	return p
+}
+
 func (p Portion) weighing(grams float64) Portion {
 	if p.Grams > 0 && grams > 0 {
 		k := grams / p.Grams
@@ -141,6 +147,9 @@ func (a answered) settled(r Row) Portion {
 	}
 	if p.Kcal > kcalMost || p.Kcal <= 0 {
 		p.Kcal = min(kcalMost, p.energy())
+	}
+	if r.Recipe != nil {
+		p = p.cooked(*r.Recipe)
 	}
 	p = r.Told.kept(p)
 	if r.Low > 0 && r.High > 0 && !p.Weighed {

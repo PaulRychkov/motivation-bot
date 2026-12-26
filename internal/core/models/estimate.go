@@ -80,6 +80,11 @@ type KnownDish struct {
 	Kcal    float64 `json:"kcal"`
 	Weighed bool    `json:"weighed,omitempty"`
 	Judged  bool    `json:"judged,omitempty"`
+
+	Appraisal *Appraisal   `json:"appraisal,omitempty"`
+	Label     ProductLabel `json:"label,omitzero"`
+	Flags     []string     `json:"flags,omitempty"`
+	Generic   string       `json:"generic,omitempty"`
 }
 
 type MealRevise struct {

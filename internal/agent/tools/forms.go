@@ -120,6 +120,7 @@ type FormScope struct {
 	Asked   string
 	Earlier string
 	Brands  Brands
+	Place   string
 	Log     *zap.Logger
 
 	BrandTimeout time.Duration

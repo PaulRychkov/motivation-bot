@@ -39,7 +39,7 @@ func TestPiecesCountedWithoutAPieceWeightAreLookedUp(t *testing.T) {
 	product := replyWith([]pageClaim{goodClaim("http://"+siteA+"/zorvex").with("pack_g", 380)})
 	pieces := piecesReply(
 		pageClaim{"url": "http://" + siteB + "/zorvex", "title": "Зорвекс", "piece_g": 64, "quote": "штука 64 г"},
-		pageClaim{"url": "http://" + siteC + "/zorvex", "title": "Зорвекс", "pieces": 6, "quote": "в упаковке 6 шт"},
+		pageClaim{"url": "http://" + siteC + "/zorvex", "title": "Зорвекс", "pieces": 6, "pack_g": 380, "quote": "в упаковке 6 шт"},
 	)
 	w := newWorld(t, searchingPieces(product, pieces))
 	w.site.serveHTML(siteA+"/zorvex", packedPage())
@@ -76,6 +76,26 @@ func TestAPieceWeightNotPrintedByPiecesIsNotTaken(t *testing.T) {
 	}
 	if food.PieceGrams != 0 {
 		t.Fatalf("a number that is not a piece weight was taken: %v", food.PieceGrams)
+	}
+}
+
+func TestAPackOfOneIsNotSplitByTheBoxItIsSoldIn(t *testing.T) {
+	const box = "Батончик 30 г х 5 шт. в коробке 150 г"
+	counted := func(v float64) number { return number{Set: true, Value: v} }
+	for name, c := range map[string]struct {
+		claim claim
+		pack  float64
+		want  float64
+	}{
+		"the bar is the pack": {claim: claim{PieceGrams: counted(30), Pieces: counted(5)}, pack: 30, want: 30},
+		"the box divided":     {claim: claim{Pieces: counted(5), PackGrams: counted(150)}, pack: 30, want: 30},
+		"above the pack":      {claim: claim{Pieces: counted(5), PackGrams: counted(150)}, pack: 20},
+		"no weight of a box":  {claim: claim{Pieces: counted(5)}, pack: 30},
+		"a box nobody prints": {claim: claim{Pieces: counted(5), PackGrams: counted(200)}, pack: 200},
+	} {
+		if got := c.claim.pieceWithin(box, c.pack); got != c.want {
+			t.Errorf("%s: a piece of %v g, want %v", name, got, c.want)
+		}
 	}
 }
 

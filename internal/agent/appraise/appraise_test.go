@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 	"github.com/PaulRychkov/motivation-bot/internal/portion"
 )
 
@@ -225,6 +226,60 @@ func TestTheSheetTellsWordsFactsAndWhatWasBefore(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in:\n%s", want, text)
 		}
+	}
+}
+
+func TestARecipeAlreadyRecordedIsKept(t *testing.T) {
+	recipe := models.Appraisal{Kcal: 250, Protein: 8, Fat: 10, Carbs: 30, Fiber: 4}
+	row := Row{Name: "кекс", Said: "как 4 батончика", Recipe: &recipe, Was: &Before{Grams: 100, Kcal: 250}}
+	got := answered{Grams: 180, Kcal100: 330, Protein: 12, Fat: 17, Carbs: 32, Kcal: 594}.settled(row)
+	if got.Grams != 180 || got.Kcal != 250 || got.Protein != 8 || got.Fat != 10 || got.Carbs != 30 || got.Fiber != 4 {
+		t.Errorf("only the portion was corrected: %+v", got)
+	}
+	if text := (Sheet{Rows: []Row{row}}).text(); !strings.Contains(text, "состав прежний, 250 ккал на 100 г") {
+		t.Errorf("the model is not told about the recipe:\n%s", text)
+	}
+}
+
+func TestADishToldTheSameWayIsRecalled(t *testing.T) {
+	known := models.Appraisal{Grams: 200, Low: 150, High: 250, Kcal: 120, Protein: 12, Fat: 5, Carbs: 6, Why: "порция столовой"}
+	protein := Told{Nutrient: portion.StatedNutrient{Key: portion.Protein, Grams: 30, Word: "белка"}}
+	for name, c := range map[string]struct {
+		row   Row
+		same  bool
+		grams float64
+	}{
+		"the same words":          {same: true, grams: 200},
+		"other words":             {},
+		"his weight":              {row: Row{Told: Told{Grams: 320}}, grams: 320},
+		"his volume":              {row: Row{Told: Told{ML: 300, Poured: 309}}, grams: 309},
+		"his protein":             {row: Row{Told: protein}, grams: 250},
+		"his calories":            {row: Row{Told: Told{Kcal: 500}}, same: true},
+		"a portion seen on photo": {row: Row{Low: 100, High: 200}, same: true},
+	} {
+		got, ok := c.row.Recalled(known, c.same)
+		if ok != (c.grams > 0) || ok && (got.Grams != c.grams || got.Kcal != 120 || got.Protein != 12) {
+			t.Errorf("%s: %v %+v", name, ok, got)
+		}
+	}
+}
+
+func TestTheSearchKnowsWhereHeLives(t *testing.T) {
+	var mu sync.Mutex
+	searched := ""
+	a := Appraiser{Place: "Europe/Paris", Ask: func(_ context.Context, _ string, req openrouter.ChatRequest) (openrouter.Message, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		text := req.Messages[1].Content
+		if len(req.Tools) > 0 {
+			searched = text
+		} else if strings.Contains(text, "Europe/Paris") {
+			t.Error("an opinion without a search is asked about the place")
+		}
+		return openrouter.Message{Content: `{"items":[{"n":1,"grams":90,"kcal100":400,"protein100":8,"fat100":20,"carbs100":47}]}`}, nil
+	}}
+	if _, err := a.Appraise(context.Background(), Sheet{Said: "круассан", Rows: []Row{{Name: "круассан", Web: true}}}); err != nil || !strings.Contains(searched, "Часовой пояс человека: Europe/Paris") {
+		t.Errorf("%v, the search was asked:\n%s", err, searched)
 	}
 }
 

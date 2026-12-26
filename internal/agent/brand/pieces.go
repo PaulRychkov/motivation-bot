@@ -22,8 +22,8 @@ const (
 2. Страница подходит, только если она про этот самый продукт этого производителя.
 3. Если подходящих страниц нет, верни пустой список pages: это правильный ответ.
 4. Отвечай только JSON, без пояснений и текста вокруг.`
-	answerFormatForPieces = `{"pages":[{"url":"","title":"","piece_g":null,"pieces":null,"quote":""}]}`
-	pageFieldsForPieces   = `Поля страницы: url — адрес страницы из результатов поиска; title — заголовок; piece_g — вес одной штуки в граммах; pieces — сколько штук в упаковке; quote — дословный фрагмент страницы с этим числом. Чего нет на странице, то null.`
+	answerFormatForPieces = `{"pages":[{"url":"","title":"","piece_g":null,"pieces":null,"pack_g":null,"quote":""}]}`
+	pageFieldsForPieces   = `Поля страницы: url — адрес страницы из результатов поиска; title — заголовок; piece_g — вес одной штуки в граммах; pieces — сколько штук в упаковке; pack_g — вес всей этой упаковки в граммах, со всеми штуками вместе: «30 г х 5 шт» — это piece_g 30 и pieces 5, а pack_g нет; quote — дословный фрагмент страницы с этими числами. Чего нет на странице, то null.`
 	systemPromptForWeight = `Ты находишь в интернете, сколько весит продукт в магазинной упаковке. Пользуйся инструментом поиска: в запрос поставь название и слова «вес г купить».
 Правила:
 1. Вес бери только со страниц из результатов поиска и копируй так, как он напечатан. В магазинах он часто стоит прямо в названии товара. Никогда не считай, не вспоминай по памяти и не угадывай.
@@ -31,7 +31,7 @@ const (
 3. Если подходящих страниц нет, верни пустой список pages: это правильный ответ.
 4. Отвечай только JSON, без пояснений и текста вокруг.`
 	answerFormatForWeight = `{"pages":[{"url":"","title":"","piece_g":null,"pack_g":null,"pieces":null,"quote":""}]}`
-	pageFieldsForWeight   = `Поля страницы: url — адрес страницы из результатов поиска; title — заголовок; piece_g — вес одной штуки в граммах; pack_g — вес упаковки в граммах; pieces — сколько штук в упаковке; quote — дословный фрагмент страницы с этими числами. Чего нет на странице, то null.`
+	pageFieldsForWeight   = `Поля страницы: url — адрес страницы из результатов поиска; title — заголовок; piece_g — вес одной штуки в граммах; pack_g — вес всей упаковки в граммах; pieces — сколько штук в этой упаковке: «30 г х 5 шт» — это piece_g 30 и pieces 5, а pack_g нет; quote — дословный фрагмент страницы с этими числами. Чего нет на странице, то null.`
 	pieceAgreement        = 0.15
 	pieceWordReach        = 40
 )
@@ -83,8 +83,8 @@ func piecesRequest(model string, q Query, food models.BrandFood) openrouter.Chat
 	system, prompt := systemPromptForPieces, "Продукт: "+product+"\nКак написал пользователь: "+q.Said+"\nВес упаковки: "+strconv.FormatFloat(food.PackGrams, 'f', -1, 64)+
 		" г.\nНайди вес одной штуки или число штук в упаковке. Верни до 4 страниц.\n\nФормат ответа:\n"+answerFormatForPieces+"\n\n"+pageFieldsForPieces
 	if q.needsWeight(food) {
-		system, prompt = systemPromptForWeight, "Продукт: "+strings.TrimSpace(q.Brand+" "+q.Product)+"\nКак написал пользователь: "+q.Said+"\nСтраница с его составом: "+product+
-			"\nНайди вес одной штуки или одной упаковки. Верни до 4 страниц с разных сайтов.\n\nФормат ответа:\n"+answerFormatForWeight+"\n\n"+pageFieldsForWeight
+		system, prompt = systemPromptForWeight, "Продукт: "+strings.TrimSpace(q.Brand+" "+q.Product)+"\nКак написал пользователь: "+q.Said+"\nСтраница с его составом: "+product+"\n"+q.whereabouts()+
+			"Найди вес одной штуки или одной упаковки. Верни до 4 страниц с разных сайтов.\n\nФормат ответа:\n"+answerFormatForWeight+"\n\n"+pageFieldsForWeight
 	}
 	return openrouter.ChatRequest{
 		Model: model,
@@ -165,26 +165,36 @@ func (f *Finder) printedPiece(ctx context.Context, q Query, food models.BrandFoo
 	if q.needsWeight(food) {
 		return c.printedWeight(text, q.Counted)
 	}
-	switch {
-	case c.PieceGrams.Set && c.PieceGrams.Value > 0 && c.PieceGrams.Value < pack && printedByPieces(text, c.PieceGrams.Value):
-		return c.PieceGrams.Value
-	case c.Pieces.Set && c.Pieces.Value >= 2 && c.Pieces.Value <= piecesAtMost && c.Pieces.Value == math.Round(c.Pieces.Value) && printedByPieces(text, c.Pieces.Value):
-		return pack / c.Pieces.Value
+	return c.pieceWithin(text, pack)
+}
+
+func (c claim) several() bool {
+	return c.Pieces.Value >= 2 && c.Pieces.Value <= piecesAtMost && c.Pieces.Value == math.Round(c.Pieces.Value)
+}
+
+func (c claim) pieceWithin(text string, pack float64) float64 {
+	if one := c.PieceGrams.Value; one > 0 {
+		if one <= pack && printedByPieces(text, one) {
+			return one
+		}
+		return 0
 	}
-	return 0
+	one := c.PackGrams.Value / max(c.Pieces.Value, 1)
+	if !c.several() || !printedByPieces(text, c.Pieces.Value) || !printedInGrams(text, c.PackGrams.Value) || one > pack {
+		return 0
+	}
+	return one
 }
 
 func (c claim) printedWeight(text string, counted bool) float64 {
-	pieces := c.Pieces.Value
-	several := pieces >= 2 && pieces <= piecesAtMost && pieces == math.Round(pieces)
 	switch {
 	case counted && printedInGrams(text, c.PieceGrams.Value):
 		return c.PieceGrams.Value
 	case !printedInGrams(text, c.PackGrams.Value):
 		return 0
-	case counted && several && printedByPieces(text, pieces):
-		return c.PackGrams.Value / pieces
-	case counted && several:
+	case counted && c.several() && printedByPieces(text, c.Pieces.Value):
+		return c.PackGrams.Value / c.Pieces.Value
+	case counted && c.several():
 		return 0
 	}
 	return c.PackGrams.Value

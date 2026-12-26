@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -22,6 +23,7 @@ const (
 	brandAbsent     = "в интернете не нашлось"
 	brandUnfinished = "поиск в интернете не закончился, в следующий раз поищется снова"
 	notAppraised    = "вес и состав взяты по таблице обычных порций: оценка не получилась"
+	sameRecipe      = "состав как в записи %s"
 	appraisalFailed = "ещё не записано: оценка порций не получена. Вызови log_meal ещё раз с теми же строками"
 )
 
@@ -45,10 +47,6 @@ func labelFact(label models.ProductLabel, per100 map[string]float64) string {
 		fact += fmt.Sprintf(", %.0f шт в упаковке", label.Pieces)
 	}
 	return fact + ", " + label.Source
-}
-
-func unweighed(tables *portion.Tables, label models.ProductLabel, row appraise.Row) bool {
-	return label.Pack <= 0 && label.Piece <= 0 && row.Told == (appraise.Told{}) && tables.ParseAmount(row.Said).Unweighed()
 }
 
 func knownFact(known *models.KnownDish) string {
@@ -244,15 +242,57 @@ func (s FormScope) appraise(ctx context.Context, items []models.MealItem, lines 
 	if err != nil {
 		return err
 	}
-	portions, err := s.Appraise(ctx, s.sheetOf(tables, items, lines))
+	sheet := s.sheetOf(tables, items, lines)
+	var asked []int
+	var rows []appraise.Row
+	for i, row := range sheet.Rows {
+		if i < len(lines) && recalled(row, &items[i], lines[i].Known) {
+			continue
+		}
+		asked, rows = append(asked, i), append(rows, row)
+	}
+	if len(asked) == 0 {
+		return nil
+	}
+	sheet.Rows = rows
+	portions, err := s.Appraise(ctx, sheet)
 	if err != nil {
 		return err
 	}
-	for i := range items {
-		items[i].Appraisal = &portions[i].Appraisal
-		items[i].Generic = plainName(tables, items[i].Name, items[i].Brand, items[i].Label, portions[i].Plain)
+	for k, i := range asked {
+		items[i].Appraisal = &portions[k].Appraisal
+		items[i].Generic = plainName(tables, items[i].Name, items[i].Brand, items[i].Label, portions[k].Plain)
 	}
 	return nil
+}
+
+func recalled(row appraise.Row, it *models.MealItem, known *models.KnownDish) bool {
+	if known == nil || known.Appraisal == nil || !sameNotes(it.Flags, known.Flags) || it.Label.Source != "" && !samePage(it.Label, known.Label) {
+		return false
+	}
+	portion, ok := row.Recalled(*known.Appraisal, sameText(it.Amount, known.Said))
+	if !ok {
+		return false
+	}
+	if math.Round(portion.Grams) != math.Round(known.Appraisal.Grams) {
+		portion.Why = fmt.Sprintf(sameRecipe, dayWords(known.Date))
+	}
+	it.Appraisal, it.Generic = &portion, known.Generic
+	return true
+}
+
+func sameNotes(a, b []string) bool {
+	return !slices.ContainsFunc(a, func(note string) bool { return !slices.Contains(b, note) }) &&
+		!slices.ContainsFunc(b, func(note string) bool { return !slices.Contains(a, note) })
+}
+
+func samePage(a, b models.ProductLabel) bool {
+	a.Sized = b.Sized
+	return a == b
+}
+
+func sameText(a, b string) bool {
+	return strings.EqualFold(strings.Join(strings.Fields(a), " "), strings.Join(strings.Fields(b), " "))
 }
 
 func unfoundWords(missed []unfound, sourced func(name string) (page, plain string)) []string {

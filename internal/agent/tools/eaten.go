@@ -208,7 +208,7 @@ func served(tables *portion.Tables, before []mealItemArgs, read []models.MealIte
 func (s FormScope) brandQuery(tables *portion.Tables, name, amount, official, said string) (brand.Query, bool) {
 	size, counted := tables.SizeNames(amount), tables.ParseAmount(amount)
 	return brand.Query{
-		Brand: official, Said: said, Product: strings.Join(append([]string{name}, size...), " "), Message: s.Said,
+		Brand: official, Said: said, Product: strings.Join(append([]string{name}, size...), " "), Message: s.Said, Place: s.Place,
 		Counted:   counted.Count > 0 && !counted.Bare && counted.Unweighed() && counted.Unit != portion.UnitPack,
 		Unweighed: counted.Unweighed(),
 	}, len(size) > 0 || len(tables.SizeNames(name)) > 0
@@ -261,6 +261,46 @@ func (s FormScope) searchMarked(ctx context.Context, in reviseArgs, rows []model
 		missed = append(missed, unfound{name: row.Name, said: queries[k].Said, err: found.Err})
 	}
 	return missed, nil
+}
+
+type productPage struct {
+	label  models.ProductLabel
+	per100 map[string]float64
+}
+
+func (s FormScope) searchDisputed(ctx context.Context, tables *portion.Tables, in reviseArgs, lines []models.MealLine, rows []models.MealReviseItem) map[string]productPage {
+	var queries []brand.Query
+	var disputed []models.MealLine
+	var sizes []bool
+	for _, line := range lines {
+		said := portion.WordsOfMark(s.Said, line.Brand)
+		at := rowOf(rows, line.Name)
+		if s.Brands == nil || said == "" || !in.disputes(rows, line.Name) || at >= 0 && (rows[at].Remove || rows[at].Brand != "") {
+			continue
+		}
+		amount := line.Said
+		if at >= 0 && rows[at].Amount != "" {
+			amount = rows[at].Amount
+		}
+		query, sized := s.brandQuery(tables, line.Name, amount, line.Brand, said)
+		queries, disputed, sizes = append(queries, query), append(disputed, line), append(sizes, sized)
+	}
+	pages := map[string]productPage{}
+	if len(queries) == 0 {
+		return pages
+	}
+	lookup, cancel := context.WithTimeout(ctx, s.brandTimeout())
+	defer cancel()
+	for k, found := range s.Desk.lookup(lookup, s.Brands, queries) {
+		if !found.OK {
+			continue
+		}
+		label, per100 := labelOf(found.Food, sizes[k])
+		if !samePage(label, disputed[k].Label) {
+			pages[disputed[k].Name] = productPage{label: label, per100: per100}
+		}
+	}
+	return pages
 }
 
 func (s FormScope) gramsOfAnother(name string, grams float64, recorded []string) error {

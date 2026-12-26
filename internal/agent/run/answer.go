@@ -99,7 +99,7 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 	source := s.dialogTools(tools.FormScope{
 		Core: s.Core, Tasks: s.TasksBase, ChatID: a.chatID, Channel: a.order.Channel, RunID: a.run.ID(), Photos: a.order.Attachments,
 		Now: clock, Told: told, Today: day, Desk: t.desk, MayAsk: t.mayAsk, ReadFood: t.readWords, ReadWays: t.readWays, CheckMeal: t.checkList, Appraise: t.appraise,
-		Said: saidBy(history, asked), Asked: asked, Earlier: transcript.Text(saidShortlyBefore(history, a.order, told), loc, saidInAppraisal), Brands: s.Brands, Log: s.Log,
+		Said: saidBy(history, asked), Asked: asked, Earlier: transcript.Text(saidShortlyBefore(history, a.order, told), loc, saidInAppraisal), Brands: s.Brands, Place: a.profile.Timezone, Log: s.Log,
 	}, hours, editing(wrote(history)))
 	if s.Cfg.LLMHelperModel != "" && s.Cfg.LLMHelperModel != engine.Model {
 		source = tools.NewCombined(source, s.helper(a, hours).Source())

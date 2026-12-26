@@ -24,6 +24,7 @@ type Appraiser struct {
 	Ask    Ask
 	Model  string
 	Prompt string
+	Place  string
 	Log    *zap.Logger
 
 	Patience time.Duration
@@ -47,6 +48,7 @@ const (
 	onlyRows   = "Ответ не разобран. Верни один JSON-объект по схеме, в items ровно %d объектов в том же порядке, без текста вокруг."
 	faultsRule = "В ответе ошибки:\n%s\nИсправь эти строки, остальные не меняй, и верни весь JSON-объект заново, все %d строк."
 	searchRule = "\nИнтернет: найди вес порции и калорийность только для строк %s — в меню этой кофейни или кафе либо у производителя. Одного запроса на строку хватает. Остальные строки не ищи: это обычная еда. Страница — подсказка: оптовая упаковка, рецепт на всю форму или чужой размер не подходят. Адрес страницы, на которую опирался, поставь в source."
+	placeRule  = " Часовой пояс человека: %s. Меню и страницы бери для его страны, другие — только если таких нет."
 )
 
 var (
@@ -178,6 +180,9 @@ func (a *Appraiser) opinion(ctx context.Context, sheet Sheet, searched bool) ([]
 	if searched {
 		rows := sheet.searched()
 		text += fmt.Sprintf(searchRule, numbered(rows))
+		if a.Place != "" {
+			text += fmt.Sprintf(placeRule, a.Place)
+		}
 		names := make([]string, len(rows))
 		for i, row := range rows {
 			names[i] = sheet.Rows[row].Name

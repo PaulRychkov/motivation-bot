@@ -96,6 +96,11 @@ func TestQueryKeyIgnoresInflectionAndWordOrder(t *testing.T) {
 	if a.Key() == c.Key() || a.Key() == d.Key() {
 		t.Errorf("different products share a key: %q %q %q", a.Key(), c.Key(), d.Key())
 	}
+	here, there := a, a
+	here.Place, there.Place = "Europe/Paris", "America/Lima"
+	if here.Key() == there.Key() || here.Key() == a.Key() {
+		t.Errorf("a product of another country shares the key: %q %q", here.Key(), there.Key())
+	}
 }
 
 func TestQueryKeyLeavesOutTheBrandItself(t *testing.T) {

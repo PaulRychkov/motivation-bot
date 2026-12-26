@@ -45,7 +45,7 @@ func TestAnAppraisedMealIsRecordedAsAppraised(t *testing.T) {
 
 	open := openedEstimate(t, a, "")
 	line := open.Lines[0]
-	if line.Grams != 230 || line.Low != 200 || line.High != 270 || line.Weighed || line.Kcal != 230 || line.Said != "тарелка" || line.Cafe || line.Known != nil {
+	if line.Grams != 230 || line.Low != 200 || line.High != 270 || line.Weighed || !line.Appraised || line.Kcal != 230 || line.Said != "тарелка" || line.Cafe || line.Known != nil {
 		t.Errorf("the line of the porridge: %+v", line)
 	}
 	for key, want := range map[string]float64{"kcal": 100, "protein": 5, "fat": 4, "carbs": 11, "fiber": 2} {

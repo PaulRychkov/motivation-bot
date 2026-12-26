@@ -110,4 +110,4 @@ func (i *Item) appraise(a Appraisal) {
 	}
 }
 
-func (i Item) appraised() bool { return i.Told != nil && i.Told.Appraisal.usable() }
+func (i Item) Appraised() bool { return i.Told != nil && i.Told.Appraisal.usable() }

@@ -279,6 +279,9 @@ func (s FormScope) reviewOf(tables *portion.Tables, in reviseArgs, open models.O
 				row.Brand = rows[at].Brand
 			}
 		}
+		if asked && !line.Appraised && row.Want == "" && out.sheet.Want == "" {
+			row.Was = &appraise.Before{}
+		}
 		row.Facts = facts(labelFact(label, per100), knownFact(line.Known))
 		row.Web = asked && label.Source == "" && (row.Brand != "" || line.Cafe)
 		out.sheet.Rows, out.asked, out.line = append(out.sheet.Rows, row), append(out.asked, asked), append(out.line, i)
@@ -303,7 +306,7 @@ func (s FormScope) reappraised(ctx context.Context, tables *portion.Tables, in r
 		}
 		why[line.Name] = p.Why
 		at := slices.IndexFunc(rows, func(row models.MealReviseItem) bool { return row.Name == line.Name })
-		if at < 0 && r.sheet.Want == "" && sameEnough(p.Grams*p.Kcal/100, line.Kcal) {
+		if at < 0 && line.Appraised && r.sheet.Want == "" && sameEnough(p.Grams*p.Kcal/100, line.Kcal) {
 			why[line.Name] = cmp.Or(line.Basis, p.Why)
 			continue
 		}

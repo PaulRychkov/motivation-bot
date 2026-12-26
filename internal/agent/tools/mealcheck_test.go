@@ -396,10 +396,10 @@ func (c *judgedCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func judgedDay(made time.Time) *judgedCore {
 	return &judgedCore{open: models.OpenEstimate{Record: judgedID, Number: judgedRef, MadeAt: made, Lines: []models.MealLine{
-		{Name: "салат цезарь", Grams: 88, Kcal: 112, Basis: "маленькая порция"},
-		{Name: "кекс", Said: "2 маленьких", Grams: 150, Kcal: 402},
-		{Name: coffeeLine, Said: "0.3", Grams: 300, Kcal: 130, Weighed: true, Basis: "вес из твоих слов"},
-		{Name: "круассан миндальный", Grams: 90, Kcal: 305, Cafe: true},
+		{Name: "салат цезарь", Grams: 88, Kcal: 112, Appraised: true, Basis: "маленькая порция"},
+		{Name: "кекс", Said: "2 маленьких", Grams: 150, Kcal: 402, Appraised: true},
+		{Name: coffeeLine, Said: "0.3", Grams: 300, Kcal: 130, Weighed: true, Appraised: true, Basis: "вес из твоих слов"},
+		{Name: "круассан миндальный", Grams: 90, Kcal: 305, Cafe: true, Appraised: true},
 	}}}
 }
 
@@ -429,6 +429,31 @@ func TestAComplaintAboutTheWholeRecordIsAppraisedAnew(t *testing.T) {
 		t.Errorf("only the rows that moved are rewritten: %+v", sent)
 	}
 	contains(t, out, "салат цезарь: было 88 г, 112 ккал → стало 200 г, 280 ккал. Почему: столовская порция", "капучино: без изменений, 300 г, 130 ккал. Почему: вес из твоих слов", "круассан миндальный: без изменений, 90 г, 305 ккал. Почему: верно")
+}
+
+func TestNumbersOfTheTablesAreAppraisedFromScratch(t *testing.T) {
+	made := time.Date(2026, 12, 25, 18, 51, 0, 0, time.UTC)
+	core := judgedDay(made)
+	for i := range core.open.Lines {
+		core.open.Lines[i].Appraised = i == 0
+	}
+	asked := &appraiser{give: func(row appraise.Row) appraise.Portion {
+		if row.Was.Kcal > 0 {
+			return appraise.Portion{Appraisal: models.Appraisal{Grams: row.Was.Grams, Kcal: row.Was.Kcal / row.Was.Grams * 100, Why: "верно"}}
+		}
+		return appraise.Portion{Appraisal: models.Appraisal{Grams: 100, Kcal: 350, Why: "оценено заново"}}
+	}}
+	const words = "Половина чисел не похожа на правду"
+	tool := scopeOn(t, core, FormScope{Said: words, Asked: words, Told: made.Add(2 * time.Minute), Appraise: asked.appraise})
+	if _, _, err := tool.Execute(context.Background(), "revise_meal", json.RawMessage(`{"verdict":"wrong"}`)); err != nil || len(core.sent) != 1 {
+		t.Fatalf("%v, sent %+v", err, core.sent)
+	}
+	if rows := asked.sheets[0].Rows; rows[0].Was.Kcal != 112 || rows[3].Was == nil || rows[3].Was.Kcal != 0 {
+		t.Errorf("the appraiser must not lean on the numbers of the tables: %+v", rows)
+	}
+	if sent := core.sent[0].Items; len(sent) != 3 || sent[2].Name != "круассан миндальный" || sent[2].Appraisal.Why != "оценено заново" {
+		t.Errorf("a row near the old number must still get its own appraisal: %+v", sent)
+	}
 }
 
 func TestADirectionHeNamedReachesTheAppraiser(t *testing.T) {

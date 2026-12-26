@@ -99,7 +99,7 @@ func Impossible(t *Tables, items []Item) []string {
 		if n[Kcal] > kcalMost {
 			add("%s: %.0f ккал на 100 г, больше, чем в чистом жире", it.Name, n[Kcal])
 		}
-		if it.appraised() {
+		if it.Appraised() {
 			continue
 		}
 		if atwater := n.AtwaterKcal() + kcalPerFiber*n[Fiber]; n[alcoholKey] == 0 && atwater > 0 && it.Origin != originSaid && math.Abs(n[Kcal]-atwater) > max(energyApartMin, energyApart*max(n[Kcal], atwater)) {
@@ -113,7 +113,7 @@ func Impossible(t *Tables, items []Item) []string {
 		}
 	}
 	for _, it := range items {
-		if row, powder := t.powderOf(it.Name, ""); powder && !it.appraised() && row.Form == formDry && strings.Contains(it.Origin, row.NameRU) && it.Grams.Mid > dryPowderMost {
+		if row, powder := t.powderOf(it.Name, ""); powder && !it.Appraised() && row.Form == formDry && strings.Contains(it.Origin, row.NameRU) && it.Grams.Mid > dryPowderMost {
 			add("%s: %.0f г сухого порошка за раз", it.Name, it.Grams.Mid)
 		}
 	}

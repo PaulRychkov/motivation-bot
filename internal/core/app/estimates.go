@@ -257,7 +257,7 @@ func mealLines(items []portion.Item) []models.MealLine {
 			Name: it.Name, Grams: math.Round(it.Grams.Mid), Kcal: math.Round(n[portion.Kcal]), Protein: math.Round(n[portion.Protein]),
 			Fat: math.Round(n[portion.Fat]), Carbs: math.Round(n[portion.Carbs]), Basis: basisOf(it), Flags: it.Flags,
 			Brand: it.Marked(), Said: it.Words(),
-			Low: math.Round(it.Grams.Low), High: math.Round(it.Grams.High), Weighed: it.Evidence.Stated(), Per100: macrosPer100(it.Per100),
+			Low: math.Round(it.Grams.Low), High: math.Round(it.Grams.High), Weighed: it.Evidence.Stated(), Appraised: it.Appraised(), Per100: macrosPer100(it.Per100),
 		}
 		if it.Told != nil {
 			line.Label, line.Cafe = models.ProductLabel(it.Told.Label), it.Told.Cafe

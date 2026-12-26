@@ -149,7 +149,7 @@ func (r Row) text() string {
 	for _, fact := range append(r.Told.text(), r.Facts...) {
 		b.WriteString("\n   факт: " + fact)
 	}
-	if r.Was != nil {
+	if r.Was != nil && r.Was.Kcal > 0 {
 		fmt.Fprintf(&b, "\n   было: %.0f г, %.0f ккал", r.Was.Grams, r.Was.Kcal)
 		if r.Was.Why != "" {
 			b.WriteString("; " + r.Was.Why)

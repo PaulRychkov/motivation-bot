@@ -63,13 +63,14 @@ type MealLine struct {
 	Carbs   float64  `json:"carbs"`
 	Basis   string   `json:"basis"`
 
-	Low     float64            `json:"low,omitempty"`
-	High    float64            `json:"high,omitempty"`
-	Weighed bool               `json:"weighed,omitempty"`
-	Label   ProductLabel       `json:"label,omitzero"`
-	Per100  map[string]float64 `json:"per_100,omitempty"`
-	Cafe    bool               `json:"cafe,omitempty"`
-	Known   *KnownDish         `json:"known,omitempty"`
+	Low       float64            `json:"low,omitempty"`
+	High      float64            `json:"high,omitempty"`
+	Weighed   bool               `json:"weighed,omitempty"`
+	Appraised bool               `json:"appraised,omitempty"`
+	Label     ProductLabel       `json:"label,omitzero"`
+	Per100    map[string]float64 `json:"per_100,omitempty"`
+	Cafe      bool               `json:"cafe,omitempty"`
+	Known     *KnownDish         `json:"known,omitempty"`
 }
 
 type KnownDish struct {

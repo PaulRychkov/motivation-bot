@@ -164,7 +164,7 @@ func TestAStateStoredWithLearnedFactorsStillLoads(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &est); err != nil {
 		t.Fatal(err)
 	}
-	if est.Kcal() != 400 || est.First != 400 || !est.Closed || est.Items[0].Words() != "тарелка" || est.Items[0].appraised() || !est.Judged("плов") {
+	if est.Kcal() != 400 || est.First != 400 || !est.Closed || est.Items[0].Words() != "тарелка" || est.Items[0].Appraised() || !est.Judged("плов") {
 		t.Errorf("%+v", est)
 	}
 }

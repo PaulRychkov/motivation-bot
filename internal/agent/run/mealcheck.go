@@ -31,26 +31,11 @@ type reading struct {
 
 	waysOnce sync.Once
 	ways     models.MealWays
-
-	mu    sync.Mutex
-	calls map[string]bool
-}
-
-func (r *reading) reread(call string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.calls == nil {
-		r.calls = map[string]bool{}
-	}
-	before := r.calls[call]
-	r.calls[call] = true
-	return before
 }
 
 func (t *turn) readAhead(ctx context.Context, step react.Step) {
 	if step.Name == skills.OpenTool && t.box.Unlocked(listsFood) {
 		t.words.ahead.Go(func() { t.readWords(ctx) })
-		t.words.ahead.Go(func() { t.readWays(ctx) })
 	}
 }
 

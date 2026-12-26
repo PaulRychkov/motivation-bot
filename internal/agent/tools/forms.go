@@ -112,7 +112,6 @@ type FormScope struct {
 
 	ReadFood  func(ctx context.Context) []models.FoodWords
 	ReadWays  func(ctx context.Context) models.MealWays
-	Reread    func(call string) bool
 	CheckMeal func(ctx context.Context, draft models.MealDraft) (models.FoodCheck, error)
 	Appraise  func(ctx context.Context, sheet appraise.Sheet) ([]appraise.Portion, error)
 

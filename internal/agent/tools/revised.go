@@ -46,7 +46,7 @@ const (
 	recordRefLength = 8
 
 	unseenRecord   = "Павел написал свои слова раньше, чем увидел эту запись, оценить её числа он ещё не мог. Еда уже оценена по его словам, ответь ему. Менять можно только то, что записано не так, как он сказал: amount, brand, grams или remove"
-	otherWay       = "%s: твой вызов — %s, а в его словах, прочитанных отдельно, он просит %s. Перечитай их: «%s». Если по ним уже пересчитано в верную сторону, не меняй ничего и ответь ему; иначе вызови с той стороной, о которой он пишет"
+	movedAlready   = "%s: по этим словам Павла уже %s на %.0f ккал, обратной стороны он не называл. Ничего не меняй, ответь ему"
 	judgedAlready  = "%s: по этим словам Павла уже пересчитано, дальше — только после его нового ответа. Остальное, что он назвал, исправь и ответь ему"
 	wholeRecord    = "вся запись"
 	recordDropped  = "Запись #%s удалена целиком, в ней больше нет строк. Было: %s."
@@ -171,51 +171,56 @@ func (s FormScope) mayJudge(open models.OpenEstimate, in reviseArgs) error {
 	return nil
 }
 
-var (
-	verdictOfWay  = map[string]string{models.WayLess: forms.VerdictLower, models.WayMore: forms.VerdictHigher}
-	wordOfVerdict = map[string]string{forms.VerdictLower: "уменьшить", forms.VerdictHigher: "увеличить"}
-)
-
-func (s FormScope) hisVerdict(name, verdict, way string) (string, error) {
-	said, known := verdictOfWay[way]
-	if !known || !reviews(verdict) || verdict == said {
-		return verdict, nil
+func (s FormScope) movedBy(open models.OpenEstimate, name string) float64 {
+	moved := 0.0
+	for _, v := range open.Verdicts {
+		if v.Verdict == verdictReread && (name == "" || v.Item == name) && !s.Told.IsZero() && v.At.After(s.Told) {
+			moved += v.After - v.Before
+		}
 	}
-	if verdict == verdictWrong {
-		return said, nil
-	}
-	if s.Reread != nil && s.Reread(name+" "+verdict) {
-		return verdict, nil
-	}
-	return "", fmt.Errorf(otherWay, name, wordOfVerdict[verdict], wordOfVerdict[said], strings.TrimSpace(s.Asked))
+	return moved
 }
 
-func (s FormScope) hisWay(ctx context.Context, in reviseArgs, lines []models.MealLine) (reviseArgs, error) {
-	if s.ReadWays == nil || !reviews(in.Verdict) && !slices.ContainsFunc(in.Items, func(it reviseItemArgs) bool { return reviews(it.Verdict) }) {
-		return in, nil
-	}
-	ways := s.ReadWays(ctx)
-	names, wayOf := lineNames(lines), map[int]string{}
+func wayOf(ways models.MealWays, name string) string {
 	for _, food := range ways.Foods {
-		if at, ok := portion.Named(names, food.Food); ok {
-			wayOf[at] = food.Way
+		if _, same := portion.Named([]string{name}, food.Food); same && name != "" {
+			return food.Way
 		}
 	}
-	var err error
-	if in.Verdict, err = s.hisVerdict(wholeRecord, in.Verdict, ways.All); err != nil {
-		return in, err
+	return ways.All
+}
+
+func (s FormScope) turnsBack(ctx context.Context, open models.OpenEstimate, name, verdict string) error {
+	moved := s.movedBy(open, name)
+	back, way := verdict == forms.VerdictHigher && moved < 0, models.WayMore
+	if verdict == forms.VerdictLower {
+		back, way = moved > 0, models.WayLess
 	}
-	in.Items = slices.Clone(in.Items)
-	for i, it := range in.Items {
-		way := ways.All
-		if at, ok := portion.Named(names, it.Name); ok && wayOf[at] != "" {
-			way = wayOf[at]
+	if !back || s.ReadWays == nil || wayOf(s.ReadWays(ctx), name) == way {
+		return nil
+	}
+	done := "уменьшено"
+	if moved > 0 {
+		done = "увеличено"
+	}
+	return fmt.Errorf(movedAlready, cmp.Or(name, wholeRecord), done, math.Abs(moved))
+}
+
+func (s FormScope) keepsHisWay(ctx context.Context, in reviseArgs, open models.OpenEstimate) error {
+	if err := s.turnsBack(ctx, open, "", in.Verdict); err != nil {
+		return err
+	}
+	names := lineNames(open.Lines)
+	for _, it := range in.Items {
+		at, ok := portion.Named(names, it.Name)
+		if !ok || it.corrects() {
+			continue
 		}
-		if in.Items[i].Verdict, err = s.hisVerdict(it.Name, it.Verdict, way); err != nil {
-			return in, err
+		if err := s.turnsBack(ctx, open, names[at], it.Verdict); err != nil {
+			return err
 		}
 	}
-	return in, nil
+	return nil
 }
 
 func lineNames(lines []models.MealLine) []string {
@@ -390,7 +395,7 @@ func (s FormScope) revise(ctx context.Context, in reviseArgs) (models.MealRevisi
 	if err := s.mayJudge(open, in); err != nil {
 		return models.MealRevision{}, nil, err
 	}
-	if in, err = s.hisWay(ctx, in, open.Lines); err != nil {
+	if err := s.keepsHisWay(ctx, in, open); err != nil {
 		return models.MealRevision{}, nil, err
 	}
 	rows, err := s.revisedRows(tables, in, open)

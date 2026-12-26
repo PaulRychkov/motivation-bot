@@ -108,19 +108,12 @@ func TestHisWordsAreReadOnceAndBeforeTheListIsReady(t *testing.T) {
 		check.readAhead(context.Background(), open)
 	}
 	check.words.ahead.Wait()
-	llm.read, llm.ways = `{"foods":[]}`, `{"all":""}`
+	llm.read = `{"foods":[]}`
 	if got := check.readWords(context.Background()); len(got) != 1 || got[0].Food != "суп" {
 		t.Errorf("read %+v", got)
 	}
 	if got := check.readWays(context.Background()); got.All != models.WayLess || len(got.Foods) != 1 || got.Foods[0].Way != models.WayMore {
 		t.Errorf("ways %+v", got)
-	}
-}
-
-func TestADisputedCallPassesOnlyAfterHisWordsAreReread(t *testing.T) {
-	var words reading
-	if words.reread("кекс higher") || !words.reread("кекс higher") || words.reread("кекс lower") {
-		t.Error("the first disputed call must be returned, the same one after that must pass")
 	}
 }
 

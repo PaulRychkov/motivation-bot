@@ -135,7 +135,7 @@ func TestANewAppraisalReplacesARowAndLeavesAStep(t *testing.T) {
 	line := est.Items[0].AsTold()
 	line.Appraisal = &Appraisal{Grams: 120, Kcal: 130, Protein: 4, Fat: 3, Carbs: 21, Weighed: true}
 	est.Replace(0, e.One(line, nil), now)
-	want := Step{Verdict: VerdictReread, Item: "гречка", Before: before, After: est.Kcal(), At: now}
+	want := Step{Verdict: VerdictReread, Item: "гречка", Grams: 230, Before: before, After: est.Kcal(), At: now}
 	if len(est.History) != 1 || est.History[0] != want || est.Items[0].Grams.Mid != 120 || !near(before-est.Kcal(), 143, 0.5) {
 		t.Errorf("history %+v, row %+v", est.History, est.Items[0].Grams)
 	}

@@ -54,6 +54,7 @@ const (
 	numberNotSaid  = "в словах Павла нет числа %s: grams и total_kcal — только числа, которые он назвал. Без числа передай verdict, вес посчитает оценка"
 	unknownVerdict = "verdict бывает make_less, make_more, wrong или right, а не «%s»"
 	reviseFailed   = "не пересчитано: оценка порций не получена (%w). Вызови revise_meal ещё раз так же"
+	movedEarlier   = "По этим же его словам запись уже исправлена, новая оценка её подтвердила. Ответь по строкам ниже: что было, когда он это написал, что стало и почему."
 	nothingMoved   = "Оценка заново дала близкие числа, запись не изменилась. Скажи это одной фразой и разбери по строкам: что взято из его слов, что со страницы марки, а что оценено и в каких пределах (пределы есть в rows): ошибка возможна там."
 )
 
@@ -453,7 +454,7 @@ func (s FormScope) revise(ctx context.Context, in reviseArgs) (models.MealRevisi
 		req.Verdict = in.Verdict
 	}
 	if req.Verdict == "" && req.TotalKcal <= 0 && len(req.Items) == 0 {
-		return unmoved(open, why), nil, nil
+		return s.unmoved(open, why), nil, nil
 	}
 	done, err := s.Core.ReviseMeal(ctx, s.ChatID, req)
 	if err != nil {
@@ -461,19 +462,70 @@ func (s FormScope) revise(ctx context.Context, in reviseArgs) (models.MealRevisi
 	}
 	if done.Deleted {
 		done.Answer = fmt.Sprintf(recordDropped, done.Number, strings.Join(lineNames(open.Lines), "; "))
-	} else if report := changes(open.Lines, done.Rows, why); report != "" {
-		done.Answer += "\n" + report
+	} else {
+		before, movedSince := s.whenHeWrote(open)
+		if movedSince {
+			done.Before = energyOf(before)
+		}
+		if report := changes(before, done.Rows, why); report != "" {
+			done.Answer += "\n" + report
+		}
 	}
 	return done, unfoundWords(missed, sourcedRows(rows)), nil
 }
 
-func unmoved(open models.OpenEstimate, why map[string]string) models.MealRevision {
+func (s FormScope) whenHeWrote(open models.OpenEstimate) (lines []models.MealLine, movedSince bool) {
+	lines = slices.Clone(open.Lines)
+	if s.Told.IsZero() || open.MadeAt.After(s.Told) {
+		return lines, false
+	}
+	seen := make([]bool, len(lines))
+	for _, v := range open.Verdicts {
+		at := slices.IndexFunc(lines, func(l models.MealLine) bool { return l.Name == v.Item })
+		if at < 0 || !v.At.After(s.Told) {
+			continue
+		}
+		lines[at].Kcal -= v.After - v.Before
+		if !seen[at] {
+			seen[at], lines[at].Grams = true, v.Grams
+		}
+	}
+	for i, line := range open.Lines {
+		movedSince = movedSince || differs(lines[i], line.Grams, line.Kcal)
+	}
+	return lines, movedSince
+}
+
+func energyOf(lines []models.MealLine) models.Macros {
+	var total models.Macros
+	for _, line := range lines {
+		total.Kcal += line.Kcal
+	}
+	return total
+}
+
+func differs(was models.MealLine, grams, kcal float64) bool {
+	return was.Grams > 0 && math.Abs(grams-was.Grams) >= movedAtLeast || math.Abs(kcal-was.Kcal) >= movedAtLeast
+}
+
+func stood(line models.MealLine) string {
+	if line.Grams <= 0 {
+		return fmt.Sprintf("%.0f ккал", line.Kcal)
+	}
+	return fmt.Sprintf("%s г, %.0f ккал", figure(math.Round(line.Grams)), line.Kcal)
+}
+
+func (s FormScope) unmoved(open models.OpenEstimate, why map[string]string) models.MealRevision {
 	total := models.Macros{Kcal: open.Kcal, Protein: open.Protein, Fat: open.Fat, Carbs: open.Carbs}
 	out := models.MealRevision{Record: open.Record, Number: open.Number, Title: open.Title, Date: open.Date, Before: total, After: total, Beside: open.Beside, Answer: nothingMoved}
 	for _, line := range open.Lines {
 		out.Rows = append(out.Rows, models.MealRow{Name: line.Name, Grams: line.Grams, Estimated: !line.Weighed, Kcal: line.Kcal})
 	}
-	if report := changes(open.Lines, out.Rows, why); report != "" {
+	before, movedSince := s.whenHeWrote(open)
+	if movedSince {
+		out.Answer, out.Before = movedEarlier, energyOf(before)
+	}
+	if report := changes(before, out.Rows, why); report != "" {
 		out.Answer += "\n" + report
 	}
 	return out
@@ -499,15 +551,15 @@ func changes(before []models.MealLine, rows []models.MealRow, why map[string]str
 			reason = " Почему: " + reason
 		}
 		switch {
-		case math.Abs(row.Grams-was.Grams) >= movedAtLeast || math.Abs(row.Kcal-was.Kcal) >= movedAtLeast:
-			out = append(out, fmt.Sprintf("- %s: было %s г, %.0f ккал → стало %s г, %.0f ккал.%s", row.Name, figure(was.Grams), was.Kcal, figure(row.Grams), row.Kcal, reason))
+		case differs(was, row.Grams, row.Kcal):
+			out = append(out, fmt.Sprintf("- %s: было %s → стало %s г, %.0f ккал.%s", row.Name, stood(was), figure(row.Grams), row.Kcal, reason))
 		case reason != "":
 			out = append(out, fmt.Sprintf("- %s: без изменений, %s г, %.0f ккал.%s", row.Name, figure(row.Grams), row.Kcal, reason))
 		}
 	}
 	for i, was := range before {
 		if !taken[i] {
-			out = append(out, fmt.Sprintf("- %s: убрано, было %s г, %.0f ккал.", was.Name, figure(was.Grams), was.Kcal))
+			out = append(out, fmt.Sprintf("- %s: убрано, было %s.", was.Name, stood(was)))
 		}
 	}
 	return strings.Join(out, "\n")

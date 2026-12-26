@@ -41,6 +41,7 @@ func orElse(text, otherwise string) string {
 var (
 	kcalRe     = regexp.MustCompile(`ккал ([\d,]+)`)
 	answerRe   = regexp.MustCompile(`^([\d,]+) ккал · Б ([\d,]+) · Ж ([\d,]+) · У ([\d,]+)`)
+	energyRe   = regexp.MustCompile(`^([\d,]+) ккал`)
 	workoutsRe = regexp.MustCompile(`За 7 дней тренировок: (\d+)`)
 	dayMealsRe = regexp.MustCompile(`(?s)записей: (\d+)\..*Весь день: (\d+) ккал`)
 	loggedRe   = regexp.MustCompile(`дней с записями: (\d+) из (\d+)`)
@@ -652,7 +653,7 @@ var specs = map[string]spec{
 			if strings.Contains(c.field("answer"), "удалена целиком") {
 				return "запись удалена"
 			}
-			before, after := answerRe.FindStringSubmatch(c.field("before")), answerRe.FindStringSubmatch(c.field("after"))
+			before, after := energyRe.FindStringSubmatch(c.field("before")), energyRe.FindStringSubmatch(c.field("after"))
 			if before != nil && after != nil {
 				return "было " + before[1] + " ккал, стало " + after[1]
 			}

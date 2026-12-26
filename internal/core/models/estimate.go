@@ -112,6 +112,7 @@ type MealRevision struct {
 type EstimateVerdict struct {
 	Verdict string    `json:"verdict"`
 	Item    string    `json:"item,omitempty"`
+	Grams   float64   `json:"grams,omitempty"`
 	Before  float64   `json:"before"`
 	After   float64   `json:"after"`
 	At      time.Time `json:"at"`

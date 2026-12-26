@@ -41,6 +41,7 @@ var (
 type Step struct {
 	Verdict Verdict   `json:"verdict"`
 	Item    string    `json:"item,omitempty"`
+	Grams   float64   `json:"grams,omitempty"`
 	Before  float64   `json:"before"`
 	After   float64   `json:"after"`
 	At      time.Time `json:"at"`
@@ -146,7 +147,7 @@ func (e *Estimate) reviseItem(r ItemRevision, now time.Time) error {
 		return fmt.Errorf("%w: «%s», есть: %s", ErrUnknownItem, r.Name, e.names())
 	}
 	it := &e.Items[i]
-	before := e.Kcal()
+	before, grams := e.Kcal(), it.Grams.Mid
 	switch {
 	case r.Grams > 0:
 		it.SetGrams(r.Grams)
@@ -161,7 +162,7 @@ func (e *Estimate) reviseItem(r ItemRevision, now time.Time) error {
 		return fmt.Errorf("%w: для «%s» нужен вердикт или граммы", ErrUnknownVerdict, r.Name)
 	}
 	e.Lower, e.Upper = 0, 0
-	e.History = append(e.History, Step{Verdict: VerdictItem, Item: it.Name, Before: before, After: e.Kcal(), At: now})
+	e.History = append(e.History, Step{Verdict: VerdictItem, Item: it.Name, Grams: grams, Before: before, After: e.Kcal(), At: now})
 	return nil
 }
 
@@ -169,20 +170,20 @@ func (e *Estimate) EditGrams(index int, grams float64, now time.Time) {
 	if index < 0 || index >= len(e.Items) {
 		return
 	}
-	before := e.Kcal()
+	before, was := e.Kcal(), e.Items[index].Grams.Mid
 	e.Items[index].SetGrams(grams)
 	e.Lower, e.Upper, e.Closed = 0, 0, false
-	e.History = append(e.History, Step{Verdict: VerdictEdit, Item: e.Items[index].Name, Before: before, After: e.Kcal(), At: now})
+	e.History = append(e.History, Step{Verdict: VerdictEdit, Item: e.Items[index].Name, Grams: was, Before: before, After: e.Kcal(), At: now})
 }
 
 func (e *Estimate) Replace(index int, item Item, now time.Time) {
 	if index < 0 || index >= len(e.Items) {
 		return
 	}
-	before := e.Kcal()
+	before, was := e.Kcal(), e.Items[index].Grams.Mid
 	e.Items[index] = item
 	e.Lower, e.Upper, e.Closed = 0, 0, false
-	e.History = append(e.History, Step{Verdict: VerdictReread, Item: item.Name, Before: before, After: e.Kcal(), At: now})
+	e.History = append(e.History, Step{Verdict: VerdictReread, Item: item.Name, Grams: was, Before: before, After: e.Kcal(), At: now})
 }
 
 func (e *Estimate) Find(name string) (int, error) {

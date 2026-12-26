@@ -433,6 +433,29 @@ func TestAComplaintAboutTheWholeRecordIsAppraisedAnew(t *testing.T) {
 	contains(t, out, "салат цезарь: было 88 г, 112 ккал → стало 200 г, 280 ккал. Почему: столовская порция", "капучино: без изменений, 300 г, 130 ккал. Почему: вес из твоих слов", "круассан миндальный: без изменений, 90 г, 305 ккал. Почему: верно")
 }
 
+func TestChangesAreToldAgainstWhatHeSawWhenHeWrote(t *testing.T) {
+	made := time.Date(2026, 12, 25, 18, 51, 0, 0, time.UTC)
+	told := made.Add(2 * time.Minute)
+	core := judgedDay(made)
+	core.open.Verdicts = []models.EstimateVerdict{
+		{Verdict: verdictReread, Item: "салат цезарь", Grams: 60, Before: 1010, After: 1000, At: made.Add(time.Minute)},
+		{Verdict: verdictReread, Item: "салат цезарь", Grams: 150, Before: 1000, After: 930, At: told.Add(time.Minute)},
+		{Verdict: "item", Item: "салат цезарь", Grams: 100, Before: 930, After: 912, At: told.Add(2 * time.Minute)},
+		{Verdict: verdictReread, Item: "кекс", Before: 912, After: 949, At: told.Add(2 * time.Minute)},
+	}
+	asked := &appraiser{give: func(row appraise.Row) appraise.Portion {
+		return appraise.Portion{Appraisal: models.Appraisal{Grams: row.Was.Grams, Kcal: row.Was.Kcal / row.Was.Grams * 100, Why: "верно"}}
+	}}
+	const words = "Половина чисел не похожа на правду"
+	tool := scopeOn(t, core, FormScope{Said: words, Asked: words, Told: told, Appraise: asked.appraise})
+	out, _, err := tool.Execute(context.Background(), "revise_meal", json.RawMessage(`{"verdict":"wrong"}`))
+	if err != nil || len(core.sent) != 0 {
+		t.Fatalf("%v, sent %+v", err, core.sent)
+	}
+	contains(t, out, "запись уже исправлена", `"before":"1000 ккал"`, "салат цезарь: было 150 г, 200 ккал → стало 88 г, 112 ккал. Почему: маленькая порция",
+		"кекс: было 365 ккал → стало 150 г, 402 ккал", "капучино: без изменений, 300 г, 130 ккал")
+}
+
 func TestADisputedMarkIsSearchedAgain(t *testing.T) {
 	made := time.Date(2026, 12, 25, 18, 51, 0, 0, time.UTC)
 	core := judgedDay(made)

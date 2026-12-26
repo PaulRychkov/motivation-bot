@@ -521,7 +521,7 @@ func (a *App) OpenEstimate(ctx context.Context, chatID int64, record string) (mo
 		out.Title = est.Names()
 	}
 	for _, s := range est.History {
-		out.Verdicts = append(out.Verdicts, models.EstimateVerdict{Verdict: string(s.Verdict), Item: s.Item, Before: s.Before, After: s.After, At: s.At})
+		out.Verdicts = append(out.Verdicts, models.EstimateVerdict{Verdict: string(s.Verdict), Item: s.Item, Grams: s.Grams, Before: s.Before, After: s.After, At: s.At})
 	}
 	return out, true, nil
 }

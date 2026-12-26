@@ -509,6 +509,9 @@ func answerJSON(body map[string]any) (string, error) {
 }
 
 func macrosLine(m models.Macros) string {
+	if m == (models.Macros{Kcal: m.Kcal}) {
+		return fmt.Sprintf("%.0f ккал", m.Kcal)
+	}
 	return fmt.Sprintf("%.0f ккал · Б %.0f · Ж %.0f · У %.0f", m.Kcal, m.Protein, m.Fat, m.Carbs)
 }
 

@@ -111,6 +111,8 @@ type FormScope struct {
 	MayAsk  func(ctx context.Context, tool, question string) error
 
 	ReadFood  func(ctx context.Context) []models.FoodWords
+	ReadWays  func(ctx context.Context) models.MealWays
+	Reread    func(call string) bool
 	CheckMeal func(ctx context.Context, draft models.MealDraft) (models.FoodCheck, error)
 	Appraise  func(ctx context.Context, sheet appraise.Sheet) ([]appraise.Portion, error)
 
@@ -164,7 +166,22 @@ func (s FormScope) pastDay(date string) (string, error) {
 			return "", fmt.Errorf("Павел написал это %s в %s, позже этого дня он рассказать не мог: «сегодня» в его словах — %s; передай верный день и поправь title", dayWords(today), told.Format("15:04"), today)
 		}
 	}
-	return parsePastDay(date, lived)
+	day, err := parsePastDay(date, lived)
+	return s.inLivedYear(day, lived), err
+}
+
+func (s FormScope) inLivedYear(day string, lived time.Time) string {
+	at, err := time.Parse(isoDay, day)
+	if err != nil || strings.Contains(s.Said, day[:len("2006")]) {
+		return day
+	}
+	for oldest := lived.AddDate(0, -monthsTold, 0); at.Before(oldest); {
+		at = at.AddDate(1, 0, 0)
+	}
+	if moved := at.Format(isoDay); moved <= lived.Format(isoDay) {
+		return moved
+	}
+	return day
 }
 
 func (s FormScope) moment(date, clock string) (*time.Time, error) {
@@ -392,6 +409,7 @@ const (
 	mealToldAhead = time.Hour
 	answeredLate  = 10 * time.Minute
 	isoDay        = "2006-01-02"
+	monthsTold    = 6
 	wholeDay      = "day"
 	answerRule    = "Павлу уже показана карточка: в ней день, все строки с числами и итог дня, не повторяй их. Если он только рассказал, что ел, скажи одной-двумя фразами то, чего в карточке нет: у каких строк вес оценён (в rows у них «вес оценён»), а какие посчитаны по его числам; об удачном поиске не отчитывайся. Если он поправил или пожаловался, скажи по строкам из answer, что было, что стало и почему. Если он о чём-то спросил или сказал, как отвечать, ответь на это и так, как он велел. rows — строки записи и откуда каждое число: объясняй по ним, своих чисел и причин не добавляй. brands_not_found — у этих марок страница не нашлась: скажи прямо. doubts — что осталось сомнительным: тоже скажи. day — остальные записи того же дня и итог всего дня: просит весь список или итог за день — перечисли строки всех записей и назови этот итог, сам не складывай."
 	itemStates    = "raw dry boiled steamed stewed fried deep_fried baked grilled canned cured"

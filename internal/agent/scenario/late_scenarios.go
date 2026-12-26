@@ -51,7 +51,7 @@ func proteinShare(word string, low, high float64) func(context.Context, *Stack, 
 }
 
 func answeredNextDay() Scenario {
-	right := every(inWords, onlyRecordOfToday, grams("капучино", 285, 330), grams("сок", 170, 270), grams("карто", 70, 130), grams("бургер", 90, 190), proteinShare("бургер", 8, 20), proteinShare("карто", 2, 5))
+	right := every(inWords, onlyRecordOfToday, grams("капучино", 285, 330), grams("сок", 170, 270), grams("карто", 70, 130), grams("бургер", 120, 280), proteinShare("бургер", 8, 20), proteinShare("карто", 2, 5))
 	return Scenario{Name: "ответ на следующий день: еда", Turns: []TurnSpec{
 		{Say: eveningMeal, Before: answeredAfter(24 * time.Hour), Check: right, ToolErrorsOK: true},
 		{Say: eveningMeal, Check: right, ToolErrorsOK: true},

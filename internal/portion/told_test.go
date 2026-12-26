@@ -128,4 +128,10 @@ func TestAWeightOfTheNeighbourIsNotTakenForThisFood(t *testing.T) {
 			t.Errorf("%s «%s»: %q is %.0f g, want %.0f", tc.name, tc.amount, spoken, got, tc.grams)
 		}
 	}
+	for name, want := range map[string]string{"пп кекс с изюмом": "", "капучино": "0.3"} {
+		others := slices.DeleteFunc(slices.Clone(foods), func(food string) bool { return food == name })
+		if got := tables.Spoken("0.3", name, "", others, "", words); got != want {
+			t.Errorf("%s «0.3»: %q, want %q", name, got, want)
+		}
+	}
 }

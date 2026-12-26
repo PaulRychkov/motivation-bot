@@ -19,6 +19,7 @@ import (
 const (
 	purposeWords = "Читаю, что он съел"
 	purposeFoods = "Сверяю список еды со словами"
+	purposeWays  = "Читаю, больше он просит или меньше"
 )
 
 const listsFood = "log_meal"
@@ -27,11 +28,29 @@ type reading struct {
 	once  sync.Once
 	ahead sync.WaitGroup
 	foods []models.FoodWords
+
+	waysOnce sync.Once
+	ways     models.MealWays
+
+	mu    sync.Mutex
+	calls map[string]bool
+}
+
+func (r *reading) reread(call string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.calls == nil {
+		r.calls = map[string]bool{}
+	}
+	before := r.calls[call]
+	r.calls[call] = true
+	return before
 }
 
 func (t *turn) readAhead(ctx context.Context, step react.Step) {
 	if step.Name == skills.OpenTool && t.box.Unlocked(listsFood) {
 		t.words.ahead.Go(func() { t.readWords(ctx) })
+		t.words.ahead.Go(func() { t.readWays(ctx) })
 	}
 }
 
@@ -44,6 +63,17 @@ func (t *turn) readWords(ctx context.Context) []models.FoodWords {
 		t.words.foods = foods
 	})
 	return t.words.foods
+}
+
+func (t *turn) readWays(ctx context.Context) models.MealWays {
+	t.words.waysOnce.Do(func() {
+		ways, err := gate.Ways(ctx, t.ask, t.service.Cfg.LLMCheckModel, purposeWays, t.service.Prompts.Get("meal_ways"), strings.Join(t.attempt.order.Said, "\n"))
+		if err != nil && ctx.Err() == nil {
+			t.service.Log.Warn("не прочитано, больше он просит или меньше", zap.Error(err))
+		}
+		t.words.ways = ways
+	})
+	return t.words.ways
 }
 
 type listing struct {

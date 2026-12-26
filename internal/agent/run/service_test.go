@@ -39,6 +39,7 @@ type script struct {
 	judge   func(matter string) string
 	foods   string
 	read    string
+	ways    string
 	listed  []string
 	weighed []openrouter.ChatRequest
 	checks  []string
@@ -66,6 +67,9 @@ func (s *script) gate(in openrouter.ChatRequest) (string, bool) {
 	}
 	if strings.HasPrefix(in.Messages[0].Content, "Человек написал с телефона, что он съел") {
 		return cmp.Or(s.read, `{"foods":[]}`), true
+	}
+	if strings.HasPrefix(in.Messages[0].Content, "Человек увидел запись о своей еде") {
+		return cmp.Or(s.ways, `{"all":"","foods":[]}`), true
 	}
 	if strings.HasPrefix(in.Messages[0].Content, "Ты сверяешь список еды") {
 		s.listed = append(s.listed, matter)

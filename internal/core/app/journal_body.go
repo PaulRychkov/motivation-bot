@@ -144,11 +144,13 @@ func (a *App) dayFood(ctx context.Context, date string) string {
 	day := o.Days[len(o.Days)-1]
 	parts := []string{}
 	for _, n := range []struct{ key, name, unit string }{{"kcal", "", "ккал"}, {"protein", "белок ", "г"}} {
-		v := strconv.Itoa(int(math.Round(day.Total[n.key])))
+		eaten, share := day.Total[n.key], ""
+		v := strconv.Itoa(int(math.Round(eaten)))
 		if goal := o.Targets.Values[n.key]; goal > 0 {
 			v += " из " + strconv.Itoa(int(math.Round(goal)))
+			share = fmt.Sprintf(" (%.0f %%)", eaten/goal*100)
 		}
-		parts = append(parts, n.name+v+" "+n.unit)
+		parts = append(parts, n.name+v+" "+n.unit+share)
 	}
 	return "За день " + strings.Join(parts, ", ") + "."
 }

@@ -63,7 +63,18 @@ func NewEstimate(items []Item) *Estimate {
 
 func (e *Estimate) Kcal() float64 { return Sum(e.Items).Kcal }
 
-func (e *Estimate) Totals() Totals { return Sum(e.Items) }
+func (e *Estimate) Totals() Totals {
+	var t Totals
+	for _, it := range e.Items {
+		row := Sum([]Item{it})
+		t.Kcal += math.Round(row.Kcal)
+		t.Protein += math.Round(row.Protein)
+		t.Fat += math.Round(row.Fat)
+		t.Carbs += math.Round(row.Carbs)
+		t.Fiber += math.Round(row.Fiber)
+	}
+	return t
+}
 
 func (e *Estimate) Revised() bool { return len(e.History) > 0 }
 

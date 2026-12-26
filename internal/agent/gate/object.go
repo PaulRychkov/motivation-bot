@@ -66,6 +66,10 @@ func Reading(ctx context.Context, ask Ask, model, purpose, prompt, matter string
 	return got.Foods, err
 }
 
+func Ways(ctx context.Context, ask Ask, model, purpose, prompt, matter string) (models.MealWays, error) {
+	return askObject[models.MealWays](ctx, ask, model, purpose, prompt, matter)
+}
+
 type NamedFood struct {
 	Words string `json:"words"`
 	Means string `json:"means"`

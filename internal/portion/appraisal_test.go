@@ -168,3 +168,11 @@ func TestAStateStoredWithLearnedFactorsStillLoads(t *testing.T) {
 		t.Errorf("%+v", est)
 	}
 }
+
+func TestTheTotalIsTheSumOfTheRowsHeSees(t *testing.T) {
+	row := Item{Grams: Interval{Mid: 100}, Per100: Nutrients{Kcal: 100.4, Protein: 10.4, Fat: 1.5, Carbs: 3.4, Fiber: 0.6}}
+	est := NewEstimate([]Item{row, row, row})
+	if got, want := est.Totals(), (Totals{Kcal: 300, Protein: 30, Fat: 6, Carbs: 9, Fiber: 3}); got != want {
+		t.Errorf("%+v, want %+v", got, want)
+	}
+}

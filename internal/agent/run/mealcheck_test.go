@@ -92,7 +92,7 @@ func TestAFoodLeftOutOfTheListIsNamedWithItsAmount(t *testing.T) {
 
 func TestHisWordsAreReadOnceAndBeforeTheListIsReady(t *testing.T) {
 	svc, llm, _ := stand(t, &fakeCore{})
-	llm.read = `{"foods":[{"words":"суп","food":"суп"}]}`
+	llm.read, llm.ways = `{"foods":[{"words":"суп","food":"суп"}]}`, `{"all":"less","foods":[{"food":"суп","way":"more"}]}`
 	check := asChecker(svc)
 	check.box = svc.Skills.Box(tools.NewStatic())
 	open := react.Step{Kind: react.StepTool, Name: skills.OpenTool}
@@ -108,9 +108,19 @@ func TestHisWordsAreReadOnceAndBeforeTheListIsReady(t *testing.T) {
 		check.readAhead(context.Background(), open)
 	}
 	check.words.ahead.Wait()
-	llm.read = `{"foods":[]}`
+	llm.read, llm.ways = `{"foods":[]}`, `{"all":""}`
 	if got := check.readWords(context.Background()); len(got) != 1 || got[0].Food != "суп" {
 		t.Errorf("read %+v", got)
+	}
+	if got := check.readWays(context.Background()); got.All != models.WayLess || len(got.Foods) != 1 || got.Foods[0].Way != models.WayMore {
+		t.Errorf("ways %+v", got)
+	}
+}
+
+func TestADisputedCallPassesOnlyAfterHisWordsAreReread(t *testing.T) {
+	var words reading
+	if words.reread("кекс higher") || !words.reread("кекс higher") || words.reread("кекс lower") {
+		t.Error("the first disputed call must be returned, the same one after that must pass")
 	}
 }
 

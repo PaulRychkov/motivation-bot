@@ -21,6 +21,7 @@ const (
 	leastSnack   = 100.0
 
 	dayIsFull  = "Калории дня уже набраны (цель %.0f): доесть сверх этого не советуй, только чем заменить съеденное в другой день."
+	dayIsOver  = "Этот день прошёл, набрано %.0f %% цели (%.0f ккал): доесть за него уже нельзя, такого не советуй."
 	dayHasRoom = "До цели осталось %.0f ккал из %.0f, это не больше %.0f г углеводов или белка либо %.0f г жира: всё, что советуешь доесть сегодня, вместе укладывается в этот остаток."
 )
 
@@ -65,6 +66,13 @@ func leftText(goal, eaten float64) string {
 	return fmt.Sprintf(dayHasRoom, left, goal, left/kcalPerCarbs, left/kcalPerFat)
 }
 
+func goalText(goal, eaten float64, past bool) string {
+	if past {
+		return fmt.Sprintf(dayIsOver, eaten/goal*100, goal)
+	}
+	return leftText(goal, eaten)
+}
+
 func (w *Wellness) mealsOfDay(ctx context.Context, said string) (string, error) {
 	now := w.today()
 	date, err := parsePastDay(said, now)
@@ -101,7 +109,7 @@ func (w *Wellness) mealsOfDay(ctx context.Context, said string) (string, error) 
 	fmt.Fprintf(&b, "Весь день: %s\n", macrosLine(total))
 	var day nutritionSummary
 	if w.read(ctx, "/nutrition/overview", url.Values{"from": {date}, "to": {date}}, &day) == nil && day.Targets.Values["kcal"] > 0 {
-		b.WriteString(leftText(day.Targets.Values["kcal"], total.Kcal) + "\n")
+		b.WriteString(goalText(day.Targets.Values["kcal"], total.Kcal, date < now.Format(isoDay)) + "\n")
 	}
 	return b.String(), nil
 }

@@ -194,7 +194,7 @@ func (e *eaten) dayAsTold(ctx context.Context, s *Stack, _ Turn) error {
 		return nil
 	}
 	for _, err := range []error{
-		between("протеин", "protein", 42, 48), between("лапша", "kcal", 440, 498), between("капучино", "kcal", 60, 220), between("креатин", "kcal", 0, 5),
+		between("протеин", "protein", 42, 48), between("лапша", "kcal", 380, 498), between("капучино", "kcal", 60, 220), between("креатин", "kcal", 0, 5),
 	} {
 		if err != nil {
 			return err

@@ -11,6 +11,21 @@ type FoodWords struct {
 	Drink  bool   `json:"drink"`
 }
 
+const (
+	WayLess = "less"
+	WayMore = "more"
+)
+
+type FoodWay struct {
+	Food string `json:"food"`
+	Way  string `json:"way"`
+}
+
+type MealWays struct {
+	All   string    `json:"all"`
+	Foods []FoodWay `json:"foods"`
+}
+
 type MissedFood struct {
 	FoodWords
 	After   int

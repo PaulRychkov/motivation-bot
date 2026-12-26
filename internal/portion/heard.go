@@ -43,7 +43,7 @@ func (t *Tables) spokenText(message string) string {
 
 func (t *Tables) Spoken(amount, name, brand string, others []string, messages ...string) string {
 	read := t.ParseAmount(amount)
-	if own, foreign := t.ownWords(amount, name, brand, others, messages); foreign && read.Stated() {
+	if own, foreign := t.ownWords(amount, name, brand, others, messages); foreign && (read.Stated() || !strings.ContainsFunc(amount, unicode.IsLetter)) {
 		return own
 	}
 	if !read.told() || read.Stated() || read.Kcal > 0 || read.Kcal100 > 0 || read.Nutrient.Grams > 0 || len(read.Like) > 0 {

@@ -76,4 +76,7 @@ func TestTheRestOfTheDayIsCounted(t *testing.T) {
 	if got := leftText(2770, 1970); !strings.Contains(got, "осталось 800 ккал") || !strings.Contains(got, "200 г углеводов") || !strings.Contains(got, "89 г жира") {
 		t.Errorf("при остатке 800 ккал: %s", got)
 	}
+	if got := goalText(2000, 960, true); !strings.Contains(got, "48 % цели") || strings.Contains(got, "осталось") {
+		t.Errorf("за прошедший день: %s", got)
+	}
 }

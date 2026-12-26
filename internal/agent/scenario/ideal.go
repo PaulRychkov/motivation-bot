@@ -36,6 +36,8 @@ func approval(in openrouter.ChatRequest) (string, bool) {
 		return `{"done":true,"missing":""}`, true
 	case strings.HasPrefix(system, "Ты нутрициолог"):
 		return idealAppraisal(matter), true
+	case strings.HasPrefix(system, "Человек увидел запись о своей еде"):
+		return `{"all":"","foods":[]}`, true
 	case strings.HasPrefix(system, "Человек написал с телефона, что он съел"):
 		return `{"foods":[]}`, true
 	case strings.HasPrefix(system, "Ты сверяешь список еды"):

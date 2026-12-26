@@ -473,6 +473,32 @@ func TestADirectionHeNamedReachesTheAppraiser(t *testing.T) {
 	}
 }
 
+func TestTheRecordNeverMovesAgainstHisWords(t *testing.T) {
+	made := time.Date(2026, 12, 25, 18, 51, 0, 0, time.UTC)
+	const words = "Насчитал лишнего, а вот салата было больше"
+	for _, tc := range []struct{ args, want string }{
+		{`{"verdict":"make_more"}`, "вся запись: твой вызов — увеличить, а в его словах, прочитанных отдельно, он просит уменьшить"},
+		{`{"items":[{"name":"кекс","verdict":"make_more"}]}`, "кекс: твой вызов — увеличить"},
+		{`{"items":[{"name":"салат цезарь","verdict":"make_less"}]}`, "салат цезарь: твой вызов — уменьшить"},
+		{`{"verdict":"make_less"}`, ""},
+		{`{"items":[{"name":"салат цезарь","verdict":"make_more"}]}`, ""},
+		{`{"items":[{"name":"кекс","verdict":"wrong"}]}`, ""},
+		{`{"items":[{"name":"кекс","amount":"2 маленьких"}]}`, ""},
+	} {
+		core, asked := judgedDay(made), &appraiser{}
+		tool := scopeOn(t, core, FormScope{Said: words + "\n2 маленьких", Asked: words, Told: made.Add(time.Minute), Appraise: asked.appraise, ReadWays: func(context.Context) models.MealWays {
+			return models.MealWays{All: models.WayLess, Foods: []models.FoodWay{{Food: "салат", Way: models.WayMore}}}
+		}})
+		_, _, err := tool.Execute(context.Background(), "revise_meal", json.RawMessage(tc.args))
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want) || len(core.sent) != 0) {
+			t.Errorf("%s: %v, sent %+v", tc.args, err, core.sent)
+		}
+		if strings.Contains(tc.args, "wrong") && asked.sheets[0].Rows[1].Want != appraise.Lower {
+			t.Errorf("the direction he named was lost: %+v", asked.sheets[0].Rows)
+		}
+	}
+}
+
 func TestNumbersHeHasNotSeenAreNotJudged(t *testing.T) {
 	made := time.Date(2026, 12, 25, 18, 51, 0, 0, time.UTC)
 	core, asked := judgedDay(made), &appraiser{}

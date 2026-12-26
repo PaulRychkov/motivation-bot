@@ -30,7 +30,7 @@ func answeredNextMorning(t *testing.T) (*Static, *openedForms, time.Time) {
 
 func TestTodayIsTheDayHeWroteIt(t *testing.T) {
 	const cup = `"items":[{"name":"капучино","english":"cappuccino","amount":"","group":"dairy"}]}`
-	for date, want := range map[string]string{"2026-12-22": "2026-12-22", "сегодня": "2026-12-22", "вчера": "2026-12-21"} {
+	for date, want := range map[string]string{"2026-12-22": "2026-12-22", "сегодня": "2026-12-22", "вчера": "2026-12-21", "2025-12-21": "2026-12-21", "2025-12-30": "2025-12-30"} {
 		tool, forms, _ := answeredNextMorning(t)
 		if _, err := logMeal(t, tool, `{"date":"`+date+`",`+cup); err != nil {
 			t.Fatalf("%s: %v", date, err)

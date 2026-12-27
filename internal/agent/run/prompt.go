@@ -81,18 +81,18 @@ func dateContext(now time.Time, today string) string {
 	}
 	b.WriteString("\n")
 	if date := now.Format(isoDay); today != date {
-		fmt.Fprintf(&b, "Павел ещё не ложился, поэтому у него продолжается день %s: %s. То, что только будет («сегодня в 8 утра»), — уже %s.\n", today, namedDays(today), date)
+		fmt.Fprintf(&b, "Павел ещё не ложился, поэтому у него продолжается день %s. То, что только будет («сегодня в 8 утра»), — уже %s.\n", today, date)
 	}
 	return b.String()
 }
 
-const relativeDays = "«Сегодня», «вчера» и «завтра» в сообщении Павла считай от дня, который у него шёл, когда он это писал, а не от текущего времени: пока он не лёг спать, продолжается прежний день, даже после полуночи.\n"
+const relativeDays = "«Сегодня», «вчера», «позавчера» в сообщении Павла считай от дня, который у него шёл, когда он это писал, а не от текущего времени: пока он не лёг спать, продолжается прежний день, даже после полуночи.\n"
 
 func toldContext(told, now time.Time, today string) string {
 	if now.Sub(told) <= answeredLate {
-		return relativeDays + fmt.Sprintf("В сообщении, на которое ты отвечаешь, %s. Эти даты передавай в инструменты и пиши в названиях записей.\n", namedDays(today))
+		return relativeDays + fmt.Sprintf("В сообщении, на которое ты отвечаешь: %s. Эти даты передавай в инструменты и пиши в названиях записей.\n", namedDays(today))
 	}
-	return relativeDays + fmt.Sprintf("Сообщение, на которое ты отвечаешь, Павел написал не сейчас, а %s, %s в %s. В нём %s, «через час» — от %s. Эти даты передавай в инструменты и пиши в названиях записей.\n",
+	return relativeDays + fmt.Sprintf("Сообщение, на которое ты отвечаешь, Павел написал не сейчас, а %s, %s в %s. В нём: %s; «через час» — от %s. Эти даты передавай в инструменты и пиши в названиях записей.\n",
 		weekdaysRU[told.Weekday()], told.Format(isoDay), told.Format("15:04"), namedDays(today), told.Format("15:04"))
 }
 

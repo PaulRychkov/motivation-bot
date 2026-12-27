@@ -61,7 +61,7 @@ func NewWorkoutTools(s Scope) *Static {
 
 func (s Scope) addSaveWorkout(to *Static) {
 	set := obj(map[string]any{
-		"weight": prop("number", "кг"), "reps": prop("integer", "повторов"),
+		"weight": prop("number", "кг; не назвал — не передавай"), "reps": prop("integer", "повторов; не назвал («20 на разогрев») — не передавай"),
 		"times": prop("integer", "сколько таких подходов подряд; один — не передавай"),
 		"kind":  enumProp([]string{tasksclient.SetWarmup, tasksclient.SetWork, tasksclient.SetMax}, "warmup — разминочный, max — максимум дня, work — рабочий; не сказал — не передавай"),
 	})
@@ -191,10 +191,34 @@ func (s Scope) saveWorkout(ctx context.Context, in workoutArgs) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	return savedWorkoutText(saved), nil
+	return savedWorkoutText(saved, told.Groups), nil
 }
 
-func savedWorkoutText(saved models.WorkoutSaved) string {
+func keptGroups(saved models.WorkoutSaved, told []tasksclient.DoneGroup) string {
+	if saved.Before == nil || len(told) == 0 {
+		return ""
+	}
+	named := map[string]bool{}
+	for _, g := range told {
+		named[strings.ToLower(g.Name)] = true
+	}
+	had := map[string]bool{}
+	for _, g := range saved.Before.Data.Groups {
+		had[strings.ToLower(g.Name)] = true
+	}
+	var kept []string
+	for _, g := range saved.After.Data.Groups {
+		if key := strings.ToLower(g.Name); had[key] && !named[key] {
+			kept = append(kept, g.Name)
+		}
+	}
+	if len(kept) == 0 {
+		return ""
+	}
+	return "Из прежней записи остались группы, которых ты сейчас не передал: " + strings.Join(kept, ", ") + ". По его словам их в этот день не было — убери через remove.\n"
+}
+
+func savedWorkoutText(saved models.WorkoutSaved, told []tasksclient.DoneGroup) string {
 	var b strings.Builder
 	now := WorkoutText(saved.After)
 	if saved.Before != nil && WorkoutText(*saved.Before) == now {
@@ -204,6 +228,7 @@ func savedWorkoutText(saved models.WorkoutSaved) string {
 	if saved.Before != nil && len(saved.Before.Data.Groups) > 0 {
 		b.WriteString("До этого: " + WorkoutText(*saved.Before))
 	}
+	b.WriteString(keptGroups(saved, told))
 	if saved.Program != "" {
 		b.WriteString("По программе это «" + saved.Program + "»")
 		if len(saved.Untold) > 0 {

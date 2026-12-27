@@ -2,6 +2,7 @@ package run
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/tools"
@@ -42,5 +43,22 @@ func shifted(date string, days int) string {
 }
 
 func namedDays(today string) string {
-	return fmt.Sprintf("«сегодня» — %s, «вчера» — %s, «завтра» — %s", today, shifted(today, -1), shifted(today, 1))
+	names := []struct {
+		name string
+		days int
+	}{{"сегодня", 0}, {"вчера", -1}, {"позавчера", -2}, {"позапозавчера", -3}, {"завтра", 1}, {"послезавтра", 2}}
+	var parts []string
+	for _, n := range names {
+		date := shifted(today, n.days)
+		parts = append(parts, fmt.Sprintf("«%s» — %s, %s", n.name, weekdayOf(date), date))
+	}
+	return strings.Join(parts, "; ")
+}
+
+func weekdayOf(date string) string {
+	day, err := time.Parse(isoDay, date)
+	if err != nil {
+		return ""
+	}
+	return weekdaysRU[day.Weekday()]
 }

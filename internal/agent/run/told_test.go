@@ -22,12 +22,12 @@ func TestALateAnswerKeepsTheDayOfTheMessage(t *testing.T) {
 		t.Fatalf("he wrote at %v", told)
 	}
 	late := toldContext(told, time.Date(2026, 12, 23, 9, 25, 0, 0, zone), "2026-12-22")
-	for _, want := range []string{"вторник, 2026-12-22 в 23:00", "«сегодня» — 2026-12-22", "«вчера» — 2026-12-21", "«завтра» — 2026-12-23"} {
+	for _, want := range []string{"вторник, 2026-12-22 в 23:00", "«сегодня» — вторник, 2026-12-22", "«вчера» — понедельник, 2026-12-21", "«позавчера» — воскресенье, 2026-12-20", "«завтра» — среда, 2026-12-23"} {
 		if !strings.Contains(late, want) {
 			t.Errorf("no %q in %q", want, late)
 		}
 	}
-	if soon := toldContext(told, told.Add(time.Minute), "2026-12-22"); strings.Contains(soon, "не сейчас") || !strings.Contains(soon, "«сегодня» — 2026-12-22") {
+	if soon := toldContext(told, told.Add(time.Minute), "2026-12-22"); strings.Contains(soon, "не сейчас") || !strings.Contains(soon, "«сегодня» — вторник, 2026-12-22") {
 		t.Errorf("a prompt answer got %q", soon)
 	}
 }
@@ -54,7 +54,7 @@ func TestTheDayLastsUntilHeSleeps(t *testing.T) {
 		}
 	}
 	night := dateContext(at(15, 1, 30), livedOn(awake, at(15, 1, 30))) + toldContext(at(15, 1, 29), at(15, 1, 30), "2026-12-14")
-	for _, want := range []string{"01:30, вторник (2026-12-15)", "«сегодня» — 2026-12-14", "«вчера» — 2026-12-13", "«завтра» — 2026-12-15"} {
+	for _, want := range []string{"01:30, вторник (2026-12-15)", "«сегодня» — понедельник, 2026-12-14", "«вчера» — воскресенье, 2026-12-13", "«завтра» — вторник, 2026-12-15"} {
 		if !strings.Contains(night, want) {
 			t.Errorf("no %q in %q", want, night)
 		}

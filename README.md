@@ -34,10 +34,9 @@ motivation-bot/
 │   ├── agent-service/     main + Dockerfile + README
 │   ├── telegram-service/  main + Dockerfile + README
 │   ├── chat-service/      main + Dockerfile
-│   ├── agent-scenarios/   dialog scenarios with the real model
-│   └── food-bench/        photo estimates against dishes with a known weight
+│   └── agent-eval/        dialog stand: cases played through the real bot on a copy of its data
 ├── internal/
-│   ├── agent/             openrouter, prompts, skills, react, gate, appraise, helper, verify, talk, worklog, trace, tools (core+MCP), coreclient, run, scenario
+│   ├── agent/             openrouter, prompts, skills, react, gate, appraise, brand, helper, pace, verify, talk, transcript, worklog, trace, tools (core+MCP), coreclient, run
 │   ├── core/              models, logic (pure business logic), forms, app, handler, tasksclient, pomoclient
 │   ├── chat/              HTTP API, live events and pages of the chat
 │   ├── bootstrap/         retrying connections to Kafka/PG
@@ -49,7 +48,7 @@ motivation-bot/
 │   ├── portion/           words about amounts, food tables, photo readings, the state of an estimate
 │   └── texts/             shared fallback texts for core and agent
 ├── migrations/            SQL migrations of the bot database (golang-migrate)
-├── migrations_sqlite/     the same schema on SQLite for tests and dialog scenarios
+├── migrations_sqlite/     the same schema on SQLite for tests and the dialog stand
 ├── knowledge/             study based notes on training, protein, deficit, food and supplements, with sources
 ├── chat-desktop/          chat UI (React), Windows app (Wails), Playwright tests (uitest)
 ├── android/               chat for Android
@@ -102,36 +101,58 @@ Pure logic (activation matcher, schedule, phone timeline, day report metrics and
 
 ### Dialog scenarios
 
-`internal/agent/scenario` holds 56 Russian conversations (add, move, delete and mark tasks, what's on today, food and complaints about it,
-pomodoro start, pause and settings, day report, a service being down) that drive the real agent loop against
-throwaway copies of the tasks backend and the pomodoro uitest-server, then check the tool calls, the resulting
-state and the reply. Nothing real is touched: both services get temporary SQLite databases.
+`cmd/agent-eval` plays conversations through the real bot on a copy of its data and writes down everything it said
+and did. It assembles core and the agent the way the two services do, joined by an in-memory bus, on a SQLite copy of
+the bot database, next to a real tasks backend and a pomodoro stand server. Every case starts from a clean copy, so
+the live databases, Kafka and containers are never written to. All processes of a case see the same shifted "now":
+they are built with a `go build -overlay` patch of `time.Now`, monotonic clocks stay untouched.
 
-With the real model (reads `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, `LLM_MODEL` from the environment):
+A case file is a JSON list:
+
+```json
+[{"id": "food-1", "category": "food_log", "at": "2026-01-15 19:40",
+  "turns": [{"say": "half a can of tuna and pasta", "photos": ["label.jpg"]}, {"say": "how much protein was that"}],
+  "want": ["reads the label on the photo"], "never": ["records the whole can"]}]
+```
+
+`at` sets "now" of the case and defaults to the moment of the snapshot; an earlier one trims the copy to that moment.
+`want` and `never` are printed for the reviewer, the stand does not judge.
+
+The launcher runs on the laptop: it builds on the build machine, delivers to the run machine, plays the cases there in
+a container of the agent's image with the model and key of the live agent, and fetches the results.
 
 ```
-go run ./cmd/agent-scenarios -tasks-src ../task-planner -pomodoro-src ../pomodoro
-go run ./cmd/agent-scenarios -only "<part of a name>"   # a subset
-go run ./cmd/agent-scenarios -model some/other-model
+export EVAL_BASE=<directory with world/, cases/, photos/> EVAL_VM=<ssh host of the run machine>
+cmd/agent-eval/scripts/eval.sh -category food_log,talk           # all cases of these categories or files
+cmd/agent-eval/scripts/eval.sh -id food-1,dates* --name mine -budget 0.05
+cmd/agent-eval/scripts/eval.sh -dry                              # no model: checks the stand itself
 ```
 
-`-dialog <file.json>` plays your own messages instead of the built-in set and prints every reply and tool call.
-`-ideal` replays the scripted model instead, which checks the harness and the tools without a key; the same run
-is `SCENARIO_TASKS_SRC=../task-planner SCENARIO_POMODORO_SRC=../pomodoro go test ./internal/agent/scenario`.
+`EVAL_PC` is the build machine (`pc`), `EVAL_SSH_OPTS` adds ssh options for the run machine, `EVAL_TASKS_SRC` and
+`EVAL_POMODORO_SRC` default to `../task-planner/backend` and `../pomodoro`. `scripts/snapshot.sh "YYYY-MM-DD HH:MM"`
+makes `world/` from the live databases, which it only reads, and `scripts/facts.py <world> <facts.md>` lists what is
+in it, to check answers against. The snapshot, the cases and the results are personal data and stay outside the
+repository.
+
+A run writes `runs/<name>/results.jsonl` with one line per case (messages with cards, edits and deletions, tool calls
+with arguments and answers, drafts the check held back, orders, changed rows, time, tokens, cost), the same as text in
+`text/<id>.txt` and `read-<case file>.txt`, and `summary.json`. Running the same name again plays only what has not
+finished, `--fresh` starts over. A run stops at `-budget` of the Token Pass and keeps `-reserve` and a part of the
+5 hour window for the live bot.
+
+Not covered: proactive messages and the day report (core schedulers are not started), events of tasks and pomodoro
+back to core, button presses and the Telegram channel (turns arrive from the app). A case with an earlier `at` cuts
+the snapshot by time, later edits of records, notes and settings stay. Web search goes to the live internet.
 
 ## Release to the VM
 
-`deploy\vm-release.ps1` (on the laptop) builds linux binaries of core, agent, telegram and chat plus the scenario
-runner, uploads them with prompts and migrations to `~/bot-release` on the VM and runs the read-only
-`diagnose.sh` there. `bash ~/bot-release/release.sh` then rolls the four containers to it, keeping the running
-images as `:pre-<version>` and restoring them if a container does not come up. Every image is one shared runtime layer
-plus the binary, and the last five previous images are kept. The running version is written to
-`.released` next to the compose file. `-SshConfig <file>` reaches the VM without an entry in `~/.ssh/config`. `bash ~/bot-release/scenarios.sh`
-plays the dialog scenarios in a throwaway container from the agent's image, in the agent's network and with its
-environment, so the model is reached exactly as the live bot reaches it. It first asks the model one question and
-stops with the real error if that fails, prints the reason of each failed scenario at once, stops after five
-failures, and runs in the background with its log in `~/bot-release/scenarios.log` (`--wait` runs it in the
-foreground).
+`deploy\vm-release.ps1` (on the laptop) builds linux binaries of core, agent, telegram and chat, uploads them with
+prompts and migrations to `~/bot-release` on the VM and runs the read-only `diagnose.sh` there. `bash
+~/bot-release/release.sh` then rolls the four containers to it, keeping the running images as `:pre-<version>` and
+restoring them if a container does not come up. Every image is one shared runtime layer plus the binary, and the
+last five previous images are kept. The running version is written to `.released` next to the compose file.
+`-SshConfig <file>` reaches the VM without an entry in `~/.ssh/config`. Before a release the dialog stand plays the
+cases with the real model, see [Dialog scenarios](#dialog-scenarios).
 
 ## Configuration (env, prefix BOT_, on top of .env)
 
@@ -224,7 +245,7 @@ The data lives in [task-planner](https://github.com/PaulRychkov/task-planner) (s
 - **Meals** are told in words, sent as a photo or picked from frequent dishes. The composition of an item comes from a base of canteen and cafe dishes and from a table of USDA foods (RU and EN names), the answer is a table with calories, protein, fat, carbohydrates and fiber per item and for the day; vitamins, minerals, salt, flavonoids and the rest are counted too. A list of everything eaten in a day, also of a past day, is one record on that day, and the same list told again corrects it, but only when it fits: the same kind of meal (or none named), the whole day against the whole day, a single meal within two hours of the recorded one; otherwise it is a new record. The title that the bot made from the items is made again after a correction, a title the user typed stays. A time told after midnight that is still ahead of the clock ("had supper at 23:00" at half past midnight) belongs to the previous day. "Today" and "yesterday" follow the lived day, not the calendar: until the user has slept, the day that was going on goes on after midnight too, and core tells the agent when it began (`started_at` of the day snapshot).
 - **A nutritionist weighs the meal, the code checks the figures** (`internal/agent/appraise`, `prompts/appraise.md`). The dialog model only splits the words of the user into rows. The appraiser then gets the whole meal at once: the messages of the last 40 hours, the rows with the words about their amount, the pages of named brands, earlier estimates of the same dish and the weights read from a photo. For every row it gives the weight with a range, energy, protein, fat, carbohydrates and fiber per 100 g and one phrase why. Three opinions are asked in parallel and the middle one is taken row by row, because single answers of a model differ up to five times on a vague row; two are enough when the third is late. The code checks every opinion and sends the faults back once: grams, millilitres, calories or grams of protein that the user named are kept exactly, energy must fit protein, fat and carbohydrates, nothing holds more than 100 g of nutrients per 100 g, a photo keeps its limits. What the model does not correct, the code settles itself. The same dish told in the same words is not appraised again: the code repeats the last appraised or corrected figures, and when only the weight he names differs, their composition; other words about the amount, other notes or a new page of the product call for a new appraisal. Vitamins, minerals and the rest come from the food tables, scaled to the appraised composition.
 - **The words are read by code** (`internal/portion`). What the model left out of an amount is read from the message, from the fragment around the item only: the fragment stops at "with", at a comma, at "and" and at the name of another item, so an amount or "without sugar" never moves to the neighbour, and clock times and dates ("at 13:00", "16.12", "12 December") are never taken for quantities. A number that is not in the message is refused. Half-words ("half a jar", "half a litre"), "half of 300 g", number words above ten and "1 1/2" are read as numbers; a teaspoon is not a tablespoon; a bare "0.5" is litres for drinks, soups and kefir, and a millilitre of anything about as heavy as water is written down as a gram, the way labels count it. The tables of usual portions in `internal/portion/data` weigh a meal only when no appraisal was received, and the reply says so.
-- **Food on a photo is measured twice.** The vision model names the items and gives its own guess in grams together with the shape and the sizes against known objects (a plate, a fork, a hand); the code turns the shape into a volume and the volume into grams with a density table, then joins both by their uncertainty and widens the range when they differ more than twofold. A weight printed on a pack beats both; a table weight of one piece is used only when at least one of the two agrees with it, so three bits of a tomato are not three tomatoes. `cmd/food-bench` checks this against dishes with a known weight: on 30 of them the mean error of the mass is 36 % (43 % for the model alone), `-replay` recounts saved answers for free.
+- **Food on a photo is measured twice.** The vision model names the items and gives its own guess in grams together with the shape and the sizes against known objects (a plate, a fork, a hand); the code turns the shape into a volume and the volume into grams with a density table, then joins both by their uncertainty and widens the range when they differ more than twofold. A weight printed on a pack beats both; a table weight of one piece is used only when at least one of the two agrees with it, so three bits of a tomato are not three tomatoes. On 30 dishes with a known weight the mean error of the mass was 36 % (43 % for the model alone).
 - **Named brands are looked up on the web** (`internal/agent/brand`), ordinary food never is: the gate in the code lets a product through only when the user named a brand with a word that is not an ordinary food word. One request of the search tool of the gateway asks about up to three products, several requests go in parallel, and an unreadable answer is asked again; a product is taken when its numbers are printed on the page next to each other or two different sites agree, with the weight of the pack when the page prints it. When the user counted pieces and no page gives the weight of one, a second search asks for it, and a number counts only when the fetched page prints it next to the word for a piece. When he named no weight and the page gives none at all, the same second search asks for the weight of a piece or a pack, and it counts only when a fetched page prints it in grams. The time zone of the profile tells the search whose country to look in first, because one product has another composition abroad, and it is a part of the cache key. A dispute about a record looks its brands up again, and a new page is taken even when the figures move only a little. The product is the one the user named: the cache key and the name in the record follow the user's own spelling, while the brand guessed by the model is only a hint for the search. Only a page that was really fetched counts as a source; a timeout, a 429 or a 5xx on a page is not an answer and is never cached as "not found". The source is kept in the record, findings are cached for 180 days and definite misses for a day. A single page whose numbers grossly contradict the other sites does not win. The lookup has its own deadline in the tool (90 seconds) and is asked once a turn. A brand that was not found is appraised as its ordinary product and the reply says so. One more opinion of the appraiser searches the web by itself, only for rows of a cafe or of a brand without a page and without an earlier record, and its row counts only when it names the page.
 - **The list is checked before it is recorded.** Core reads a draft (`POST /internal/v1/meals/:chat_id/draft`) with the other records of the day and the earlier estimates of the same dishes, and refuses what cannot be eaten: nutrients above 100 g per 100 g, a heap of dry powder, more than 300 g of protein or 7000 kcal a day. His words are read a second time by a call that never sees the list (`prompts/meal_words.md`): a phone keyboard turns names into other words, and a model that sees the finished list explains such a word away instead of noticing it. The reading starts as soon as the food skill is opened, marks that the dialog model forgot are filled in from it, and then another call (`prompts/meal_list.md`), in parallel with the appraisal, gives every food he named the number of its row. The code finds the rest: a food without a row is added and appraised at once, a row recorded under the name of another food is replaced, both without another round of the dialog model. A row that he did not name, a merged or a repeated one goes back to the model twice together with the reading, after that the meal is recorded with the doubts named in the reply.
 - **A complaint is appraised anew.** `revise_meal` takes what the user said about the record or about its rows: less, more, wrong without a direction, right, a new amount, a weight, a brand, "it was not there". The appraiser reads his words together with the recorded figures and gives the named rows again; the code makes sure that "less" really becomes less. One message does not move a record down and then up: a call that would turn back what the same message already changed passes only when a separate reading of his words (`prompts/meal_ways.md`) finds that direction in them. When he says only that the figures are wrong, a row changes if the new figure differs by more than 30 %: closer figures are the spread of one estimate, not a mistake, and such a row keeps its reason. Figures that came from the tables and were never appraised get a new appraisal without that threshold. The reply lists every row as it was when he wrote the message, as it became and why, also when the change took several calls. A comparison ("as big as four bars") is an amount like any other, and when only the amount is corrected, the recorded composition stays. `log_meal` refuses to overwrite a record when rows would be lost.

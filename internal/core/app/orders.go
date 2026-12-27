@@ -158,8 +158,8 @@ func withEmptyLists(o models.Order) models.Order {
 	if o.Needs == nil {
 		o.Needs = datatypes.JSONSlice[models.OrderNeed]{}
 	}
-	if o.Effects == nil {
-		o.Effects = datatypes.JSONSlice[models.OrderEffect]{}
+	if o.Calls == nil {
+		o.Calls = datatypes.JSONSlice[models.ToolCall]{}
 	}
 	if o.Rejected == nil {
 		o.Rejected = datatypes.JSONSlice[string]{}

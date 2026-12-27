@@ -8,9 +8,7 @@ import (
 	"path"
 	"sort"
 	"strings"
-	"sync"
 
-	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/tools"
 )
 
@@ -19,23 +17,7 @@ const OpenTool = "open_skill"
 type Skill struct {
 	Name  string
 	About string
-	Tools []string
 	Body  string
-}
-
-func (s Skill) owns(tool string) bool { return covers(s.Tools, tool) }
-
-func covers(patterns []string, tool string) bool {
-	for _, pattern := range patterns {
-		if prefix, ok := strings.CutSuffix(pattern, "*"); ok {
-			if strings.HasPrefix(tool, prefix) {
-				return true
-			}
-		} else if pattern == tool {
-			return true
-		}
-	}
-	return false
 }
 
 type Library struct {
@@ -71,13 +53,8 @@ func parse(name, raw string) (Skill, error) {
 	}
 	s := Skill{Name: name, Body: strings.TrimSpace(body)}
 	for _, line := range strings.Split(head, "\n") {
-		key, value, _ := strings.Cut(line, ":")
-		value = strings.TrimSpace(value)
-		switch strings.TrimSpace(key) {
-		case "about":
-			s.About = value
-		case "tools":
-			s.Tools = list(value)
+		if key, value, _ := strings.Cut(line, ":"); strings.TrimSpace(key) == "about" {
+			s.About = strings.TrimSpace(value)
 		}
 	}
 	if s.About == "" || s.Body == "" {
@@ -86,17 +63,8 @@ func parse(name, raw string) (Skill, error) {
 	return s, nil
 }
 
-func list(value string) []string {
-	var out []string
-	for _, v := range strings.Split(value, ",") {
-		if v = strings.TrimSpace(v); v != "" {
-			out = append(out, v)
-		}
-	}
-	return out
-}
-
 func (l *Library) find(name string) (Skill, bool) {
+	name = strings.ToLower(strings.TrimSpace(name))
 	for _, s := range l.skills {
 		if s.Name == name {
 			return s, true
@@ -105,139 +73,42 @@ func (l *Library) find(name string) (Skill, bool) {
 	return Skill{}, false
 }
 
-func (l *Library) Catalog(open []string) string {
-	opened := set(open)
+func (l *Library) Catalog() string {
 	var b strings.Builder
 	for _, s := range l.skills {
-		if !opened[s.Name] {
-			fmt.Fprintf(&b, "- %s — %s\n", s.Name, s.About)
-		}
+		fmt.Fprintf(&b, "- %s — %s\n", s.Name, s.About)
 	}
 	return b.String()
 }
 
-type Box struct {
-	OnOpen func(skill, tool string)
-
-	lib    *Library
-	src    tools.Source
-	mu     sync.Mutex
-	opened map[string]bool
-}
-
-func (l *Library) Box(src tools.Source) *Box {
-	return &Box{lib: l, src: src, opened: map[string]bool{}}
-}
-
-func set(names []string) map[string]bool {
-	out := map[string]bool{}
-	for _, name := range names {
-		out[name] = true
+func (l *Library) names() []string {
+	out := make([]string, len(l.skills))
+	for i, s := range l.skills {
+		out[i] = s.Name
 	}
 	return out
 }
 
-func (b *Box) owner(tool string) (Skill, bool) {
-	var owner Skill
-	found := false
-	for _, s := range b.lib.skills {
-		if !s.owns(tool) {
-			continue
-		}
-		if b.opened[s.Name] {
-			return s, true
-		}
-		if !found {
-			owner, found = s, true
-		}
-	}
-	return owner, found
-}
-
-func (b *Box) Unlocked(tool string) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	s, owned := b.owner(tool)
-	return owned && b.opened[s.Name]
-}
-
-func (b *Box) Definitions(ctx context.Context) []openrouter.Tool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	var out []openrouter.Tool
-	for _, d := range b.src.Definitions(ctx) {
-		if s, owned := b.owner(d.Function.Name); !owned || b.opened[s.Name] {
-			out = append(out, d)
-		}
-	}
-	var closed []string
-	for _, s := range b.lib.skills {
-		if !b.opened[s.Name] {
-			closed = append(closed, s.Name)
-		}
-	}
-	if len(closed) > 0 {
-		out = append(out, openrouter.Tool{Type: "function", Function: openrouter.ToolFunction{
-			Name:        OpenTool,
-			Description: "Открыть скилл: получить его правила и инструменты. Вызывай, когда для просьбы не хватает инструментов. " + strings.ReplaceAll(strings.TrimSpace(b.lib.Catalog(b.names())), "\n", "; "),
-			Parameters: map[string]any{
-				"type": "object", "required": []string{"name"},
-				"properties": map[string]any{"name": map[string]any{"type": "string", "enum": closed}},
-			},
-		}})
-	}
-	return out
-}
-
-func (b *Box) names() []string {
-	var out []string
-	for name := range b.opened {
-		out = append(out, name)
-	}
-	sort.Strings(out)
-	return out
-}
-
-func (b *Box) Names(ctx context.Context) []string {
-	out := []string{OpenTool}
-	for _, d := range b.src.Definitions(ctx) {
-		out = append(out, d.Function.Name)
-	}
-	return out
-}
-
-func (b *Box) Execute(ctx context.Context, name string, args json.RawMessage) (string, bool, error) {
-	if name == OpenTool {
-		out, err := b.open(args)
-		return out, true, err
-	}
-	b.mu.Lock()
-	var opened string
-	s, owned := b.owner(name)
-	if owned && !b.opened[s.Name] {
-		b.opened[s.Name] = true
-		opened = s.Name
-	}
-	b.mu.Unlock()
-	if opened != "" && b.OnOpen != nil {
-		b.OnOpen(opened, name)
-	}
-	return b.src.Execute(ctx, name, args)
-}
-
-func (b *Box) open(args json.RawMessage) (string, error) {
-	var in struct {
-		Name string `json:"name"`
-	}
-	if err := json.Unmarshal(args, &in); err != nil {
-		return "", fmt.Errorf("невалидные аргументы: %w", err)
-	}
-	s, ok := b.lib.find(strings.ToLower(strings.TrimSpace(in.Name)))
-	if !ok {
-		return "", fmt.Errorf("нет скилла %q; есть:\n%s", in.Name, b.lib.Catalog(nil))
-	}
-	b.mu.Lock()
-	b.opened[s.Name] = true
-	b.mu.Unlock()
-	return s.Body, nil
+func (l *Library) Tools() *tools.Static {
+	to := tools.NewStatic()
+	to.Add(OpenTool,
+		"Открыть навык — подробные правила одного дела. Открывай только тот, что нужен для этой просьбы; инструменты доступны и без него.",
+		map[string]any{
+			"type": "object", "required": []string{"name"},
+			"properties": map[string]any{"name": map[string]any{"type": "string", "enum": l.names()}},
+		},
+		func(_ context.Context, args json.RawMessage) (string, error) {
+			var in struct {
+				Name string `json:"name"`
+			}
+			if err := json.Unmarshal(args, &in); err != nil {
+				return "", fmt.Errorf("невалидные аргументы: %w", err)
+			}
+			s, ok := l.find(in.Name)
+			if !ok {
+				return "", fmt.Errorf("нет навыка %q; есть:\n%s", in.Name, l.Catalog())
+			}
+			return s.Body, nil
+		})
+	return to
 }

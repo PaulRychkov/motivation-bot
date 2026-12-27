@@ -1,0 +1,345 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"go.uber.org/zap"
+
+	"github.com/PaulRychkov/motivation-bot/internal/core/forms"
+	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
+	"github.com/PaulRychkov/motivation-bot/internal/core/tasksclient"
+)
+
+const plainWorkout = "Тренировка"
+
+type storedWorkout struct {
+	id    string
+	date  string
+	known bool
+	raw   map[string]any
+	data  tasksclient.Workout
+}
+
+func (s storedWorkout) state() models.WorkoutState {
+	return models.WorkoutState{Record: s.id, Date: s.date, Data: s.data}
+}
+
+func (s storedWorkout) before() *models.WorkoutState {
+	if !s.known {
+		return nil
+	}
+	state := s.state()
+	return &state
+}
+
+func (s storedWorkout) measured() bool { return s.data.StartedAt != nil && s.data.Source != "" }
+
+func sameName(a, b string) bool {
+	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
+}
+
+func properName(name string, known []string) string {
+	name = strings.TrimSpace(name)
+	if at := slices.IndexFunc(known, func(k string) bool { return sameName(k, name) }); at >= 0 {
+		return strings.TrimSpace(known[at])
+	}
+	if r := []rune(name); len(r) > 0 {
+		return strings.ToUpper(string(r[:1])) + string(r[1:])
+	}
+	return name
+}
+
+func programOf(summary tasksclient.SportSummary) tasksclient.Program {
+	var program tasksclient.Program
+	if summary.Program == nil || json.Unmarshal(summary.Program.Data, &program) != nil {
+		return tasksclient.Program{}
+	}
+	return program
+}
+
+func (a *App) properNames(ctx context.Context, summary tasksclient.SportSummary, told []tasksclient.DoneGroup) []tasksclient.DoneGroup {
+	var groups, exercises []string
+	for _, day := range programOf(summary).Days {
+		for _, g := range day.Groups {
+			groups = append(groups, g.Name)
+			for _, e := range g.Exercises {
+				exercises = append(exercises, e.Name)
+			}
+		}
+	}
+	known, err := a.Tasks.Exercises(ctx)
+	if err != nil {
+		a.Log.Warn("прежние упражнения", zap.Error(err))
+	}
+	for _, g := range known {
+		groups = append(groups, g.Group)
+		for _, e := range g.Exercises {
+			exercises = append(exercises, e.Name)
+		}
+	}
+	out := slices.Clone(told)
+	for i, g := range out {
+		out[i].Name = properName(g.Name, groups)
+		out[i].Exercises = slices.Clone(g.Exercises)
+		for j, e := range g.Exercises {
+			out[i].Exercises[j].Name = properName(e.Name, exercises)
+		}
+	}
+	return out
+}
+
+func toldGroups(kept []tasksclient.DoneGroup, in models.WorkoutTold) []tasksclient.DoneGroup {
+	groups := slices.Clone(kept)
+	if in.Whole {
+		groups = nil
+	}
+	for _, g := range in.Groups {
+		at := slices.IndexFunc(groups, func(k tasksclient.DoneGroup) bool { return sameName(k.Name, g.Name) })
+		if at < 0 {
+			groups = append(groups, g)
+			continue
+		}
+		groups[at] = g
+	}
+	groups = slices.DeleteFunc(groups, func(g tasksclient.DoneGroup) bool {
+		return slices.ContainsFunc(in.Remove, func(name string) bool { return sameName(name, g.Name) })
+	})
+	for i := range groups {
+		groups[i].Order = i + 1
+		if groups[i].Exercises == nil {
+			groups[i].Exercises = []tasksclient.DoneExercise{}
+		}
+	}
+	return groups
+}
+
+func (a *App) storedWorkout(ctx context.Context, date string, in models.WorkoutTold) (storedWorkout, error) {
+	records, err := a.Tasks.Records(ctx, tasksclient.RecordWorkout, date, date)
+	if err != nil {
+		return storedWorkout{}, err
+	}
+	records = slices.DeleteFunc(records, func(r tasksclient.Record) bool { return r.Date != date })
+	id, data, err := sameWorkout(records, models.WorkoutReport{Record: in.Record, StartedAt: in.StartedAt})
+	if err != nil {
+		return storedWorkout{}, err
+	}
+	out := storedWorkout{id: id, date: date, known: id != "", raw: map[string]any{}, data: data}
+	if !out.known {
+		out.id = uuid.NewString()
+		return out, nil
+	}
+	for _, r := range records {
+		if r.ID == id {
+			if err := json.Unmarshal(r.Data, &out.raw); err != nil {
+				return out, fmt.Errorf("тренировка %s: %w", id, err)
+			}
+		}
+	}
+	return out, nil
+}
+
+func (a *App) writeWorkout(ctx context.Context, kept storedWorkout, change map[string]any, at *time.Time) (storedWorkout, error) {
+	data := maps.Clone(kept.raw)
+	maps.Copy(data, change)
+	saved, err := a.Tasks.SaveRecord(ctx, tasksclient.RecordWorkout, kept.id, tasksclient.RecordInput{Date: kept.date, At: at, Data: data})
+	if err != nil {
+		return kept, invalidFrom(err)
+	}
+	out := storedWorkout{id: saved.ID, date: saved.Date, known: true, raw: map[string]any{}}
+	if err := json.Unmarshal(saved.Data, &out.raw); err != nil {
+		return out, fmt.Errorf("тренировка %s: %w", saved.ID, err)
+	}
+	out.data, err = decodeWorkout(saved)
+	return out, err
+}
+
+type workoutPlan struct {
+	program string
+	day     *int
+	title   string
+	groups  []tasksclient.PlannedGroup
+}
+
+func planOf(summary tasksclient.SportSummary, date string, kept tasksclient.Workout, groups []tasksclient.DoneGroup) workoutPlan {
+	day, title, program, index := plannedDay(summary, date, kept, groups)
+	if day == nil || dayFits([]tasksclient.ProgramDay{*day}, 0, groups) == 0 {
+		return workoutPlan{}
+	}
+	return workoutPlan{program: program, day: index, title: title, groups: day.Groups}
+}
+
+func (p workoutPlan) mark(groups []tasksclient.DoneGroup) {
+	for i, g := range groups {
+		for _, planned := range p.groups {
+			if sameName(planned.Name, g.Name) {
+				groups[i].PlannedSets = planned.Sets
+			}
+		}
+	}
+}
+
+func (p workoutPlan) untold(groups []tasksclient.DoneGroup) []string {
+	var out []string
+	for _, planned := range p.groups {
+		if !slices.ContainsFunc(groups, func(g tasksclient.DoneGroup) bool { return sameName(g.Name, planned.Name) }) {
+			out = append(out, planned.Name)
+		}
+	}
+	return out
+}
+
+func toldTitle(in models.WorkoutTold, plan workoutPlan, groups []tasksclient.DoneGroup) string {
+	switch {
+	case strings.TrimSpace(in.Title) != "":
+		return strings.TrimSpace(in.Title)
+	case plan.title != "":
+		return plan.title
+	case len(groups) == 0:
+		return plainWorkout
+	}
+	names := make([]string, len(groups))
+	for i, g := range groups {
+		names[i] = strings.ToLower(g.Name)
+	}
+	title := []rune(strings.Join(names, ", "))
+	return strings.ToUpper(string(title[:1])) + string(title[1:])
+}
+
+func (a *App) SaveWorkout(ctx context.Context, chatID int64, in models.WorkoutTold) (models.WorkoutSaved, error) {
+	ctx, cancel := detached(ctx)
+	defer cancel()
+	p, err := a.ProfileByChatID(ctx, chatID)
+	if err != nil {
+		return models.WorkoutSaved{}, err
+	}
+	loc, now := a.location(p), time.Now().UTC()
+	if in.Date == "" {
+		at := now
+		if in.StartedAt != nil {
+			at = *in.StartedAt
+		}
+		in.Date = a.dayAt(ctx, chatID, loc, at, now).Date
+	}
+	if in.Date > logic.LocalDate(now, loc) {
+		return models.WorkoutSaved{}, fmt.Errorf("%w: %s ещё не наступило", models.ErrInvalid, in.Date)
+	}
+	kept, err := a.storedWorkout(ctx, in.Date, in)
+	if err != nil {
+		return models.WorkoutSaved{}, err
+	}
+	summary, err := a.Tasks.SportSummary(ctx)
+	if err != nil {
+		return models.WorkoutSaved{}, err
+	}
+	in.Groups = a.properNames(ctx, summary, in.Groups)
+	groups := toldGroups(kept.data.Groups, in)
+	kind := firstOf(in.Type, kept.data.Type, typeStrength)
+	change := map[string]any{"status": tasksclient.WorkoutConfirmed, "type": kind}
+	var plan workoutPlan
+	if in.NotDone {
+		groups = []tasksclient.DoneGroup{}
+		change["status"] = tasksclient.WorkoutSkipped
+	} else if kind == typeStrength {
+		plan = planOf(summary, in.Date, tasksclient.Workout{Type: kind}, groups)
+	}
+	plan.mark(groups)
+	change["groups"], change["title"] = groups, toldTitle(in, plan, groups)
+	change["program_id"], change["program_day"] = plan.program, plan.day
+	if in.StartedAt != nil {
+		change["started_at"] = in.StartedAt
+	}
+	if in.EndedAt != nil {
+		change["ended_at"] = in.EndedAt
+	}
+	if in.Note != nil {
+		change["note"] = strings.TrimSpace(*in.Note)
+	}
+	saved, err := a.writeWorkout(ctx, kept, change, in.StartedAt)
+	if err != nil {
+		return models.WorkoutSaved{}, err
+	}
+	a.settleWorkoutForm(ctx, p, saved.id)
+	a.record(ctx, chatID, models.ThreadBody, kindWorkoutSave, "Записана тренировка "+workoutWhen(saved.date, saved.data, loc), models.RunDone, saved.data.Title)
+	return models.WorkoutSaved{Before: kept.before(), After: saved.state(), Program: plan.title, Untold: plan.untold(groups)}, nil
+}
+
+func (a *App) MoveWorkout(ctx context.Context, chatID int64, in models.WorkoutMove) (models.WorkoutSaved, error) {
+	ctx, cancel := detached(ctx)
+	defer cancel()
+	p, err := a.ProfileByChatID(ctx, chatID)
+	if err != nil {
+		return models.WorkoutSaved{}, err
+	}
+	loc := a.location(p)
+	if in.To == "" || in.To > logic.LocalDate(time.Now(), loc) {
+		return models.WorkoutSaved{}, fmt.Errorf("%w: перенести можно только на прошедший день или сегодня", models.ErrInvalid)
+	}
+	from, err := a.storedWorkout(ctx, in.From, models.WorkoutTold{Record: in.Record})
+	if err != nil {
+		return models.WorkoutSaved{}, err
+	}
+	if !from.known || len(from.data.Groups) == 0 {
+		return models.WorkoutSaved{}, fmt.Errorf("%w: за %s не записано, что делал", models.ErrInvalid, in.From)
+	}
+	to, err := a.storedWorkout(ctx, in.To, models.WorkoutTold{})
+	if err != nil {
+		return models.WorkoutSaved{}, err
+	}
+	if from.id == to.id {
+		return models.WorkoutSaved{}, fmt.Errorf("%w: тренировка уже стоит на %s", models.ErrInvalid, in.To)
+	}
+	if len(to.data.Groups) > 0 {
+		return models.WorkoutSaved{}, fmt.Errorf("%w: за %s уже записано «%s»; сначала перенеси или удали эту запись", models.ErrInvalid, in.To, to.data.Title)
+	}
+	change := map[string]any{"status": tasksclient.WorkoutConfirmed}
+	for _, key := range []string{"groups", "title", "type", "program_id", "program_day", "note"} {
+		change[key] = from.raw[key]
+	}
+	saved, err := a.writeWorkout(ctx, to, change, to.data.StartedAt)
+	if err != nil {
+		return models.WorkoutSaved{}, err
+	}
+	out := models.WorkoutSaved{Before: from.before(), After: saved.state()}
+	if from.measured() {
+		left, err := a.writeWorkout(ctx, from, map[string]any{
+			"status": tasksclient.WorkoutMeasured, "groups": []tasksclient.DoneGroup{}, "title": plainWorkout, "program_id": "", "program_day": nil, "note": "",
+		}, from.data.StartedAt)
+		if err != nil {
+			return out, err
+		}
+		state := left.state()
+		out.Left = &state
+	} else if err := a.Tasks.DeleteRecord(ctx, tasksclient.RecordWorkout, from.id); err != nil {
+		return out, err
+	}
+	a.settleWorkoutForm(ctx, p, from.id)
+	a.settleWorkoutForm(ctx, p, saved.id)
+	a.record(ctx, chatID, models.ThreadBody, kindWorkoutSave, "Тренировка перенесена на "+workoutWhen(saved.date, saved.data, loc), models.RunDone, saved.data.Title)
+	return out, nil
+}
+
+func (a *App) settleWorkoutForm(ctx context.Context, p models.ChatProfile, record string) {
+	row, known, err := a.formBySubject(ctx, p.ChatID, forms.KindWorkout, workoutSubject(record))
+	if err != nil || !known || row.Status == models.FormCancelled {
+		return
+	}
+	if err := a.DB.WithContext(ctx).Model(&models.Form{}).Where("id = ?", row.ID).
+		Updates(map[string]any{"status": models.FormCancelled, "updated_at": time.Now().UTC()}).Error; err != nil {
+		a.Log.Warn("закрытие формы тренировки", zap.Error(err))
+		return
+	}
+	if row.DialogMessageID == nil {
+		return
+	}
+	if _, err := a.DeleteMessage(ctx, p.ChatID, row.DialogMessageID.String()); err != nil {
+		a.Log.Warn("сообщение формы тренировки", zap.Error(err))
+	}
+}

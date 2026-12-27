@@ -203,7 +203,7 @@ func NewEditTools(core *coreclient.Client, chatID int64, checkEdit func(string) 
 	s := NewStatic()
 	edits := 0
 	s.Add("edit_message",
-		"Исправить своё уже отправленное сообщение: текст заменится и в Telegram, и в приложении. Вызывай сам, как только видишь, что написал неправду или не к месту. Новый текст — сообщение целиком, без слов «исправлено».",
+		"Исправить своё уже отправленное сообщение. Новый текст — сообщение целиком, без слов «исправлено». Ответ, о котором Павел сейчас спорит, так не меняй: исправь данные и ответь новым сообщением.",
 		obj(map[string]any{
 			"message": prop("string", "номер твоего сообщения из метки, например #1a2b3c4d"),
 			"text":    prop("string", "верный текст сообщения целиком"),
@@ -234,7 +234,7 @@ func NewEditTools(core *coreclient.Client, chatID int64, checkEdit func(string) 
 		})
 
 	s.Add("delete_message",
-		"Удалить своё сообщение, которое было лишним или целиком неверным.",
+		"Удалить своё сообщение: о чём попросил Павел или что пришло дважды.",
 		obj(map[string]any{"message": prop("string", "номер сообщения из метки, например #1a2b3c4d")}, "message"),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			var in struct {

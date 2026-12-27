@@ -1,0 +1,279 @@
+package tools
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"time"
+
+	"go.uber.org/zap"
+
+	"github.com/PaulRychkov/motivation-bot/internal/agent/appraise"
+	"github.com/PaulRychkov/motivation-bot/internal/agent/brand"
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
+	"github.com/PaulRychkov/motivation-bot/internal/portion"
+)
+
+const (
+	brandLookupTimeout = 90 * time.Second
+	proteinWord        = "белка"
+	sameRecipe         = "состав как в записи %s"
+	brandAbsent        = "Страница «%s» в интернете не нашлась, строка оценена без неё."
+	brandUnfinished    = "Поиск страницы «%s» не закончился, строка оценена без неё."
+	notMeasured        = "не записано: оценить порции сейчас не получилось (%w). Попробуй ещё раз тем же вызовом"
+)
+
+type foodRow struct {
+	item    models.MealItem
+	told    appraise.Told
+	recipe  *models.Appraisal
+	known   *models.KnownDish
+	was     *appraise.Before
+	want    appraise.Direction
+	settled bool
+}
+
+func sourcePage(from string) string {
+	for _, word := range strings.Fields(from) {
+		if strings.HasPrefix(word, "http://") || strings.HasPrefix(word, "https://") {
+			return strings.Trim(word, ".,;)»\"")
+		}
+	}
+	return ""
+}
+
+func (a foodArgs) composition() (*models.Appraisal, error) {
+	if a.Per100.Kcal <= 0 {
+		return nil, nil
+	}
+	out := models.Appraisal{Kcal: a.Per100.Kcal, Protein: a.Per100.Protein, Fat: a.Per100.Fat, Carbs: a.Per100.Carbs, Fiber: a.Per100.Fiber, Why: strings.TrimSpace(a.From), Source: sourcePage(a.From)}
+	if faults := appraise.Impossible(out); len(faults) > 0 {
+		return nil, fmt.Errorf("%s: per_100 так не бывает: %s. Проверь, на сколько граммов даны эти числа", a.Name, strings.Join(faults, "; "))
+	}
+	return &out, nil
+}
+
+func (a foodArgs) stated() appraise.Told {
+	out := appraise.Told{Grams: a.Grams, Kcal: a.Kcal}
+	if a.Grams > 0 {
+		out.From = strings.TrimSpace(a.From)
+	}
+	return out
+}
+
+func newRow(a foodArgs) (foodRow, error) {
+	name := strings.TrimSpace(a.Name)
+	if name == "" {
+		return foodRow{}, errors.New("у каждой еды нужен name")
+	}
+	if a.Grams < 0 || a.Kcal < 0 || a.Protein < 0 {
+		return foodRow{}, fmt.Errorf("%s: числа не бывают отрицательными", name)
+	}
+	row := foodRow{
+		item: models.MealItem{Name: name, English: a.English, Brand: strings.TrimSpace(a.Brand), Amount: strings.TrimSpace(a.Amount), Cafe: a.Cafe},
+		told: a.stated(),
+	}
+	if a.Protein > 0 {
+		row.told.Nutrient = portion.StatedNutrient{Key: portion.Protein, Grams: a.Protein, Word: proteinWord}
+	}
+	var err error
+	if row.recipe, err = a.composition(); err != nil {
+		return row, err
+	}
+	if row.recipe != nil && a.Grams > 0 {
+		row.settle(weighed(*row.recipe, a.Grams))
+	}
+	return row, nil
+}
+
+func weighed(recipe models.Appraisal, grams float64) models.Appraisal {
+	recipe.Grams, recipe.Low, recipe.High, recipe.Weighed = grams, grams, grams, true
+	return recipe
+}
+
+func (r *foodRow) settle(as models.Appraisal) {
+	r.item.Appraisal, r.settled = &as, true
+}
+
+func (r *foodRow) sheetRow() appraise.Row {
+	out := appraise.Row{
+		Name: r.item.Name, Said: r.item.Amount, Brand: r.item.Brand, Flags: r.item.Flags, Told: r.told, Recipe: r.recipe, Was: r.was, Want: r.want,
+		Facts: facts(labelFact(r.item.Label, r.item.Per100), knownFact(r.known)),
+	}
+	out.Web = r.recipe == nil && r.item.Label.Source == "" && r.known == nil && (r.item.Brand != "" || r.item.Cafe)
+	return out
+}
+
+func (r *foodRow) recall() bool {
+	known := r.known
+	if r.was != nil || r.recipe != nil || known == nil || known.Appraisal == nil || !sameNotes(r.item.Flags, known.Flags) ||
+		r.item.Label.Source != "" && !samePage(r.item.Label, known.Label) {
+		return false
+	}
+	recalled, ok := r.sheetRow().Recalled(*known.Appraisal, r.item.Amount != "" && sameText(r.item.Amount, known.Said))
+	if !ok {
+		return false
+	}
+	if math.Round(recalled.Grams) != math.Round(known.Appraisal.Grams) {
+		recalled.Why = fmt.Sprintf(sameRecipe, dayWords(known.Date))
+	}
+	r.item.Generic = known.Generic
+	r.settle(recalled)
+	return true
+}
+
+func (s Scope) measure(ctx context.Context, rows []foodRow, want appraise.Direction) ([]string, error) {
+	notes := s.findPages(ctx, rows)
+	var asked []int
+	sheet := appraise.Sheet{Earlier: s.Earlier, Said: s.Asked, Want: want}
+	if s.Recognized != nil {
+		sheet.Photos = s.Recognized()
+	}
+	for i := range rows {
+		if rows[i].settled || rows[i].recall() {
+			continue
+		}
+		asked = append(asked, i)
+		sheet.Rows = append(sheet.Rows, rows[i].sheetRow())
+	}
+	if len(asked) == 0 {
+		return notes, nil
+	}
+	portions, err := s.Appraise(ctx, sheet)
+	if err != nil {
+		return nil, fmt.Errorf(notMeasured, err)
+	}
+	for k, i := range asked {
+		if portions[k].Plain != "" && rows[i].item.Label.Source == "" {
+			rows[i].item.Generic = portions[k].Plain
+		}
+		rows[i].settle(portions[k].Appraisal)
+	}
+	return notes, nil
+}
+
+func (s Scope) findPages(ctx context.Context, rows []foodRow) []string {
+	if s.Brands == nil {
+		return nil
+	}
+	tables, err := portion.DefaultTables()
+	if err != nil {
+		s.logger().Warn("таблицы порций", zap.Error(err))
+		return nil
+	}
+	var queries []brand.Query
+	var at []int
+	for i := range rows {
+		r := &rows[i]
+		if r.settled || r.recipe != nil || r.item.Brand == "" || r.item.Label.Source != "" {
+			continue
+		}
+		query, sized := s.brandQuery(tables, r.item.Name, r.item.Amount, r.item.Brand)
+		r.item.Label.Sized = sized
+		queries, at = append(queries, query), append(at, i)
+	}
+	if len(queries) == 0 {
+		return nil
+	}
+	timeout := s.BrandTimeout
+	if timeout <= 0 {
+		timeout = brandLookupTimeout
+	}
+	lookup, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	var notes []string
+	for k, found := range s.Brands.FindAll(lookup, queries) {
+		it := &rows[at[k]].item
+		switch {
+		case found.OK:
+			it.Label, it.Per100 = labelOf(found.Food, it.Label.Sized)
+		case found.Err == nil || errors.Is(found.Err, brand.ErrNotBrand):
+			notes = append(notes, fmt.Sprintf(brandAbsent, markedName(*it)))
+		default:
+			s.logger().Warn("страница продукта", zap.String("brand", it.Brand), zap.String("product", it.Name), zap.Error(found.Err))
+			notes = append(notes, fmt.Sprintf(brandUnfinished, markedName(*it)))
+		}
+	}
+	return notes
+}
+
+func markedName(it models.MealItem) string {
+	if strings.Contains(strings.ToLower(it.Name), strings.ToLower(it.Brand)) {
+		return it.Name
+	}
+	return it.Brand + " " + it.Name
+}
+
+func (s Scope) brandQuery(tables *portion.Tables, name, amount, mark string) (brand.Query, bool) {
+	size, counted := tables.SizeNames(amount), tables.ParseAmount(amount)
+	return brand.Query{
+		Brand: mark, Said: mark, Product: strings.Join(append([]string{name}, size...), " "), Message: s.Said, Place: s.Place,
+		Counted:   counted.Count > 0 && !counted.Bare && counted.Unweighed() && counted.Unit != portion.UnitPack,
+		Unweighed: counted.Unweighed(),
+	}, len(size) > 0 || len(tables.SizeNames(name)) > 0
+}
+
+func labelOf(food models.BrandFood, sized bool) (models.ProductLabel, map[string]float64) {
+	per100 := map[string]float64{portion.Kcal: food.Kcal, portion.Protein: food.Protein, portion.Fat: food.Fat, portion.Carbs: food.Carbs}
+	if food.Fiber > 0 {
+		per100[portion.Fiber] = food.Fiber
+	}
+	return models.ProductLabel{
+		Title: food.Title, Pack: math.Max(0, food.PackGrams), Piece: math.Max(0, food.PieceGrams), Pieces: math.Max(0, float64(food.Pieces)), Source: food.Source, Sized: sized,
+	}, per100
+}
+
+func labelFact(label models.ProductLabel, per100 map[string]float64) string {
+	if label.Source == "" {
+		return ""
+	}
+	fact := fmt.Sprintf("страница продукта «%s»: на 100 г %.0f ккал, Б %.1f, Ж %.1f, У %.1f", label.Title, per100[portion.Kcal], per100[portion.Protein], per100[portion.Fat], per100[portion.Carbs])
+	if label.Pack > 0 {
+		fact += fmt.Sprintf(", порция или упаковка %.0f г", label.Pack)
+	}
+	if label.Piece > 0 {
+		fact += fmt.Sprintf(", штука %.0f г", label.Piece)
+	}
+	if label.Pieces > 1 {
+		fact += fmt.Sprintf(", %.0f шт в упаковке", label.Pieces)
+	}
+	return fact + ", " + label.Source
+}
+
+func knownFact(known *models.KnownDish) string {
+	if known == nil {
+		return ""
+	}
+	fact := fmt.Sprintf("прежняя запись той же еды, %s: %.0f г, %.0f ккал", dayWords(known.Date), known.Grams, known.Kcal)
+	if known.Said != "" {
+		fact += ", его слова тогда: «" + known.Said + "»"
+	}
+	switch {
+	case known.Weighed:
+		fact += ", вес он назвал сам"
+	case known.Judged:
+		fact += ", эти числа он уже поправил или подтвердил"
+	}
+	return fact
+}
+
+func facts(lines ...string) []string {
+	return slices.DeleteFunc(lines, func(line string) bool { return line == "" })
+}
+
+func sameNotes(a, b []string) bool {
+	return !slices.ContainsFunc(a, func(note string) bool { return !slices.Contains(b, note) }) &&
+		!slices.ContainsFunc(b, func(note string) bool { return !slices.Contains(a, note) })
+}
+
+func samePage(a, b models.ProductLabel) bool {
+	a.Sized = b.Sized
+	return a == b
+}
+
+func sameText(a, b string) bool {
+	return strings.EqualFold(strings.Join(strings.Fields(a), " "), strings.Join(strings.Fields(b), " "))
+}

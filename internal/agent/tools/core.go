@@ -11,7 +11,7 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/agent/coreclient"
 )
 
-func NewCoreTools(core *coreclient.Client, chatID int64) *Static {
+func NewCoreTools(core *coreclient.Client, chatID int64, now Clock) *Static {
 	s := NewStatic()
 
 	s.Add("get_profile",
@@ -45,7 +45,7 @@ func NewCoreTools(core *coreclient.Client, chatID int64) *Static {
 			if err != nil {
 				return "", err
 			}
-			patch, err := ProfilePatch(args, current)
+			patch, err := ProfilePatch(args, current, now())
 			if err != nil {
 				return "", err
 			}
@@ -181,7 +181,7 @@ func NewCoreTools(core *coreclient.Client, chatID int64) *Static {
 			if err != nil {
 				loc = time.Local
 			}
-			in, err := EventReport(args, time.Now().In(loc))
+			in, err := EventReport(args, now().In(loc))
 			if err != nil {
 				return "", err
 			}
@@ -208,7 +208,7 @@ func NewCoreTools(core *coreclient.Client, chatID int64) *Static {
 			if err != nil {
 				loc = time.Local
 			}
-			until, err := MuteUntil(args, time.Now().In(loc))
+			until, err := MuteUntil(args, now().In(loc))
 			if err != nil {
 				return "", err
 			}

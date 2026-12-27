@@ -26,8 +26,9 @@ var actionLabels = map[string]string{
 	"edit_message":             "исправил своё сообщение",
 	"delete_message":           "удалил своё сообщение",
 	"ask_choice":               "показал вопрос с кнопками",
-	"log_workout":              "записал тренировку",
-	"ask_workout":              "показал форму тренировки",
+	"save_workout":             "записал тренировку",
+	"move_workout":             "перенёс тренировку",
+	"show_workout_form":        "показал форму тренировки",
 	"set_program":              "сохранил программу",
 	"log_meal":                 "записал еду",
 	"show_dishes":              "показал карточки блюд",
@@ -36,7 +37,7 @@ var actionLabels = map[string]string{
 	"save_goal":                "записал цель",
 	"delete_record":            "удалил запись",
 	"switch_section":           "переключил раздел приложения",
-	"revise_meal":              "пересчитал еду",
+	"edit_meal":                "исправил запись о еде",
 }
 
 // ActionLabel says what a tool that changes something did, or "" for a read-only tool.
@@ -44,17 +45,9 @@ func ActionLabel(name string) string {
 	return actionLabels[name]
 }
 
-var patience = map[string]time.Duration{"log_meal": 4 * time.Minute, "revise_meal": 4 * time.Minute, "log_workout": time.Minute, "delegate": 3 * time.Minute}
-
-func Patience(name string) time.Duration { return patience[name] }
-
-var aside = map[string]bool{
-	"save_note":                true,
-	"edit_message":             true,
-	"delete_message":           true,
-	"show_dishes":              true,
-	"ask_choice":               true,
-	"set_intervention_outcome": true,
+var patience = map[string]time.Duration{
+	"log_meal": 4 * time.Minute, "edit_meal": 4 * time.Minute, "save_workout": time.Minute, "move_workout": time.Minute,
+	"delegate": 3 * time.Minute, "web_search": 2 * time.Minute, "open_page": time.Minute, "look_at_photo": 2 * time.Minute, "ask_choice": 2 * time.Minute,
 }
 
-func Aside(name string) bool { return aside[name] }
+func Patience(name string) time.Duration { return patience[name] }

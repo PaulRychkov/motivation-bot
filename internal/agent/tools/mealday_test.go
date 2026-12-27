@@ -1,15 +1,9 @@
 package tools
 
 import (
-	"context"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/PaulRychkov/motivation-bot/internal/agent/coreclient"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
@@ -17,43 +11,6 @@ func recordedBefore() []models.DayMeal {
 	return []models.DayMeal{{Record: "3c51ab20-0000-4000-8000-000000000000", Number: "3c51ab20", Title: "Еда за день", Lines: []models.MealLine{
 		{Name: "овсянка", Grams: 250, Kcal: 230, Protein: 8, Fat: 5, Carbs: 38}, {Name: "куриный суп", Grams: 300, Kcal: 150, Protein: 12, Fat: 6, Carbs: 11},
 	}}}
-}
-
-func TestTheRestOfTheDayIsCheckedAndTold(t *testing.T) {
-	core := &draftCore{beside: recordedBefore()}
-	var saw models.MealDraft
-	tool := checkedTool(t, core, func(_ context.Context, draft models.MealDraft) (models.FoodCheck, error) {
-		saw = draft
-		return models.FoodCheck{}, nil
-	})
-	out, err := logMeal(t, tool, proteinMeal)
-	if err != nil || core.opened != 1 {
-		t.Fatalf("%v, opened %d", err, core.opened)
-	}
-	if len(saw.Beside) != 1 || len(saw.Beside[0].Lines) != 2 || saw.Date != "2026-12-14" {
-		t.Errorf("the check does not see the day: %+v", saw)
-	}
-	contains(t, out, "Запись #3c51ab20", "куриный суп", "Весь день, все записи вместе: 550 ккал")
-}
-
-func TestAMealWithEveryRowRemovedIsReportedAsDeleted(t *testing.T) {
-	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/open") {
-			_ = json.NewEncoder(w).Encode(map[string]any{"found": false})
-			return
-		}
-		_ = json.NewEncoder(w).Encode(models.MealRevision{Record: recordedID, Number: recordedID[:8], Deleted: true, Answer: "0 ккал", Card: "Запись удалена.", Beside: recordedBefore()})
-	}))
-	t.Cleanup(core.Close)
-	tasks := httptest.NewServer(&recordedDay{items: []map[string]any{recordedItem("овсянка", 250, 230, ""), recordedItem("куриный суп", 300, 150, "")}})
-	t.Cleanup(tasks.Close)
-	tool := NewStatic()
-	FormScope{Core: coreclient.New(core.URL), Tasks: tasks.URL, ChatID: 7, Desk: &Desk{}, Now: time.Now}.addMeal(tool)
-	out, _, err := tool.Execute(context.Background(), "revise_meal", json.RawMessage(`{"meal":"`+recordedID[:8]+`","items":[{"name":"овсянка","remove":true},{"name":"куриный суп","remove":true}]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	contains(t, out, "удалена целиком", "овсянка; куриный суп", "Весь день, все записи вместе: 380 ккал")
 }
 
 func TestMealsOfOneDay(t *testing.T) {

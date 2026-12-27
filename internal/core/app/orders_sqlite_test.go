@@ -121,18 +121,18 @@ func TestAnOrderKeepsItsContentAndMovesBetweenStatuses(t *testing.T) {
 	}
 	if loaded.Task != saved.Task || loaded.ReplyTo == nil || *loaded.ReplyTo != replyTo || loaded.MessageID != 5 ||
 		len(loaded.Said) != 1 || len(loaded.Needs) != 1 || loaded.Needs[0].Tool != "get_body" || loaded.Format.Data().MaxWords != 20 || !loaded.Format.Data().NoQuestions ||
-		loaded.Effects == nil || loaded.Rejected == nil || loaded.Attachments == nil || loaded.NextAt == nil {
+		loaded.Calls == nil || loaded.Rejected == nil || loaded.Attachments == nil || loaded.NextAt == nil {
 		t.Errorf("the order came back different: %+v", loaded)
 	}
 
 	loaded.Attempts = 1
 	loaded.LastReason = "не назвал вес"
-	loaded.Effects = datatypes.JSONSlice[models.OrderEffect]{{Tool: "get_body", Output: "78 кг", At: time.Now().UTC()}}
+	loaded.Calls = datatypes.JSONSlice[models.ToolCall]{{Tool: "get_body", Output: "78 кг", At: time.Now().UTC()}}
 	again, err := a.SaveOrder(ctx, testChatID, loaded)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again.ID != saved.ID || !again.CreatedAt.Equal(saved.CreatedAt) || again.Attempts != 1 || len(again.Effects) != 1 {
+	if again.ID != saved.ID || !again.CreatedAt.Equal(saved.CreatedAt) || again.Attempts != 1 || len(again.Calls) != 1 {
 		t.Errorf("a save by ID made another order or lost data: %+v", again)
 	}
 

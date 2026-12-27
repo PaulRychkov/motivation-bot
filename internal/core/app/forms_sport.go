@@ -202,15 +202,15 @@ func fillWorkout(f *forms.Workout, groups []tasksclient.DoneGroup) {
 			f.Omit(g.Name)
 			continue
 		}
-		done := make([]forms.Exercise, 0, len(g.Exercises))
+		done := forms.Group{Name: g.Name, Sets: g.Sets, Partial: g.Partial, Note: g.Note}
 		for _, e := range g.Exercises {
-			x := forms.Exercise{Name: e.Name, Sets: e.Sets, Weight: e.Weight, Reps: e.Reps}
+			x := forms.Exercise{Name: e.Name, Sets: e.Sets, Weight: e.Weight, Reps: e.Reps, Partial: e.Partial, Note: e.Note}
 			for _, s := range e.BySet {
 				x.BySet = append(x.BySet, forms.Set(s))
 			}
-			done = append(done, x)
+			done.Exercises = append(done.Exercises, x)
 		}
-		f.Fill(g.Name, g.Sets, done)
+		f.Fill(done)
 	}
 }
 
@@ -235,9 +235,9 @@ func (a *App) saveWorkout(ctx context.Context, f *forms.Workout) error {
 	names := []string{}
 	for i, g := range f.Done() {
 		names = append(names, strings.ToLower(g.Name))
-		done := tasksclient.DoneGroup{Name: g.Name, Order: i + 1, PlannedSets: g.Planned, Sets: g.Total(), Exercises: []tasksclient.DoneExercise{}}
+		done := tasksclient.DoneGroup{Name: g.Name, Order: i + 1, PlannedSets: g.Planned, Sets: g.Total(), Exercises: []tasksclient.DoneExercise{}, Partial: g.Partial, Note: g.Note}
 		for _, e := range g.DoneExercises() {
-			x := tasksclient.DoneExercise{Name: e.Name, Sets: e.Sets}
+			x := tasksclient.DoneExercise{Name: e.Name, Sets: e.Sets, Partial: e.Partial, Note: e.Note}
 			if e.Weight > 0 {
 				x.Weight, x.Reps = e.Weight, e.Reps
 			}

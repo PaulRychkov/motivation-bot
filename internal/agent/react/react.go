@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"strings"
 	"time"
@@ -61,6 +62,7 @@ type outcome struct {
 	out    string
 	failed bool
 	tries  int
+	reads  bool
 }
 
 const toolTries = 3
@@ -163,7 +165,7 @@ func (e *Engine) Run(ctx context.Context, src tools.Source, messages []openroute
 
 func (e *Engine) RunHooked(ctx context.Context, src tools.Source, messages []openrouter.Message, hooks Hooks) (string, error) {
 	t := &turn{
-		engine: e, src: src, hooks: hooks, base: messages, msgs: append([]openrouter.Message{}, messages...),
+		engine: e, src: src, hooks: hooks, msgs: append([]openrouter.Message{}, messages...),
 		known: knownTools(ctx, src), seen: map[string]outcome{}, choice: choiceAuto,
 	}
 	if hooks.Gate != nil {
@@ -176,25 +178,20 @@ const (
 	choiceAuto = "auto"
 	choiceNone = "none"
 
-	restartEvery = 2
-	resultsShown = 8000
-	resultShown  = 1500
-
-	closingNote  = "Больше инструменты по этому сообщению не вызываются. Напиши Павлу сам ответ, по-русски и без рассуждений об инструментах: что сделано, а если что-то исправить не получилось — прямо назови, какая строка осталась неверной, как должно быть и почему не вышло."
-	closingTries = 2
+	revisionsMost = 2
+	closingTries  = 2
+	closingNote   = "Инструменты по этому сообщению больше не вызываются. Напиши Павлу ответ сейчас, коротко и честно: что сделано, а если что-то из просьбы не сделано — что именно и почему."
 )
 
 type turn struct {
 	engine  *Engine
 	src     tools.Source
 	hooks   Hooks
-	base    []openrouter.Message
 	msgs    []openrouter.Message
 	known   map[string]bool
 	defs    []openrouter.Tool
 	seen    map[string]outcome
 	actions []action
-	results []string
 	choice  string
 }
 
@@ -237,12 +234,15 @@ func (t *turn) act(ctx context.Context, resp openrouter.Message) (fresh int) {
 			out, errText = t.engine.execute(ctx, t.src, tc)
 			t.hooks.step(Step{Kind: StepTool, Name: tc.Function.Name, Input: tc.Function.Arguments, Output: out, Error: errText,
 				Started: started, Took: time.Since(started)})
-			t.seen[key] = outcome{out: out, failed: errText != "", tries: before.tries + 1}
+			reads := tools.ActionLabel(tc.Function.Name) == ""
+			if !reads && errText == "" {
+				maps.DeleteFunc(t.seen, func(_ string, o outcome) bool { return o.reads })
+			}
+			t.seen[key] = outcome{out: out, failed: errText != "", tries: before.tries + 1, reads: reads}
 			t.actions = withoutFailed(t.actions, key)
 			if tools.ActionLabel(tc.Function.Name) != "" || errText != "" {
 				t.actions = append(t.actions, action{name: tc.Function.Name, key: key, err: errText})
 			}
-			t.results = append(t.results, tc.Function.Name+" "+truncate(tc.Function.Arguments, summaryRunes)+"\n"+truncate(out, resultShown))
 		}
 		toolMsg := openrouter.Message{Role: "tool", ToolCallID: tc.ID, Content: out}
 		t.emit(toolMsg)
@@ -253,19 +253,20 @@ func (t *turn) act(ctx context.Context, resp openrouter.Message) (fresh int) {
 
 func (t *turn) deliver(ctx context.Context) (string, error) {
 	var reasons []string
-	held := 0
-	for i, closing := 0, 0; closing < closingTries; i++ {
+	held, closing := 0, 0
+	for i := 0; closing < closingTries; i++ {
 		if t.hooks.stale() {
 			return "", ErrStale
 		}
-		last := i >= t.engine.maxIter()-1 || t.engine.lowOnTime(ctx)
-		if last {
+		if closing > 0 || held > revisionsMost || i >= t.engine.maxIter()-1 || t.engine.lowOnTime(ctx) {
 			closing++
 			t.choice = choiceNone
-			t.msgs = append(t.msgs, openrouter.Message{Role: "system", Content: closingNote})
+			if closing == 1 {
+				t.msgs = append(t.msgs, openrouter.Message{Role: "system", Content: closingNote})
+			}
 		}
 		resp, err := t.think(ctx, i)
-		if last && errors.Is(err, context.DeadlineExceeded) {
+		if closing > 0 && errors.Is(err, context.DeadlineExceeded) {
 			break
 		}
 		if err != nil {
@@ -295,25 +296,12 @@ func (t *turn) deliver(ctx context.Context) (string, error) {
 		}
 		held++
 		reasons = ruling.Reasons
-		t.retry(resp, ruling, held)
-	}
-	return "", &Unfulfilled{Reasons: reasons}
-}
-
-func (t *turn) retry(resp openrouter.Message, ruling Ruling, held int) {
-	note := openrouter.Message{Role: "system", Content: ruling.Note}
-	if held%restartEvery != 0 {
 		if strings.TrimSpace(resp.Content) != "" {
 			t.msgs = append(t.msgs, openrouter.Message{Role: "assistant", Content: resp.Content})
 		}
-		t.msgs = append(t.msgs, note)
-		return
+		t.msgs = append(t.msgs, openrouter.Message{Role: "system", Content: ruling.Note})
 	}
-	t.msgs = append([]openrouter.Message{}, t.base...)
-	if len(t.results) > 0 {
-		t.msgs = append(t.msgs, openrouter.Message{Role: "system", Content: "Инструменты уже вернули:\n" + truncate(strings.Join(t.results, "\n\n"), resultsShown)})
-	}
-	t.msgs = append(t.msgs, note)
+	return "", &Unfulfilled{Reasons: reasons}
 }
 
 func (t *turn) report(ruling Ruling, draft string, started time.Time) {

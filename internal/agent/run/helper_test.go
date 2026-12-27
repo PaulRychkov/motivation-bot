@@ -58,7 +58,7 @@ func TestTheMainModelHandsAReadingTaskToTheHelper(t *testing.T) {
 			t.Errorf("the helper has no %s: %v", name, given)
 		}
 	}
-	for _, name := range []string{"delegate", "tasks_create_task", "tasks_mark", "edit_message", "log_meal", "update_profile", "open_skill"} {
+	for _, name := range []string{"delegate", "tasks_create_task", "tasks_mark", "edit_message", "log_meal", "save_workout", "web_search", "update_profile", "open_skill"} {
 		if slices.Contains(given, name) {
 			t.Errorf("the helper was given %s", name)
 		}

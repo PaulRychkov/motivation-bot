@@ -26,6 +26,7 @@ const (
 type Set struct {
 	Weight float64 `json:"weight"`
 	Reps   int     `json:"reps"`
+	Kind   string  `json:"kind,omitempty"`
 }
 
 type Exercise struct {
@@ -37,6 +38,8 @@ type Exercise struct {
 	Reps    int     `json:"reps,omitempty"`
 	BySet   []Set   `json:"by_set,omitempty"`
 	Last    string  `json:"last,omitempty"`
+	Partial bool    `json:"partial,omitempty"`
+	Note    string  `json:"note,omitempty"`
 }
 
 type Group struct {
@@ -46,6 +49,8 @@ type Group struct {
 	Stated    int        `json:"stated,omitempty"`
 	Exercises []Exercise `json:"exercises"`
 	All       bool       `json:"all,omitempty"`
+	Partial   bool       `json:"partial,omitempty"`
+	Note      string     `json:"note,omitempty"`
 }
 
 type Workout struct {
@@ -89,45 +94,26 @@ func (w *Workout) Omit(name string) {
 	}
 }
 
-func (w *Workout) Fill(name string, sets int, done []Exercise) {
-	g := w.group(name)
+func (w *Workout) Fill(done Group) {
+	g := w.group(done.Name)
 	if g == nil {
-		g = w.addOther(name)
+		g = w.addOther(done.Name)
 	}
 	if !slices.Contains(w.Picked, g.Name) {
-		w.toggle(g.Name)
+		w.Picked = append(w.Picked, g.Name)
 	}
-	if sets > 0 {
-		g.Sets, g.Stated = sets, sets
-	}
-	for _, e := range done {
+	g.Sets, g.Stated, g.Partial, g.Note = done.Sets, done.Sets, done.Partial, done.Note
+	for _, e := range done.Exercises {
 		at := slices.IndexFunc(g.Exercises, func(x Exercise) bool { return strings.EqualFold(x.Name, e.Name) })
 		if at < 0 {
 			g.Exercises = slices.Insert(g.Exercises, 0, Exercise{Name: e.Name})
 			at = 0
 		}
+		name, last := g.Exercises[at].Name, g.Exercises[at].Last
+		g.Exercises[at] = e
+		g.Exercises[at].Name = name
 		x := &g.Exercises[at]
-		x.Picked, x.Touched, x.Sets, x.BySet = true, e.Sets > 0, e.Sets, e.BySet
-		if len(e.BySet) > 0 {
-			x.Sets = len(e.BySet)
-		}
-		if x.Sets == 0 {
-			x.Sets = defaultSets
-		}
-		if e.Weight > 0 {
-			x.Weight = e.Weight
-		}
-		if e.Reps > 0 {
-			x.Reps = e.Reps
-		}
-	}
-	if len(done) > 0 {
-		planned := g.Planned
-		if sets > 0 {
-			g.Planned = sets
-		}
-		g.spread()
-		g.Planned = planned
+		x.Picked, x.Touched, x.Last, x.Sets = true, true, last, max(e.Sets, len(e.BySet))
 	}
 }
 
@@ -579,7 +565,10 @@ func (w *Workout) viewGroup(v *View) {
 }
 
 func (e Exercise) line(weights bool) string {
-	text := fmt.Sprintf("%s · %d", e.Name, e.Sets)
+	text := e.Name
+	if e.Sets > 0 {
+		text += " · " + strconv.Itoa(e.Sets)
+	}
 	if figures := e.figures(); weights && figures != "" {
 		text += " · " + figures
 	}
@@ -590,7 +579,7 @@ func (e Exercise) figures() string {
 	if len(e.BySet) > 0 {
 		parts := make([]string, 0, len(e.BySet))
 		for _, s := range e.BySet {
-			parts = append(parts, fmt.Sprintf("%s×%d", number(s.Weight), s.Reps))
+			parts = append(parts, s.figures())
 		}
 		return strings.Join(parts, ", ")
 	}
@@ -598,6 +587,16 @@ func (e Exercise) figures() string {
 		return Figures(e.Weight, e.Reps)
 	}
 	return ""
+}
+
+var setKinds = map[string]string{"warmup": " разм.", "max": " макс."}
+
+func (s Set) figures() string {
+	text := number(s.Weight)
+	if s.Reps > 0 {
+		text += "×" + strconv.Itoa(s.Reps)
+	}
+	return text + setKinds[s.Kind]
 }
 
 func Figures(weight float64, reps int) string {
@@ -648,18 +647,29 @@ func (w *Workout) viewExercise(v *View) {
 		[]Button{{Text: "Готово", Act: "ok", Main: true}})
 }
 
+func knownSets(sets int) string {
+	if sets == 0 {
+		return ""
+	}
+	return setsText(sets)
+}
+
+func withDetails(name, mark string, details ...string) string {
+	known := slices.DeleteFunc(details, func(d string) bool { return d == "" })
+	if len(known) == 0 {
+		return name
+	}
+	return name + mark + strings.Join(known, ", ")
+}
+
 func (w *Workout) viewDone(v *View) {
 	total := 0
 	var lines []string
 	for i, g := range w.Done() {
 		total += g.Total()
-		lines = append(lines, fmt.Sprintf("%d. %s — %s", i+1, g.Name, setsText(g.Total())))
+		lines = append(lines, withDetails(fmt.Sprintf("%d. %s", i+1, g.Name), " — ", knownSets(g.Total())))
 		for _, e := range g.DoneExercises() {
-			line := "   " + e.Name + ": " + setsText(e.Sets)
-			if figures := e.figures(); figures != "" {
-				line += ", " + figures
-			}
-			lines = append(lines, line)
+			lines = append(lines, withDetails("   "+e.Name, ": ", knownSets(e.Sets), e.figures(), e.Note))
 		}
 	}
 	var missed []string
@@ -670,6 +680,9 @@ func (w *Workout) viewDone(v *View) {
 		lines = append(lines, "Не делал: "+strings.Join(missed, ", "))
 	}
 	v.Text = strings.Join(lines, "\n")
-	v.Note = fmt.Sprintf("Записано в историю, всего %s.", setsText(total))
+	v.Note = "Записано в историю."
+	if total > 0 {
+		v.Note = fmt.Sprintf("Записано в историю, всего %s.", setsText(total))
+	}
 	v.Rows = [][]Button{{{Text: "Исправить", Act: "edit"}}}
 }

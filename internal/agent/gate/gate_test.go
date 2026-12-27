@@ -32,8 +32,8 @@ func keeper(o *oracle, said ...string) *Keeper {
 }
 
 func TestADoneReplyGetsAPermitForExactlyItsText(t *testing.T) {
-	o := &oracle{answers: []string{`{"done":true,"missing":""}`}}
-	r, err := keeper(o, "Одно число вес 3 кремобонов").Rule(context.Background(), Work{}, " 105 ")
+	o := &oracle{answers: []string{`{"asks":"одно число","false":"","done":true,"missing":""}`}}
+	r, err := keeper(o, "Одно число вес 3 кремобонов").Rule(context.Background(), nil, " 105 ")
 	if err != nil || !r.Passed() {
 		t.Fatalf("ruling %+v, %v", r, err)
 	}
@@ -46,59 +46,43 @@ func TestADoneReplyGetsAPermitForExactlyItsText(t *testing.T) {
 }
 
 func TestAnUndoneReplyIsHeldWithWhatIsMissing(t *testing.T) {
-	o := &oracle{answers: []string{`{"done":false,"missing":"Павел просил одно число, а в ответе вся таблица еды."}`}}
-	r, err := keeper(o, "Одно число вес 3 кремобонов").Rule(context.Background(), Work{}, "Кремобон 282 г, печенье 97 г, каша 213 г")
-	if err != nil || r.Passed() {
-		t.Fatalf("ruling %+v, %v", r, err)
-	}
-	if len(r.Reasons) != 1 || !strings.Contains(r.Reasons[0], "одно число") {
-		t.Errorf("reasons %v", r.Reasons)
-	}
-	if note := Note(r); !strings.Contains(note, "одно число") || !strings.Contains(note, "не выполняет просьбу") {
-		t.Errorf("note %q", note)
-	}
-}
-
-func TestAnEmptyVerdictStillHolds(t *testing.T) {
-	o := &oracle{answers: []string{`{"done":false}`}}
-	r, err := keeper(o, "сколько весит упаковка").Rule(context.Background(), Work{}, "Записано.")
-	if err != nil || r.Passed() || len(r.Reasons) != 1 || r.Reasons[0] != notDone {
-		t.Fatalf("ruling %+v, %v", r, err)
+	for answer, want := range map[string]string{
+		`{"done":false,"missing":"в ответе вся таблица еды вместо одного числа"}`: "в ответе вся таблица еды вместо одного числа",
+		`{"done":false,"false":"написано «исправил», а запись не менялась"}`:      "написано «исправил», а запись не менялась",
+		`{"done":false}`: notDone,
+	} {
+		o := &oracle{answers: []string{answer}}
+		r, err := keeper(o, "Одно число вес 3 кремобонов").Rule(context.Background(), nil, "Кремобон 282 г, печенье 97 г")
+		if err != nil || r.Passed() || len(r.Reasons) != 1 || r.Reasons[0] != want {
+			t.Errorf("%s: ruling %+v, %v", answer, r, err)
+		}
+		if note := Note(r); !strings.Contains(note, want) {
+			t.Errorf("note %q", note)
+		}
 	}
 }
 
 func TestNothingToSendIsHeldWithoutAskingTheJudge(t *testing.T) {
 	o := &oracle{}
-	r, err := keeper(o, "привет").Rule(context.Background(), Work{}, "  ")
+	r, err := keeper(o, "привет").Rule(context.Background(), nil, "  ")
 	if err != nil || r.Passed() || r.Reasons[0] != emptyReply || len(o.asked) != 0 {
 		t.Fatalf("ruling %+v, %v, asked %d", r, err, len(o.asked))
 	}
 }
 
-func TestACardAloneIsJudgedToo(t *testing.T) {
+func TestTheJudgeSeesTheWordsTheStateTheToolsAndTheReply(t *testing.T) {
 	o := &oracle{answers: []string{`{"done":true}`}}
-	work := Work{Shown: []string{"Еда за 17 декабря\nомлет — ≈150 г — 225 ккал"}}
-	r, err := keeper(o, "Сегодня омлет").Rule(context.Background(), work, "")
-	if err != nil || !r.Passed() || !r.Permit.Covers("") {
-		t.Fatalf("ruling %+v, %v", r, err)
+	calls := []models.ToolCall{
+		{Tool: "edit_meal", Input: `{"meal":"1a2b3c4d"}`, Output: "Было 900 ккал, стало 753 ккал."},
+		{Tool: "open_page", Input: `{"url":"https://example.org"}`, Output: "страница не открылась", Failed: true},
 	}
-	if asked := o.asked[0].Messages[1].Content; !strings.Contains(asked, "омлет — ≈150 г") || !strings.Contains(asked, "только карточка") {
-		t.Errorf("the judge did not see the card: %s", asked)
-	}
-}
-
-func TestTheJudgeSeesTheWordsTheToolsAndTheReply(t *testing.T) {
-	o := &oracle{answers: []string{`{"done":true}`}}
-	work := Work{
-		Effects: []models.OrderEffect{{Tool: "revise_meal", Input: `{"item":"кремобон"}`, Output: `{"answer":"753 ккал"}`}},
-		Reads:   []string{"find_brand кремобон: 35 г штука"},
-		Failed:  []Failure{{Title: "Поиск марки", Why: "страница не открылась"}},
-	}
-	if _, err := keeper(o, "Ложный вес", "Веб поиск").Rule(context.Background(), work, "3 кремобона — 105 г"); err != nil {
+	k := keeper(o, "Ложный вес", "Веб поиск")
+	k.State = "## Сейчас\n19:40"
+	if _, err := k.Rule(context.Background(), calls, "3 кремобона — 105 г"); err != nil {
 		t.Fatal(err)
 	}
 	asked := o.asked[0].Messages[1].Content
-	for _, want := range []string{"Ложный вес\nВеб поиск", "revise_meal", "753 ккал", "35 г штука", "страница не открылась", "3 кремобона — 105 г"} {
+	for _, want := range []string{"19:40", "Ложный вес\nВеб поиск", "edit_meal", "стало 753 ккал", "open_page {\"url\":\"https://example.org\"}" + failedMark, "3 кремобона — 105 г"} {
 		if !strings.Contains(asked, want) {
 			t.Errorf("the judge did not see %q:\n%s", want, asked)
 		}
@@ -108,9 +92,21 @@ func TestTheJudgeSeesTheWordsTheToolsAndTheReply(t *testing.T) {
 	}
 }
 
+func TestTheLatestCallsAreShownFirstWhenThereAreTooMany(t *testing.T) {
+	var calls []models.ToolCall
+	for range 10 {
+		calls = append(calls, models.ToolCall{Tool: "get_journal", Output: strings.Repeat("я", outputShown)})
+	}
+	calls = append(calls, models.ToolCall{Tool: "log_meal", Output: "Записано"})
+	text := callsText(calls, shownInAll, outputShown)
+	if !strings.Contains(text, "log_meal") || !strings.HasPrefix(text, "(ещё вызовов раньше: ") {
+		t.Errorf("%.200s", text)
+	}
+}
+
 func TestWithoutAJudgeNothingPasses(t *testing.T) {
 	o := &oracle{}
-	r, err := keeper(o, "привет").Rule(context.Background(), Work{}, "Привет!")
+	r, err := keeper(o, "привет").Rule(context.Background(), nil, "Привет!")
 	if err == nil || r.Passed() {
 		t.Fatalf("a reply passed without a judge: %+v", r)
 	}
@@ -118,44 +114,8 @@ func TestWithoutAJudgeNothingPasses(t *testing.T) {
 
 func TestAnAnswerThatIsNotJSONIsAskedAgain(t *testing.T) {
 	o := &oracle{answers: []string{"выполнено", `{"done":true}`}}
-	r, err := keeper(o, "привет").Rule(context.Background(), Work{}, "Привет!")
+	r, err := keeper(o, "привет").Rule(context.Background(), nil, "Привет!")
 	if err != nil || !r.Passed() || len(o.asked) != 2 {
 		t.Fatalf("ruling %+v, %v, asked %d", r, err, len(o.asked))
-	}
-}
-
-func TestATableOfFoodNeedsWords(t *testing.T) {
-	o := &oracle{}
-	work := Work{Shown: []string{"Еда за 22.12"}, Effects: []models.OrderEffect{{Tool: "log_meal"}}}
-	r, err := keeper(o, "Сегодня торт и капучино").Rule(context.Background(), work, "")
-	if err != nil || r.Passed() || len(o.asked) != 0 {
-		t.Fatalf("a table without a word passed: %+v, %v", r, err)
-	}
-}
-
-func TestARequestToCheckTheRecordIsCutFromTheAnswer(t *testing.T) {
-	const phrase = "Если торт весил иначе — скажи."
-	o := &oracle{answers: []string{`{"about_food":true,"asks_back":["` + phrase + `"],"done":true}`}}
-	r, err := keeper(o, "это бред").Rule(context.Background(), Work{}, "Торт взял 120 г, обычный кусок. "+phrase)
-	if err != nil || !r.Passed() || r.Text != "Торт взял 120 г, обычный кусок." || !r.Permit.Covers(r.Text) {
-		t.Fatalf("ruling %+v, %v", r, err)
-	}
-}
-
-func TestAnAnswerThatOnlyAsksBackIsHeld(t *testing.T) {
-	const phrase = "Что именно тебе кажется нереалистичным?"
-	o := &oracle{answers: []string{`{"asks_back":"` + phrase + `","done":true}`}}
-	r, err := keeper(o, "это бред").Rule(context.Background(), Work{}, phrase)
-	if err != nil || r.Passed() || r.Reasons[0] != onlyAsksBack {
-		t.Fatalf("ruling %+v, %v", r, err)
-	}
-}
-
-func TestAQuestionWithButtonsKeepsItsWords(t *testing.T) {
-	const question = "Какой торт ты ел?"
-	o := &oracle{answers: []string{`{"asks_back":["` + question + `"],"done":true}`}}
-	r, err := keeper(o, "съел торт").Rule(context.Background(), Work{Asking: true}, question)
-	if err != nil || !r.Passed() || r.Text != question {
-		t.Fatalf("ruling %+v, %v", r, err)
 	}
 }

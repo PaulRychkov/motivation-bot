@@ -38,7 +38,11 @@ func contextTime(values map[string]any, key string) time.Time {
 func toReview(history []models.DialogMessage, since time.Time) []string {
 	var refs []string
 	for _, m := range history {
-		if m.Role == models.RoleAssistant && m.DeletedAt == nil && m.FormID == nil && m.CreatedAt.After(since) && strings.TrimSpace(m.Text()) != "" {
+		switch {
+		case m.DeletedAt != nil:
+		case m.Role == models.RoleUser:
+			refs = nil
+		case m.Role == models.RoleAssistant && m.Origin == models.OriginBackground && m.FormID == nil && m.CreatedAt.After(since) && strings.TrimSpace(m.Text()) != "":
 			refs = append(refs, "#"+m.Ref())
 		}
 	}

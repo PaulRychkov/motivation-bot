@@ -1,8 +1,6 @@
 package run
 
 import (
-	"context"
-	"errors"
 	"time"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/helper"
@@ -10,28 +8,20 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/agent/tools"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/trace"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/worklog"
-	"github.com/PaulRychkov/motivation-bot/internal/foodphoto"
 )
 
 func (s *Service) helper(a *attempt, at hours) *helper.Helper {
 	return &helper.Helper{
 		Config: helper.Config{
-			Model: s.Cfg.LLMHelperModel, Vision: s.Cfg.LLMVisionModel, Steps: s.Cfg.HelperMaxSteps,
+			Model: s.Cfg.LLMHelperModel, Steps: s.Cfg.HelperMaxSteps,
 			Timeout: time.Duration(s.Cfg.HelperTimeoutSec) * time.Second, MaxTokens: s.Cfg.HelperMaxTokens,
 			TokenBudget: s.Cfg.HelperTokenBudget, Calls: s.Cfg.HelperCalls,
 		},
 		LLM:    s.LLM,
 		Prompt: s.Prompts.Get("helper"),
 		Read:   tools.NewCombined(s.dialogSources(a.chatID, at)...),
-		Photos: func(ctx context.Context) ([]string, error) {
-			images := s.attachmentImages(ctx, a.order.Attachments)
-			if len(images) == 0 {
-				return nil, errors.New("фото в этом сообщении нет")
-			}
-			return images, visionPace.Wait(ctx, foodphoto.Live)
-		},
-		Step: helperStep(a.run),
-		Now:  at.now,
+		Step:   helperStep(a.run),
+		Now:    at.now,
 	}
 }
 

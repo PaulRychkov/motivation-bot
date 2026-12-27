@@ -71,6 +71,7 @@ type MealLine struct {
 	Per100    map[string]float64 `json:"per_100,omitempty"`
 	Cafe      bool               `json:"cafe,omitempty"`
 	Known     *KnownDish         `json:"known,omitempty"`
+	Item      *MealItem          `json:"item,omitempty"`
 }
 
 type KnownDish struct {

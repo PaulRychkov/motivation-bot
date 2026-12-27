@@ -15,6 +15,7 @@ type FormCard struct {
 	View   any       `json:"view"`
 	Text   string    `json:"text"`
 	Answer string    `json:"answer,omitempty"`
+	Record string    `json:"record,omitempty"`
 }
 
 type FormOpening struct {

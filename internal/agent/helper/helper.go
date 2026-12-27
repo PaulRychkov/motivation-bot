@@ -38,7 +38,6 @@ var readable = []string{
 
 type Config struct {
 	Model       string
-	Vision      string
 	Steps       int
 	Timeout     time.Duration
 	MaxTokens   int
@@ -58,7 +57,6 @@ type Helper struct {
 	LLM    react.LLM
 	Prompt string
 	Read   tools.Source
-	Photos func(ctx context.Context) ([]string, error)
 	Step   func(react.Step)
 	Now    func() time.Time
 
@@ -69,19 +67,17 @@ type Helper struct {
 func (h *Helper) Source() *tools.Static {
 	s := tools.NewStatic()
 	s.Add(Tool,
-		"Поручить помощнику — быстрой модели — одну подзадачу только на чтение: свести длинную ленту активности, журнала или переписки, найти запись за прошлые дни, выбрать и посчитать строки из большого ответа, рассмотреть присланное сейчас фото (photos=true: сам ты картинок не видишь). Переписку с Павлом помощник не знает, поэтому в task напиши всё нужное, включая даты. Он ничего не меняет и не решает: выводы, ответ и записи — за тобой. То, что решается одним твоим вызовом, не поручай.",
+		"Поручить помощнику — быстрой модели — одну подзадачу только на чтение: свести длинную ленту активности, журнала или переписки, найти запись за прошлые дни, выбрать и посчитать строки из большого ответа. Переписку с Павлом помощник не знает, поэтому в task напиши всё нужное, включая даты. Он ничего не меняет и не решает: выводы, ответ и записи — за тобой. То, что решается одним твоим вызовом, не поручай.",
 		map[string]any{
 			"type":     "object",
 			"required": []string{"task"},
 			"properties": map[string]any{
-				"task":   map[string]any{"type": "string", "description": "что найти или свести, за какие даты и в каком виде вернуть"},
-				"photos": map[string]any{"type": "boolean", "description": "true — дать помощнику фото из этого сообщения"},
+				"task": map[string]any{"type": "string", "description": "что найти или свести, за какие даты и в каком виде вернуть"},
 			},
 		},
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			var in struct {
-				Task   string `json:"task"`
-				Photos bool   `json:"photos"`
+				Task string `json:"task"`
 			}
 			if err := json.Unmarshal(args, &in); err != nil {
 				return "", errors.New("невалидные аргументы: " + err.Error())
@@ -89,7 +85,7 @@ func (h *Helper) Source() *tools.Static {
 			if in.Task = strings.TrimSpace(in.Task); in.Task == "" {
 				return "", errors.New("task: опиши подзадачу")
 			}
-			return tools.MustJSON(h.Run(ctx, in.Task, in.Photos)), nil
+			return tools.MustJSON(h.Run(ctx, in.Task)), nil
 		})
 	return s
 }
@@ -105,7 +101,7 @@ func (h *Helper) taken() bool {
 	return h.Calls > 0 && h.calls > h.Calls
 }
 
-func (h *Helper) Run(ctx context.Context, task string, photos bool) Report {
+func (h *Helper) Run(ctx context.Context, task string) Report {
 	if h.taken() {
 		return failed("поручения на этот ответ закончились")
 	}
@@ -119,27 +115,16 @@ func (h *Helper) Run(ctx context.Context, task string, photos bool) Report {
 	ctx, cancel := context.WithTimeout(ctx, left)
 	defer cancel()
 
-	ask, model := openrouter.Message{Role: "user", Content: task}, h.Model
-	if photos {
-		if h.Photos == nil {
-			return failed("фото в этом сообщении нет")
-		}
-		images, err := h.Photos(ctx)
-		if err != nil {
-			return failed(err.Error())
-		}
-		ask.Images, model = images, cmp.Or(h.Vision, h.Model)
-	}
 	spent := &meter{llm: h.LLM, budget: h.TokenBudget}
 	engine := react.Engine{
-		LLM: spent, Model: model, MaxIterations: h.Steps, StepTimeout: left, FinalReserve: left / 4,
+		LLM: spent, Model: h.Model, MaxIterations: h.Steps, StepTimeout: left, FinalReserve: left / 4,
 		Temperature: openrouter.Float(temperature), MaxTokens: h.MaxTokens,
 	}
 	system := h.Prompt
 	if h.Now != nil {
 		system += "\n\nСейчас " + h.Now().Format("2006-01-02 15:04") + "."
 	}
-	text, err := engine.RunHooked(ctx, only{h.Read}, []openrouter.Message{{Role: "system", Content: system}, ask}, react.Hooks{Step: h.Step})
+	text, err := engine.RunHooked(ctx, only{h.Read}, []openrouter.Message{{Role: "system", Content: system}, {Role: "user", Content: task}}, react.Hooks{Step: h.Step})
 	if cause := cmp.Or(spent.err, err); cause != nil {
 		return failed(worklog.LLMError(cause.Error()))
 	}

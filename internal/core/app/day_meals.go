@@ -53,17 +53,6 @@ func (a *App) mealsBesideShown(ctx context.Context, date, record string) []model
 	return beside
 }
 
-func (a *App) toldRecord(ctx context.Context, p models.ChatProfile, in models.MealReport, run string) (string, error) {
-	if in.Record != "" || len(in.Items) == 0 {
-		return in.Record, nil
-	}
-	moment, err := a.mealMoment(ctx, p, in, tasksclient.Record{})
-	if err != nil {
-		return "", err
-	}
-	return a.toldBefore(ctx, p.ChatID, mealTelling{run: run, kind: in.Kind, moment: moment, items: in.Items})
-}
-
 func runName(run *uuid.UUID) string {
 	if run == nil {
 		return ""
@@ -78,9 +67,6 @@ func (a *App) DraftMeal(ctx context.Context, chatID int64, in models.FormOpening
 	report := *in.Meal
 	p, err := a.ProfileByChatID(ctx, chatID)
 	if err != nil {
-		return models.MealDraft{}, err
-	}
-	if report.Record, err = a.toldRecord(ctx, p, report, runName(in.RunID)); err != nil {
 		return models.MealDraft{}, err
 	}
 	var kept tasksclient.Record

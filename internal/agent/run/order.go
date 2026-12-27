@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 
+	"github.com/PaulRychkov/motivation-bot/internal/agent/gate"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/react"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/trace"
@@ -21,7 +22,7 @@ import (
 )
 
 const (
-	turnTimeout  = 6 * time.Minute
+	turnTimeout  = 8 * time.Minute
 	orderLease   = turnTimeout + 2*time.Minute
 	resumeSoon   = 30 * time.Second
 	outageLasts  = 24 * time.Hour
@@ -37,6 +38,14 @@ const (
 	againTitle    = "Повторная попытка"
 	mergedResult  = "Пришло новое сообщение, отвечаю на всё вместе"
 	restartResult = "Сервис перезапускается, отвечу сразу после запуска"
+
+	noticeAfter = 2
+	longWait    = 10 * time.Minute
+	outageText  = "Модель, которая готовит ответы, сейчас не отвечает. Твоё сообщение у меня, отвечу сам, следующая попытка в %s."
+	gaveUpText  = "Ответить так и не получилось: модель не отвечала сутки. Напиши мне что угодно, и я вернусь к этому сообщению."
+	outageNeed  = "честно сказано, что ответа пока нет"
+	heldNeed    = "честно сказано, что не сделано"
+	timeRanOut  = "Не хватило времени."
 )
 
 var errNotTaken = errors.New("ответ готов, но чат его не принял")
@@ -115,7 +124,7 @@ func cutShort(o models.Order) bool {
 
 func absorb(o, older models.Order) models.Order {
 	o.Said = append(slices.Clone(older.Said), o.Said...)
-	o.Effects = append(slices.Clone(older.Effects), o.Effects...)
+	o.Calls = append(slices.Clone(older.Calls), o.Calls...)
 	o.Attachments = append(slices.Clone(older.Attachments), o.Attachments...)
 	o.Rejected = append(slices.Clone(older.Rejected), o.Rejected...)
 	if o.ReplyTo == nil {
@@ -256,11 +265,7 @@ func (s *Service) conclude(ctx context.Context, a *attempt, done reply, err erro
 		}
 		order.Attempts++
 		a.run.Finish(models.RunFailed, heldResult(order, location(a.profile.Timezone)))
-		if order.NextAt != nil {
-			s.react(a, reactionWorking)
-		} else {
-			s.react(a, reactionGaveUp)
-		}
+		s.tellOutage(ctx, a)
 	}
 	s.keep(context.WithoutCancel(ctx), a)
 }
@@ -270,23 +275,37 @@ func nextTry(failed int, err error, age time.Duration) (time.Duration, bool) {
 	if errors.As(err, &limited) && limited.Again > retryAfter[0] && age <= outageLasts {
 		return min(limited.Again+limitSettles, outageLasts), true
 	}
-	var unfulfilled *react.Unfulfilled
-	if failed < len(retryAfter) {
-		return retryAfter[failed], true
-	}
-	if errors.As(err, &unfulfilled) || age > outageLasts {
+	if age > outageLasts {
 		return 0, false
 	}
-	return retryAfter[len(retryAfter)-1], true
+	return retryAfter[min(failed, len(retryAfter)-1)], true
+}
+
+func (s *Service) tellOutage(ctx context.Context, a *attempt) {
+	order, text := &a.order, ""
+	switch {
+	case order.NextAt == nil:
+		s.react(a, reactionGaveUp)
+		text = gaveUpText
+	case order.Attempts == noticeAfter || order.NextAt.Sub(s.now()) > longWait && order.Attempts < noticeAfter:
+		text = fmt.Sprintf(outageText, order.NextAt.In(location(a.profile.Timezone)).Format("15:04"))
+	}
+	if order.NextAt != nil {
+		s.react(a, reactionWorking)
+	}
+	if text == "" {
+		return
+	}
+	notice := gate.Pass(*order, text, outageNeed)
+	if err := s.send(ctx, a, reply{text: notice.Text, permit: notice.Permit}); err != nil {
+		s.Log.Warn("не сказано, что ответа пока нет", zap.Error(err))
+	}
 }
 
 func whyHeld(err error) string {
 	var unfulfilled *react.Unfulfilled
 	if errors.As(err, &unfulfilled) {
-		if len(unfulfilled.Reasons) == 0 {
-			return "не хватило времени"
-		}
-		return strings.Join(unfulfilled.Reasons, " ")
+		return strings.Join(append(unfulfilled.Reasons, timeRanOut), " ")
 	}
 	if errors.Is(err, errNotTaken) {
 		return errNotTaken.Error()

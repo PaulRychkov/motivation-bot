@@ -55,7 +55,7 @@ func books(written *int) tools.Source {
 func stand(written *int, answers ...openrouter.Message) (*Helper, *scripted) {
 	llm := &scripted{answers: answers}
 	return &Helper{
-		Config: Config{Model: "small", Vision: "eyes", Steps: 4, Timeout: 30 * time.Second, MaxTokens: 100, TokenBudget: 1000, Calls: 2},
+		Config: Config{Model: "small", Steps: 4, Timeout: 30 * time.Second, MaxTokens: 100, TokenBudget: 1000, Calls: 2},
 		LLM:    llm, Prompt: "помощник", Read: books(written),
 		Now: func() time.Time { return time.Date(2026, 12, 14, 11, 0, 0, 0, time.UTC) },
 	}, llm
@@ -72,7 +72,7 @@ func offered(in openrouter.ChatRequest) []string {
 func TestTheHelperReadsAndAnswersInItsOwnShape(t *testing.T) {
 	written := 0
 	h, llm := stand(&written, calls("get_journal", `{}`), says("```json\n{\"answer\":\"зал был в 09:45\",\"facts\":[\"14.12 09:45 зал\"],\"missing\":\"\"}\n```"))
-	got := h.Run(context.Background(), "когда был зал", false)
+	got := h.Run(context.Background(), "когда был зал")
 	if got.Status != Done || got.Answer != "зал был в 09:45" || len(got.Facts) != 1 {
 		t.Fatalf("%+v", got)
 	}
@@ -91,7 +91,7 @@ func TestTheHelperReadsAndAnswersInItsOwnShape(t *testing.T) {
 func TestTheHelperCannotWrite(t *testing.T) {
 	written := 0
 	h, llm := stand(&written, calls("tasks_create_task", `{"title":"x"}`), says(`{"answer":"не могу","facts":[],"missing":""}`))
-	h.Run(context.Background(), "создай задачу", false)
+	h.Run(context.Background(), "создай задачу")
 	if written != 0 {
 		t.Fatal("the helper wrote")
 	}
@@ -124,13 +124,13 @@ func TestAFailedHelperHandsTheWorkBack(t *testing.T) {
 	written := 0
 	h, llm := stand(&written)
 	llm.err = &openrouter.HTTPError{Status: 429, Body: "rate limit"}
-	got := h.Run(context.Background(), "a", false)
+	got := h.Run(context.Background(), "a")
 	if got.Status != Failed || got.Answer != takeOver || !strings.Contains(got.Missing, "Превышен лимит запросов к модели") {
 		t.Fatalf("%+v", got)
 	}
 
 	h, llm = stand(&written, calls("get_journal", `{}`))
-	if got = h.Run(context.Background(), "a", false); got.Status != Failed || !strings.Contains(got.Missing, "Модель не ответила вовремя") {
+	if got = h.Run(context.Background(), "a"); got.Status != Failed || !strings.Contains(got.Missing, "Модель не ответила вовремя") {
 		t.Fatalf("a helper that stops answering after its tools: %+v", got)
 	}
 }
@@ -138,41 +138,25 @@ func TestAFailedHelperHandsTheWorkBack(t *testing.T) {
 func TestTheHelperHasLimits(t *testing.T) {
 	written := 0
 	h, llm := stand(&written, says("раз"), says("два"), says("три"))
-	h.Run(context.Background(), "1", false)
-	h.Run(context.Background(), "2", false)
-	if got := h.Run(context.Background(), "3", false); got.Status != Failed || len(llm.asked) != 2 {
+	h.Run(context.Background(), "1")
+	h.Run(context.Background(), "2")
+	if got := h.Run(context.Background(), "3"); got.Status != Failed || len(llm.asked) != 2 {
 		t.Errorf("third task of two allowed: %+v, %d calls", got, len(llm.asked))
 	}
 
 	h, llm = stand(&written, says("раз"))
 	late, stop := context.WithTimeout(context.Background(), mainReserve+leastTime/2)
 	defer stop()
-	if got := h.Run(late, "a", false); got.Status != Failed || len(llm.asked) != 0 {
+	if got := h.Run(late, "a"); got.Status != Failed || len(llm.asked) != 0 {
 		t.Errorf("no time is left for the main model: %+v", got)
 	}
 
 	heavy := calls("get_journal", `{}`)
 	heavy.Usage = openrouter.Usage{PromptTokens: 2000}
 	h, llm = stand(&written, heavy, says("готово"))
-	h.Run(context.Background(), "a", false)
+	h.Run(context.Background(), "a")
 	if len(llm.asked) != 2 || llm.asked[0].ToolChoice != "auto" || llm.asked[1].ToolChoice != "none" {
 		t.Errorf("a spent budget closes the tools: %d calls", len(llm.asked))
-	}
-}
-
-func TestPhotosGoToTheModelThatSees(t *testing.T) {
-	written := 0
-	h, llm := stand(&written, says(`{"answer":"чек на 320","facts":[],"missing":""}`))
-	h.Photos = func(context.Context) ([]string, error) { return []string{"data:image/jpeg;base64,AA"}, nil }
-	if got := h.Run(context.Background(), "что на фото", true); got.Status != Done {
-		t.Fatalf("%+v", got)
-	}
-	if llm.asked[0].Model != "eyes" || len(llm.asked[0].Messages[1].Images) != 1 {
-		t.Errorf("model %q, %+v", llm.asked[0].Model, llm.asked[0].Messages[1])
-	}
-	h, llm = stand(&written)
-	if got := h.Run(context.Background(), "что на фото", true); got.Status != Failed || len(llm.asked) != 0 {
-		t.Errorf("there is no photo: %+v", got)
 	}
 }
 
@@ -183,7 +167,7 @@ func TestTheToolChecksItsArguments(t *testing.T) {
 	if _, handled, err := source.Execute(context.Background(), Tool, json.RawMessage(`{"task":"  "}`)); !handled || err == nil || len(llm.asked) != 0 {
 		t.Errorf("an empty task: %v %v", handled, err)
 	}
-	out, _, err := source.Execute(context.Background(), Tool, json.RawMessage(`{"task":"свести"}`))
+	out, _, err := source.Execute(context.Background(), Tool, json.RawMessage(`{"task":"посчитай"}`))
 	if err != nil || out != `{"status":"ok","answer":"ок"}` {
 		t.Errorf("%q %v", out, err)
 	}

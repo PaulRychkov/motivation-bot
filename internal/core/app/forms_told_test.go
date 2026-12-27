@@ -16,8 +16,6 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/core/tasksclient"
 )
 
-var longMealList = []string{"борщ", "гуляш", "рис", "компот", "хлеб"}
-
 func portionsOf(names ...string) []models.MealItem {
 	out := make([]models.MealItem, 0, len(names))
 	for _, name := range names {
@@ -52,50 +50,16 @@ func recordCount(tasks *fakeTasks) int {
 	return len(tasks.records)
 }
 
-func TestAListToldAgainOnlyCorrectsTheMealItBelongsTo(t *testing.T) {
-	probe, _, _ := formsApp(t)
-	noon := yesterdayNoon(t, probe)
-	later, evening := noon.Add(90*time.Minute), noon.Add(5*time.Hour)
-	for name, c := range map[string]struct {
-		first, second models.MealReport
-		records       int
-	}{
-		"the same lunch told again": {
-			models.MealReport{Token: "1", Kind: "lunch", At: &noon, Items: portionsOf(longMealList...)},
-			models.MealReport{Token: "2", Kind: "lunch", At: &later, Items: portionsOf(longMealList...)}, 1},
-		"the kind is not told the second time": {
-			models.MealReport{Token: "1", Kind: "lunch", At: &noon, Items: portionsOf(longMealList...)},
-			models.MealReport{Token: "2", At: &later, Items: portionsOf(longMealList...)}, 1},
-		"another kind of meal": {
-			models.MealReport{Token: "1", Kind: "lunch", At: &noon, Items: portionsOf(longMealList...)},
-			models.MealReport{Token: "2", Kind: "dinner", At: &later, Items: portionsOf(longMealList...)}, 2},
-		"hours apart": {
-			models.MealReport{Token: "1", At: &noon, Items: portionsOf(longMealList...)},
-			models.MealReport{Token: "2", At: &evening, Items: portionsOf(longMealList...)}, 2},
-		"the whole day and a single meal": {
-			models.MealReport{Token: "1", WholeDay: true, Items: portionsOf(longMealList...)},
-			models.MealReport{Token: "2", Items: portionsOf(longMealList...)}, 2},
-		"the whole day told twice": {
-			models.MealReport{Token: "1", WholeDay: true, Items: portionsOf(longMealList...)},
-			models.MealReport{Token: "2", WholeDay: true, Items: portionsOf(longMealList...)}, 1},
-	} {
-		a, _, tasks := formsApp(t)
-		toldMeal(t, a, c.first)
-		toldMeal(t, a, c.second)
-		if got := recordCount(tasks); got != c.records {
-			t.Errorf("%s: %d records, want %d", name, got, c.records)
-		}
-	}
-}
-
 func TestTheTitleOfACorrectedMealFollowsItsItems(t *testing.T) {
+	records := map[uuid.UUID]string{}
 	tell := func(a *App, tasks *fakeTasks, run uuid.UUID, in models.MealReport) tasksclient.Meal {
 		t.Helper()
+		in.Record = records[run]
 		if _, err := a.OpenForm(context.Background(), testChatID, contracts.ChannelTelegram, models.FormOpening{Kind: forms.KindMeal, RunID: &run, Meal: &in}); err != nil {
 			t.Fatal(err)
 		}
 		var m tasksclient.Meal
-		tasks.only(t, tasksclient.RecordMeal, &m)
+		records[run] = tasks.only(t, tasksclient.RecordMeal, &m).ID
 		return m
 	}
 	generated, _, generatedTasks := formsApp(t)

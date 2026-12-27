@@ -242,7 +242,7 @@ func TestWorkoutToldInWordsIsShownFilled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"1. Бицепс — 6 подходов", "Молотки: 2 подхода, 14 кг × 12", "Подъём штанги: 4 подхода", "Не делал: Квадрицепс, Задняя дельта"} {
+	for _, want := range []string{"1. Бицепс — 6 подходов", "Молотки: 2 подхода, 14 кг × 12", "   Подъём штанги", "Не делал: Квадрицепс, Задняя дельта"} {
 		if !strings.Contains(card.Text, want) {
 			t.Errorf("no %q in\n%s", want, card.Text)
 		}
@@ -381,55 +381,6 @@ func TestFoodOfAPastDayStaysOnThatDay(t *testing.T) {
 	in = models.MealReport{Date: time.Now().In(a.location(p)).AddDate(0, 0, 3).Format("2006-01-02"), Items: in.Items}
 	if _, err := a.OpenForm(ctx, testChatID, contracts.ChannelTelegram, models.FormOpening{Kind: forms.KindMeal, Meal: &in}); err == nil {
 		t.Error("food of the future was taken")
-	}
-}
-
-func TestTheSameListToldTwiceIsOneRecord(t *testing.T) {
-	a, _, tasks := formsApp(t)
-	ctx := context.Background()
-	first, second := uuid.New(), uuid.New()
-	tell := func(run uuid.UUID, token string, names ...string) {
-		t.Helper()
-		in := models.MealReport{Token: token}
-		for _, name := range names {
-			in.Items = append(in.Items, models.MealItem{Name: name, Amount: "порция"})
-		}
-		if _, err := a.OpenForm(ctx, testChatID, contracts.ChannelTelegram, models.FormOpening{Kind: forms.KindMeal, RunID: &run, Meal: &in}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	tell(first, "a", "плов", "чай чёрный")
-	shown := func() int {
-		var n int64
-		a.DB.Model(&models.DialogMessage{}).Where("form_id IS NOT NULL").Count(&n)
-		return int(n)
-	}
-	cards := shown()
-	tell(first, "a", "плов", "чай чёрный")
-	if shown() != cards {
-		t.Errorf("the same call showed the card again: %d messages, were %d", shown(), cards)
-	}
-	tell(first, "b", "плов узбекский", "чай чёрный")
-	var m tasksclient.Meal
-	tasks.only(t, tasksclient.RecordMeal, &m)
-	var messages []models.DialogMessage
-	if err := a.DB.Where("form_id IS NOT NULL").Order("created_at").Find(&messages).Error; err != nil {
-		t.Fatal(err)
-	}
-	if len(messages) != 1 || messages[0].DeletedAt != nil || !strings.Contains(messages[0].Text(), "узбекский") {
-		t.Errorf("the card is not corrected in place: %+v", messages)
-	}
-	if len(m.Items) != 2 || m.Items[0].Name != "плов узбекский" {
-		t.Errorf("the repeated call of one run %+v", m.Items)
-	}
-	tell(second, "c", "чай чёрный")
-	if len(tasks.records) != 2 {
-		t.Errorf("%d records, want a second cup of tea as a new one", len(tasks.records))
-	}
-	tell(second, "d", "борщ", "гуляш", "рис", "компот", "хлеб")
-	tell(uuid.New(), "e", "борщ", "гуляш говяжий", "рис", "компот", "хлеб")
-	if len(tasks.records) != 3 {
-		t.Errorf("%d records, want the long list told again to correct its record", len(tasks.records))
 	}
 }
 

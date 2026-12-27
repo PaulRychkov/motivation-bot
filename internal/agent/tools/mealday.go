@@ -25,6 +25,42 @@ const (
 	dayHasRoom = "До цели осталось %.0f ккал из %.0f, это не больше %.0f г углеводов или белка либо %.0f г жира: всё, что советуешь доесть сегодня, вместе укладывается в этот остаток."
 )
 
+func macrosLine(m models.Macros) string {
+	if m == (models.Macros{Kcal: m.Kcal}) {
+		return fmt.Sprintf("%.0f ккал", m.Kcal)
+	}
+	return fmt.Sprintf("%.0f ккал · Б %.0f · Ж %.0f · У %.0f", m.Kcal, m.Protein, m.Fat, m.Carbs)
+}
+
+func LineText(l models.MealLine) string {
+	var b strings.Builder
+	b.WriteString(l.Name)
+	if l.Said != "" {
+		fmt.Fprintf(&b, " [слова о количестве: %s]", l.Said)
+	}
+	if len(l.Flags) > 0 {
+		fmt.Fprintf(&b, " [учтено: %s]", strings.Join(l.Flags, ", "))
+	}
+	fmt.Fprintf(&b, ": %.0f г, %.0f ккал, Б %.0f, Ж %.0f, У %.0f", l.Grams, l.Kcal, l.Protein, l.Fat, l.Carbs)
+	if !l.Weighed && l.Low > 0 && l.High > l.Low {
+		fmt.Fprintf(&b, "; вес оценён, пределы %.0f–%.0f г", l.Low, l.High)
+	}
+	if l.Basis != "" {
+		b.WriteString("; " + l.Basis)
+	}
+	return b.String()
+}
+
+func LinesText(lines []models.MealLine) string {
+	var b strings.Builder
+	for i, l := range lines {
+		fmt.Fprintf(&b, "%d. %s\n", i+1, LineText(l))
+	}
+	sum := totalOf(lines)
+	fmt.Fprintf(&b, "Итого: %.0f ккал, Б %.0f, Ж %.0f, У %.0f\n", sum.Kcal, sum.Protein, sum.Fat, sum.Carbs)
+	return b.String()
+}
+
 func totalOf(lines []models.MealLine) models.Macros {
 	var out models.Macros
 	for _, l := range lines {
@@ -73,7 +109,7 @@ func goalText(goal, eaten float64, past bool) string {
 	return leftText(goal, eaten)
 }
 
-func (w *Wellness) mealsOfDay(ctx context.Context, said string) (string, error) {
+func (w *Wellness) DayMeals(ctx context.Context, said string) (string, error) {
 	now := w.today()
 	date, err := parsePastDay(said, now)
 	if err != nil {
@@ -107,11 +143,18 @@ func (w *Wellness) mealsOfDay(ctx context.Context, said string) (string, error) 
 	}
 	total := dayTotal(meals)
 	fmt.Fprintf(&b, "Весь день: %s\n", macrosLine(total))
-	var day nutritionSummary
-	if w.read(ctx, "/nutrition/overview", url.Values{"from": {date}, "to": {date}}, &day) == nil && day.Targets.Values["kcal"] > 0 {
-		b.WriteString(goalText(day.Targets.Values["kcal"], total.Kcal, date < now.Format(isoDay)) + "\n")
+	if left := w.dayGoal(ctx, date, total.Kcal); left != "" {
+		b.WriteString(left + "\n")
 	}
 	return b.String(), nil
+}
+
+func (w *Wellness) dayGoal(ctx context.Context, date string, eaten float64) string {
+	var day nutritionSummary
+	if w.read(ctx, "/nutrition/overview", url.Values{"from": {date}, "to": {date}}, &day) != nil || day.Targets.Values["kcal"] <= 0 {
+		return ""
+	}
+	return goalText(day.Targets.Values["kcal"], eaten, date < w.today().Format(isoDay))
 }
 
 func (w *Wellness) daysWithMeals(ctx context.Context, date string) (string, error) {
@@ -148,6 +191,6 @@ func (w *Wellness) addMealsOfDay(s *Static) {
 			if err := decodeArgs(args, &in); err != nil {
 				return "", err
 			}
-			return w.mealsOfDay(ctx, in.Date)
+			return w.DayMeals(ctx, in.Date)
 		})
 }

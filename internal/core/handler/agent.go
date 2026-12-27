@@ -39,6 +39,8 @@ type AgentStore interface {
 	ReviseMeal(ctx context.Context, chatID int64, in models.MealRevise) (models.MealRevision, error)
 	DraftMeal(ctx context.Context, chatID int64, in models.FormOpening) (models.MealDraft, error)
 	OpenEstimate(ctx context.Context, chatID int64, record string) (models.OpenEstimate, bool, error)
+	SaveWorkout(ctx context.Context, chatID int64, in models.WorkoutTold) (models.WorkoutSaved, error)
+	MoveWorkout(ctx context.Context, chatID int64, in models.WorkoutMove) (models.WorkoutSaved, error)
 	LatestOrder(ctx context.Context, chatID int64) (models.Order, bool, error)
 	RecentOrders(ctx context.Context, chatID int64, limit int) ([]models.Order, error)
 	GetOrder(ctx context.Context, chatID int64, id uuid.UUID) (models.Order, error)
@@ -68,6 +70,8 @@ func (h *Handler) agentRoutes(in *gin.RouterGroup) {
 	in.POST("/meals/:chat_id/revise", h.reviseMeal)
 	in.POST("/meals/:chat_id/draft", h.draftMeal)
 	in.GET("/estimates/:chat_id/open", h.openEstimate)
+	in.POST("/workouts/:chat_id", h.saveWorkout)
+	in.POST("/workouts/:chat_id/move", h.moveWorkout)
 	in.GET("/orders/:chat_id/latest", h.latestOrder)
 	in.GET("/orders/:chat_id/recent", h.recentOrders)
 	in.GET("/orders/:chat_id/:id", h.order)
@@ -262,6 +266,32 @@ func (h *Handler) draftMeal(c *gin.Context) {
 	}
 	draft, err := h.svc.DraftMeal(c.Request.Context(), chatID, in)
 	h.answer(c, http.StatusOK, draft, err)
+}
+
+func (h *Handler) saveWorkout(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	in, ok := body[models.WorkoutTold](c)
+	if !ok {
+		return
+	}
+	saved, err := h.svc.SaveWorkout(c.Request.Context(), chatID, in)
+	h.answer(c, http.StatusOK, saved, err)
+}
+
+func (h *Handler) moveWorkout(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	in, ok := body[models.WorkoutMove](c)
+	if !ok {
+		return
+	}
+	saved, err := h.svc.MoveWorkout(c.Request.Context(), chatID, in)
+	h.answer(c, http.StatusOK, saved, err)
 }
 
 func (h *Handler) openForm(c *gin.Context) {

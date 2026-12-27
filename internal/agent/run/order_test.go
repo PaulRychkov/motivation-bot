@@ -33,34 +33,77 @@ func retry(t *testing.T, svc *Service, id uuid.UUID) {
 	settle(t, svc)
 }
 
-func refusals() []openrouter.Message {
-	return slices.Repeat([]openrouter.Message{{Content: "Запомнил, больше не предложу."}}, stepsPerAttempt+1)
+const promised = "Запомнил, больше не предложу."
+
+func promises() []openrouter.Message {
+	return slices.Repeat([]openrouter.Message{{Content: promised}}, stepsPerAttempt)
 }
 
 func TestAnAnswerThatDoesNotDoTheTaskIsNeverSent(t *testing.T) {
 	core := &fakeCore{}
-	svc, llm, bus := stand(t, core, refusals()...)
+	svc, llm, _ := stand(t, core, promises()...)
 	llm.judge = noteJudge
 	tell(t, svc, "запомни: я не пью кофе")
 	settle(t, svc)
-
 	order := core.orders[0]
-	if len(core.sent) != 0 || len(llm.asked) != stepsPerAttempt+1 || order.Status != models.OrderOpen || order.Attempts != 1 || order.NextAt == nil || !order.NextAt.Equal(svc.now().Add(time.Minute)) {
+	if len(core.sent) != 1 || strings.Contains(core.sent[0].Text, promised) || order.Status != models.OrderAnswered || len(llm.asked) != 5 {
 		t.Fatalf("sent %+v, asked %d, order %+v", core.sent, len(llm.asked), order)
 	}
-	if end := core.ends[0]; end.Status != models.RunFailed || !strings.HasPrefix(end.Result, "Ответ не отправлен: Не сделано: заметка не сохранена") || !strings.HasSuffix(end.Result, "Следующая попытка в 11:01.") {
-		t.Errorf("end %+v", end)
+	if text := core.sent[0].Text; text != "Довести это до конца не получилось. Не сделано: заметка не сохранена инструментом." || !core.sent[0].Permit.Covers(text) {
+		t.Errorf("sent %q", text)
 	}
+}
 
+func TestWhatWasDoneIsNamedWhenTheRestIsNot(t *testing.T) {
+	core := &fakeCore{}
+	svc, llm, _ := stand(t, core, append([]openrouter.Message{toolCall("save_note", `{"key":"food.coffee","note":"не пьёт кофе"}`)}, promises()...)...)
+	llm.judge = func(string) string { return `{"done":false,"missing":"напоминание не создано"}` }
+	tell(t, svc, "запомни: я не пью кофе, и напомни завтра про чай")
+	settle(t, svc)
+	if len(core.sent) != 1 || core.sent[0].Text != "Довести это до конца не получилось. Напоминание не создано. Сделано: запомнил." {
+		t.Fatalf("sent %+v", core.sent)
+	}
+}
+
+func TestASilentModelIsAdmittedOnceAndTheQuestionIsStillAnswered(t *testing.T) {
+	core := &fakeCore{}
+	svc, llm, bus := stand(t, core)
+	llm.refuse = &openrouter.HTTPError{Status: http.StatusBadGateway}
+	tell(t, svc, "сколько я съел?")
+	settle(t, svc)
+	order := core.orders[0]
+	if len(core.sent) != 0 || order.Status != models.OrderOpen || order.Attempts != 1 || order.NextAt == nil || !order.NextAt.Equal(svc.now().Add(time.Minute)) {
+		t.Fatalf("a short failure needs no words: sent %+v, order %+v", core.sent, order)
+	}
 	for range retryAfter {
-		llm.answers = refusals()
 		retry(t, svc, order.ID)
 	}
-	order = core.orders[0]
-	if len(core.sent) != 0 || order.Status != models.OrderOpen || order.Attempts != len(retryAfter)+1 || order.NextAt != nil {
+	if len(core.sent) != 1 || !strings.Contains(core.sent[0].Text, "сейчас не отвечает") || !strings.Contains(core.sent[0].Text, "следующая попытка в 11:03") {
+		t.Fatalf("sent %+v", core.sent)
+	}
+	llm.refuse, llm.answers = nil, []openrouter.Message{{Content: "Сегодня 1200 ккал."}}
+	retry(t, svc, order.ID)
+	if len(core.sent) != 2 || core.sent[1].Text != "Сегодня 1200 ккал." || core.orders[0].Status != models.OrderAnswered {
+		t.Fatalf("sent %+v, order %+v", core.sent, core.orders[0])
+	}
+	if got := bus.reactions(t); !slices.Equal(got, []string{"✍", "✍", "✍", "✍", "✍", ""}) {
+		t.Errorf("reactions %q", got)
+	}
+}
+
+func TestADayWithoutTheModelEndsWithAWord(t *testing.T) {
+	core := &fakeCore{}
+	svc, llm, bus := stand(t, core)
+	llm.refuse = &openrouter.HTTPError{Status: http.StatusBadGateway}
+	tell(t, svc, "сколько я съел?")
+	settle(t, svc)
+	later := svc.now().Add(outageLasts + time.Hour)
+	svc.Now = func() time.Time { return later }
+	retry(t, svc, core.orders[0].ID)
+	if order := core.orders[0]; order.NextAt != nil || len(core.sent) != 1 || core.sent[0].Text != gaveUpText {
 		t.Fatalf("sent %+v, order %+v", core.sent, order)
 	}
-	if got := bus.reactions(t); !slices.Equal(got, []string{"✍", "✍", "✍", "✍", "🤷"}) {
+	if got := bus.reactions(t); !slices.Equal(got, []string{"✍", "🤷"}) {
 		t.Errorf("reactions %q", got)
 	}
 }
@@ -72,7 +115,7 @@ func TestASpentLimitIsWaitedOutUntilTheTimeTheGatewayNamed(t *testing.T) {
 	tell(t, svc, "сколько я съел?")
 	settle(t, svc)
 	order := core.orders[0]
-	if len(core.sent) != 0 || order.Status != models.OrderOpen || order.NextAt == nil || !order.NextAt.Equal(svc.now().Add(2*time.Hour+44*time.Minute+limitSettles)) {
+	if len(core.sent) != 1 || !strings.Contains(core.sent[0].Text, "следующая попытка в 13:44") || order.Status != models.OrderOpen || order.NextAt == nil || !order.NextAt.Equal(svc.now().Add(2*time.Hour+44*time.Minute+limitSettles)) {
 		t.Fatalf("sent %+v, order %+v", core.sent, order)
 	}
 	if end := core.ends[0]; !strings.HasSuffix(end.Result, "Превышен лимит запросов к модели. Следующая попытка в 13:44.") {
@@ -80,21 +123,22 @@ func TestASpentLimitIsWaitedOutUntilTheTimeTheGatewayNamed(t *testing.T) {
 	}
 	llm.refuse, llm.answers = nil, []openrouter.Message{{Content: "Сегодня 1200 ккал."}}
 	retry(t, svc, order.ID)
-	if len(core.sent) != 1 || core.orders[0].Status != models.OrderAnswered {
+	if len(core.sent) != 2 || core.orders[0].Status != models.OrderAnswered {
 		t.Fatalf("sent %+v, order %+v", core.sent, core.orders[0])
 	}
 }
 
 func TestARetryFinishesTheTask(t *testing.T) {
 	core := &fakeCore{}
-	svc, llm, bus := stand(t, core, refusals()...)
-	llm.judge = noteJudge
+	svc, llm, bus := stand(t, core)
+	llm.judge, llm.refuse = noteJudge, &openrouter.HTTPError{Status: http.StatusBadGateway}
 	tell(t, svc, "запомни: я не пью кофе")
 	settle(t, svc)
+	llm.refuse = nil
 	llm.answers = []openrouter.Message{toolCall("save_note", `{"key":"food.coffee","note":"не пьёт кофе"}`), {Content: "Запомнил: кофе не предлагаю."}}
 	retry(t, svc, core.orders[0].ID)
 	order := core.orders[0]
-	if len(core.sent) != 1 || core.sent[0].Text != "Запомнил: кофе не предлагаю." || order.Status != models.OrderAnswered || len(order.Effects) != 1 || order.Effects[0].Tool != "save_note" {
+	if len(core.sent) != 1 || core.sent[0].Text != "Запомнил: кофе не предлагаю." || order.Status != models.OrderAnswered || len(order.Calls) != 1 || order.Calls[0].Tool != "save_note" {
 		t.Fatalf("sent %+v, order %+v", core.sent, order)
 	}
 	if got := bus.reactions(t); !slices.Equal(got, []string{"✍", ""}) {
@@ -165,14 +209,19 @@ func TestAnAnswerTheCoreDidNotTakeIsTriedAgain(t *testing.T) {
 }
 
 func TestWhatTheToolsFoundInAnEarlierTurnIsKnownInTheNextOne(t *testing.T) {
+	at := time.Date(2026, 12, 14, 5, 30, 0, 0, time.UTC)
 	meal := models.Order{
 		ID: uuid.New(), Status: models.OrderAnswered, Said: []string{"Кремобон 3 штуки"},
-		Effects: []models.OrderEffect{{
-			Tool: "log_meal", At: time.Date(2026, 12, 17, 5, 30, 0, 0, time.UTC),
+		Calls: []models.ToolCall{{
+			Tool: "log_meal", Input: `{"items":[{"name":"кремобон"}]}`, At: at,
 			Output: `{"answer":"768 ккал","brands":["Кремобон: пирог, упаковка 380 г, штука 64 г, источник https://shop.example/kremobon"]}`,
 		}},
 	}
-	core := &fakeCore{orders: []models.Order{meal}}
+	core := &fakeCore{orders: []models.Order{meal}, history: []models.DialogMessage{
+		message(models.RoleUser, models.OriginDialog, "Кремобон 3 штуки", at.Add(-time.Minute)),
+		message(models.RoleAssistant, models.OriginDialog, "Записал, 768 ккал.", at.Add(time.Minute)),
+		message(models.RoleUser, models.OriginDialog, "сколько весит упаковка кремобона", at.Add(20*time.Minute)),
+	}}
 	svc, llm, _ := stand(t, core, openrouter.Message{Content: "Упаковка весит 380 г."})
 	var judged string
 	llm.judge = func(matter string) string {
@@ -181,11 +230,20 @@ func TestWhatTheToolsFoundInAnEarlierTurnIsKnownInTheNextOne(t *testing.T) {
 	}
 	tell(t, svc, "сколько весит упаковка кремобона")
 	settle(t, svc)
-	system := llm.asked[0].Messages[0].Content
-	for name, text := range map[string]string{"prompt": system, "judge": judged} {
-		if !strings.Contains(text, "упаковка 380 г") || !strings.Contains(text, "на слова «Кремобон 3 штуки»") {
-			t.Errorf("the %s does not know what was found before:\n%s", name, text)
+	var replayed openrouter.Message
+	for i, m := range llm.asked[0].Messages {
+		if m.Role == "tool" {
+			replayed = m
+			if before := llm.asked[0].Messages[i-1]; len(before.ToolCalls) != 1 || before.ToolCalls[0].Function.Name != "log_meal" || before.ToolCalls[0].ID != m.ToolCallID {
+				t.Errorf("the call before its result: %+v", before)
+			}
 		}
+	}
+	if !strings.Contains(replayed.Content, "упаковка 380 г") {
+		t.Errorf("the model does not see what it found before: %+v", llm.asked[0].Messages)
+	}
+	if !strings.Contains(judged, "упаковка 380 г") {
+		t.Errorf("the judge does not know what was found before:\n%s", judged)
 	}
 	if len(core.sent) != 1 {
 		t.Fatalf("sent %+v", core.sent)
@@ -195,13 +253,13 @@ func TestWhatTheToolsFoundInAnEarlierTurnIsKnownInTheNextOne(t *testing.T) {
 func TestAContinuedTaskTakesTheOldWordsAndWork(t *testing.T) {
 	older := models.Order{
 		ID: uuid.New(), Status: models.OrderOpen, Attempts: 0, Said: []string{"запомни: я не пью кофе"},
-		Effects: []models.OrderEffect{{Tool: "save_note", Output: "ok"}},
+		Calls: []models.ToolCall{{Tool: "save_note", Output: "ok", At: time.Date(2026, 12, 14, 5, 59, 0, 0, time.UTC)}},
 	}
 	core := &fakeCore{orders: []models.Order{older}}
 	svc, _, _ := stand(t, core, openrouter.Message{Content: "Запомнил: кофе не предлагаю."})
 	tell(t, svc, "ну что?")
 	settle(t, svc)
-	if core.orders[0].Status != models.OrderDropped || len(core.orders[1].Effects) != 1 || len(core.orders[1].Said) != 2 || len(core.sent) != 1 {
+	if core.orders[0].Status != models.OrderDropped || len(core.orders[1].Calls) != 1 || len(core.orders[1].Said) != 2 || len(core.sent) != 1 {
 		t.Fatalf("orders %+v, sent %+v", core.orders, core.sent)
 	}
 }

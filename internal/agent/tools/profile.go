@@ -37,7 +37,7 @@ func ProfileView(p models.ChatProfile) map[string]any {
 }
 
 // ProfilePatch turns the dialog's profile arguments into the core's profile patch (minutes from midnight).
-func ProfilePatch(args json.RawMessage, current models.ChatProfile) (map[string]any, error) {
+func ProfilePatch(args json.RawMessage, current models.ChatProfile, now time.Time) (map[string]any, error) {
 	var in map[string]any
 	if err := decodeArgs(args, &in); err != nil {
 		return nil, err
@@ -127,7 +127,7 @@ func ProfilePatch(args json.RawMessage, current models.ChatProfile) (map[string]
 			if err != nil {
 				loc = time.Local
 			}
-			d, err := ParseDay(s, time.Now().In(loc))
+			d, err := ParseDay(s, now.In(loc))
 			if err != nil {
 				return nil, err
 			}

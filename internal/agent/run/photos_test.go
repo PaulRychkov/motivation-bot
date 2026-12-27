@@ -11,74 +11,79 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/worklog"
 	"github.com/PaulRychkov/motivation-bot/internal/contracts"
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
-const platePhotoReply = `{"scene":{"kind":"food","text":"тарелка"},"photos":[{"i":1,"role":"overview","view":"top","meal":1}],"items":[
-{"id":"a","name_ru":"куриная грудка жареная","group":"poultry","state":"fried","photo":1,"grams":{"low":110,"likely":150,"high":190},"visible_fat":"glossy"},
-{"id":"b","name_ru":"рис отварной","group":"refined_grains","state":"boiled","photo":1,"grams":{"low":120,"likely":180,"high":240}}]}`
+const plate = "Еда: тарелка плова.\n- плов с курицей, 1 порция, около 300 г (250–350)"
 
-func TestAPhotoMealReachesTheFormWithoutTheModelRewritingIt(t *testing.T) {
-	core := &fakeCore{}
-	svc, llm, _ := stand(t, core,
-		openrouter.Message{Content: platePhotoReply},
-		toolCall("log_meal", `{"photo":1}`),
-		openrouter.Message{Content: "Записал обед."})
-	svc.TasksBase = fakeTasks(t)
-	raw, _ := json.Marshal(contracts.TgUpdate{ChatID: testChat, MessageID: 5, Text: "обед " + uuid.NewString(), Attachments: []string{"att1"}})
+func showPhoto(t *testing.T, svc *Service, text string, photos ...string) {
+	t.Helper()
+	raw, _ := json.Marshal(contracts.TgUpdate{ChatID: testChat, MessageID: 5, Text: text, Attachments: photos})
 	if err := svc.handleUpdate(context.Background(), raw); err != nil {
 		t.Fatal(err)
 	}
 	settle(t, svc)
-	if len(llm.asked) < 3 {
-		t.Fatalf("%d model calls", len(llm.asked))
-	}
-	vision := llm.asked[0]
-	if len(vision.Messages) < 2 || len(vision.Messages[1].Images) != 1 {
-		t.Fatalf("the first call is not the photo: %+v", vision.Messages)
-	}
-	dialog := llm.asked[1]
-	var seen string
-	for _, m := range dialog.Messages {
-		seen += m.Content + "\n"
-	}
-	for _, want := range []string{"Блок 1", "куриная грудка жареная: 150 г (", "рис отварной: 180 г (", "log_meal с photo=1"} {
-		if !strings.Contains(seen, want) {
-			t.Errorf("the dialog does not see %q", want)
-		}
-	}
-	if strings.Contains(seen, "guess_low") {
-		t.Error("the dialog sees the numbers of the block as JSON")
-	}
-	if len(core.forms) != 1 || core.forms[0].Meal == nil {
-		t.Fatalf("forms %+v", core.forms)
-	}
-	items := core.forms[0].Meal.Items
-	if len(items) != 2 || items[0].Name != "куриная грудка жареная" || items[0].Guess != 150 || items[0].GuessLow <= 0 || items[0].GuessLow >= 150 || items[0].GuessHigh <= 150 {
-		t.Fatalf("items %+v", items)
-	}
-	if len(items[0].Flags) != 1 || items[0].Flags[0] != "на масле" || items[1].Name != "рис отварной" || items[1].Guess != 180 {
-		t.Errorf("items %+v", items)
-	}
 }
 
-func TestThePhotoStepHasItsLineInTheWorkLog(t *testing.T) {
-	core := &fakeCore{}
-	svc, _, _ := stand(t, core,
-		openrouter.Message{Content: platePhotoReply},
-		toolCall("log_meal", `{"photo":1}`),
-		openrouter.Message{Content: "ГОТОВО"})
-	svc.TasksBase = fakeTasks(t)
-	raw, _ := json.Marshal(contracts.TgUpdate{ChatID: testChat, MessageID: 6, Text: "ужин " + uuid.NewString(), Attachments: []string{"att2"}})
-	if err := svc.handleUpdate(context.Background(), raw); err != nil {
-		t.Fatal(err)
+func TestANewPhotoIsLookedAtBeforeTheModelAnswers(t *testing.T) {
+	core, photo := &fakeCore{}, uuid.NewString()
+	svc, llm, _ := stand(t, core, openrouter.Message{Content: "На тарелке плов, около 300 г."})
+	llm.seen = plate
+	showPhoto(t, svc, "что это?", photo)
+	if len(llm.looks) != 1 || len(llm.looks[0].Messages[1].Images) != 1 || !strings.Contains(llm.looks[0].Messages[1].Content, "что это?") {
+		t.Fatalf("looks %+v", llm.looks)
 	}
-	settle(t, svc)
-	core.mu.Lock()
-	defer core.mu.Unlock()
+	if got := lastOf(llm.asked[0]); got.Role != "tool" || got.Content != plate {
+		t.Errorf("the model does not see what is on the photo: %+v", got)
+	}
+	if calls := core.orders[0].Calls; len(calls) != 1 || calls[0].Tool != "look_at_photo" || !strings.Contains(calls[0].Input, photo[:8]) || len(core.sent) != 1 {
+		t.Errorf("calls %+v, sent %+v", calls, core.sent)
+	}
 	for _, step := range core.steps {
 		if step.Title == worklog.PurposePhoto {
 			return
 		}
 	}
-	t.Fatalf("no step titled %q among %d steps", worklog.PurposePhoto, len(core.steps))
+	t.Errorf("no step titled %q", worklog.PurposePhoto)
+}
+
+func TestAnOldPhotoCanBeLookedAtAgain(t *testing.T) {
+	core := &fakeCore{}
+	svc, llm, _ := stand(t, core, toolCall("look_at_photo", `{"photo":"2d4faf13","question":"сколько штук"}`), openrouter.Message{Content: "Три штуки."})
+	llm.seen = plate
+	photo := uuid.MustParse("2d4faf13-0000-4000-8000-000000000000")
+	old := message(models.RoleUser, models.OriginDialog, "обед", svc.now().Add(-1))
+	raw, _ := json.Marshal([]uuid.UUID{photo})
+	old.Attachments = raw
+	core.history = []models.DialogMessage{old}
+	tell(t, svc, "сколько их там было?")
+	settle(t, svc)
+	if len(llm.looks) != 1 || !strings.Contains(llm.looks[0].Messages[1].Content, "сколько штук") || len(core.sent) != 1 {
+		t.Fatalf("looks %+v, sent %+v", llm.looks, core.sent)
+	}
+	if got := lastOf(llm.asked[1]); got.Content != plate {
+		t.Errorf("what the model reads: %+v", got)
+	}
+}
+
+func TestAPhotoThatCannotBeReadIsNamed(t *testing.T) {
+	svc, llm, _ := stand(t, &fakeCore{}, openrouter.Message{Content: "Фото не открылось."})
+	showPhoto(t, svc, "что это?", uuid.NewString())
+	if got := lastOf(llm.asked[0]); !strings.Contains(got.Content, "Фото разобрать не получилось") {
+		t.Errorf("the model is not told: %+v", got)
+	}
+}
+
+func TestTheSearchAnswersWithWhatWasFound(t *testing.T) {
+	core := &fakeCore{}
+	svc, llm, _ := stand(t, core, toolCall("web_search", `{"query":"калорийность донат Бургер Кинг Казахстан"}`), openrouter.Message{Content: "257 ккал в штуке."})
+	llm.found = "- донат 57 г, 257 ккал в штуке — https://burgerking.kz/donut"
+	tell(t, svc, "сколько калорий в донате из бургер кинга?")
+	settle(t, svc)
+	if len(llm.searches) != 1 || len(llm.searches[0].Tools) != 1 || !strings.Contains(llm.searches[0].Messages[1].Content, "донат Бургер Кинг") || !strings.Contains(llm.searches[0].Messages[1].Content, "2026-12-14") {
+		t.Fatalf("searches %+v", llm.searches)
+	}
+	if got := lastOf(llm.asked[1]); got.Content != llm.found || len(core.sent) != 1 {
+		t.Errorf("read %+v, sent %+v", got, core.sent)
+	}
 }

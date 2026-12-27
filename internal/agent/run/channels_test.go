@@ -26,8 +26,8 @@ func TestTheSameWordsAreAnsweredTheSameWayInTheAppAndInTelegram(t *testing.T) {
 	through := func(upd contracts.TgUpdate) outcome {
 		core := &fakeCore{}
 		svc, llm, _ := stand(t, core,
-			toolCall("log_workout", `{"groups":[{"name":"Бицепс","sets":6}]}`),
-			openrouter.Message{Content: "Записал бицепс, 6 подходов. Завтра грудь."})
+			toolCall("show_workout_form", `{"date":"сегодня"}`),
+			openrouter.Message{Content: "Форма для бицепса выше. Завтра грудь."})
 		svc.TasksBase = fakeTasks(t)
 		upd.ChatID, upd.Text = testChat, said
 		raw, _ := json.Marshal(upd)

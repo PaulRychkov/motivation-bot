@@ -1,11 +1,9 @@
 package tools
 
 import (
-	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/PaulRychkov/motivation-bot/internal/agent/coreclient"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
@@ -14,15 +12,14 @@ func TestFoodToldBeforeSleepBelongsToTheDayThatStillLasts(t *testing.T) {
 	told := time.Date(2026, 12, 15, 1, 30, 0, 0, zone)
 	log := func(args string) models.MealReport {
 		t.Helper()
-		forms := &openedForms{}
-		srv := httptest.NewServer(forms)
-		defer srv.Close()
-		tool := NewStatic()
-		FormScope{Core: coreclient.New(srv.URL), ChatID: 7, Desk: &Desk{}, Told: told, Today: "2026-12-14", Now: func() time.Time { return told.Add(time.Minute) }}.addMeal(tool)
-		if _, err := logMeal(t, tool, args); err != nil {
+		k := &kitchen{}
+		tool := mealDesk(t, k, &nutritionist{}, func(s *Scope) {
+			s.Told, s.Today, s.Now = told, "2026-12-14", func() time.Time { return told.Add(time.Minute) }
+		})
+		if _, err := do(t, tool, "log_meal", args); err != nil {
 			t.Fatalf("%s: %v", args, err)
 		}
-		return forms.meals()[0]
+		return k.last()
 	}
 	const food = `"items":[{"name":"плов","amount":""}]}`
 	for date, want := range map[string]string{"сегодня": "2026-12-14", "вчера": "2026-12-13", "позавчера": "2026-12-12", "2026-12-15": "2026-12-14", "2026-12-14": "2026-12-14", "2026-12-13": "2026-12-13"} {

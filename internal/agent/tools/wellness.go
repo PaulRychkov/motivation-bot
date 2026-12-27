@@ -701,7 +701,7 @@ func (w *Wellness) addBody(s *Static) {
 			}
 			at, day := w.now(), w.today().Format(isoDay)
 			if strings.TrimSpace(in.Date) != "" || strings.TrimSpace(in.Time) != "" {
-				scope := FormScope{Now: w.now, Today: day}
+				scope := Scope{Now: w.now, Today: day}
 				moment, err := scope.moment(in.Date, firstText(in.Time, "12:00"))
 				if err != nil {
 					return "", err
@@ -859,9 +859,9 @@ func (w *Wellness) saveGoal(ctx context.Context, args json.RawMessage) (string, 
 
 func (w *Wellness) addCommon(s *Static) {
 	s.Add("delete_record",
-		"Удалить запись о тренировке, еде, весе или цели по её номеру. Только лишнюю или ошибочную.",
+		"Удалить запись о тренировке, весе или цели по её номеру. Только лишнюю или ошибочную. Еду удаляет edit_meal.",
 		obj(map[string]any{
-			"kind":   enumProp([]string{tasksclient.RecordWorkout, tasksclient.RecordMeal, tasksclient.RecordBody, "goal"}, ""),
+			"kind":   enumProp([]string{tasksclient.RecordWorkout, tasksclient.RecordBody, "goal"}, ""),
 			"record": prop("string", "номер записи, например #1a2b3c4d"),
 		}, "kind", "record"),
 		func(ctx context.Context, args json.RawMessage) (string, error) {

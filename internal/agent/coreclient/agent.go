@@ -155,6 +155,18 @@ func (c *Client) DraftMeal(ctx context.Context, chatID int64, in models.FormOpen
 	return out, err
 }
 
+func (c *Client) SaveWorkout(ctx context.Context, chatID int64, in models.WorkoutTold) (models.WorkoutSaved, error) {
+	var out models.WorkoutSaved
+	err := c.ask(ctx, c.patient, http.MethodPost, fmt.Sprintf("/internal/v1/workouts/%d", chatID), in, &out)
+	return out, err
+}
+
+func (c *Client) MoveWorkout(ctx context.Context, chatID int64, in models.WorkoutMove) (models.WorkoutSaved, error) {
+	var out models.WorkoutSaved
+	err := c.ask(ctx, c.patient, http.MethodPost, fmt.Sprintf("/internal/v1/workouts/%d/move", chatID), in, &out)
+	return out, err
+}
+
 func (c *Client) OpenEstimate(ctx context.Context, chatID int64, record string) (models.OpenEstimate, bool, error) {
 	var out struct {
 		Found    bool                `json:"found"`

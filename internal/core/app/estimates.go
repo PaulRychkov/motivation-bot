@@ -120,6 +120,24 @@ func recordedAs(it portion.Item) *models.Appraisal {
 	}
 }
 
+func asRecorded(it portion.Item) *models.MealItem {
+	out := &models.MealItem{Name: it.Name, Group: string(it.Group), State: string(it.State), Flags: it.Flags, Generic: it.Generic}
+	if told := it.Told; told != nil {
+		out.English, out.Brand, out.Amount, out.Addition, out.Cafe = told.English, told.Brand, told.Amount, told.Addition, told.Cafe
+		out.Label, out.Food, out.Generic = models.ProductLabel(told.Label), told.Query, told.Generic
+	}
+	if it.Appraised() {
+		out.Appraisal = recordedAs(it)
+		return out
+	}
+	out.Appraisal = &models.Appraisal{
+		Grams: it.Grams.Mid, Low: it.Grams.Low, High: it.Grams.High,
+		Kcal: it.Per100[portion.Kcal], Protein: it.Per100[portion.Protein], Fat: it.Per100[portion.Fat], Carbs: it.Per100[portion.Carbs], Fiber: it.Per100[portion.Fiber],
+		Why: it.Basis, Weighed: it.Evidence.Stated(),
+	}
+	return out
+}
+
 func (a *App) estimator(ctx context.Context, chatID int64, skip string, before time.Time) (*portion.Estimator, error) {
 	tables, err := portion.DefaultTables()
 	if err != nil {
@@ -282,6 +300,7 @@ func mealLines(items []portion.Item) []models.MealLine {
 		if it.Told != nil {
 			line.Label, line.Cafe = models.ProductLabel(it.Told.Label), it.Told.Cafe
 		}
+		line.Item = asRecorded(it)
 		out = append(out, line)
 	}
 	return out
@@ -549,7 +568,7 @@ func (a *App) openedMeal(ctx context.Context, chatID int64, token string) (model
 		if err != nil {
 			return models.FormCard{}, false, err
 		}
-		card.Answer = meal.Answer()
+		card.Answer, card.Record = meal.Answer(), meal.Record
 		return card, true, nil
 	}
 	return models.FormCard{}, false, nil

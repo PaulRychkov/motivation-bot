@@ -10,7 +10,7 @@ import (
 
 	bot "github.com/PaulRychkov/motivation-bot"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/helper"
-	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
+	"github.com/PaulRychkov/motivation-bot/internal/agent/prompts"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/skills"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/tools"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/worklog"
@@ -39,25 +39,6 @@ func TestDialogSourcesGiveFullToolset(t *testing.T) {
 	for _, d := range tools.NewCombined(bare.dialogSources(1, bare.hoursIn("", models.DaySnapshot{}))...).Definitions(context.Background()) {
 		if strings.HasPrefix(d.Function.Name, "tasks_") || strings.HasPrefix(d.Function.Name, "pomodoro_") || strings.HasPrefix(d.Function.Name, "study_") {
 			t.Fatalf("без адресов сервисов их инструменты не нужны: %s", d.Function.Name)
-		}
-	}
-}
-
-func TestEditingIsOfferedOnlyWhenThereIsSomethingToEdit(t *testing.T) {
-	deleted := time.Now()
-	cases := []struct {
-		name    string
-		history []models.DialogMessage
-		want    bool
-	}{
-		{"пусто", nil, false},
-		{"только Павел", []models.DialogMessage{{Role: models.RoleUser}}, false},
-		{"сообщение бота удалено", []models.DialogMessage{{Role: models.RoleAssistant, DeletedAt: &deleted}}, false},
-		{"бот писал", []models.DialogMessage{{Role: models.RoleUser}, {Role: models.RoleAssistant}}, true},
-	}
-	for _, c := range cases {
-		if got := wrote(c.history); got != c.want {
-			t.Fatalf("%s: %v", c.name, got)
 		}
 	}
 }
@@ -102,24 +83,20 @@ func TestEveryToolAndSkillIsDescribedInRussianInTheWorkLog(t *testing.T) {
 	for _, file := range files {
 		skillNames = append(skillNames, strings.TrimSuffix(file, ".md"))
 	}
-	s := &Service{TasksBase: "http://tasks", PomodoroBase: "http://pomodoro", Skills: library, Knowledge: knowledge, Research: tools.NewResearch("")}
-	accept := func(string) error { return nil }
-	source := s.dialogTools(tools.FormScope{ChatID: 1}, s.hoursIn("Europe/Moscow", models.DaySnapshot{}), accept)
-	var defs []openrouter.Tool
-	box := library.Box(source)
-	defs = append(defs, box.Definitions(context.Background())...)
+	s := &Service{TasksBase: "http://tasks", PomodoroBase: "http://pomodoro", Skills: library, Knowledge: knowledge, Research: tools.NewResearch(""), Prompts: prompts.New("", bot.PromptsFS, Fallbacks)}
+	s.Cfg.LLMHelperModel = "small"
+	box := s.dialogTools(tools.Scope{ChatID: 1}, s.hoursIn("Europe/Moscow", models.DaySnapshot{}), true, &attempt{})
 	for _, name := range skillNames {
-		if _, _, err := box.Execute(context.Background(), skills.OpenTool, json.RawMessage(`{"name":"`+name+`"}`)); err != nil {
-			t.Fatal(err)
+		if text, _, err := box.Execute(context.Background(), skills.OpenTool, json.RawMessage(`{"name":"`+name+`"}`)); err != nil || text == "" {
+			t.Fatal(name, err)
 		}
 	}
-	defs = append(defs, box.Definitions(context.Background())...)
-	defs = append(defs, (&helper.Helper{}).Source().Definitions(context.Background())...)
+	defs := box.Definitions(context.Background())
 	seen := map[string]bool{}
 	for _, d := range defs {
 		seen[d.Function.Name] = true
 	}
-	for _, name := range []string{skills.OpenTool, "get_day_report", "ask_choice", "edit_message", "tasks_create_task", "pomodoro_start", "log_meal", helper.Tool} {
+	for _, name := range []string{skills.OpenTool, "get_day_report", "ask_choice", "edit_message", "tasks_create_task", "pomodoro_start", "log_meal", "edit_meal", "save_workout", "move_workout", "web_search", "look_at_photo", helper.Tool} {
 		if !seen[name] {
 			t.Fatalf("в наборе нет инструмента %s, проверка ничего не стоит", name)
 		}

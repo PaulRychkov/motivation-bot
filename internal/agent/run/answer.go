@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,131 +11,144 @@ import (
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 
+	"github.com/PaulRychkov/motivation-bot/internal/agent/appraise"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/gate"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/react"
-	"github.com/PaulRychkov/motivation-bot/internal/agent/skills"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/tools"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/transcript"
-	"github.com/PaulRychkov/motivation-bot/internal/agent/worklog"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
+	"github.com/PaulRychkov/motivation-bot/internal/texts"
 )
 
 const (
-	stepsPerAttempt = 14
-	dialogInGate    = 20
-	saidInCheck     = 40
-	outputKept      = 1500
-	effectKept      = 5000
-	inputKept       = 400
-	effectInPrompt  = 400
-	ordersRecalled  = 6
-	recalledKept    = 900
-	recalledBudget  = 6000
-	askedPrefix     = "Вопрос Павлу кнопками: "
-	doneWord        = "готово"
-	answeredLate    = 10 * time.Minute
+	stepsPerAttempt = 24
+	outputForModel  = 12000
+	inputKept       = 6000
+	draftKept       = 1500
+	dialogInGate    = 16
+	ordersRecalled  = 25
 	saidInAppraisal = 12
 	saidBefore      = 40 * time.Hour
-	stillUnanswered = "[ответа на эти слова Павла ещё не было, ответь на них сейчас, с учётом всего, что написано выше]\n"
+
+	stillUnanswered = "[ответа на эти слова ещё не было]\n"
+	questionDraft   = "(вопрос кнопками) "
+	doneWord        = "готово"
+
+	cutShortText = "Довести это до конца не получилось. %s"
+	doneList     = " Сделано: %s."
 )
 
-var asking = map[string]bool{"ask_choice": true, "ask_workout": true, "show_dishes": true}
+var showing = map[string]bool{tools.ChoiceTool: true, "show_dishes": true, "show_workout_form": true}
 
 type turn struct {
 	service *Service
 	attempt *attempt
-	desk    *tools.Desk
 	keeper  *gate.Keeper
-	box     *skills.Box
-	work    gate.Work
+	model   string
 	reply   reply
-	said    string
-
-	model  string
-	listed listing
-	words  reading
-	days   string
+	shown   bool
 }
 
 func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 	loc := location(a.profile.Timezone)
-	asked := strings.TrimSpace(strings.Join(a.order.Said, "\n"))
-	photos := s.describePhotos(ctx, a.run, a.order.Attachments, asked)
+	history, recent := s.dialogBefore(ctx, a), s.turnsBefore(ctx, a)
+	s.lookAtNew(ctx, a)
+	known := s.knownNow(ctx, a, toldAt(a.order, history).In(loc))
 
+	engine := *s.Engine
+	engine.MaxIterations, engine.MaxToolOutput = max(engine.MaxIterations, stepsPerAttempt), outputForModel
+	if a.order.Attempts%2 == 1 && s.Cfg.LLMFallbackModel != "" {
+		engine.Model = s.Cfg.LLMFallbackModel
+	}
+	t := &turn{service: s, attempt: a, model: engine.Model}
+	t.keeper = &gate.Keeper{
+		Ask: t.ask, Model: s.Cfg.LLMCheckModel, Prompt: s.Prompts.Get("judge"),
+		Order: a.order, Dialog: transcript.Text(history, loc, dialogInGate), State: known.text, Before: calledBefore(recent),
+	}
+	src := s.dialogTools(t.scope(history, known), known.hours, engine.Model != s.Cfg.LLMHelperModel, a)
+	_, err := engine.RunHooked(ctx, src, s.conversation(ctx, a, history, recent, known), react.Hooks{
+		Step:  func(step react.Step) { t.take(ctx, step) },
+		Gate:  t.rule,
+		Stale: func() bool { return s.lanes.interrupted(a.chatID) },
+	})
+	var unfulfilled *react.Unfulfilled
+	if errors.As(err, &unfulfilled) && ctx.Err() == nil {
+		return t.cutShort(unfulfilled.Reasons), nil
+	}
+	return t.reply, err
+}
+
+func (s *Service) dialogBefore(ctx context.Context, a *attempt) []models.DialogMessage {
 	history, err := s.Core.SearchDialog(ctx, a.chatID, models.DialogQuery{Limit: historyFetched})
 	if err != nil {
 		s.Log.Warn("история диалога недоступна", zap.Error(err))
 	}
 	if len(history) == 0 {
-		history = []models.DialogMessage{{Role: models.RoleUser, Content: &asked, CreatedAt: s.now()}}
+		asked := saidIn(a.order)
+		history = []models.DialogMessage{{Role: models.RoleUser, Content: &asked, CreatedAt: a.order.CreatedAt}}
 	}
-	notes, err := s.Core.Notes(ctx)
-	if err != nil {
-		s.Log.Warn("заметки недоступны", zap.Error(err))
-	}
+	return history
+}
+
+func saidIn(order models.Order) string { return strings.TrimSpace(strings.Join(order.Said, "\n")) }
+
+func (s *Service) turnsBefore(ctx context.Context, a *attempt) []models.Order {
 	recent, err := s.Core.RecentOrders(ctx, a.chatID, ordersRecalled)
 	if err != nil {
 		s.Log.Warn("прошлые ходы недоступны", zap.Error(err))
 	}
-	earlier := recalled(recent, a.order, loc)
-	data := s.dayData(ctx, a.chatID)
-	matter := s.openMatter(ctx, a.chatID, loc)
-	told := toldAt(a.order, history).In(loc)
-	day := livedOn(data.day, told)
-	hours := s.hoursIn(a.profile.Timezone, data.day)
-	clock := hours.now
+	return slices.DeleteFunc(recent, func(o models.Order) bool { return o.ID == a.order.ID })
+}
 
-	t := &turn{
-		service: s, attempt: a, desk: &tools.Desk{}, said: transcript.Text(hisOwn(history), loc, saidInCheck),
-		days: "Когда Павел писал последние слова, " + namedDays(day) + ": до сна у него продолжается прежний день, даже после полуночи.",
+func calledBefore(recent []models.Order) []models.ToolCall {
+	var out []models.ToolCall
+	for _, o := range recent {
+		for _, c := range o.Calls {
+			if !c.Failed {
+				out = append(out, c)
+			}
+		}
 	}
-	engine := *s.Engine
-	engine.MaxIterations = max(engine.MaxIterations, stepsPerAttempt)
-	if a.order.Attempts%2 == 1 && s.Cfg.LLMFallbackModel != "" {
-		engine.Model = s.Cfg.LLMFallbackModel
-	}
-	t.model = engine.Model
+	slices.SortStableFunc(out, func(a, b models.ToolCall) int { return a.At.Compare(b.At) })
+	return out
+}
 
-	source := s.dialogTools(tools.FormScope{
-		Core: s.Core, Tasks: s.TasksBase, ChatID: a.chatID, Channel: a.order.Channel, RunID: a.run.ID(), Photos: a.order.Attachments,
-		Now: clock, Told: told, Today: day, Desk: t.desk, MayAsk: t.mayAsk, ReadFood: t.readWords, ReadWays: t.readWays, CheckMeal: t.checkList, Appraise: t.appraise,
-		Said: saidBy(history, asked), Asked: asked, Earlier: transcript.Text(saidShortlyBefore(history, a.order, told), loc, saidInAppraisal), Brands: s.Brands, Place: a.profile.Timezone, Log: s.Log,
-	}, hours, editing(wrote(history)))
-	if s.Cfg.LLMHelperModel != "" && s.Cfg.LLMHelperModel != engine.Model {
-		source = tools.NewCombined(source, s.helper(a, hours).Source())
+func (s *Service) conversation(ctx context.Context, a *attempt, history []models.DialogMessage, recent []models.Order, known knowledge) []openrouter.Message {
+	notes, err := s.Core.Notes(ctx)
+	if err != nil {
+		s.Log.Warn("заметки недоступны", zap.Error(err))
 	}
-
-	box := s.Skills.Box(source)
-	t.box = box
-	box.OnOpen = func(skill, tool string) {
-		a.run.Step(skillStep(skill, "открылся сам, когда понадобился инструмент «"+worklog.Tool(tool, "", "", "").Title+"»"))
+	talk := transcript.Conversation(history, recent, a.order, known.at.Location())
+	if last := talk[len(talk)-1].Role; last != models.RoleUser && last != "tool" {
+		talk = append(talk, openrouter.Message{Role: models.RoleUser, Content: stillUnanswered + saidIn(a.order)})
 	}
+	asked := lastSaid(talk)
+	talk[asked].Content += replyNote(history, a.order.ReplyTo)
+	state := openrouter.Message{Role: "system", Content: strings.TrimSpace(known.text)}
+	system := openrouter.Message{Role: "system", Content: s.buildSystemPrompt(a.profile, notes, a.created)}
+	return slices.Concat([]openrouter.Message{system}, talk[:asked], []openrouter.Message{state}, talk[asked:])
+}
 
-	plan, journal, body := renderDay(data.day, data.dayErr == nil), renderJournal(data.journal, data.jourErr), s.bodyContext(ctx, hours)
-	seen := body + plan + journal + matter + dateContext(clock(), livedOn(data.day, clock())) + toldContext(told, clock(), day)
-	system := s.buildSystemPrompt(a.profile, notes, a.created) + seen + foundEarlier(earlier) + alreadyDone(a.order.Effects)
-	msgs := append([]openrouter.Message{{Role: "system", Content: system}}, transcript.Messages(history, loc, historyLimit)...)
-	if msgs[len(msgs)-1].Role != models.RoleUser {
-		msgs = append(msgs, openrouter.Message{Role: models.RoleUser, Content: stillUnanswered + asked})
+func lastSaid(talk []openrouter.Message) int {
+	for i := len(talk) - 1; i > 0; i-- {
+		if talk[i].Role == models.RoleUser {
+			return i
+		}
 	}
-	msgs[len(msgs)-1].Content += replyNote(history, a.order.ReplyTo) + photos
+	return 0
+}
 
-	t.work.Effects = slices.Clone(a.order.Effects)
-	t.keeper = &gate.Keeper{
-		Ask: t.ask, Model: s.Cfg.LLMCheckModel, Prompt: s.Prompts.Get("judge"),
-		Order: a.order, Dialog: transcript.Text(history, loc, dialogInGate), Earlier: earlier, Food: matter, Days: t.days,
+func (t *turn) scope(history []models.DialogMessage, known knowledge) tools.Scope {
+	s, a := t.service, t.attempt
+	asked := saidIn(a.order)
+	return tools.Scope{
+		Core: s.Core, Tasks: s.TasksBase, ChatID: a.chatID, Channel: a.order.Channel, RunID: a.run.ID(), Order: a.order.ID,
+		Now: known.hours.now, Told: known.told, Today: known.day, Place: a.profile.Timezone, Log: s.Log,
+		Said: saidBy(history, asked), Asked: asked, Earlier: transcript.Text(saidShortlyBefore(history, a.order, known.told), known.at.Location(), saidInAppraisal),
+		Attached: photosIn(history, a.order.Attachments), Recognized: func() string { return seenOnPhotos(a.order.Calls) },
+		Brands: s.Brands, Appraise: t.appraise, MayAsk: t.mayAsk,
 	}
-
-	ahead, stop := context.WithCancel(ctx)
-	defer t.words.ahead.Wait()
-	defer stop()
-	_, err = engine.RunHooked(ctx, box, msgs, react.Hooks{
-		Step:  func(step react.Step) { t.take(ctx, step); t.readAhead(ahead, step) },
-		Gate:  t.rule,
-		Stale: func() bool { return s.lanes.interrupted(a.chatID) },
-	})
-	return t.reply, err
 }
 
 func toldAt(order models.Order, history []models.DialogMessage) time.Time {
@@ -147,68 +161,33 @@ func toldAt(order models.Order, history []models.DialogMessage) time.Time {
 	return told
 }
 
+func hisOwn(history []models.DialogMessage) []models.DialogMessage {
+	var out []models.DialogMessage
+	for _, m := range history {
+		if m.Role == models.RoleUser && m.DeletedAt == nil {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
 func saidShortlyBefore(history []models.DialogMessage, order models.Order, told time.Time) []models.DialogMessage {
 	return slices.DeleteFunc(hisOwn(history), func(m models.DialogMessage) bool {
 		return m.CreatedAt.Before(told.Add(-saidBefore)) || slices.Contains(order.Said, m.Text())
 	})
 }
 
-func recalled(orders []models.Order, current models.Order, loc *time.Location) string {
-	var b strings.Builder
-	left := recalledBudget
-	for _, o := range orders {
-		if o.ID == current.ID {
-			continue
-		}
-		asked := clipped(strings.Join(strings.Fields(strings.Join(o.Said, " ")), " "), inputKept)
-		for _, e := range o.Effects {
-			if slices.ContainsFunc(current.Effects, func(c models.OrderEffect) bool { return c.Tool == e.Tool && c.At.Equal(e.At) }) {
-				continue
-			}
-			line := fmt.Sprintf("- %s, на слова «%s», %s: %s\n", e.At.In(loc).Format("02.01 15:04"), asked, e.Tool, clipped(e.Output, recalledKept))
-			if left -= len([]rune(line)); left < 0 {
-				return b.String()
-			}
-			b.WriteString(line)
-		}
-	}
-	return b.String()
-}
-
-func foundEarlier(lines string) string {
-	if lines == "" {
-		return ""
-	}
-	return "\n\n## Найдено твоими инструментами раньше в этом разговоре\nЭто уже известные тебе данные: отвечай по ним, когда Павел спрашивает о том же, и не говори, что данных нет, если они здесь есть.\n" + lines
-}
-
-func alreadyDone(effects []models.OrderEffect) string {
-	if len(effects) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	b.WriteString("\n\n## Уже сделано инструментами по этим словам Павла, не повторяй\n")
-	for _, e := range effects {
-		b.WriteString("- " + e.Tool + ": " + clipped(e.Output, effectInPrompt) + "\n")
-	}
-	return b.String()
-}
-
-func editing(wroteBefore bool) func(string) error {
-	if !wroteBefore {
-		return nil
-	}
-	return func(string) error { return nil }
-}
-
 func (t *turn) ask(ctx context.Context, purpose string, req openrouter.ChatRequest) (openrouter.Message, error) {
 	return t.service.ask(ctx, t.attempt.run, purpose, req)
 }
 
-func (t *turn) mayAsk(ctx context.Context, _, question string) error {
-	work := t.work
-	work.Asking = true
-	ruling, err := t.keeper.Rule(ctx, work, askedPrefix+question)
+func (t *turn) appraise(ctx context.Context, sheet appraise.Sheet) ([]appraise.Portion, error) {
+	appraiser := appraise.Appraiser{Ask: t.ask, Model: t.model, Prompt: t.service.Prompts.Get("appraise"), Place: t.attempt.profile.Timezone, Log: t.service.Log}
+	return appraiser.Appraise(ctx, sheet)
+}
+
+func (t *turn) mayAsk(ctx context.Context, question string) error {
+	ruling, err := t.keeper.Rule(ctx, t.attempt.order.Calls, questionDraft+question)
 	if err != nil {
 		return fmt.Errorf("вопрос не показан: %w", err)
 	}
@@ -231,53 +210,68 @@ func (t *turn) take(ctx context.Context, step react.Step) {
 	if step.Kind != react.StepTool {
 		return
 	}
-	if step.Error != "" {
-		t.work.Failed = append(t.work.Failed, gate.Failure{Tool: step.Name, Title: worklog.Tool(step.Name, step.Input, "", "").Title, Why: clipped(step.Error, inputKept)})
-		return
+	call := models.ToolCall{
+		Tool: step.Name, Input: clipped(step.Input, inputKept), Output: step.Output, Failed: step.Error != "",
+		Read: tools.ActionLabel(step.Name) == "", At: step.Started.UTC(),
 	}
-	s.recordWrite(t.attempt.chatID, step)
-	switch {
-	case asking[step.Name]:
-		t.reply.waiting = true
-	case tools.ActionLabel(step.Name) != "":
-		t.changed(ctx, step)
-	default:
-		t.work.Reads = append(t.work.Reads, step.Name+" "+clipped(step.Input, inputKept)+": "+clipped(step.Output, outputKept))
+	if call.Failed {
+		call.Output = step.Error
+	} else {
+		s.recordWrite(t.attempt.chatID, step)
+		t.shown = t.shown || showing[step.Name]
+		t.reply.waiting = t.reply.waiting || step.Name == tools.ChoiceTool
 	}
-	t.work.Shown = t.desk.Cards()
-}
-
-func (t *turn) changed(ctx context.Context, step react.Step) {
-	effect := models.OrderEffect{Tool: step.Name, Input: clipped(step.Input, inputKept), Output: clipped(step.Output, effectKept), At: step.Started.UTC()}
-	t.work.Effects = append(t.work.Effects, effect)
-	t.attempt.order.Effects = append(t.attempt.order.Effects, effect)
-	t.service.keep(context.WithoutCancel(ctx), t.attempt)
+	t.attempt.order.Calls = append(t.attempt.order.Calls, call)
+	s.keep(context.WithoutCancel(ctx), t.attempt)
 }
 
 func (t *turn) rule(ctx context.Context, draft string) (react.Ruling, error) {
-	if t.reply.waiting {
-		return react.Ruling{Pass: true}, nil
-	}
 	text := transcript.Once(transcript.Strip(draft))
-	if len(t.work.Shown) > 0 && saysDone(text) {
+	if saysDone(text) {
 		text = ""
 	}
-	ruling, err := t.keeper.Rule(ctx, t.work, text)
+	if text == "" && t.shown {
+		return react.Ruling{Pass: true}, nil
+	}
+	ruling, err := t.keeper.Rule(ctx, t.attempt.order.Calls, text)
 	if err != nil {
 		return react.Ruling{}, err
 	}
 	if ruling.Passed() {
-		t.reply = reply{text: ruling.Text, permit: ruling.Permit}
+		t.reply.text, t.reply.permit = ruling.Text, ruling.Permit
 		return react.Ruling{Pass: true, Text: ruling.Text}, nil
 	}
 	if text != "" && !slices.Contains(t.attempt.order.Rejected, text) {
-		t.attempt.order.Rejected = append(t.attempt.order.Rejected, clipped(text, outputKept))
+		t.attempt.order.Rejected = append(t.attempt.order.Rejected, clipped(text, draftKept))
 	}
 	return react.Ruling{Note: gate.Note(ruling), Reasons: ruling.Reasons}, nil
 }
 
 func saysDone(text string) bool {
 	return strings.Trim(strings.ToLower(text), " .!…*\n") == doneWord
+}
+
+func (t *turn) cutShort(reasons []string) reply {
+	why := strings.TrimSpace(strings.Join(reasons, " "))
+	if why == "" {
+		why = timeRanOut
+	}
+	text := fmt.Sprintf(cutShortText, texts.Capitalize(strings.TrimRight(why, ". "))+".")
+	if done := changes(t.attempt.order.Calls); len(done) > 0 {
+		text += fmt.Sprintf(doneList, strings.Join(done, ", "))
+	}
+	passed := gate.Pass(t.attempt.order, text, heldNeed)
+	return reply{text: passed.Text, permit: passed.Permit, waiting: t.reply.waiting}
+}
+
+func changes(calls []models.ToolCall) []string {
+	var out []string
+	for _, c := range calls {
+		if label := tools.ActionLabel(c.Tool); label != "" && !c.Failed && !slices.Contains(out, label) {
+			out = append(out, label)
+		}
+	}
+	return out
 }
 
 func (s *Service) again(values map[string]any) {

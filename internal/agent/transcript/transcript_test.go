@@ -34,7 +34,7 @@ func TestEveryMessageCarriesItsTimeAndNumber(t *testing.T) {
 	photo.Attachments = datatypes.JSON(`["1a2b3c4d-0000-4000-8000-000000000001"]`)
 	calls := models.DialogMessage{Role: models.RoleAssistant, ToolCalls: datatypes.JSON(`[{}]`)}
 
-	got := Messages([]models.DialogMessage{
+	got := Conversation([]models.DialogMessage{
 		said(models.RoleAssistant, models.OriginBackground, "Доброе утро", "2026-12-14 08:00"),
 		calls,
 		said(models.RoleTool, models.OriginDialog, "{}", "2026-12-14 08:01"),
@@ -43,14 +43,14 @@ func TestEveryMessageCarriesItsTimeAndNumber(t *testing.T) {
 		edited,
 		said(models.RoleUser, models.OriginButton, "Да", "2026-12-14 12:00"),
 		photo,
-	}, zone, 30)
+	}, nil, models.Order{}, zone)
 	want := []string{
 		"user " + opening,
 		"assistant [14.12 08:00 #1a2b3c4d бот написал сам] Доброе утро",
 		"user [14.12 10:45 #1a2b3c4d] Сейчас работа стартанула",
 		"assistant [14.12 10:50 #1a2b3c4d исправлено 10:55] Зал был 09:45–10:21.",
 		"user [14.12 12:00 #1a2b3c4d нажата кнопка] Да",
-		"user [14.12 13:10 #1a2b3c4d фото: 1] ",
+		"user [14.12 13:10 #1a2b3c4d фото #1a2b3c4d] ",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("%d messages, want %d: %+v", len(got), len(want), got)
@@ -62,13 +62,45 @@ func TestEveryMessageCarriesItsTimeAndNumber(t *testing.T) {
 	}
 }
 
-func TestOnlyTheRecentMessagesStay(t *testing.T) {
+func TestTheWindowMovesInStepsSoThatThePromptStaysTheSame(t *testing.T) {
 	var history []models.DialogMessage
-	for i := 0; i < 50; i++ {
-		history = append(history, said(models.RoleUser, models.OriginDialog, "в", "2026-12-14 10:00"), said(models.RoleAssistant, models.OriginDialog, "о", "2026-12-14 10:00"))
+	first := map[string]bool{}
+	for i := range 90 {
+		m := said(models.RoleUser, models.OriginDialog, "слова", "2026-12-14 10:00")
+		m.ID[0], m.CreatedAt = byte(i), m.CreatedAt.Add(time.Duration(i)*time.Minute)
+		history = append(history, m)
+		if i < 60 {
+			continue
+		}
+		got := Conversation(history, nil, models.Order{}, zone)
+		if len(got) < windowLeast || len(got) > windowMost {
+			t.Fatalf("%d messages after %d", len(got), i)
+		}
+		first[got[0].Content] = true
 	}
-	if got := Messages(history, zone, 30); len(got) != 30 || got[0].Role != models.RoleUser {
-		t.Fatalf("%d messages, the first is %s", len(got), got[0].Role)
+	if len(first) > 6 {
+		t.Errorf("the window started at %d different places in 30 messages", len(first))
+	}
+}
+
+func TestToolCallsStandBetweenTheMessagesInTheirOrder(t *testing.T) {
+	asked, answered := said(models.RoleUser, "", "съел рис", "2026-12-14 10:00"), said(models.RoleAssistant, "", "Записал", "2026-12-14 10:02")
+	again := said(models.RoleUser, "", "риса было больше", "2026-12-14 10:05")
+	past := models.Order{ID: uuid.New(), Calls: []models.ToolCall{{Tool: "log_meal", Input: `{"items":[]}`, Output: strings.Repeat("я", callKept+10), At: asked.CreatedAt.Add(time.Minute)}}}
+	current := models.Order{ID: uuid.New(), Calls: []models.ToolCall{{Tool: "edit_meal", Input: "не JSON", Output: "записи нет", Failed: true, At: again.CreatedAt.Add(time.Second)}}}
+	got := Conversation([]models.DialogMessage{asked, answered, again}, []models.Order{current, past}, current, zone)
+	var roles []string
+	for _, m := range got {
+		roles = append(roles, m.Role)
+	}
+	if strings.Join(roles, " ") != "user assistant tool assistant user assistant tool" {
+		t.Fatalf("%v", roles)
+	}
+	if got[1].ToolCalls[0].Function.Name != "log_meal" || got[2].ToolCallID != got[1].ToolCalls[0].ID || len([]rune(got[2].Content)) != callKept+1 {
+		t.Errorf("the past call: %+v", got[1:3])
+	}
+	if got[5].ToolCalls[0].Function.Arguments != `{"text":"не JSON"}` || got[6].Content != failedPrefix+"записи нет" {
+		t.Errorf("the failed call: %+v", got[5:])
 	}
 }
 

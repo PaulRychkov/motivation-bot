@@ -214,3 +214,8 @@ func decodeWindows1251(body []byte) string {
 	}
 	return b.String()
 }
+
+func (f *Finder) Page(ctx context.Context, address string) (title, text string, err error) {
+	got, err := f.fetchPage(ctx, address)
+	return got.name, got.text, err
+}

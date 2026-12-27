@@ -110,21 +110,28 @@ func TestASkippedGroupLeavesTheWholePlan(t *testing.T) {
 
 func TestWorkoutIsFilledFromWords(t *testing.T) {
 	w := bicepsDay()
-	w.Fill("бицепс", 6, []Exercise{{Name: "молотки", Weight: 14}, {Name: "Паук", Sets: 2, Weight: 25, Reps: 12}})
-	w.Fill("Шея", 2, nil)
+	w.Fill(Group{Name: "бицепс", Sets: 6, Exercises: []Exercise{{Name: "молотки", Weight: 14}, {Name: "Паук", Sets: 2, Weight: 25, Reps: 12, Partial: true}}})
+	w.Fill(Group{Name: "Шея", Sets: 2})
+	w.Fill(Group{Name: "Грудь", Partial: true, Exercises: []Exercise{{Name: "Жим лёжа", BySet: []Set{{Weight: 60, Reps: 12, Kind: "warmup"}, {Weight: 105, Reps: 2, Kind: "max"}}}}})
 	w.Show()
 	b := w.group("Бицепс")
-	if len(b.Exercises) != 3 || b.Total() != 6 || b.Planned != 6 || b.Exercises[0].Name != "Паук" {
+	if len(b.Exercises) != 3 || b.Total() != 6 || b.Planned != 6 || b.Exercises[0].Name != "Паук" || !b.Exercises[0].Partial {
 		t.Errorf("biceps %+v", b)
 	}
-	if strings.Join(w.Picked, ",") != "Бицепс,Шея" || w.group("Шея").Total() != 2 {
+	if done := b.DoneExercises(); len(done) != 2 || done[1].Sets != 0 || done[1].Reps != 0 {
+		t.Errorf("sets nobody told: %+v", done)
+	}
+	if text := w.View().Text; !strings.Contains(text, "60×12 разм., 105×2 макс.") || !strings.Contains(text, "Молотки: 14 кг") && !strings.Contains(text, "молотки: 14 кг") {
+		t.Errorf("the card\n%s", text)
+	}
+	if strings.Join(w.Picked, ",") != "Бицепс,Шея,Грудь" || w.group("Шея").Total() != 2 {
 		t.Errorf("picked %v", w.Picked)
 	}
 }
 
 func TestStatedSetsStayWhenOnlyOneExerciseIsNamed(t *testing.T) {
 	w := bicepsDay()
-	w.Fill("Бицепс", 6, []Exercise{{Name: "Паук", Sets: 3, Weight: 14, Reps: 12}})
+	w.Fill(Group{Name: "Бицепс", Sets: 6, Exercises: []Exercise{{Name: "Паук", Sets: 3, Weight: 14, Reps: 12}}})
 	w.Show()
 	b := w.group("Бицепс")
 	if b.Total() != 6 || len(b.DoneExercises()) != 1 || b.DoneExercises()[0].Sets != 3 {

@@ -99,6 +99,10 @@ func (t *Tables) Split(line Line) []Line {
 func (t *Tables) SplitAll(lines []Line) []Line {
 	out := make([]Line, 0, len(lines))
 	for _, line := range lines {
+		if line.Appraisal.usable() {
+			out = append(out, line)
+			continue
+		}
 		out = append(out, t.Split(line)...)
 	}
 	return out

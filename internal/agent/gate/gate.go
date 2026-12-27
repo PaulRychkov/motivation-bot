@@ -2,63 +2,39 @@ package gate
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 
-	"github.com/PaulRychkov/motivation-bot/internal/agent/transcript"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
 const (
 	PurposeJudge = "Проверяю, выполнена ли просьба"
 
-	effectShown = 8000
-	readShown   = 500
-	readsShown  = 6
-	cardShown   = 1500
+	inputShown  = 1200
+	outputShown = 6000
+	shownInAll  = 30000
+	beforeInAll = 9000
+	beforeShown = 1500
+	quoteShown  = 500
 	saidShown   = 6
 
-	emptyReply   = "Ответа нет: ни текста, ни карточки."
-	wordlessFood = "К таблице еды нужен ответ словами: что записано или что изменилось, итог, где взята обычная порция вместо его слов, какие марки не нашлись в интернете."
-	notDone      = "Просьба Павла не выполнена."
-	onlyAsksBack = "Ответ только просит Павла самого назвать ошибку или подтвердить данные. Ответь по существу: что он сказал и что записано."
-	fulfilled    = "просьба Павла выполнена"
-	nothingDone  = "Инструменты ничего не меняли."
+	emptyReply  = "Ответа нет."
+	notDone     = "Просьба не выполнена."
+	fulfilled   = "просьба Павла выполнена"
+	nothingDone = "Инструменты не вызывались.\n"
+	failedMark  = " — НЕ ВЫПОЛНЕНО"
+	hiddenCalls = "(ещё вызовов раньше: %d)\n"
 )
 
-var foodTools = map[string]bool{"log_meal": true, "revise_meal": true}
-
-func AboutFood(tool string) bool { return foodTools[tool] }
-
-func (w Work) touchedFood() bool {
-	return slices.ContainsFunc(w.Effects, func(e models.OrderEffect) bool { return AboutFood(e.Tool) })
-}
-
-type Failure struct {
-	Tool  string
-	Title string
-	Why   string
-}
-
-type Work struct {
-	Effects []models.OrderEffect
-	Reads   []string
-	Failed  []Failure
-	Shown   []string
-	Asking  bool
-}
-
 type Keeper struct {
-	Ask     Ask
-	Model   string
-	Prompt  string
-	Order   models.Order
-	Dialog  string
-	Earlier string
-	Food    string
-	Days    string
+	Ask    Ask
+	Model  string
+	Prompt string
+	Order  models.Order
+	Dialog string
+	State  string
+	Before []models.ToolCall
 }
 
 type Ruling struct {
@@ -70,103 +46,84 @@ type Ruling struct {
 func (r Ruling) Passed() bool { return r.Permit != nil }
 
 type verdict struct {
-	AsksBack phrases `json:"asks_back"`
-	Done     bool    `json:"done"`
-	Missing  string  `json:"missing"`
+	Asks    string `json:"asks"`
+	False   string `json:"false"`
+	Done    bool   `json:"done"`
+	Missing string `json:"missing"`
 }
 
-type phrases []string
-
-func (p *phrases) UnmarshalJSON(raw []byte) error {
-	var one string
-	if json.Unmarshal(raw, &one) == nil {
-		*p = phrases{one}
-		return nil
-	}
-	return json.Unmarshal(raw, (*[]string)(p))
+func Pass(order models.Order, text, need string) Ruling {
+	text = strings.TrimSpace(text)
+	proof := models.Proof{Need: need, Quote: clip(text, quoteShown)}
+	return Ruling{Text: text, Permit: &models.Permit{Order: order.ID, Digest: models.TextDigest(text), Proofs: []models.Proof{proof}}}
 }
 
-func (k *Keeper) Rule(ctx context.Context, work Work, draft string) (Ruling, error) {
+func (k *Keeper) Rule(ctx context.Context, calls []models.ToolCall, draft string) (Ruling, error) {
 	draft = strings.TrimSpace(draft)
-	if draft == "" && len(work.Shown) == 0 {
+	if draft == "" {
 		return Ruling{Reasons: []string{emptyReply}}, nil
 	}
-	if draft == "" && work.touchedFood() {
-		return Ruling{Reasons: []string{wordlessFood}}, nil
-	}
-	got, err := askObject[verdict](ctx, k.Ask, k.Model, PurposeJudge, k.Prompt, k.matter(work, draft))
+	got, err := askObject[verdict](ctx, k.Ask, k.Model, PurposeJudge, k.Prompt, k.matter(calls, draft))
 	if err != nil {
 		return Ruling{}, fmt.Errorf("проверка ответа: %w", err)
 	}
 	if got.Done {
-		if !work.Asking {
-			for _, phrase := range got.AsksBack {
-				draft, _ = transcript.Without(draft, phrase)
-			}
-			if draft == "" && len(got.AsksBack) > 0 {
-				return Ruling{Reasons: []string{onlyAsksBack}}, nil
-			}
-		}
-		proof := models.Proof{Need: fulfilled, Quote: clip(draft, readShown)}
-		return Ruling{Text: draft, Permit: &models.Permit{Order: k.Order.ID, Digest: models.TextDigest(draft), Proofs: []models.Proof{proof}}}, nil
+		return Pass(k.Order, draft, fulfilled), nil
 	}
 	missing := strings.TrimSpace(got.Missing)
+	if missing == "" {
+		missing = strings.TrimSpace(got.False)
+	}
 	if missing == "" {
 		missing = notDone
 	}
 	return Ruling{Reasons: []string{missing}}, nil
 }
 
-func (k *Keeper) matter(work Work, draft string) string {
+func (k *Keeper) matter(calls []models.ToolCall, draft string) string {
 	var b strings.Builder
-	b.WriteString("## Переписка\n" + k.Dialog + "\n")
-	if k.Earlier != "" {
-		b.WriteString("\n## Найдено инструментами бота раньше в этом разговоре\n" + k.Earlier)
+	b.WriteString("## Что известно сейчас\n" + strings.TrimSpace(k.State) + "\n")
+	b.WriteString("\n## Переписка\n" + k.Dialog)
+	if len(k.Before) > 0 {
+		b.WriteString("\n## Что инструменты вернули в прошлых ходах\n" + callsText(k.Before, beforeInAll, beforeShown))
 	}
-	if k.Food != "" {
-		b.WriteString("\n" + strings.TrimSpace(k.Food) + "\n(состояние до этого ответа; что изменилось — в разделе «Сделано инструментами»)\n")
-	}
-	b.WriteString("\n## Новые слова Павла, на которые отвечает бот\n")
+	b.WriteString("\n## Слова Павла, на которые отвечает помощник\n")
 	said := k.Order.Said
 	if len(said) > saidShown {
 		said = said[len(said)-saidShown:]
 	}
 	b.WriteString(strings.TrimSpace(strings.Join(said, "\n")) + "\n")
-	if k.Days != "" {
-		b.WriteString("(" + k.Days + ")\n")
-	}
-	b.WriteString("\n## Сделано инструментами после этих слов\n")
-	if len(work.Effects) == 0 {
-		b.WriteString(nothingDone + "\n")
-	}
-	for _, e := range work.Effects {
-		fmt.Fprintf(&b, "- %s %s: %s\n", e.Tool, clip(e.Input, readShown), clip(e.Output, effectShown))
-	}
-	if len(work.Reads) > 0 {
-		b.WriteString("\n## Прочитано инструментами\n")
-		for _, r := range work.Reads[max(0, len(work.Reads)-readsShown):] {
-			b.WriteString("- " + clip(r, readShown) + "\n")
-		}
-	}
-	if len(work.Failed) > 0 {
-		b.WriteString("\n## Инструменты, которые не сработали\n")
-		for _, f := range work.Failed {
-			b.WriteString("- " + f.Title + ": " + f.Why + "\n")
-		}
-	}
-	for _, s := range work.Shown {
-		b.WriteString("\n## Карточка, которую Павел видит в чате\n" + clip(s, cardShown) + "\n")
-	}
-	b.WriteString("\n## Ответ бота\n")
-	if draft == "" {
-		b.WriteString("(только карточка, без текста)\n")
-	} else {
-		b.WriteString(draft + "\n")
-	}
+	b.WriteString("\n## Что сделали инструменты после этих слов\n" + callsText(calls, shownInAll, outputShown))
+	b.WriteString("\n## Черновик ответа\n" + draft + "\n")
 	return b.String()
 }
 
+func callsText(calls []models.ToolCall, inAll, each int) string {
+	if len(calls) == 0 {
+		return nothingDone
+	}
+	var parts []string
+	left, hidden := inAll, 0
+	for i := len(calls) - 1; i >= 0; i-- {
+		c, mark := calls[i], ""
+		if c.Failed {
+			mark = failedMark
+		}
+		part := fmt.Sprintf("- %s %s%s:\n%s\n", c.Tool, clip(c.Input, inputShown), mark, clip(c.Output, each))
+		if left -= len([]rune(part)); left < 0 && len(parts) > 0 {
+			hidden = i + 1
+			break
+		}
+		parts = append([]string{part}, parts...)
+	}
+	text := strings.Join(parts, "")
+	if hidden > 0 {
+		text = fmt.Sprintf(hiddenCalls, hidden) + text
+	}
+	return text
+}
+
 func Note(r Ruling) string {
-	return "Ответ не отправлен: он не выполняет просьбу Павла.\n- " + strings.Join(r.Reasons, "\n- ") +
-		"\nСделай недостающее, если нужно инструментами, и напиши новый ответ целиком. О проверке Павлу не пиши."
+	return "Черновик не отправлен. " + strings.Join(r.Reasons, " ") +
+		"\nСделай недостающее инструментами, если это возможно, и напиши новый ответ целиком. О проверке Павлу не пиши."
 }

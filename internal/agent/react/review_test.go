@@ -6,7 +6,6 @@ import (
 	"errors"
 	"slices"
 	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
@@ -65,7 +64,7 @@ func TestNothingLeavesWithoutThePassOfTheGate(t *testing.T) {
 		"right at once":            {[]openrouter.Message{said(right)}, right, []string{passedSummary}, false},
 		"held, then right":         {[]openrouter.Message{said("Не знаю."), call("look"), said(right)}, right, []string{heldSummary, passedSummary}, false},
 		"held three times":         {[]openrouter.Message{said("1"), said("2"), said("3"), said(right)}, right, []string{heldSummary, heldSummary, heldSummary, passedSummary}, false},
-		"never right":              {refusals, "", slices.Repeat([]string{heldSummary}, 9), true},
+		"never right":              {refusals, "", slices.Repeat([]string{heldSummary}, 5), true},
 		"the model is gone":        {[]openrouter.Message{said("Не знаю.")}, "", []string{heldSummary}, true},
 		"says it is ready already": {[]openrouter.Message{said("Не знаю."), said("ГОТОВО")}, "", []string{heldSummary, heldSummary}, true},
 	} {
@@ -122,24 +121,29 @@ func TestAnUnfulfilledTaskSaysWhatIsMissing(t *testing.T) {
 	}
 }
 
-func TestEverySecondRefusalStartsFromTheTaskAgain(t *testing.T) {
+func TestARefusedAnswerStaysInFrontOfTheModel(t *testing.T) {
 	looked := 0
 	llm := &scripted{answers: []openrouter.Message{call("look"), said("Первый отказ."), said("Второй отказ."), said("Сон с 02:41.")}}
 	if _, err := (&Engine{LLM: llm}).RunHooked(context.Background(), looking(&looked), []openrouter.Message{{Role: "user", Content: "Когда я лёг?"}}, Hooks{Gate: only("Сон с 02:41.")}); err != nil {
 		t.Fatal(err)
 	}
-	var kept, fresh strings.Builder
-	for _, m := range llm.asked[2].Messages {
-		kept.WriteString(m.Content + "\n")
-	}
+	var shown []string
 	for _, m := range llm.asked[3].Messages {
-		fresh.WriteString(m.Content + "\n")
+		shown = append(shown, m.Content)
 	}
-	if !strings.Contains(kept.String(), "Первый отказ.") {
-		t.Error("the first refusal is shown to the model")
+	want := []string{"Когда я лёг?", "", "Сон с 02:41", "Первый отказ.", "не то: Первый отказ.", "Второй отказ.", "не то: Второй отказ."}
+	if !slices.Equal(shown, want) {
+		t.Errorf("%q", shown)
 	}
-	if strings.Contains(fresh.String(), "Первый отказ.\n") || !strings.Contains(fresh.String(), "Когда я лёг?") || !strings.Contains(fresh.String(), "look {}\nСон с 02:41") {
-		t.Errorf("the fresh start: %s", fresh.String())
+}
+
+func TestAfterAChangeTheDataIsReadAgain(t *testing.T) {
+	looked := 0
+	src := looking(&looked)
+	src.Add("log_meal", "", nil, func(context.Context, json.RawMessage) (string, error) { return "записано", nil })
+	llm := &scripted{answers: []openrouter.Message{call("look"), call("log_meal"), call("look"), call("log_meal"), said("Сон с 02:41.")}}
+	if _, err := (&Engine{LLM: llm}).RunHooked(context.Background(), src, []openrouter.Message{{Role: "user", Content: "?"}}, Hooks{Gate: only("Сон с 02:41.")}); err != nil || looked != 2 {
+		t.Fatalf("%v, looked %d", err, looked)
 	}
 }
 

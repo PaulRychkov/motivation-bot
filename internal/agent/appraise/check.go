@@ -58,21 +58,28 @@ func (a answered) faults(r Row) []string {
 	if a.Kcal > 0 && apart(a.Kcal, p.total(), productApart) && math.Abs(a.Kcal-p.total()) > energyApartMin/2 {
 		add("%.0f г по %.0f ккал на 100 г — это %.0f ккал, а в kcal стоит %.0f", p.Grams, p.Kcal, p.total(), a.Kcal)
 	}
-	if sum := p.Protein + p.Fat + p.Carbs; sum > macrosMost {
-		add("в 100 г выходит %.0f г белков, жиров и углеводов", sum)
-	}
-	if p.Kcal > kcalMost {
-		add("%.0f ккал на 100 г — больше, чем в чистом жире", p.Kcal)
-	}
-	if energy := p.energy(); energy > 0 && math.Abs(p.Kcal-energy) > max(energyApartMin, energyApart*max(p.Kcal, energy)) {
-		add("калории на 100 г (%.0f) не сходятся с БЖУ (%.0f), а это не алкоголь", p.Kcal, energy)
-	}
+	out = append(out, Impossible(p.Appraisal)...)
 	out = append(out, r.Told.faults(p)...)
 	if r.Low > 0 && r.High > 0 && (p.Grams < r.Low || p.Grams > r.High) {
 		add("вес %.0f г, а по фото от %.0f до %.0f г", p.Grams, r.Low, r.High)
 	}
 	if r.Was != nil && !moved(p.total(), r.Was.Kcal, r.Want) {
 		add("было %.0f ккал, он сказал, что %s, а стало %.0f", r.Was.Kcal, directionWords[r.Want], p.total())
+	}
+	return out
+}
+
+func Impossible(a models.Appraisal) []string {
+	var out []string
+	add := func(format string, args ...any) { out = append(out, fmt.Sprintf(format, args...)) }
+	if sum := a.Protein + a.Fat + a.Carbs; sum > macrosMost {
+		add("в 100 г выходит %.0f г белков, жиров и углеводов", sum)
+	}
+	if a.Kcal > kcalMost {
+		add("%.0f ккал на 100 г — больше, чем в чистом жире", a.Kcal)
+	}
+	if energy := (Portion{Appraisal: a}).energy(); energy > 0 && math.Abs(a.Kcal-energy) > max(energyApartMin, energyApart*max(a.Kcal, energy)) {
+		add("калории на 100 г (%.0f) не сходятся с БЖУ (%.0f), а это не алкоголь", a.Kcal, energy)
 	}
 	return out
 }

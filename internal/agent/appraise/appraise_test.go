@@ -236,7 +236,7 @@ func TestARecipeAlreadyRecordedIsKept(t *testing.T) {
 	if got.Grams != 180 || got.Kcal != 250 || got.Protein != 8 || got.Fat != 10 || got.Carbs != 30 || got.Fiber != 4 {
 		t.Errorf("only the portion was corrected: %+v", got)
 	}
-	if text := (Sheet{Rows: []Row{row}}).text(); !strings.Contains(text, "состав прежний, 250 ккал на 100 г") {
+	if text := (Sheet{Rows: []Row{row}}).text(); !strings.Contains(text, "состав известен, 250 ккал на 100 г") {
 		t.Errorf("the model is not told about the recipe:\n%s", text)
 	}
 }

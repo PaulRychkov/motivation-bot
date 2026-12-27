@@ -1,7 +1,6 @@
 package run
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -33,18 +32,18 @@ import (
 const testChat = 77
 
 type script struct {
-	mu      sync.Mutex
-	answers []openrouter.Message
-	asked   []openrouter.ChatRequest
-	judge   func(matter string) string
-	foods   string
-	read    string
-	ways    string
-	listed  []string
-	weighed []openrouter.ChatRequest
-	checks  []string
-	during  func()
-	refuse  error
+	mu       sync.Mutex
+	answers  []openrouter.Message
+	asked    []openrouter.ChatRequest
+	judge    func(matter string) string
+	seen     string
+	found    string
+	looks    []openrouter.ChatRequest
+	searches []openrouter.ChatRequest
+	weighed  []openrouter.ChatRequest
+	checks   []string
+	during   func()
+	refuse   error
 }
 
 const approved = `{"done":true,"missing":""}`
@@ -65,17 +64,15 @@ func (s *script) gate(in openrouter.ChatRequest) (string, bool) {
 		s.weighed = append(s.weighed, in)
 		return usualPortions(matter), true
 	}
-	if strings.HasPrefix(in.Messages[0].Content, "Человек написал с телефона, что он съел") {
-		return cmp.Or(s.read, `{"foods":[]}`), true
+	if strings.HasPrefix(in.Messages[0].Content, "Ты смотришь фото для помощника") {
+		s.looks = append(s.looks, in)
+		return s.seen, true
 	}
-	if strings.HasPrefix(in.Messages[0].Content, "Человек увидел запись о своей еде") {
-		return cmp.Or(s.ways, `{"all":"","foods":[]}`), true
+	if strings.HasPrefix(in.Messages[0].Content, "Ты ищешь в интернете для помощника") {
+		s.searches = append(s.searches, in)
+		return s.found, true
 	}
-	if strings.HasPrefix(in.Messages[0].Content, "Ты сверяешь список еды") {
-		s.listed = append(s.listed, matter)
-		return cmp.Or(s.foods, `{"wrong":[]}`), true
-	}
-	if !strings.HasPrefix(in.Messages[0].Content, "Ты проверяешь одно") {
+	if !strings.HasPrefix(in.Messages[0].Content, "Ты проверяешь черновик ответа помощника") {
 		return "", false
 	}
 	s.checks = append(s.checks, "judge")
@@ -339,19 +336,20 @@ func TestTheDialogSeesTimesAndSendsOnlyTheAnswerThatPassed(t *testing.T) {
 		t.Fatalf("the model was asked %d times, checks %v", len(llm.asked), llm.checks)
 	}
 	first := llm.asked[0].Messages
-	for _, want := range []string{"09:45–10:21 (36 мин) Тренировка"} {
-		if !strings.Contains(first[0].Content, want) {
-			t.Errorf("%q is not in the prompt", want)
-		}
+	if state := first[len(first)-2]; state.Role != "system" || !strings.Contains(state.Content, "09:45–10:21 (36 мин) Тренировка") {
+		t.Errorf("the state of the day is not right before his words: %+v", state)
+	}
+	if strings.Contains(first[0].Content, "09:45") {
+		t.Error("the changing part got into the constant instruction")
 	}
 	if got := first[len(first)-1].Content; got != "[14.12 10:45 #1a2b3c4d] "+asked {
 		t.Errorf("the last message is %q", got)
 	}
-	if got := first[len(first)-2].Content; !strings.Contains(got, "бот написал сам] Работа стоит уже 60 минут") {
+	if got := first[len(first)-3].Content; !strings.Contains(got, "бот написал сам] Работа стоит уже 60 минут") {
 		t.Errorf("the background message is %q", got)
 	}
 	note := llm.asked[1].Messages[len(llm.asked[1].Messages)-1].Content
-	if !strings.Contains(note, "Ответ не отправлен") || !strings.Contains(note, "время зала есть в журнале") {
+	if !strings.Contains(note, "Черновик не отправлен") || !strings.Contains(note, "время зала есть в журнале") {
 		t.Errorf("the gate says %q", note)
 	}
 	if len(core.ends) != 1 || core.ends[0].Status != models.RunDone || core.runs[0].Thread != models.ThreadDialog || core.runs[0].Title != asked {
@@ -418,7 +416,7 @@ func TestABackgroundMessageSaysOnlyWhatTheDataSays(t *testing.T) {
 func TestTheBotCorrectsItsOwnMessage(t *testing.T) {
 	at := time.Date(2026, 12, 14, 4, 0, 0, 0, time.UTC)
 	core := &fakeCore{
-		history: []models.DialogMessage{message(models.RoleAssistant, models.OriginDialog, "Зал был 07:10–08:20.", at)},
+		history: []models.DialogMessage{message(models.RoleAssistant, models.OriginBackground, "Зал был 07:10–08:20.", at)},
 		journal: models.Journal{Entries: []models.JournalEntry{{}}, Text: "- 09:45–10:21 (36 мин) Тренировка\n"},
 	}
 	svc, _, bus := stand(t, core,

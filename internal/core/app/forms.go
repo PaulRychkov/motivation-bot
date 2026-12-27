@@ -406,7 +406,7 @@ func (a *App) OpenForm(ctx context.Context, chatID int64, channel string, in mod
 		}
 	}
 	if isMeal && err == nil {
-		card.Answer = meal.Answer()
+		card.Answer, card.Record = meal.Answer(), meal.Record
 	}
 	return card, err
 }
@@ -447,7 +447,7 @@ func (a *App) formCards(ctx context.Context, chatID int64, ids []uuid.UUID) (map
 		}
 		card := cardOf(row, form.View())
 		if meal, ok := form.(*forms.Meal); ok {
-			card.Answer = meal.Answer()
+			card.Answer, card.Record = meal.Answer(), meal.Record
 		}
 		out[row.ID] = &card
 	}

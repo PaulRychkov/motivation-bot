@@ -39,9 +39,8 @@ func orElse(text, otherwise string) string {
 }
 
 var (
-	kcalRe     = regexp.MustCompile(`ккал ([\d,]+)`)
-	answerRe   = regexp.MustCompile(`^([\d,]+) ккал · Б ([\d,]+) · Ж ([\d,]+) · У ([\d,]+)`)
-	energyRe   = regexp.MustCompile(`^([\d,]+) ккал`)
+	totalRe    = regexp.MustCompile(`(?m)^Итого: (\d+) ккал, Б (\d+), Ж (\d+), У (\d+)`)
+	changedRe  = regexp.MustCompile(`(?m)^Было (\d+) ккал, стало (\d+) ккал`)
 	workoutsRe = regexp.MustCompile(`За 7 дней тренировок: (\d+)`)
 	dayMealsRe = regexp.MustCompile(`(?s)записей: (\d+)\..*Весь день: (\d+) ккал`)
 	loggedRe   = regexp.MustCompile(`дней с записями: (\d+) из (\d+)`)
@@ -249,46 +248,40 @@ var specs = map[string]spec{
 			return "вопрос показан, " + texts.Count(len(c.list("options")), "вариант", "варианта", "вариантов")
 		},
 	},
-	"log_workout": {
+	"save_workout": {
 		title: func(c call) string {
-			switch {
-			case c.flag("not_done"):
-				return "Записываю, что тренировки не было"
-			case c.flag("as_planned"):
-				return "Записываю тренировку: всё по программе"
-			}
-			return "Записываю тренировку: " + c.valueText("groups", c.args["groups"])
-		},
-		summary: func(c call) string {
 			if c.flag("not_done") {
-				return "записано: тренировки не было"
+				return "Записываю, что тренировки не было: " + c.day("date")
 			}
-			return "форма показана" + figuresAfter(", ", countWords(len(c.list("groups")), "группа", "группы", "групп", ""))
+			return "Записываю тренировку за " + c.day("date") + ": " + c.valueText("groups", c.args["groups"])
 		},
+		summary: func(c call) string { return firstLine(c.out) },
 	},
-	"ask_workout": {
+	"move_workout": {
+		title:   func(c call) string { return "Переношу тренировку на " + c.day("to") },
+		summary: func(c call) string { return firstLine(c.out) },
+	},
+	"show_workout_form": {
 		title:   fixed("Показываю форму тренировки"),
 		summary: fixed("форма показана"),
 	},
+	"look_at_photo": {
+		title:   about("Смотрю фото:", "question"),
+		summary: func(c call) string { return firstLine(c.out) },
+	},
+	"web_search": {
+		title:   about("Ищу в интернете:", "query"),
+		summary: func(c call) string { return firstLine(c.out) },
+	},
+	"open_page": {
+		title:   about("Открываю страницу", "url"),
+		summary: func(c call) string { return firstLine(c.out) },
+	},
 	"log_meal": {
 		title: func(c call) string {
-			if c.has("meal") {
-				return "Исправляю запись о еде"
-			}
-			if t := c.str("title"); t != "" {
-				return "Записываю еду: " + t
-			}
-			return "Записываю еду: " + c.valueText("items", c.args["items"])
+			return "Записываю еду: " + orElse(c.str("title"), c.valueText("items", c.args["items"]))
 		},
-		summary: func(c call) string {
-			if m := answerRe.FindStringSubmatch(c.field("answer")); m != nil {
-				return "записано " + m[1] + " ккал"
-			}
-			if kcal, ok := mealKcal(c.out); ok {
-				return "записано " + kcal + " ккал"
-			}
-			return "таблица показана"
-		},
+		summary:  func(c call) string { return figuresAfter("записано ", mealTotal(c.out)) },
 		response: mealResponse,
 	},
 	"show_dishes": {
@@ -623,7 +616,7 @@ var specs = map[string]spec{
 		title: func(c call) string {
 			return fmt.Sprintf("Открываю навык «%s»", SkillTitle(c.str("name")))
 		},
-		summary: fixed("правила и инструменты получены"),
+		summary: fixed("правила получены"),
 	},
 	"switch_section": {
 		title: func(c call) string {
@@ -639,42 +632,37 @@ var specs = map[string]spec{
 			return countWords(lineCount(c.out, "- "), "раздел", "раздела", "разделов", "разделов нет")
 		},
 	},
-	"revise_meal": {
+	"edit_meal": {
 		title: func(c call) string {
 			if kcal, ok := c.num("total_kcal"); ok && kcal > 0 {
-				return "Пересчитываю еду: всего было " + number(kcal) + " ккал"
+				return "Исправляю запись о еде: всего было " + number(kcal) + " ккал"
 			}
-			if c.has("verdict") {
-				return "Пересчитываю еду: " + c.requestWord("verdict")
-			}
-			return "Пересчитываю еду: " + c.valueText("items", c.args["items"])
+			return "Исправляю запись о еде"
 		},
 		summary: func(c call) string {
-			if strings.Contains(c.field("answer"), "удалена целиком") {
-				return "запись удалена"
+			if m := changedRe.FindStringSubmatch(c.out); m != nil {
+				return "было " + m[1] + " ккал, стало " + m[2]
 			}
-			before, after := energyRe.FindStringSubmatch(c.field("before")), energyRe.FindStringSubmatch(c.field("after"))
-			if before != nil && after != nil {
-				return "было " + before[1] + " ккал, стало " + after[1]
-			}
-			return "пересчитано"
+			return firstLine(c.out)
 		},
-		response: func(c call) []models.Field {
-			m := answerRe.FindStringSubmatch(c.field("answer"))
-			if m == nil {
-				return nil
-			}
-			return fields("Калории", m[1], "Белки", m[2], "Жиры", m[3], "Углеводы", m[4], "Было", c.field("before"))
-		},
-		done: func(c call) string { return "Еда пересчитана" },
+		response: mealResponse,
+		done:     fixed("Запись о еде исправлена"),
 	},
 }
 
-func mealResponse(c call) []models.Field {
-	if m := answerRe.FindStringSubmatch(c.field("answer")); m != nil {
-		return fields("Калории", m[1], "Белки", m[2], "Жиры", m[3], "Углеводы", m[4])
+func mealTotal(out string) string {
+	if m := totalRe.FindStringSubmatch(out); m != nil {
+		return m[1] + " ккал"
 	}
-	return mealFacts(c.out)
+	return ""
+}
+
+func mealResponse(c call) []models.Field {
+	m := totalRe.FindStringSubmatch(c.out)
+	if m == nil {
+		return nil
+	}
+	return fields("Калории", m[1], "Белки", m[2], "Жиры", m[3], "Углеводы", m[4])
 }
 
 func figuresIf(label, value string) string {
@@ -825,54 +813,6 @@ func pomodoroFacts(o map[string]any) []models.Field {
 	)
 }
 
-func mealKcal(card string) (string, bool) {
-	total, found := 0.0, false
-	for _, line := range strings.Split(card, "\n") {
-		m := kcalRe.FindStringSubmatch(line)
-		if m == nil {
-			continue
-		}
-		n, err := strconv.ParseFloat(strings.Replace(m[1], ",", ".", 1), 64)
-		if err != nil {
-			continue
-		}
-		if strings.HasPrefix(line, "Итого:") {
-			return number(math.Round(n)), true
-		}
-		total += n
-		found = true
-	}
-	return number(math.Round(total)), found
-}
-
-var mealColumns = []struct{ head, label string }{
-	{"ккал", "Калории"}, {"Б", "Белки"}, {"Ж", "Жиры"}, {"У", "Углеводы"}, {"Кл", "Клетчатка"},
-}
-
-func mealFacts(card string) []models.Field {
-	var row string
-	for _, line := range strings.Split(card, "\n") {
-		if strings.HasPrefix(line, "Итого:") {
-			row = line
-			break
-		}
-		if row == "" && kcalRe.MatchString(line) {
-			row = line
-		}
-	}
-	var out []models.Field
-	words := strings.Fields(row)
-	for _, col := range mealColumns {
-		for i := 0; i+1 < len(words); i++ {
-			if words[i] == col.head {
-				out = append(out, models.Field{Label: col.label, Value: words[i+1]})
-				break
-			}
-		}
-	}
-	return out
-}
-
 func SkillTitle(name string) string {
 	if title, ok := skillTitles[name]; ok {
 		return title
@@ -881,6 +821,6 @@ func SkillTitle(name string) string {
 }
 
 var skillTitles = map[string]string{
-	"day": "Разбор дня", "goals": "Цели и тело", "nutrition": "Питание", "pomodoro": "Помидоры",
+	"system": "Как всё устроено", "day": "Разбор дня", "goals": "Цели и тело", "nutrition": "Питание", "pomodoro": "Помидоры",
 	"settings": "Настройки бота", "sport": "Спорт", "study": "Учёба", "tasks": "Задачи",
 }

@@ -22,6 +22,11 @@ const (
 
 	WorkoutConfirmed = "confirmed"
 	WorkoutSkipped   = "skipped"
+	WorkoutMeasured  = "measured"
+
+	SetWarmup = "warmup"
+	SetWork   = "work"
+	SetMax    = "max"
 )
 
 var ErrRejected = errors.New("запись не принята")
@@ -43,14 +48,17 @@ type RecordInput struct {
 type Set struct {
 	Weight float64 `json:"weight"`
 	Reps   int     `json:"reps"`
+	Kind   string  `json:"kind,omitempty"`
 }
 
 type DoneExercise struct {
-	Name   string  `json:"name"`
-	Sets   int     `json:"sets"`
-	Weight float64 `json:"weight,omitempty"`
-	Reps   int     `json:"reps,omitempty"`
-	BySet  []Set   `json:"by_set,omitempty"`
+	Name    string  `json:"name"`
+	Sets    int     `json:"sets"`
+	Weight  float64 `json:"weight,omitempty"`
+	Reps    int     `json:"reps,omitempty"`
+	BySet   []Set   `json:"by_set,omitempty"`
+	Partial bool    `json:"partial,omitempty"`
+	Note    string  `json:"note,omitempty"`
 }
 
 type DoneGroup struct {
@@ -60,6 +68,8 @@ type DoneGroup struct {
 	PlannedSets int            `json:"planned_sets,omitempty"`
 	Sets        int            `json:"sets"`
 	Exercises   []DoneExercise `json:"exercises"`
+	Partial     bool           `json:"partial,omitempty"`
+	Note        string         `json:"note,omitempty"`
 }
 
 type Workout struct {
@@ -70,7 +80,9 @@ type Workout struct {
 	ProgramDay *int        `json:"program_day"`
 	StartedAt  *time.Time  `json:"started_at"`
 	EndedAt    *time.Time  `json:"ended_at"`
+	Source     string      `json:"source,omitempty"`
 	Groups     []DoneGroup `json:"groups"`
+	Note       string      `json:"note,omitempty"`
 }
 
 type PlannedExercise struct {

@@ -42,7 +42,7 @@ func TestPhoneLimitInProfile(t *testing.T) {
 		want any
 		ok   bool
 	}{{`{"phone_limit_minutes":60}`, 60, true}, {`{"phone_limit_minutes":0}`, nil, true}, {`{"phone_limit_minutes":"нет"}`, nil, true}, {`{"phone_limit_minutes":-5}`, nil, false}} {
-		patch, err := ProfilePatch(json.RawMessage(tc.args), models.ChatProfile{Timezone: "UTC"})
+		patch, err := ProfilePatch(json.RawMessage(tc.args), models.ChatProfile{Timezone: "UTC"}, time.Now())
 		if (err == nil) != tc.ok {
 			t.Fatalf("%s: %v", tc.args, err)
 		}

@@ -7,32 +7,14 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
+	bot "github.com/PaulRychkov/motivation-bot"
 )
-
-type recorder struct {
-	ran  []string
-	defs []string
-}
-
-func (r *recorder) Definitions(context.Context) []openrouter.Tool {
-	var out []openrouter.Tool
-	for _, name := range r.defs {
-		out = append(out, openrouter.Tool{Type: "function", Function: openrouter.ToolFunction{Name: name}})
-	}
-	return out
-}
-
-func (r *recorder) Execute(_ context.Context, name string, _ json.RawMessage) (string, bool, error) {
-	r.ran = append(r.ran, name)
-	return "{}", true, nil
-}
 
 func library(t *testing.T) *Library {
 	t.Helper()
 	lib, err := Load(fstest.MapFS{
-		"sport.md":     {Data: []byte("---\nabout: спорт\ntools: ask_workout, sport_overview\n---\nПравила спорта")},
-		"nutrition.md": {Data: []byte("---\nabout: питание\ntools: log_meal\n---\nПравила питания")},
+		"sport.md":     {Data: []byte("---\nabout: спорт\n---\nПравила спорта")},
+		"nutrition.md": {Data: []byte("---\nabout: питание\n---\nПравила питания")},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -40,25 +22,20 @@ func library(t *testing.T) *Library {
 	return lib
 }
 
-func names(defs []openrouter.Tool) string {
-	var out []string
-	for _, d := range defs {
-		out = append(out, d.Function.Name)
+func TestASkillIsReadByItsName(t *testing.T) {
+	to := library(t).Tools()
+	text, handled, err := to.Execute(context.Background(), OpenTool, json.RawMessage(`{"name":"Nutrition"}`))
+	if err != nil || !handled || text != "Правила питания" {
+		t.Fatalf("%q, %v, %v", text, handled, err)
 	}
-	return strings.Join(out, ",")
+	if _, _, err := to.Execute(context.Background(), OpenTool, json.RawMessage(`{"name":"магия"}`)); err == nil || !strings.Contains(err.Error(), "sport — спорт") {
+		t.Fatalf("an unknown skill: %v", err)
+	}
 }
 
-func TestNoSkillIsOpenUntilTheModelOpensIt(t *testing.T) {
-	src := &recorder{defs: []string{"log_meal", "ask_workout"}}
-	box := library(t).Box(src)
-	if got := names(box.Definitions(context.Background())); got != OpenTool {
-		t.Fatalf("before a choice the model must see only %s, got %s", OpenTool, got)
-	}
-	text, _, err := box.Execute(context.Background(), OpenTool, json.RawMessage(`{"name":"nutrition"}`))
-	if err != nil || !strings.Contains(text, "Правила питания") {
-		t.Fatalf("open: %q, %v", text, err)
-	}
-	if got := names(box.Definitions(context.Background())); got != "log_meal,"+OpenTool {
-		t.Fatalf("only the chosen skill must open, got %s", got)
+func TestEverySkillOfTheBotIsReadable(t *testing.T) {
+	lib, err := Load(bot.SkillsFS)
+	if err != nil || len(lib.skills) == 0 {
+		t.Fatalf("%d skills, %v", len(lib.skills), err)
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -20,8 +19,7 @@ import (
 )
 
 const (
-	historyFetched = 60
-	historyLimit   = 30
+	historyFetched = 90
 	journalLeast   = 5
 )
 
@@ -105,21 +103,19 @@ func factKinds() []string {
 	return out
 }
 
-func (s *Service) dialogTools(scope tools.FormScope, at hours, checkEdit func(string) error) tools.Source {
-	sources := s.dialogSources(scope.ChatID, at)
+func (s *Service) dialogTools(scope tools.Scope, at hours, delegates bool, a *attempt) tools.Source {
+	sources := append(s.dialogSources(scope.ChatID, at), s.Skills.Tools(), s.web(a.run, at), tools.NewEditTools(s.Core, scope.ChatID, nil),
+		tools.NewPhotoTool(scope.Attached, func(ctx context.Context, id, question string) (string, error) {
+			return s.look(ctx, a.run, id, question)
+		}),
+		tools.NewChoiceTool(scope))
 	if s.TasksBase != "" {
-		sources = append(sources, tools.NewFormTools(scope))
+		sources = append(sources, tools.NewMealTools(scope), tools.NewWorkoutTools(scope))
 	}
-	if checkEdit != nil {
-		sources = append(sources, tools.NewEditTools(s.Core, scope.ChatID, checkEdit))
+	if delegates && s.Cfg.LLMHelperModel != "" {
+		sources = append(sources, s.helper(a, at).Source())
 	}
 	return tools.NewCombined(sources...)
-}
-
-func skillStep(name, why string) models.AgentStep {
-	return models.AgentStep{
-		Kind: models.StepSkill, Name: name, Title: "Открыт навык «" + worklog.SkillTitle(name) + "»", Summary: why, StartedAt: time.Now().UTC(),
-	}
 }
 
 func (s *Service) recordWrite(chatID int64, step react.Step) {
@@ -134,13 +130,6 @@ func (s *Service) recordWrite(chatID int64, step react.Step) {
 	)
 }
 
-func (s *Service) bodyContext(ctx context.Context, at hours) string {
-	if s.TasksBase == "" {
-		return ""
-	}
-	return tools.NewWellness(s.TasksBase, at.now, at.today).Context(ctx)
-}
-
 func replyNote(history []models.DialogMessage, replyTo *int64) string {
 	if replyTo == nil {
 		return ""
@@ -151,15 +140,6 @@ func replyNote(history []models.DialogMessage, replyTo *int64) string {
 		}
 	}
 	return ""
-}
-
-func wrote(history []models.DialogMessage) bool {
-	for _, m := range history {
-		if m.Role == models.RoleAssistant && m.DeletedAt == nil {
-			return true
-		}
-	}
-	return false
 }
 
 func saidBy(history []models.DialogMessage, asked string) string {
@@ -174,7 +154,7 @@ func saidBy(history []models.DialogMessage, asked string) string {
 
 func (s *Service) dialogSources(chatID int64, at hours) []tools.Source {
 	sources := []tools.Source{
-		tools.NewCoreTools(s.Core, chatID),
+		tools.NewCoreTools(s.Core, chatID, at.now),
 		tools.NewJournalTool(s.Core, chatID, at.today),
 		tools.NewChatTool(s.Core, chatID, at.today),
 	}

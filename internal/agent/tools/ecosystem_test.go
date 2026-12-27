@@ -124,7 +124,7 @@ func TestParseClock(t *testing.T) {
 }
 
 func TestProfilePatch(t *testing.T) {
-	got, err := ProfilePatch(json.RawMessage(`{"morning_plan":"08:30","quiet_start":"нет","default_tone":"soft"}`), models.ChatProfile{Timezone: "Europe/Moscow"})
+	got, err := ProfilePatch(json.RawMessage(`{"morning_plan":"08:30","quiet_start":"нет","default_tone":"soft"}`), models.ChatProfile{Timezone: "Europe/Moscow"}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,20 +134,20 @@ func TestProfilePatch(t *testing.T) {
 	if v, ok := got["quiet_end_min"]; !ok || v != nil {
 		t.Fatalf("тихие часы убираются целиком: %+v", got)
 	}
-	if _, err := ProfilePatch(json.RawMessage(`{"morning_plan":"нет"}`), models.ChatProfile{Timezone: "UTC"}); err == nil {
+	if _, err := ProfilePatch(json.RawMessage(`{"morning_plan":"нет"}`), models.ChatProfile{Timezone: "UTC"}, time.Now()); err == nil {
 		t.Fatal("утренний план нельзя убрать")
 	}
-	if _, err := ProfilePatch(json.RawMessage(`{"timezone":"Mars/Base"}`), models.ChatProfile{Timezone: "UTC"}); err == nil {
+	if _, err := ProfilePatch(json.RawMessage(`{"timezone":"Mars/Base"}`), models.ChatProfile{Timezone: "UTC"}, time.Now()); err == nil {
 		t.Fatal("неизвестная таймзона должна давать ошибку")
 	}
-	if _, err := ProfilePatch(json.RawMessage(`{}`), models.ChatProfile{Timezone: "UTC"}); err == nil {
+	if _, err := ProfilePatch(json.RawMessage(`{}`), models.ChatProfile{Timezone: "UTC"}, time.Now()); err == nil {
 		t.Fatal("пустой патч должен давать ошибку")
 	}
 }
 
 func TestOneBoundOfQuietHoursKeepsTheOtherAndTheSameZoneIsNoChange(t *testing.T) {
 	end := 420
-	got, err := ProfilePatch(json.RawMessage(`{"quiet_start":"22:00","timezone":"Asia/Qyzylorda"}`), models.ChatProfile{Timezone: "Asia/Qyzylorda", QuietEndMin: &end})
+	got, err := ProfilePatch(json.RawMessage(`{"quiet_start":"22:00","timezone":"Asia/Qyzylorda"}`), models.ChatProfile{Timezone: "Asia/Qyzylorda", QuietEndMin: &end}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestOneBoundOfQuietHoursKeepsTheOtherAndTheSameZoneIsNoChange(t *testing.T)
 	if _, moved := got["timezone"]; moved {
 		t.Fatalf("тот же часовой пояс попал в патч: %+v", got)
 	}
-	if _, err := ProfilePatch(json.RawMessage(`{"quiet_start":"23:00"}`), models.ChatProfile{Timezone: "UTC"}); err == nil {
+	if _, err := ProfilePatch(json.RawMessage(`{"quiet_start":"23:00"}`), models.ChatProfile{Timezone: "UTC"}, time.Now()); err == nil {
 		t.Fatal("одна граница без прежних тихих часов должна давать ошибку")
 	}
 }
@@ -263,7 +263,7 @@ func TestCombinedDropsDuplicateNames(t *testing.T) {
 func TestToolSchemasAreSimple(t *testing.T) {
 	seen := map[string]bool{}
 	total := 0
-	for _, src := range []*Static{NewCoreTools(nil, 1), NewTasksTools("http://x", time.Now), NewPomodoroTools("http://x", nil, time.Now), NewStudyTools("http://x", "", time.Now)} {
+	for _, src := range []*Static{NewCoreTools(nil, 1, time.Now), NewTasksTools("http://x", time.Now), NewPomodoroTools("http://x", nil, time.Now), NewStudyTools("http://x", "", time.Now)} {
 		for _, d := range src.Definitions(context.Background()) {
 			total++
 			name := d.Function.Name

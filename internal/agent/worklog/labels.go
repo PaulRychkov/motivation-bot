@@ -3,16 +3,29 @@ package worklog
 const unknownLabel = "Параметр"
 
 var argLabels = map[string]string{
+	"workout":                "Запись о тренировке",
+	"whole":                  "Прежние группы неверны",
+	"url":                    "Адрес",
+	"times":                  "Сколько таких подряд",
+	"row":                    "Строка",
+	"remove":                 "Убрать",
+	"recheck":                "Оценить заново",
+	"per_100":                "Состав на 100 г",
+	"partial":                "Названо не всё",
+	"find":                   "Что найти на странице",
+	"done":                   "Подходы",
+	"direction":              "Куда сдвинуть",
+	"changes":                "Правки",
+	"again":                  "Ещё одна порция",
+	"add":                    "Добавить",
 	"action":                 "Действие",
 	"activity":               "Уровень активности",
 	"activity_kind":          "Вид занятия",
 	"area":                   "Область",
-	"as_planned":             "Всё по программе",
 	"auto_start_break":       "Перерыв стартует сам",
 	"auto_start_focus":       "Помидор стартует сам",
 	"birth_date":             "Дата рождения",
 	"break_minutes":          "Перерыв, мин",
-	"by_set":                 "Подходы по одному",
 	"cancelled":              "События не было",
 	"carbs":                  "Углеводы",
 	"clear":                  "Снять ручную привязку",
@@ -45,7 +58,6 @@ var argLabels = map[string]string{
 	"fat":                    "Жиры",
 	"fiber":                  "Клетчатка",
 	"focus_minutes":          "Фокус, мин",
-	"food":                   "Продукт из таблицы",
 	"free_ping_daily_budget": "Пингов в день",
 	"from":                   "С",
 	"goal":                   "Цель",
@@ -102,7 +114,6 @@ var argLabels = map[string]string{
 	"sets":                   "Подходов",
 	"sex":                    "Пол",
 	"short_break_minutes":    "Короткий перерыв, мин",
-	"skipped":                "Пропущена",
 	"slot":                   "Слот плана",
 	"overlay_size":           "Размер оверлея",
 	"overlay_digits_size":    "Размер цифр оверлея",
@@ -137,16 +148,8 @@ var argLabels = map[string]string{
 	"amount":                 "Количество словами",
 	"english":                "Название для таблицы продуктов",
 	"brand":                  "Марка",
-	"brand_said":             "Марка, как написал Павел",
-	"cafe":                   "Из кофейни или кафе",
-	"addition":               "Добавка внутри блюда",
-	"group":                  "Группа продукта",
-	"state":                  "Как приготовлено",
-	"flags":                  "Особенности состава",
-	"guess":                  "Вес на глаз, г",
-	"photo":                  "Блок разбора фото",
-	"photos":                 "С фото из сообщения",
-	"verdict":                "Итог",
+	"cafe":                   "Из кафе",
+	"photo":                  "Фото",
 	"total_kcal":             "Итог, ккал",
 }
 
@@ -161,7 +164,10 @@ var toolLabels = map[string]map[string]string{
 	"pomodoro_presets":         {"name": "Имя пресета"},
 	"get_journal":              {"date": "День"},
 	"set_program":              {"title": "Название"},
-	"log_meal":                 {"title": "Название", "note": "Пояснение", "time": "Когда ел"},
+	"log_meal":                 {"title": "Название", "time": "Когда ел", "from": "Откуда числа", "kcal": "Ккал порции"},
+	"edit_meal":                {"title": "Название", "time": "Когда ел", "from": "Откуда числа", "kcal": "Ккал порции"},
+	"move_workout":             {"from": "С дня", "to": "На день"},
+	"look_at_photo":            {"question": "Что узнать"},
 	"show_dishes":              {"time": "Когда ел"},
 	"edit_message":             {"text": "Новый текст"},
 	"pomodoro_activity":        {"date": "День"},
@@ -170,12 +176,11 @@ var toolLabels = map[string]map[string]string{
 	"pomodoro_set_slot":        {"label": "Метка"},
 	"pomodoro_relabel_session": {"label": "Новая метка", "task": "Новая задача"},
 	"set_intervention_outcome": {"outcome": "Реакция"},
-	"revise_meal":              {"meal": "Запись о еде", "items": "Продукты", "grams": "Вес продукта, г", "name": "Продукт из таблицы", "amount": "Сколько, словами", "remove": "Убрать"},
 }
 
 var enumArgs = map[string]bool{
 	"action": true, "activity_kind": true, "area": true, "default_tone": true, "kind": true, "kinds": true, "mode": true,
-	"order": true, "outcome": true, "repeat": true, "sex": true, "status": true, "type": true, "verdict": true,
+	"order": true, "outcome": true, "repeat": true, "sex": true, "status": true, "type": true, "direction": true,
 }
 
 func labelFor(tool, key string) string {
@@ -224,7 +229,9 @@ var toolWords = map[string]map[string]string{
 	"save_goal":     {"done": "достигнута"},
 	"delete_record": {"workout": "тренировка", "meal": "запись о еде", "body": "запись о весе", "goal": "цель"},
 	"get_journal":   {"body": "вес", "meal": "еда", "workout": "тренировки", "task": "задачи"},
-	"revise_meal":   {"make_less": "было меньше", "make_more": "было больше", "lower": "было меньше", "higher": "было больше", "right": "теперь верно", "wrong": "числа неверны"},
+	"edit_meal":     {"less": "было меньше", "more": "было больше"},
+	"log_meal":      {"day": "весь день"},
+	"save_workout":  {"warmup": "разминочный", "work": "рабочий", "max": "максимум"},
 }
 
 func valueWord(tool, value string) (string, bool) {

@@ -30,7 +30,7 @@ func TestADraftSeesTheOtherMealsOfItsDay(t *testing.T) {
 		t.Errorf("the draft: %+v", draft)
 	}
 
-	again := models.MealReport{Token: "4", WholeDay: true, Items: portionsOf("плов узбекский", "чай чёрный")}
+	again := models.MealReport{Token: "4", Record: draft.Beside[0].Record, WholeDay: true, Items: portionsOf("плов узбекский", "чай чёрный")}
 	draft, err = a.DraftMeal(ctx, testChatID, models.FormOpening{RunID: &run, Meal: &again})
 	if err != nil || len(draft.Beside) != 0 {
 		t.Errorf("the meal that will be rewritten lies beside itself: %+v %v", draft, err)

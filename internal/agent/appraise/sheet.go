@@ -24,6 +24,7 @@ type Told struct {
 	Kcal     float64
 	Kcal100  float64
 	Nutrient portion.StatedNutrient
+	From     string
 }
 
 func ToldIn(tables *portion.Tables, line portion.Line) Told {
@@ -67,6 +68,7 @@ func (r Row) Recalled(known models.Appraisal, sameWords bool) (models.Appraisal,
 type Sheet struct {
 	Earlier string
 	Said    string
+	Photos  string
 	Rows    []Row
 	Want    Direction
 }
@@ -117,7 +119,11 @@ func (s Sheet) text() string {
 	} else {
 		b.WriteString("## Что он написал сейчас\n")
 	}
-	b.WriteString(strings.TrimSpace(s.Said) + "\n\n## Строки\n")
+	b.WriteString(strings.TrimSpace(s.Said) + "\n\n")
+	if photos := strings.TrimSpace(s.Photos); photos != "" {
+		b.WriteString("## Что видно на его фото\n" + photos + "\n\n")
+	}
+	b.WriteString("## Строки\n")
 	for i, r := range s.Rows {
 		fmt.Fprintf(&b, "%d. %s\n", i+1, r.text())
 	}
@@ -130,6 +136,8 @@ func (s Sheet) text() string {
 func (t Told) text() []string {
 	var out []string
 	switch {
+	case t.Grams > 0 && t.From != "":
+		out = append(out, fmt.Sprintf("вес известен (%s): %.0f г", t.From, t.Grams))
 	case t.Grams > 0:
 		out = append(out, fmt.Sprintf("он назвал вес: %.0f г", t.Grams))
 	case t.ML > 0:
@@ -172,7 +180,7 @@ func (r Row) text() string {
 		}
 	}
 	if r.Recipe != nil {
-		fmt.Fprintf(&b, "\n   факт: состав прежний, %.0f ккал на 100 г: сейчас он уточнил только порцию", r.Recipe.Kcal)
+		fmt.Fprintf(&b, "\n   факт: состав известен, %.0f ккал на 100 г: оцени только порцию", r.Recipe.Kcal)
 	}
 	return b.String()
 }

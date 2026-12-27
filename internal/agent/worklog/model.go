@@ -9,6 +9,7 @@ import (
 
 const (
 	PurposePhoto   = "Разбираю фото"
+	PurposeSearch  = "Ищу в интернете"
 	PurposeMessage = "Пишу сообщение"
 	PurposeHelper  = "Помощник"
 

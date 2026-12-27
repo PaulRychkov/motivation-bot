@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -125,6 +126,13 @@ func sameMoment(a, b *time.Time) bool {
 	return a.Equal(*b)
 }
 
+func toldAlready(records []tasksclient.Record) bool {
+	return slices.ContainsFunc(records, func(r tasksclient.Record) bool {
+		w, err := decodeWorkout(r)
+		return err == nil && (len(w.Groups) > 0 || w.Status == tasksclient.WorkoutSkipped)
+	})
+}
+
 func (a *App) surveyWorkout(ctx context.Context, p models.ChatProfile, loc *time.Location, record tasksclient.Record) {
 	_, asked, err := a.formBySubject(ctx, p.ChatID, forms.KindWorkout, workoutSubject(record.ID))
 	if err != nil || asked {
@@ -132,6 +140,9 @@ func (a *App) surveyWorkout(ctx context.Context, p models.ChatProfile, loc *time
 	}
 	records, err := a.Tasks.Records(ctx, tasksclient.RecordWorkout, record.Date, record.Date)
 	if err != nil {
+		return
+	}
+	if toldAlready(records) {
 		return
 	}
 	for _, r := range records {

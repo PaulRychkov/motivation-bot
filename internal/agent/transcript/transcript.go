@@ -6,11 +6,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
+	"github.com/google/uuid"
+
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
-const opening = "(переписка началась раньше)"
+const (
+	opening        = "(переписка началась раньше)"
+	photoRefLength = 8
+)
 
 var labelRe = regexp.MustCompile(`^\s*\[(?:\d{2}\.\d{2} )?\d{2}:\d{2}[^\]\n]*\]:?\s*`)
 
@@ -24,14 +28,16 @@ func Label(m models.DialogMessage, loc *time.Location) string {
 	case m.Role == models.RoleUser && m.Origin == models.OriginForm:
 		parts = append(parts, "заполнена форма")
 	}
-	if n := len(m.AttachmentIDs()); n > 0 {
-		parts = append(parts, fmt.Sprintf("фото: %d", n))
+	for _, id := range m.AttachmentIDs() {
+		parts = append(parts, "фото #"+PhotoRef(id))
 	}
 	if m.EditedAt != nil {
 		parts = append(parts, "исправлено "+m.EditedAt.In(loc).Format("15:04"))
 	}
 	return "[" + strings.Join(parts, " ") + "]"
 }
+
+func PhotoRef(id uuid.UUID) string { return id.String()[:photoRefLength] }
 
 func Strip(text string) string {
 	for {
@@ -59,17 +65,6 @@ func recent(history []models.DialogMessage, limit int) []models.DialogMessage {
 	}
 	if limit > 0 && len(out) > limit {
 		out = out[len(out)-limit:]
-	}
-	return out
-}
-
-func Messages(history []models.DialogMessage, loc *time.Location, limit int) []openrouter.Message {
-	var out []openrouter.Message
-	for _, m := range recent(history, limit) {
-		if len(out) == 0 && m.Role != models.RoleUser {
-			out = append(out, openrouter.Message{Role: models.RoleUser, Content: opening})
-		}
-		out = append(out, openrouter.Message{Role: m.Role, Content: Label(m, loc) + " " + strings.TrimSpace(m.Text())})
 	}
 	return out
 }

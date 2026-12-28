@@ -33,6 +33,8 @@ func BuildDayTasks(occs []map[string]any) []models.DayTask {
 			dt.Kind = models.DayTaskEvent
 			if dt.RequiresPomodoro {
 				dt.Kind = models.DayTaskWindow
+			} else if dt.Status == occurrenceMissed {
+				dt.Status = occurrencePending
 			}
 		} else {
 			dt.Kind = models.DayTaskEffort

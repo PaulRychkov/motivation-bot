@@ -18,6 +18,7 @@ const (
 
 	workoutStartSlack = 30 * time.Minute
 	occurrenceMissed  = "missed"
+	occurrencePending = "pending"
 )
 
 type PlanEvent struct {

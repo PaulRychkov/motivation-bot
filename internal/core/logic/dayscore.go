@@ -10,6 +10,7 @@ import (
 const (
 	scoreScale           = 10
 	scoreCoverage        = 60
+	thinCoverage         = 15
 	scoreLaptopSeen      = 60
 	unplannedShare       = 0.5
 	fullFocusMinutes     = 90
@@ -58,7 +59,8 @@ func (s *scoreSheet) skip(key, title string, weight float64) {
 
 func scoreDay(r *DayReport, src scoreSources) {
 	workSeen := r.FocusMinutes > 0 || src.laptopMinutes >= scoreLaptopSeen
-	if r.WindowMinutes == 0 || !workSeen {
+	r.workUnseen = !workSeen
+	if r.WindowMinutes == 0 || !workSeen || r.thin() {
 		return
 	}
 	s := scoreSheet{parts: []ScorePart{}, gaps: []ScoreGap{}}
@@ -111,6 +113,8 @@ func (s *scoreSheet) balance(r DayReport, src scoreSources) {
 func (s *scoreSheet) sport(r DayReport, band bool) {
 	missed := slices.ContainsFunc(r.Events, func(e EventLine) bool { return e.Sport && e.Outcome == OutcomeMissed })
 	switch {
+	case r.toldDone && r.SportMinutes == 0:
+		s.count("sport", "спорт", 1, weightSport, "тренировка с твоих слов")
 	case r.SportMinutes > 0:
 		s.count("sport", "спорт", float64(r.SportMinutes)/fullSportMinutes, weightSport, "спорт "+DurationText(r.SportMinutes))
 	case missed:
@@ -183,6 +187,6 @@ func (c screenCoverage) phoneShare(measured, timeline bool, from time.Time, wind
 	return float64(c.phoneMinutes(from, window)) / float64(window)
 }
 
-func bandCurrent(in DayReportInput) bool {
-	return in.HealthOK && in.BandLastSeen != nil && !in.BandLastSeen.Before(in.To.Add(-workoutSyncGrace))
+func (r DayReport) thin() bool {
+	return r.WindowMinutes > 0 && max(r.CoveragePercent, r.atLaptop) < thinCoverage
 }

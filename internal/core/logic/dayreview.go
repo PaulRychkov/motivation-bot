@@ -2,6 +2,7 @@ package logic
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,6 +25,7 @@ const (
 	manyPickups         = 100
 	enoughHistory       = 3
 	noticeableChange    = 45
+	recentDays          = 6
 	untouchedGoalCap    = 120
 	untouchedStreakCap  = 10
 	untouchedDayWeight  = 5
@@ -185,10 +187,10 @@ func (f reviewFacts) longBreak() (finding, bool) {
 		return finding{}, false
 	}
 	text := "Перерыв посреди работы " + f.clock(from) + "–" + f.clock(to) + ", " + DurationText(to-from)
-	switch {
-	case counts[ClassUnknown]*2 >= to-from:
-		text += ": за ноутбуком никого, телефон не виден"
-	case counts[ClassAway]*2 >= to-from:
+	if f.mostlyUnknown(from, to) {
+		return finding{}, false
+	}
+	if counts[ClassAway]*2 >= to-from {
 		text += " без ноутбука и телефона"
 	}
 	return finding{
@@ -207,7 +209,7 @@ func (f reviewFacts) earlyStop() (finding, bool) {
 		end = f.in.To
 	}
 	left := int(end.Sub(f.in.From.Add(time.Duration(last+1)*time.Minute)) / time.Minute)
-	if left < earlyStopMinutes {
+	if left < earlyStopMinutes || f.mostlyUnknown(last+1, min(last+1+left, len(f.classes))) {
 		return finding{}, false
 	}
 	distracted := 0
@@ -239,7 +241,7 @@ func (f reviewFacts) slowStart() (finding, bool) {
 			busy += e.Minutes
 		}
 	}
-	if first-busy < slowStartMinutes {
+	if first-busy < slowStartMinutes || f.mostlyUnknown(0, first) {
 		return finding{}, false
 	}
 	return finding{
@@ -250,14 +252,14 @@ func (f reviewFacts) slowStart() (finding, bool) {
 }
 
 func (f reviewFacts) idleDay() (finding, bool) {
-	if !f.r.measured || f.r.ProductiveMinutes > 0 {
+	if !f.r.measured || f.r.ProductiveMinutes > 0 || f.mostlyUnknown(0, len(f.classes)) {
 		return finding{}, false
 	}
 	return finding{key: tellIdle, weight: f.r.TargetMinutes, text: "За день ни минуты полезной работы", step: "один помидор в первый час после подъёма"}, true
 }
 
 func (f reviewFacts) untouchedTasks() (finding, bool) {
-	if !f.r.measured {
+	if !f.r.measured || f.r.thin() {
 		return finding{}, false
 	}
 	type still struct {
@@ -303,22 +305,56 @@ func (f reviewFacts) untouchedTasks() (finding, bool) {
 }
 
 func (f reviewFacts) untouchedDays(title string) int {
-	days := 1
-	for _, d := range f.in.History {
+	days, _ := untouchedRun(title, f.in.History)
+	return days
+}
+
+func untouchedRun(title string, history []DayReport) (days int, open bool) {
+	days = 1
+	for _, d := range history {
 		if !d.measured {
-			return days
+			return days, false
 		}
 		for _, e := range d.Efforts {
 			if normalizeName(e.Title) != normalizeName(title) {
 				continue
 			}
 			if !e.untouched() {
-				return days
+				return days, false
 			}
 			days++
 		}
 	}
-	return days
+	return days, true
+}
+
+func lateRiser(d DayReport) bool { return d.wakeLate >= lateWakeAfter }
+
+func StreakContinues(today DayReport, history []DayReport) bool {
+	if lateRiser(today) && !slices.ContainsFunc(history, func(d DayReport) bool { return !lateRiser(d) }) {
+		return true
+	}
+	return slices.ContainsFunc(today.Efforts, func(e EffortLine) bool {
+		if !e.untouched() {
+			return false
+		}
+		_, open := untouchedRun(e.Title, history)
+		return open
+	})
+}
+
+func recent(history []DayReport) []DayReport {
+	return history[:min(len(history), recentDays)]
+}
+
+func (f reviewFacts) mostlyUnknown(from, to int) bool {
+	unknown := 0
+	for _, c := range f.classes[from:to] {
+		if c == ClassUnknown {
+			unknown++
+		}
+	}
+	return to > from && unknown*2 >= to-from
 }
 
 var missedWorkoutReasons = map[string]string{
@@ -328,7 +364,7 @@ var missedWorkoutReasons = map[string]string{
 }
 
 func (f reviewFacts) missedWorkout() (finding, bool) {
-	if f.r.SportMinutes > 0 {
+	if f.r.SportMinutes > 0 || f.r.toldDone {
 		return finding{}, false
 	}
 	for _, e := range f.r.Events {
@@ -399,7 +435,7 @@ func (f reviewFacts) volume() (finding, bool) {
 	switch {
 	case p-usual >= noticeableChange && p*4 >= usual*5:
 		return finding{key: tellVolume, good: true, weight: p - usual, text: "Полезного времени больше обычного: " + DurationText(p) + ", " + compared}, true
-	case usual-p >= noticeableChange && p*5 <= usual*3:
+	case usual-p >= noticeableChange && p*5 <= usual*3 && !f.mostlyUnknown(0, len(f.classes)):
 		return finding{key: tellVolume, weight: usual - p, text: "Полезного времени меньше обычного: " + DurationText(p) + ", " + compared}, true
 	}
 	return finding{}, false
@@ -407,7 +443,7 @@ func (f reviewFacts) volume() (finding, bool) {
 
 func (f reviewFacts) usualProductive() (int, int) {
 	sum, days := 0, 0
-	for _, d := range f.in.History {
+	for _, d := range recent(f.in.History) {
 		if d.measured {
 			sum += d.ProductiveMinutes
 			days++
@@ -438,7 +474,7 @@ func (f reviewFacts) longFocus() (finding, bool) {
 	}
 	text := "Фокус " + DurationText(best.Minutes) + " без перерыва, " + best.From + "–" + best.To
 	days, record := 0, true
-	for _, d := range f.in.History {
+	for _, d := range recent(f.in.History) {
 		if d.measured {
 			days++
 			record = record && d.LongestFocus.Minutes < best.Minutes
@@ -451,8 +487,11 @@ func (f reviewFacts) longFocus() (finding, bool) {
 }
 
 func (f reviewFacts) workout() (finding, bool) {
-	if f.r.SportMinutes == 0 {
+	if f.r.SportMinutes == 0 && !f.r.toldDone {
 		return finding{}, false
+	}
+	if f.r.SportMinutes == 0 {
+		return finding{key: tellWorkout, good: true, weight: solidFocusMinutes, text: toldWorkoutsText(f.r.ToldWorkouts)}, true
 	}
 	text := "Тренировка " + DurationText(f.r.SportMinutes)
 	if len(f.r.Workouts) == 1 {

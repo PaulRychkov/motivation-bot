@@ -23,6 +23,8 @@ type DataStatusInput struct {
 	LaptopTracking bool
 	LaptopUntil    *time.Time
 	BandLastSeen   *time.Time
+	PhoneUntil     *time.Time
+	BandKnownUntil *time.Time
 }
 
 func DayFacts(d EventDay, health []HealthSession, date string, loc *time.Location) []string {
@@ -81,18 +83,54 @@ func DataStatus(in DataStatusInput) []string {
 			phone = "телефон: молчит с " + clockText(in.Phone.ReceivedAt, in.Now, in.Location) + ", экран и всё после этого неизвестны"
 		}
 	}
+	if in.PhoneUntil != nil && !in.PhoneUntil.IsZero() {
+		phone += "; что было на экране, известно по " + clockText(*in.PhoneUntil, in.Now, in.Location)
+	}
 	out = append(out, withCause(phone, phoneAppCause(in.Phone, aboutScreen)))
 
+	night := NightSleep(in.Health, in.Date, in.Location)
 	switch {
-	case NightSleep(in.Health, in.Date, in.Location) == nil:
-		out = append(out, withCause("сон: за эту ночь данных с браслета нет", phoneAppCause(in.Phone, aboutSleep)))
+	case night == nil:
+		sleep := "сон: за эту ночь данных с браслета нет"
+		if last := lastSleepEnd(in.Health); !last.IsZero() {
+			sleep += ", известен по " + clockText(last, in.Now, in.Location)
+		}
+		out = append(out, withCause(sleep, phoneAppCause(in.Phone, aboutSleep)))
 	default:
-		out = append(out, "сон: данные с браслета есть")
+		out = append(out, "сон: данные с браслета есть, по "+clockText(night.End, in.Now, in.Location))
 	}
-	band := "браслет: сон и тренировки не приходили ни разу, были ли они — неизвестно"
-	if in.BandLastSeen != nil {
-		band = "браслет: последние сон или тренировка пришли " + clockText(*in.BandLastSeen, in.Now, in.Location) +
-			", были ли тренировки после этого — неизвестно, пока браслет не передаст данные через Mi Fitness"
+	return append(out, trainingsKnown(in))
+}
+
+func trainingsKnown(in DataStatusInput) string {
+	known := in.BandKnownUntil
+	if known == nil {
+		for _, s := range in.Health {
+			if known == nil || s.End.After(*known) {
+				end := s.End
+				known = &end
+			}
+		}
 	}
-	return append(out, band)
+	const unknownAfter = ", были ли тренировки после этого — неизвестно, пока браслет не передаст данные через Mi Fitness"
+	switch {
+	case known != nil && in.BandLastSeen != nil:
+		return "браслет: тренировки известны по " + clockText(*known, in.Now, in.Location) +
+			" (данные пришли " + clockText(*in.BandLastSeen, in.Now, in.Location) + ")" + unknownAfter
+	case known != nil:
+		return "браслет: тренировки известны по " + clockText(*known, in.Now, in.Location) + unknownAfter
+	case in.BandLastSeen != nil:
+		return "браслет: последние сон или тренировка пришли " + clockText(*in.BandLastSeen, in.Now, in.Location) + unknownAfter
+	}
+	return "браслет: сон и тренировки не приходили ни разу, были ли они — неизвестно"
+}
+
+func lastSleepEnd(sessions []HealthSession) time.Time {
+	var last time.Time
+	for _, s := range sessions {
+		if s.Kind == PhoneSleep && s.End.After(last) {
+			last = s.End
+		}
+	}
+	return last
 }

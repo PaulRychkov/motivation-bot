@@ -166,6 +166,10 @@ type DayReportInput struct {
 	Food        *FoodLine
 	Study       *StudyLine
 	History     []DayReport
+
+	Told           []ToldWorkout
+	BandKnownUntil *time.Time
+	DayOpen        bool
 }
 
 type StudyLine struct {
@@ -320,6 +324,7 @@ type DayReport struct {
 	Social              []NamedMinutes `json:"social"`
 	Sleep               *SleepLine     `json:"sleep,omitempty"`
 	Workouts            []WorkoutLine  `json:"workouts"`
+	ToldWorkouts        []string       `json:"told_workouts,omitempty"`
 	Events              []EventLine    `json:"events"`
 	Sources             []SourceStatus `json:"sources"`
 	// PhoneApp names problems of the phone app itself (lost permissions, silent, turned off).
@@ -327,8 +332,11 @@ type DayReport struct {
 	Blind    []BlindLine `json:"blind"`
 	Review   DayReview   `json:"review"`
 
-	wakeLate time.Duration
-	measured bool
+	wakeLate   time.Duration
+	measured   bool
+	workUnseen bool
+	atLaptop   int
+	toldDone   bool
 }
 
 func (r DayReport) Missing() []SourceStatus {
@@ -415,11 +423,12 @@ func BuildDayReport(in DayReportInput) DayReport {
 		r.Sleep = sleepLine(*night, loc)
 		grid.add(night.Start, night.End, ClassNeutral, "Сон")
 	}
-	workouts := Workouts(in.Health, localMidnight(in.Date, in.From, loc), in.To)
+	workouts := in.dayWorkouts(loc)
 	for _, w := range workouts {
 		r.Workouts = append(r.Workouts, workoutLine(w, loc))
 		grid.add(w.Start, w.End, ClassSport, "Тренировка: "+ExerciseTitle(w.Exercise))
 	}
+	placeToldWorkouts(&r, grid, in, workouts, loc)
 	workoutOutsideSeconds := workoutSecondsBefore(workouts, in.From)
 	cover := coverageOf(in, laptopRecorded)
 	events, eventLines := reportEvents(in, loc)
@@ -489,11 +498,12 @@ func BuildDayReport(in DayReportInput) DayReport {
 	if laptopRecorded {
 		r.UnplannedMinutes = unplannedMinutes(*in.Laptop, r.LaptopByHours, classes, in.From, r.NeutralMinutes)
 	}
+	r.atLaptop = percentOf(laptopSeenMinutes(in.Laptop), r.WindowMinutes)
 	scoreDay(&r, scoreSources{
 		laptop:        laptopRecorded,
 		laptopMinutes: laptopSeenMinutes(in.Laptop),
 		phoneShare:    cover.phoneShare(r.PhoneMeasured, phoneTimeline, in.From, window),
-		band:          bandCurrent(in),
+		band:          in.bandCoversDay(),
 	})
 	r.Food, r.Study = in.Food, in.Study
 	if !in.Wake.At.IsZero() && in.Wake.Source != WakeByPlan {
@@ -514,6 +524,26 @@ func BuildDayReport(in DayReportInput) DayReport {
 	r.Blind = blindLines(in, r, cover, loc)
 	r.Review = reviewDay(in, r, classes, loc)
 	return r
+}
+
+func placeToldWorkouts(r *DayReport, grid *minuteGrid, in DayReportInput, band []HealthSession, loc *time.Location) {
+	for _, w := range in.Told {
+		if w.Skipped {
+			continue
+		}
+		r.toldDone = true
+		if start, end, ok := w.span(); ok && !overlapsAny(band, start, end) {
+			grid.add(start, end, ClassSport, "Тренировка: "+w.Name())
+			r.Workouts = append(r.Workouts, WorkoutLine{
+				From: start.In(loc).Format("15:04"), To: end.In(loc).Format("15:04"), Minutes: int(end.Sub(start) / time.Minute),
+				Title: w.Name(), Source: sourceToldWorkout,
+			})
+			continue
+		}
+		if len(band) == 0 {
+			r.ToldWorkouts = append(r.ToldWorkouts, w.Name())
+		}
+	}
 }
 
 func workEdges(classes []DayClass, from time.Time, loc *time.Location) (string, string) {

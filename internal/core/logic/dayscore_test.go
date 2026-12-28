@@ -69,8 +69,8 @@ func TestTheScoreTakesWhatIsKnown(t *testing.T) {
 		},
 		"the band is alive and brought no workout": {
 			change: func(in *DayReportInput) {
-				seen := at(21, 30, 0)
-				in.Tasks, in.BandLastSeen = in.Tasks[3:], &seen
+				seen, known := at(21, 30, 0), at(22, 0, 0)
+				in.Tasks, in.BandLastSeen, in.BandKnownUntil = in.Tasks[3:], &seen, &known
 			},
 			score: 8.6, basis: 10, gaps: []string{},
 			never: []string{"Не засчитано"},
@@ -129,7 +129,7 @@ func TestAFewMinutesOfTheLaptopAreNotEnoughToJudgeADay(t *testing.T) {
 		t.Fatalf("score %v of %+v", *r.Score, r.ScoreParts)
 	}
 	text := RenderDayReport(r)
-	for _, want := range []string{", без оценки", "Оценки нет: помидоров не было, а ноутбук записал меньше часа"} {
+	for _, want := range []string{"данных почти нет, известно", "Оценки нет: помидоров не было, а ноутбук записал меньше часа"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in:\n%s", want, text)
 		}

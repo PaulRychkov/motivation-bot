@@ -1,6 +1,7 @@
 package logic
 
 import (
+	"slices"
 	"time"
 
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
@@ -38,15 +39,29 @@ type EventLine struct {
 }
 
 type eventEvidence struct {
-	night *HealthSession
-	busy  []LaptopSpan
-	band  *time.Time
+	night        *HealthSession
+	busy         []LaptopSpan
+	bandCovers   bool
+	trained      bool
+	trainings    []LaptopSpan
+	saidSkipped  bool
+	sportSibling map[string]bool
 }
 
 func evidenceOf(in DayReportInput, loc *time.Location) eventEvidence {
-	e := eventEvidence{night: NightSleep(in.Health, in.Date, loc)}
-	if in.HealthOK {
-		e.band = in.BandLastSeen
+	e := eventEvidence{
+		night:       NightSleep(in.Health, in.Date, loc),
+		bandCovers:  in.bandCoversDay(),
+		trained:     in.trained(loc),
+		saidSkipped: in.toldSkipped(),
+	}
+	for _, s := range in.dayWorkouts(loc) {
+		e.trainings = append(e.trainings, LaptopSpan{Start: s.Start, End: s.End})
+	}
+	for _, w := range in.Told {
+		if start, end, ok := w.span(); ok && !w.Skipped {
+			e.trainings = append(e.trainings, LaptopSpan{Start: start, End: end})
+		}
 	}
 	if in.Laptop != nil {
 		for _, s := range in.Laptop.Signs() {
@@ -60,21 +75,40 @@ func (e eventEvidence) asleep(start, end time.Time) bool {
 	return e.night != nil && mostly(overlap(start, end, e.night.Start, e.night.End), start, end)
 }
 
-func (e eventEvidence) judge(start, end time.Time, sport bool) (outcome, reason string) {
+func (e eventEvidence) trainedElsewhere(start, end time.Time) bool {
+	return len(e.trainings) > 0 && !slices.ContainsFunc(e.trainings, func(s LaptopSpan) bool { return overlap(start, end, s.Start, s.End) > 0 })
+}
+
+func (e eventEvidence) sportJudge(start, end time.Time) (outcome, reason string) {
+	switch {
+	case e.saidSkipped:
+		return OutcomeMissed, missedByAnswer
+	case e.bandCovers:
+		return OutcomeMissed, missedNoWorkout
+	case e.asleep(start, end):
+		return OutcomeUnknown, missedInSleep
+	case e.atLaptop(start, end):
+		return OutcomeMissed, missedAtLaptop
+	}
+	return OutcomeUnknown, ""
+}
+
+func (e eventEvidence) judge(start, end time.Time) (outcome, reason string) {
 	if e.asleep(start, end) {
 		return OutcomeMissed, missedInSleep
 	}
-	atLaptop := time.Duration(0)
-	for _, s := range e.busy {
-		atLaptop += overlap(start, end, s.Start, s.End)
-	}
-	switch {
-	case mostly(atLaptop, start, end):
+	if e.atLaptop(start, end) {
 		return OutcomeMissed, missedAtLaptop
-	case sport && e.band != nil && e.band.After(end.Add(workoutSyncGrace)):
-		return OutcomeMissed, missedNoWorkout
 	}
 	return OutcomeUnknown, ""
+}
+
+func (e eventEvidence) atLaptop(start, end time.Time) bool {
+	spent := time.Duration(0)
+	for _, s := range e.busy {
+		spent += overlap(start, end, s.Start, s.End)
+	}
+	return mostly(spent, start, end)
 }
 
 func overlap(aFrom, aTo, bFrom, bTo time.Time) time.Duration {
@@ -94,12 +128,27 @@ func reportEvents(in DayReportInput, loc *time.Location) ([]plannedEvent, []Even
 	completed := completedEvents(in.Tasks)
 	var events []plannedEvent
 	lines := []EventLine{}
+	byWord := func(title string) {
+		lines = append(lines, EventLine{Title: title, Source: EventByTold, Sport: true, Outcome: OutcomeHappened})
+	}
 	byPlan := func(ev plannedEvent, startMin string) {
+		done := completed[eventKey(ev.Title, startMin)]
+		if ev.Sport && evidence.trained && (!done || evidence.trainedElsewhere(ev.Start, ev.End)) {
+			byWord(ev.Title)
+			return
+		}
 		line := eventLine(ev, false, loc)
-		line.Outcome, line.Reason = evidence.judge(ev.Start, ev.End, ev.Sport)
-		if completed[eventKey(ev.Title, startMin)] && line.Reason != missedInSleep {
+		if ev.Sport {
+			line.Outcome, line.Reason = evidence.sportJudge(ev.Start, ev.End)
+		} else {
+			line.Outcome, line.Reason = evidence.judge(ev.Start, ev.End)
+		}
+		switch {
+		case done && (ev.Sport || line.Reason != missedInSleep):
 			line.Outcome, line.Reason = OutcomeHappened, ""
 			events = append(events, ev)
+		case evidence.trained && evidence.sportSibling[ev.Title] && line.Outcome == OutcomeMissed:
+			line.Outcome, line.Reason = OutcomeUnknown, ""
 		}
 		lines = append(lines, line)
 	}
@@ -110,6 +159,7 @@ func reportEvents(in DayReportInput, loc *time.Location) ([]plannedEvent, []Even
 		return events, lines
 	}
 	d := *in.Events
+	evidence.sportSibling = sportSiblings(d.Events)
 	realized, declined := d.realizedChains(), d.declinedChains()
 	phases := map[string][]RealizedPhase{}
 	for _, p := range d.Phases {
@@ -119,9 +169,17 @@ func reportEvents(in DayReportInput, loc *time.Location) ([]plannedEvent, []Even
 		if e.RequiresPomodoro || e.DurationMin <= 0 {
 			continue
 		}
-		sport := IsSportTitle(e.Title) || e.Measured()
+		sport := sportEvent(e)
 		start, end := d.plannedSpan(e)
 		switch {
+		case sport && evidence.trained && !realized[e.TaskID]:
+			if start.Before(in.To) {
+				byWord(e.Title)
+			}
+		case sport && evidence.saidSkipped:
+			if start.Before(in.To) {
+				lines = append(lines, EventLine{Title: e.Title, Source: EventByDeclined, Sport: true, Outcome: OutcomeMissed, Reason: missedByAnswer})
+			}
 		case declined[e.TaskID] && len(phases[e.TaskID]) == 0:
 			if start.Before(in.To) {
 				lines = append(lines, EventLine{Title: e.Title, Source: EventByDeclined, Sport: sport, Outcome: OutcomeMissed, Reason: missedByAnswer})
@@ -142,7 +200,11 @@ func reportEvents(in DayReportInput, loc *time.Location) ([]plannedEvent, []Even
 				lines = append(lines, line)
 				got = true
 			}
-			if !got && !start.After(in.To) {
+			switch {
+			case got || start.After(in.To):
+			case sport && evidence.trained:
+				byWord(e.Title)
+			default:
 				lines = append(lines, EventLine{Title: e.Title, Source: EventByPending, Sport: sport, Outcome: OutcomeUnknown})
 			}
 		default:
@@ -156,6 +218,25 @@ func reportEvents(in DayReportInput, loc *time.Location) ([]plannedEvent, []Even
 		}
 	}
 	return events, lines
+}
+
+func sportEvent(e PlanEvent) bool {
+	return !e.RequiresPomodoro && (IsSportTitle(e.Title) || e.Measured())
+}
+
+func sportSiblings(events []PlanEvent) map[string]bool {
+	out := map[string]bool{}
+	for _, chain := range EventChains(events) {
+		if !slices.ContainsFunc(chain, sportEvent) {
+			continue
+		}
+		for _, e := range chain {
+			if !sportEvent(e) {
+				out[e.Title] = true
+			}
+		}
+	}
+	return out
 }
 
 func eventLine(ev plannedEvent, open bool, loc *time.Location) EventLine {

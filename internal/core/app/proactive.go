@@ -61,6 +61,7 @@ func (a *App) proactiveTick(ctx context.Context) {
 		quiet := silenceReason(p, localDate, localMin)
 		a.syncWorkouts(ctx, p, loc, now, quiet != "")
 		a.syncBody(ctx, p, loc)
+		a.refreshDayReports(ctx, p, loc, now)
 		if quiet != "" {
 			a.holdBack(ctx, p, loc, kindSilence, "Не писал", quiet)
 			continue

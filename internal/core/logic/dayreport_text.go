@@ -83,6 +83,8 @@ func reportTitle(r DayReport) string {
 	title := "Итог дня, " + r.Weekday + " " + reportDateText(r.Date)
 	worked := ": " + DurationText(r.ProductiveMinutes) + " полезного времени из " + DurationText(r.TargetMinutes)
 	switch {
+	case r.thin():
+		return title + ": данных почти нет, известно " + strconv.Itoa(r.CoveragePercent) + "% дня"
 	case r.Score != nil:
 		title += worked + ", оценка " + pointsText(*r.Score) + " из " + strconv.Itoa(scoreScale)
 		if r.Preliminary || len(r.ScoreGaps) > 0 {
@@ -103,8 +105,11 @@ func pointsText(v float64) string {
 
 func scoreNote(r DayReport) string {
 	if r.Score == nil {
-		if r.measured && r.FocusMinutes == 0 {
+		if r.measured && r.workUnseen {
 			return "Оценки нет: помидоров не было, а ноутбук записал меньше часа, оценить работу не по чему."
+		}
+		if r.thin() {
+			return "Оценки нет: по такому куску день не оценить."
 		}
 		return ""
 	}
@@ -156,9 +161,10 @@ func factLines(r DayReport) []string {
 		add("Самый длинный фокус " + DurationText(f.Minutes) + ", " + f.From + "–" + f.To)
 	}
 	add(pomodoroText(r.Plan))
-	add(effortsText(r.Efforts, told[tellTasks]))
+	add(effortsText(r.Efforts, told[tellTasks] || r.thin()))
 	if !told[tellWorkout] {
 		add(workoutsText(r.Workouts))
+		add(toldWorkoutsText(r.ToldWorkouts))
 	}
 	if r.PhoneMeasured && r.DistractionMinutes > 0 && !told[tellDistraction] {
 		add(distractionText(r))
@@ -234,6 +240,13 @@ func workoutsText(ws []WorkoutLine) string {
 		parts = append(parts, fmt.Sprintf("%s %s–%s, %s", w.Title, w.From, w.To, DurationText(w.Minutes)))
 	}
 	return "Тренировка: " + strings.Join(parts, "; ")
+}
+
+func toldWorkoutsText(names []string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	return "Тренировка с твоих слов: " + strings.Join(names, "; ")
 }
 
 func studyText(s *StudyLine) string {

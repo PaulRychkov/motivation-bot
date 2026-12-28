@@ -184,6 +184,11 @@ func (a *App) EditMessage(ctx context.Context, chatID int64, ref, text string) (
 	if m.Text() == text {
 		return m, nil
 	}
+	err = a.applyEdit(ctx, chatID, &m, text, m.TelegramMessageID != nil)
+	return m, err
+}
+
+func (a *App) applyEdit(ctx context.Context, chatID int64, m *models.DialogMessage, text string, inTelegram bool) error {
 	if m.OriginalContent == nil {
 		old := m.Text()
 		m.OriginalContent = &old
@@ -192,15 +197,16 @@ func (a *App) EditMessage(ctx context.Context, chatID int64, ref, text string) (
 	m.Content, m.EditedAt = &text, &now
 	if err := a.DB.WithContext(ctx).Model(&models.DialogMessage{}).Where("id = ?", m.ID).
 		Updates(map[string]any{"content": text, "original_content": m.OriginalContent, "edited_at": now}).Error; err != nil {
-		return m, fmt.Errorf("правка сообщения: %w", err)
+		return fmt.Errorf("правка сообщения: %w", err)
 	}
-	if m.TelegramMessageID != nil {
+	if inTelegram {
 		if err := a.sendTelegram(contracts.TgOutgoing{CorrelationID: correlationMessage + m.ID.String(), ChatID: chatID, Text: text, EditMessageID: *m.TelegramMessageID}); err != nil {
-			return m, err
+			return err
 		}
 	}
-	a.publish(models.ChatEvent{Type: models.ChatEventMessage, ChatID: chatID, Message: &m})
-	return m, nil
+	edited := *m
+	a.publish(models.ChatEvent{Type: models.ChatEventMessage, ChatID: chatID, Message: &edited})
+	return nil
 }
 
 func (a *App) DeleteMessage(ctx context.Context, chatID int64, ref string) (models.DialogMessage, error) {

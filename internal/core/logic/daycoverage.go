@@ -90,7 +90,7 @@ func blindLines(in DayReportInput, r DayReport, cover screenCoverage, loc *time.
 	night, workout := r.Sleep == nil, unknownWorkout(r.Events)
 	band := bandGaps(night, workout)
 	reason, remedy := phoneBlindness(in)
-	if phone != "" && len(band) > 0 && !phoneCarriedBand(in, cover) {
+	if phone != "" && len(band) > 0 && !phoneCarriedBand(in, cover) && in.bandKnownUntil() == nil {
 		return append(out, BlindLine{What: listed(append([]string{phone}, band...)), Reason: reason, Remedy: remedy})
 	}
 	if phone != "" {
@@ -140,10 +140,15 @@ func bandBlindness(in DayReportInput, workout bool, loc *time.Location) (reason,
 		return phoneBlindness(in)
 	case app != nil && lacksAccess(app.Heartbeat) && phoneAppCause(app, aboutHealth) != "":
 		return phoneAppCause(app, aboutHealth), "доступ выдаётся в Focus, экран «Разрешения»"
-	case in.BandLastSeen == nil:
+	}
+	known := in.bandKnownUntil()
+	switch {
+	case in.BandLastSeen == nil && known == nil:
 		return "браслет ещё ничего не передавал", openBandApp
-	case !workout && in.BandLastSeen.After(in.From):
+	case !workout && in.BandLastSeen != nil && in.BandLastSeen.After(in.From):
 		return "браслет его не передал", openBandApp
+	case known != nil:
+		return "данные браслета есть только по " + known.In(loc).Format("02.01 15:04"), openBandApp
 	}
 	return "браслет ничего не передавал с " + in.BandLastSeen.In(loc).Format("02.01 15:04"), openBandApp
 }

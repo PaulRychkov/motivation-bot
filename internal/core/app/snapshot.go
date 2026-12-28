@@ -52,11 +52,15 @@ func (a *App) daySnapshot(ctx context.Context, p models.ChatProfile, loc *time.L
 	if err != nil {
 		a.Log.Warn("сон и тренировки недоступны для снимка дня", zap.Error(err))
 	}
-	snap.Facts = logic.DayFacts(day, health, localDate, loc)
+	snap.Facts = append(logic.DayFacts(day, health, localDate, loc), logic.ToldFacts(a.toldWorkouts(ctx, localDate))...)
 	status := logic.DataStatusInput{
 		Date: localDate, Now: now, Location: loc,
 		Phone: a.phoneAppState(ctx, p.ChatID), PhoneSilent: a.phoneAppSilent(), Health: health,
-		BandLastSeen: a.lastDeviceEvent(ctx, p.ChatID, []string{logic.PhoneSleep, logic.PhoneWorkout}),
+		BandLastSeen:   a.lastDeviceEvent(ctx, p.ChatID, []string{logic.PhoneSleep, logic.PhoneWorkout}),
+		BandKnownUntil: a.bandKnownUntil(ctx, p.ChatID),
+	}
+	if covered := a.phoneCoveredUntil(ctx, p.ChatID); !covered.IsZero() {
+		status.PhoneUntil = &covered
 	}
 	if st, err := a.laptopStatus(ctx); err == nil && st != nil {
 		status.LaptopKnown, status.LaptopTracking = true, st.Tracking

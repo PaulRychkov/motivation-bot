@@ -159,12 +159,13 @@ func TestALostPlanOfPomodorosIsNotAZero(t *testing.T) {
 }
 
 func TestASilentBandDoesNotProveAMissedWorkout(t *testing.T) {
-	stale, morning, evening := rv(14, 15, 27), rv(15, 7, 30), rv(15, 21, 0)
+	stale, morning, evening, nextMorning := rv(14, 15, 27), rv(15, 7, 30), rv(15, 21, 0), rv(16, 9, 0)
 	silent := rv(15, 18, 6)
 	night := []HealthSession{{Kind: PhoneSleep, RecordID: "night", Start: rv(14, 22, 0), End: rv(15, 6, 10)}}
 	for name, c := range map[string]struct {
 		band   *time.Time
 		phone  *time.Time
+		known  *time.Time
 		health []HealthSession
 		missed bool
 		blind  []string
@@ -173,16 +174,18 @@ func TestASilentBandDoesNotProveAMissedWorkout(t *testing.T) {
 		"nothing since yesterday and the phone went silent": {band: &stale, phone: &silent, blind: []string{
 			"• телефон с 18:06 — Focus не на связи; открой приложение, пропущенное догрузится",
 			"• сон за ночь и тренировка — браслет ничего не передавал с 14.12 15:27; открой Mi Fitness, данные подтянутся"}},
-		"only the night came":         {band: &morning, health: night, blind: []string{"Не видно: тренировка — браслет ничего не передавал с 15.12 07:30; открой Mi Fitness, данные подтянутся."}},
-		"never any data":              {blind: []string{"Не видно: сон за ночь и тренировка — браслет ещё ничего не передавал; открой Mi Fitness, данные подтянутся."}},
-		"the evening data has no gym": {band: &evening, health: night, missed: true},
-		"the evening data has no night": {band: &evening, missed: true, blind: []string{
+		"only the night came": {band: &morning, health: night, blind: []string{"Не видно: тренировка — данные браслета есть только по 15.12 06:10; открой Mi Fitness, данные подтянутся."}},
+		"never any data":      {blind: []string{"Не видно: сон за ночь и тренировка — браслет ещё ничего не передавал; открой Mi Fitness, данные подтянутся."}},
+		"an evening batch that stops in the morning": {band: &evening, health: night, blind: []string{
+			"Не видно: тренировка — данные браслета есть только по 15.12 06:10; открой Mi Fitness, данные подтянутся."}},
+		"the whole day has no gym": {band: &evening, known: &nextMorning, health: night, missed: true},
+		"the whole day has no night": {band: &evening, known: &nextMorning, missed: true, blind: []string{
 			"Не видно: сон за ночь — браслет его не передал; открой Mi Fitness, данные подтянутся."}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			in := lateDay()
 			in.Wake, in.From = DayWake{At: rv(15, 6, 10), Source: WakeByActivity}, rv(15, 6, 10)
-			in.Health, in.BandLastSeen = c.health, c.band
+			in.Health, in.BandLastSeen, in.BandKnownUntil = c.health, c.band, c.known
 			in.PhoneApp = &PhoneAppState{ReceivedAt: rv(15, 21, 55), Heartbeat: PhoneAppHeartbeat{Enabled: true}}
 			in.PhoneAppSilent = time.Hour
 			if c.phone != nil {
@@ -207,6 +210,8 @@ func TestASilentBandDoesNotProveAMissedWorkout(t *testing.T) {
 func TestAPastDayIsNotBlamedOnTodaysPhone(t *testing.T) {
 	in := lateDay()
 	in.PhoneApp = &PhoneAppState{ReceivedAt: rv(16, 0, 17), Heartbeat: PhoneAppHeartbeat{Enabled: false}}
+	known := rv(16, 9, 0)
+	in.BandKnownUntil = &known
 	if r := BuildDayReport(in); len(r.Blind) != 0 {
 		t.Errorf("everything about that day has arrived: %+v", r.Blind)
 	}
@@ -222,7 +227,8 @@ func TestDistractionsLeadWhenTheyTookTheDay(t *testing.T) {
 	in.Phone.Apps = []PhoneAppInterval{{Package: "yt", Label: "YouTube", Category: "video", Start: rv(15, 13, 0), End: rv(15, 17, 0), Seconds: 4 * 3600}}
 	in.Phone.AppTotals = []PhoneAppTotal{{Package: "yt", Label: "YouTube", Category: "video", Seconds: 4 * 3600}}
 	synced := rv(15, 21, 0)
-	in.BandLastSeen = &synced
+	known := rv(16, 9, 0)
+	in.BandLastSeen, in.BandKnownUntil = &synced, &known
 	r := BuildDayReport(in)
 	if r.Review.Headline != "Отвлечения: YouTube 4 ч, в 4,0 раза больше полезного времени. Самый длинный заход 13:00–17:00" {
 		t.Errorf("headline %q", r.Review.Headline)

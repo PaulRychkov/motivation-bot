@@ -23,6 +23,7 @@ const (
 	dayReportBuildTimeout  = 60 * time.Second
 	phoneSnapshotScanLimit = 400
 	reportHistoryDays      = 6
+	longestStreakDays      = 400
 	lastWorkoutLookback    = 30 * 24 * time.Hour
 )
 
@@ -81,21 +82,29 @@ func (a *App) buildDayReport(ctx context.Context, p models.ChatProfile, loc *tim
 	if err != nil {
 		return logic.DayReport{}, err
 	}
-	in.History = a.daysBefore(ctx, p, loc, date, now)
+	in.History = a.daysBefore(ctx, p, loc, date, now, 1, reportHistoryDays)
 	report := logic.BuildDayReport(in)
+	for len(in.History) < longestStreakDays && logic.StreakContinues(report, in.History) {
+		older := a.daysBefore(ctx, p, loc, date, now, len(in.History)+1, reportHistoryDays)
+		if len(older) == 0 {
+			break
+		}
+		in.History = append(in.History, older...)
+		report = logic.BuildDayReport(in)
+	}
 	if missing := report.Missing(); len(missing) > 0 {
 		a.Log.Warn("отчёт о дне: нет части данных", zap.Int64("chat_id", p.ChatID), zap.String("date", date), zap.Any("missing", missing))
 	}
 	return report, nil
 }
 
-func (a *App) daysBefore(ctx context.Context, p models.ChatProfile, loc *time.Location, date string, now time.Time) []logic.DayReport {
+func (a *App) daysBefore(ctx context.Context, p models.ChatProfile, loc *time.Location, date string, now time.Time, from, count int) []logic.DayReport {
 	midnight, err := time.ParseInLocation("2006-01-02", date, loc)
 	if err != nil {
 		return nil
 	}
-	out := make([]logic.DayReport, 0, reportHistoryDays)
-	for back := 1; back <= reportHistoryDays; back++ {
+	out := make([]logic.DayReport, 0, count)
+	for back := from; back < from+count; back++ {
 		in, err := a.dayReportInput(ctx, p, loc, midnight.AddDate(0, 0, -back).Format("2006-01-02"), now)
 		if err != nil {
 			a.Log.Warn("отчёт о дне: прошлый день недоступен", zap.String("date", date), zap.Int("back", back), zap.Error(err))
@@ -126,6 +135,7 @@ func (a *App) dayReportInput(ctx context.Context, p models.ChatProfile, loc *tim
 		TargetMinutes: a.Cfg.DayReportTargetMin,
 		PlannedWake:   midnight.Add(time.Duration(logic.DayReportStartMinute(p.MorningPlanMin, a.dayReportMinute(p))) * time.Minute),
 		PlannedEnd:    midnight.Add(time.Duration(p.EveningReviewMin) * time.Minute),
+		DayOpen:       now.Before(span.To),
 	}
 	if health, err := a.healthSessions(ctx, p.ChatID, midnight.Add(-lastWorkoutLookback), to); err == nil {
 		in.HealthOK = true
@@ -142,6 +152,8 @@ func (a *App) dayReportInput(ctx context.Context, p models.ChatProfile, loc *tim
 	} else {
 		a.Log.Warn("отчёт о дне: сон и тренировки недоступны", zap.Error(err))
 	}
+	in.Told = a.toldWorkouts(ctx, date)
+	in.BandKnownUntil = a.bandKnownUntil(ctx, p.ChatID)
 	signs := a.awake(ctx, p.ChatID, midnight)
 	if raw, err := a.PomoReport.LaptopReport(ctx, date, loc.String()); err == nil {
 		if rep, perr := logic.ParseLaptopReport(raw, loc); perr == nil {

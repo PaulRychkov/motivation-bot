@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"go.uber.org/zap"
-	"gorm.io/datatypes"
 	"gorm.io/gorm/clause"
 
 	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
@@ -198,32 +197,9 @@ func (a *App) completeDayReport(ctx context.Context, p models.ChatProfile, loc *
 		return
 	}
 	date := next.AddDate(0, 0, -1).Format("2006-01-02")
-	var sent []models.DialogMessage
-	if err := a.DB.WithContext(ctx).
-		Where("deleted_at IS NULL AND intervention_id IN (?)", a.DB.Model(&models.Intervention{}).Select("id").
-			Where("chat_profile_id = ? AND kind = ? AND local_date = ?", p.ID, models.KindDayReport, date)).
-		Limit(1).Find(&sent).Error; err != nil || len(sent) == 0 || now.Sub(sent[0].CreatedAt) > editableFor {
-		return
+	if sent, ok := a.sentDayReport(ctx, p, date); ok {
+		a.rewriteDayReport(ctx, p, loc, date, now, sent, dayReportAfterSleep)
 	}
-	when := texts.DateRuISO(date)
-	report, err := a.buildDayReport(ctx, p, loc, date, now)
-	if err != nil {
-		a.Log.Warn("отчёт о дне после сна", zap.String("date", date), zap.Error(err))
-		a.broke(ctx, p.ChatID, loc, models.ThreadPlan, kindDayReportFix, "Не смог пересчитать отчёт за "+when, err.Error())
-		return
-	}
-	a.noteReportGaps(ctx, p, loc, when, report)
-	text := logic.RenderDayReport(report)
-	if _, err := a.EditMessage(ctx, p.ChatID, sent[0].ID.String(), text); err != nil {
-		a.Log.Warn("отчёт о дне не дополнен", zap.String("date", date), zap.Error(err))
-		a.broke(ctx, p.ChatID, loc, models.ThreadPlan, kindDayReportFix, "Не смог дополнить отчёт за "+when, err.Error())
-		return
-	}
-	a.recordRun(ctx, models.AgentRun{ChatID: p.ChatID, Thread: models.ThreadPlan, Kind: models.KindDayReport, Title: "Отчёт за " + when + " дополнен"},
-		models.RunFinish{
-			Status: models.RunDone, Result: "День закончился со сном, отчёт пересчитан и сообщение обновлено",
-			Data: datatypes.JSON(logic.DayReportRunData(report)),
-		})
 }
 
 func (a *App) noteReportGaps(ctx context.Context, p models.ChatProfile, loc *time.Location, when string, report logic.DayReport) {

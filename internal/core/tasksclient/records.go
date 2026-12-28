@@ -223,6 +223,10 @@ type MeasuredWorkout struct {
 	StartedAt time.Time  `json:"started_at"`
 	EndedAt   *time.Time `json:"ended_at,omitempty"`
 	Source    string     `json:"source,omitempty"`
+
+	Calories     int `json:"calories,omitempty"`
+	AvgHeartRate int `json:"avg_heart_rate,omitempty"`
+	MaxHeartRate int `json:"max_heart_rate,omitempty"`
 }
 
 func (c *Client) call(ctx context.Context, method, path string, in, out any) error {

@@ -237,7 +237,11 @@ func workoutsText(ws []WorkoutLine) string {
 	}
 	parts := make([]string, 0, len(ws))
 	for _, w := range ws {
-		parts = append(parts, fmt.Sprintf("%s %s–%s, %s", w.Title, w.From, w.To, DurationText(w.Minutes)))
+		part := fmt.Sprintf("%s %s–%s, %s", w.Title, w.From, w.To, DurationText(w.Minutes))
+		if measured := w.measuredWords(); measured != "" {
+			part += ", " + measured
+		}
+		parts = append(parts, part)
 	}
 	return "Тренировка: " + strings.Join(parts, "; ")
 }

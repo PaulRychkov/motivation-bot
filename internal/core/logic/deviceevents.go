@@ -73,6 +73,7 @@ func ParseActivityBatch(data json.RawMessage, source, subject string) (ActivityB
 		return ActivityBatch{}, fmt.Errorf("phone.activity.events: %d событий в пачке, максимум %d", len(payload.Events), MaxActivityBatchEvents)
 	}
 	batch := ActivityBatch{DeviceID: deviceID, ChatID: payload.ChatID, Received: len(payload.Events)}
+	watched := false
 	for _, raw := range payload.Events {
 		ev, ok := parseDeviceEvent(raw)
 		if !ok {
@@ -83,11 +84,15 @@ func ParseActivityBatch(data json.RawMessage, source, subject string) (ActivityB
 		ev.DeviceID = deviceID
 		ev.Source = source
 		batch.Events = append(batch.Events, ev)
+		if IsHealthKind(ev.Kind) {
+			continue
+		}
+		watched = true
 		if ev.OccurredAt.After(batch.CoveredUntil) {
 			batch.CoveredUntil = ev.OccurredAt
 		}
 	}
-	if to, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(payload.To)); err == nil && to.After(batch.CoveredUntil) {
+	if to, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(payload.To)); watched && err == nil && to.After(batch.CoveredUntil) {
 		batch.CoveredUntil = to.UTC()
 	}
 	return batch, nil

@@ -130,11 +130,26 @@ func unknownWorkout(events []EventLine) bool {
 
 func phoneCarriedBand(in DayReportInput, cover screenCoverage) bool {
 	app := in.PhoneApp
-	return app != nil && app.Heartbeat.Enabled && !lacksAccess(app.Heartbeat) && cover.phoneSees(in.From.Add(workoutSyncGrace))
+	if app == nil {
+		return false
+	}
+	focus := app.Heartbeat.Enabled && !lacksAccess(app.Heartbeat)
+	return (focus || app.Chat.readsHealth()) && cover.phoneSees(in.From.Add(workoutSyncGrace))
 }
 
 func bandBlindness(in DayReportInput, workout bool, loc *time.Location) (reason, remedy string) {
 	app := in.PhoneApp
+	openBand := openBandApp
+	if app != nil && app.Chat != nil && app.focusOutdated(in.To, in.PhoneAppSilent) {
+		switch {
+		case !app.Chat.readsHealth():
+			return "чату не разрешены сон и тренировки", chatAllowRemedy
+		case in.To.Sub(app.Chat.ReceivedAt) >= phoneBlindAfter:
+			return "чат на телефоне открывали в " + clockText(app.Chat.ReceivedAt, in.To, loc), chatOpenRemedy
+		}
+		openBand += ", потом чат"
+		app = nil
+	}
 	switch {
 	case app != nil && !app.Heartbeat.Enabled:
 		return phoneBlindness(in)
@@ -144,13 +159,13 @@ func bandBlindness(in DayReportInput, workout bool, loc *time.Location) (reason,
 	known := in.bandKnownUntil()
 	switch {
 	case in.BandLastSeen == nil && known == nil:
-		return "браслет ещё ничего не передавал", openBandApp
+		return "браслет ещё ничего не передавал", openBand
 	case !workout && in.BandLastSeen != nil && in.BandLastSeen.After(in.From):
-		return "браслет его не передал", openBandApp
+		return "браслет его не передал", openBand
 	case known != nil:
-		return "данные браслета есть только по " + known.In(loc).Format("02.01 15:04"), openBandApp
+		return "данные браслета есть только по " + known.In(loc).Format("02.01 15:04"), openBand
 	}
-	return "браслет ничего не передавал с " + in.BandLastSeen.In(loc).Format("02.01 15:04"), openBandApp
+	return "браслет ничего не передавал с " + in.BandLastSeen.In(loc).Format("02.01 15:04"), openBand
 }
 
 func lacksAccess(hb PhoneAppHeartbeat) bool {
@@ -160,6 +175,15 @@ func lacksAccess(hb PhoneAppHeartbeat) bool {
 
 func phoneBlindness(in DayReportInput) (reason, remedy string) {
 	app := in.PhoneApp
+	if app != nil && app.Chat != nil && app.focusOutdated(in.To, in.PhoneAppSilent) {
+		switch {
+		case !app.Chat.readsScreen():
+			return "чату не разрешено читать экран", chatAllowRemedy
+		case PhoneSilent(app, in.To, in.PhoneAppSilent):
+			return "телефон не присылал данных с " + clockText(app.Contact(), in.To, in.Location), chatOpenRemedy
+		}
+		return "данные ещё не дошли", ""
+	}
 	switch {
 	case app == nil || app.ReceivedAt.IsZero():
 		return "от Focus не приходило ничего", "открой Focus на телефоне"

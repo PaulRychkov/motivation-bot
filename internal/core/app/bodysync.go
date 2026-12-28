@@ -23,6 +23,7 @@ const (
 
 type measuredWorkout struct {
 	start, end time.Time
+	measured   logic.Measured
 	record     tasksclient.Record
 }
 
@@ -88,7 +89,7 @@ func (a *App) measure(ctx context.Context, id uuid.UUID, s logic.HealthSession, 
 	a.measuredMu.Lock()
 	kept, known := a.measured[id]
 	a.measuredMu.Unlock()
-	if known && kept.end.Equal(s.End) && kept.start.Equal(s.Start) {
+	if known && kept.end.Equal(s.End) && kept.start.Equal(s.Start) && kept.measured == s.Measured {
 		return kept.record, false, nil
 	}
 	before, err := a.Tasks.Records(ctx, tasksclient.RecordWorkout, date, date)
@@ -96,12 +97,15 @@ func (a *App) measure(ctx context.Context, id uuid.UUID, s logic.HealthSession, 
 		return tasksclient.Record{}, false, err
 	}
 	end := s.End
-	record, err := a.Tasks.Measure(ctx, tasksclient.MeasuredWorkout{ID: id.String(), Type: loadType(s.Exercise), StartedAt: s.Start, EndedAt: &end, Source: s.Source})
+	record, err := a.Tasks.Measure(ctx, tasksclient.MeasuredWorkout{
+		ID: id.String(), Type: loadType(s.Exercise), StartedAt: s.Start, EndedAt: &end, Source: s.Source,
+		Calories: s.Measured.Calories(), AvgHeartRate: s.Measured.HeartAvg, MaxHeartRate: s.Measured.HeartMax,
+	})
 	if err != nil {
 		return record, false, err
 	}
 	a.measuredMu.Lock()
-	a.measured[id] = measuredWorkout{start: s.Start, end: s.End, record: record}
+	a.measured[id] = measuredWorkout{start: s.Start, end: s.End, measured: s.Measured, record: record}
 	a.measuredMu.Unlock()
 	return record, !sameTimes(before, record), nil
 }

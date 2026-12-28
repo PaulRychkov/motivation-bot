@@ -88,6 +88,11 @@ func replaceHealthRecords(tx *gorm.DB, batch logic.ActivityBatch) error {
 	for _, ev := range existing {
 		if id := logic.HealthRecordID(ev); id != "" && incoming[ev.Kind+"|"+id] {
 			stale = append(stale, ev.ID)
+			for i := range batch.Events {
+				if batch.Events[i].Kind == ev.Kind && logic.HealthRecordID(batch.Events[i]) == id {
+					logic.KeepMeasured(&batch.Events[i], ev)
+				}
+			}
 		}
 	}
 	if len(stale) == 0 {

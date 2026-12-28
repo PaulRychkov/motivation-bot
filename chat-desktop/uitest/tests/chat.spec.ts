@@ -929,3 +929,33 @@ test('nothing is wider than the screen at every width', async ({ page }) => {
     await expect(page.getByTestId('photo')).toHaveCount(0)
   }
 })
+
+test('the chat app offers to let the bot read the phone, and stays quiet once allowed', async ({ page }) => {
+  await page.addInitScript(() => {
+    const phone = { health: 'ask', usage: 'ask', error: '' }
+    Object.assign(window, {
+      ChatHost: {
+        token: () => 'test-key',
+        phoneState: () => JSON.stringify(phone),
+        phoneAllow: () => {
+          if (phone.health === 'ask') phone.health = 'ok'
+          else phone.usage = 'ok'
+          window.dispatchEvent(new Event('phone-state'))
+        },
+      },
+    })
+  })
+  await enter(page)
+  const bar = page.getByTestId('phone-bar')
+  await expect(bar).toContainText('Разреши боту видеть сон, тренировки и экран')
+  await shot(page, 'phone-access')
+  await bar.getByRole('button', { name: 'Разрешить' }).click()
+  await expect(bar).toContainText('Разреши боту видеть время в приложениях')
+  await bar.getByRole('button', { name: 'Разрешить' }).click()
+  await expect(bar).toHaveCount(0)
+})
+
+test('without the phone bridge there is no phone bar', async ({ page }) => {
+  await enter(page)
+  await expect(page.getByTestId('phone-bar')).toHaveCount(0)
+})

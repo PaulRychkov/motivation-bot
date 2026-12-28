@@ -8,6 +8,7 @@ import ConnectionLine from '../components/ConnectionLine'
 import Inspector, { type InspectorTarget } from '../components/Inspector'
 import InspectorPane, { inspectorTitle, stepBack } from '../components/InspectorPane'
 import Journal from '../components/Journal'
+import PhoneBar from '../components/PhoneBar'
 import ThreadPane from '../components/ThreadPane'
 import ThreadTabs from '../components/ThreadTabs'
 import Timeline from '../components/Timeline'
@@ -87,6 +88,7 @@ export default function ChatScreen({ api, onDenied }: { api: Api; onDenied: () =
           {!wide && <ThreadTabs rows={rows} current={current} onOpen={openThread} />}
         </AppBar>
         <ConnectionLine live={chat.live} />
+        <PhoneBar />
         {!feed && (chat.problem ? <LoadError problem={chat.problem} onRetry={chat.refresh} /> : <Loading />)}
         {feed && background && <Journal key={current} feed={feed} filter={filter} onFilter={setFilter} onOlder={older} onOpenStep={openStep} />}
         {feed && !background && (

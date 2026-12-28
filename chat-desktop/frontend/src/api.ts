@@ -7,7 +7,12 @@ interface Desktop {
 declare global {
   interface Window {
     go?: Desktop
-    ChatHost?: { token: () => string; openLink?: (url: string) => void }
+    ChatHost?: {
+      token: () => string
+      openLink?: (url: string) => void
+      phoneState?: () => string
+      phoneAllow?: () => void
+    }
   }
 }
 

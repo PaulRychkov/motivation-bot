@@ -59,6 +59,7 @@ type TgSent struct {
 	ChatID        int64  `json:"chat_id"`
 	MessageID     int64  `json:"message_id"`
 	DialogID      string `json:"dialog_id,omitempty"`
+	Blocked       bool   `json:"blocked,omitempty"`
 }
 
 type AgentRequest struct {

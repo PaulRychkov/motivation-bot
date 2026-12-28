@@ -106,6 +106,9 @@ func (a *App) dropButtons(ctx context.Context, p models.ChatProfile, data string
 }
 
 func (a *App) sendTelegram(out contracts.TgOutgoing) error {
+	if a.telegramBlocked(out.ChatID) {
+		return nil
+	}
 	b, err := json.Marshal(out)
 	if err != nil {
 		return fmt.Errorf("marshal tg outgoing: %w", err)

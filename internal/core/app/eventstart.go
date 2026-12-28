@@ -289,6 +289,9 @@ func (a *App) HandleTgUpdate(ctx context.Context, value []byte) error {
 		a.Log.Warn("невалидный tg update", zap.Error(err))
 		return nil
 	}
+	if upd.ChatID != 0 && upd.Channel != contracts.ChannelApp {
+		a.noteTelegramOpen(ctx, upd.ChatID)
+	}
 	if !upd.IsCallback() || upd.ChatID == 0 {
 		return nil
 	}

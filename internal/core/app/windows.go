@@ -129,22 +129,10 @@ func (a *App) RunRetention(ctx context.Context) {
 
 func (a *App) retentionTick(ctx context.Context) {
 	var cleared []tally
-	res := a.DB.WithContext(ctx).Exec(`
-		DELETE FROM dialog_messages WHERE id IN (
-			SELECT id FROM (
-				SELECT id, created_at,
-					row_number() OVER (PARTITION BY chat_profile_id ORDER BY created_at DESC) AS rn
-				FROM dialog_messages
-			) ranked
-			WHERE ranked.rn > 200 AND ranked.created_at < now() - interval '30 days'
-		)`)
-	if res.Error != nil {
-		a.Log.Error("retention диалога", zap.Error(res.Error))
-	} else if res.RowsAffected > 0 {
-		a.Log.Info("диалог обрезан", zap.Int64("rows", res.RowsAffected))
-		cleared = append(cleared, tally{Label: "сообщений диалога", Count: int(res.RowsAffected)})
+	if n := a.dropOldBuilds(ctx, time.Now().UTC()); n > 0 {
+		cleared = append(cleared, tally{Label: "старых сборок приложений", Count: n})
 	}
-	res = a.DB.WithContext(ctx).Exec(
+	res := a.DB.WithContext(ctx).Exec(
 		`DELETE FROM inbox_events WHERE processed_at IS NOT NULL AND processed_at < now() - interval '90 days'`)
 	if res.Error != nil {
 		a.Log.Error("retention инбокса", zap.Error(res.Error))

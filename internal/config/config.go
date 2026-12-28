@@ -128,7 +128,7 @@ func Load() Config {
 	v.SetDefault("HELPER_CALLS", 3)
 	v.SetDefault("LLM_TIMEOUT_SECONDS", 90)
 	v.SetDefault("LLM_MAX_TOKENS", 8192)
-	v.SetDefault("LLM_REASONING_EFFORT", "low")
+	v.SetDefault("LLM_REASONING_EFFORT", "high")
 	v.SetDefault("REACT_MAX_ITERATIONS", 8)
 	v.SetDefault("CORE_URL", "http://localhost:8083")
 	v.SetDefault("TASKS_URL", "http://localhost:8081")

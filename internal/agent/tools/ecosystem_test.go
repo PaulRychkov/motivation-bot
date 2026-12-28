@@ -329,3 +329,14 @@ func TestPomodorosOfADayAreCountedByCodeInHisTime(t *testing.T) {
 		t.Errorf("an empty day: %s", got)
 	}
 }
+
+func TestTheDayAtTheLaptopIsSummedByCode(t *testing.T) {
+	raw := json.RawMessage(`{"date":"2026-12-25","totals":{"useful_seconds":6600,"remote_seconds":12720,"unplanned_seconds":2880,"unknown_seconds":60},
+		"activities":[{"activity":"Работа","kind":"remote","seconds":12720},{"activity":"Чтение","kind":"useful","seconds":3840},{"activity":"система","kind":"unknown","seconds":20}],
+		"apps":[{"app":"msrdc","kind":"remote","seconds":12660}]}`)
+	want := "Активность за 2026-12-25, минуты. Полезное по плану 322 (из них удалённая работа 212), полезное вне плана 48, отдых 0, экран без движения 0, не определено 1.\n" +
+		"Занятия: Работа 212 (удалённая работа), Чтение 64 (по плану).\nПрограммы: msrdc 211 (удалённая работа).\n"
+	if got := activityText(raw); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}

@@ -363,7 +363,7 @@ func NewPomodoroTools(base string, tasks TaskRef, now Clock) *Static {
 			if err != nil {
 				return "", err
 			}
-			return compactActivity(raw), nil
+			return activityText(raw), nil
 		})
 
 	return s
@@ -767,31 +767,59 @@ func sessionsText(raw json.RawMessage, loc *time.Location) string {
 		len(rows), results.text(), minutes, themes.text(), breaks, strings.Join(rows, "\n"))
 }
 
-// compactActivity keeps the totals and the main activities of the laptop tracker's day report.
-func compactActivity(raw json.RawMessage) string {
-	var r map[string]any
+type activityReport struct {
+	Date   string `json:"date"`
+	Totals struct {
+		Useful    int `json:"useful_seconds"`
+		Unplanned int `json:"unplanned_seconds"`
+		Remote    int `json:"remote_seconds"`
+		Rest      int `json:"rest_seconds"`
+		Idle      int `json:"inactive_screen_seconds"`
+		Unknown   int `json:"unknown_seconds"`
+	} `json:"totals"`
+	Activities []activityLine `json:"activities"`
+	Topics     []activityLine `json:"topics"`
+	Apps       []activityLine `json:"apps"`
+}
+
+type activityLine struct {
+	Activity string `json:"activity"`
+	Topic    string `json:"topic"`
+	App      string `json:"app"`
+	Kind     string `json:"kind"`
+	Seconds  int    `json:"seconds"`
+}
+
+const activitiesListed = 10
+
+var activityKinds = map[string]string{
+	"useful": "по плану", "remote": "удалённая работа", "unplanned": "полезное вне плана", "rest": "отдых", "idle": "экран без движения", "unknown": "не определено",
+}
+
+func activityText(raw json.RawMessage) string {
+	var r activityReport
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return truncateText(string(raw), 3000)
 	}
-	out := map[string]any{"date": r["date"]}
-	if totals, ok := r["totals"].(map[string]any); ok {
-		minutes := map[string]int{}
-		for k, v := range totals {
-			if n, ok := currentInt(v); ok {
-				minutes[strings.TrimSuffix(k, "_seconds")+"_minutes"] = n / 60
+	t := r.Totals
+	var b strings.Builder
+	fmt.Fprintf(&b, "Активность за %s, минуты. Полезное по плану %d (из них удалённая работа %d), полезное вне плана %d, отдых %d, экран без движения %d, не определено %d.\n",
+		r.Date, (t.Useful+t.Remote)/60, t.Remote/60, t.Unplanned/60, t.Rest/60, t.Idle/60, t.Unknown/60)
+	for _, part := range []struct {
+		title string
+		lines []activityLine
+	}{{"Занятия", r.Activities}, {"Темы", r.Topics}, {"Программы", r.Apps}} {
+		var words []string
+		for _, l := range part.lines[:min(len(part.lines), activitiesListed)] {
+			if l.Seconds >= 60 {
+				words = append(words, fmt.Sprintf("%s %d (%s)", cmp.Or(l.Activity, l.Topic, l.App), l.Seconds/60, cmp.Or(activityKinds[l.Kind], l.Kind)))
 			}
 		}
-		out["totals"] = minutes
-	}
-	for _, k := range []string{"activities", "topics", "apps"} {
-		if list, ok := r[k].([]any); ok {
-			if len(list) > 8 {
-				list = list[:8]
-			}
-			out[k] = list
+		if len(words) > 0 {
+			b.WriteString(part.title + ": " + strings.Join(words, ", ") + ".\n")
 		}
 	}
-	return truncateText(MustJSON(out), 4000)
+	return b.String()
 }
 
 func truncateText(s string, n int) string {

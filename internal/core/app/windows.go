@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -83,6 +84,12 @@ func (a *App) resendStale(ctx context.Context) {
 		seen, err := a.shownInDialog(ctx, iv.ID)
 		if err == nil {
 			err = a.sendIntervention(ctx, iv, nil)
+		}
+		if errors.Is(err, errWriteHeld) {
+			a.pushMu.Lock()
+			delete(a.lastPush, iv.ID)
+			a.pushMu.Unlock()
+			continue
 		}
 		if err != nil {
 			a.Log.Warn("повторная отправка интервенции", zap.Error(err))

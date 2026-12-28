@@ -135,6 +135,10 @@ func (a *App) UpdateProfile(ctx context.Context, chatID int64, patch map[string]
 	if err != nil {
 		return p, err
 	}
+	if switches, ok := updates["messages"].(map[string]bool); ok {
+		delete(updates, "messages")
+		updates["messages_off"] = datatypes.JSONSlice[string](logic.SwitchedOff(p.MessagesOff, switches))
+	}
 	updates["updated_at"] = time.Now().UTC()
 	if err := a.DB.WithContext(ctx).Model(&models.ChatProfile{}).
 		Where("id = ?", p.ID).Updates(updates).Error; err != nil {

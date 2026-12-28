@@ -46,6 +46,9 @@ func (a *App) schedulerTick(ctx context.Context) {
 		if a.Cfg.DayReportEnabled {
 			due = logic.WithoutKind(due, models.KindEveningReview)
 			due = append(due, logic.DueDayReport(a.dayReportMinute(p), localMin, localDate)...)
+			if held, ok := heldDayReport(p, loc, now, a.dayReportMinute(p)); ok {
+				due = append(due, held)
+			}
 		}
 		missing := logic.MissingScheduled(due, func(kind, ld string) bool {
 			var cnt int64
@@ -54,13 +57,11 @@ func (a *App) schedulerTick(ctx context.Context) {
 				Count(&cnt)
 			return cnt > 0
 		})
-		if reason := silenceReason(p, localDate, localMin); reason != "" {
-			for _, d := range missing {
-				a.skipped(ctx, p.ChatID, loc, models.ThreadPlan, kindSchedule, "Не отправил «"+texts.KindTitle(d.Kind)+"»: "+reason)
-			}
-			continue
-		}
 		for _, d := range missing {
+			if reason := a.writeHold(ctx, p, loc, now, logic.MessageTopic(d.Kind, "", false)); reason != "" {
+				a.skipped(ctx, p.ChatID, loc, models.ThreadPlan, kindSchedule, "Не отправил «"+texts.KindTitle(d.Kind)+"»: "+reason)
+				continue
+			}
 			if d.Kind == models.KindDayReport {
 				if err := a.createDayReport(ctx, p, loc, now, d.LocalDate); err != nil {
 					a.Log.Error("создание отчёта о дне", zap.Error(err))
@@ -77,6 +78,18 @@ func (a *App) schedulerTick(ctx context.Context) {
 			}
 		}
 	}
+}
+
+func heldDayReport(p models.ChatProfile, loc *time.Location, now time.Time, reportMin int) (logic.ScheduledDue, bool) {
+	if logic.LocalMinutes(now, loc) >= reportMin {
+		return logic.ScheduledDue{}, false
+	}
+	yesterday := logic.LocalDate(now.In(loc).AddDate(0, 0, -1), loc)
+	due, err := logic.MinuteOfLocalDay(loc, yesterday, reportMin)
+	if err != nil || !p.CreatedAt.Before(due) {
+		return logic.ScheduledDue{}, false
+	}
+	return logic.ScheduledDue{Kind: models.KindDayReport, LocalDate: yesterday}, true
 }
 
 func (a *App) scheduledContext(ctx context.Context, p models.ChatProfile, kind, localDate string, loc *time.Location) map[string]any {

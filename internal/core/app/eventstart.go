@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -57,10 +59,11 @@ func (a *App) eventDay(ctx context.Context, p models.ChatProfile, loc *time.Loca
 	}
 	dayStart, dayEnd := span.From, span.To
 	d := logic.EventDay{
-		Day:      midnight,
-		Span:     span,
-		Events:   logic.PlanEventsFrom(byID, plannedOccurrences(occs), nil),
-		Declined: a.declinedEvents(ctx, p.ChatID, localDate),
+		Day:       midnight,
+		Span:      span,
+		Events:    logic.PlanEventsFrom(byID, plannedOccurrences(occs), nil),
+		Postponed: a.notYetEvents(ctx, p.ChatID, localDate),
+		Declined:  map[string]bool{},
 	}
 	health, err := a.healthSessions(ctx, p.ChatID, dayStart.Add(-logic.HealthLookback), dayEnd)
 	if err != nil {
@@ -74,11 +77,13 @@ func (a *App) eventDay(ctx context.Context, p models.ChatProfile, loc *time.Loca
 		d.Incomplete = true
 	}
 	for _, f := range facts {
-		delete(d.Declined, f.TaskID)
+		delete(d.Postponed, f.TaskID)
 	}
 	for id := range cancelled {
+		delete(d.Postponed, id)
 		d.Declined[id] = true
 	}
+	d.CalledOff = calledOffEvents(logic.PlanEventsFrom(byID, occs, nil), occs, cancelled)
 	d.Phases = logic.RealizeEvents(logic.RealizeInput{
 		Day:       midnight,
 		Span:      span,
@@ -121,8 +126,18 @@ func (a *App) dayQuestions(ctx context.Context, chatID int64, localDate string) 
 	return qs
 }
 
-// declinedEvents are events whose latest answered start question got "no" and none got "yes".
-func (a *App) declinedEvents(ctx context.Context, chatID int64, localDate string) map[string]bool {
+func calledOffEvents(events []logic.PlanEvent, occs []map[string]any, cancelled map[string]bool) map[string]bool {
+	off := maps.Clone(cancelled)
+	for _, occ := range occs {
+		status, _ := occ["status"].(string)
+		if id, _ := occ["task_id"].(string); id != "" && skippedOccurrence[status] {
+			off[id] = true
+		}
+	}
+	return logic.CalledOffChains(events, off)
+}
+
+func (a *App) notYetEvents(ctx context.Context, chatID int64, localDate string) map[string]bool {
 	out := map[string]bool{}
 	yes := map[string]bool{}
 	for _, q := range a.dayQuestions(ctx, chatID, localDate) {
@@ -142,36 +157,53 @@ func (a *App) declinedEvents(ctx context.Context, chatID int64, localDate string
 	return out
 }
 
-// askEventStarts asks "начал собираться?" at the planned start of events that need a confirmed start
-// and repeats the question while there is no "yes", up to the end of the planned window.
-func (a *App) askEventStarts(ctx context.Context, p models.ChatProfile, now time.Time, localDate string, localMin int, d logic.EventDay, pendingOccs []map[string]any) {
+func (a *App) trainingSettled(ctx context.Context, localDate string, d logic.EventDay) map[string]bool {
+	if len(a.toldWorkouts(ctx, localDate)) == 0 && !slices.ContainsFunc(d.Workouts, logic.TrainingSession) {
+		return nil
+	}
+	off := map[string]bool{}
+	for _, e := range d.Events {
+		if logic.SportEvent(e) {
+			off[e.TaskID] = true
+		}
+	}
+	return logic.CalledOffChains(d.Events, off)
+}
+
+func (a *App) askEventStarts(ctx context.Context, p models.ChatProfile, now time.Time, localDate string, localMin int, d logic.EventDay, dayOccs []map[string]any) {
 	pending := map[string]bool{}
-	for _, occ := range pendingOccs {
-		if id, _ := occ["task_id"].(string); id != "" {
+	for _, occ := range dayOccs {
+		status, _ := occ["status"].(string)
+		if id, _ := occ["task_id"].(string); id != "" && (status == "" || status == "pending") {
 			pending[id] = true
 		}
 	}
 	repeat := time.Duration(positiveOr(a.Cfg.EventStartRepeatMin, 10)) * time.Minute
 	maxAsks := positiveOr(a.Cfg.EventStartMaxAsks, 6)
 	var questions []models.BotQuestion
+	var trained map[string]bool
 	loaded := false
 	for _, e := range d.Events {
 		if !e.ConfirmStart || !pending[e.TaskID] || e.DurationMin <= 0 {
 			continue
 		}
-		if localMin < e.StartMin || localMin >= e.EndMin() || d.ChainRealized(e.TaskID) {
+		if localMin < e.StartMin || localMin >= e.EndMin() || d.ChainRealized(e.TaskID) || d.CalledOff[e.TaskID] {
 			continue
 		}
 		if !loaded {
 			questions, loaded = a.dayQuestions(ctx, p.ChatID, localDate), true
+			trained = a.trainingSettled(ctx, localDate, d)
 		}
-		asked, last, yes := 0, time.Time{}, false
+		if trained[e.TaskID] {
+			continue
+		}
+		asked, last, yes, ignored := 0, time.Time{}, false, false
 		for _, q := range questions {
 			if q.TaskID != e.TaskID {
 				continue
 			}
 			asked++
-			last = q.AskedAt
+			last, ignored = q.AskedAt, q.AnsweredAt == nil
 			if q.AnsweredAt != nil && q.AnsweredAt.After(last) {
 				last = *q.AnsweredAt
 			}
@@ -180,6 +212,16 @@ func (a *App) askEventStarts(ctx context.Context, p models.ChatProfile, now time
 			}
 		}
 		if yes || asked >= maxAsks || (asked > 0 && now.Sub(last) < repeat) {
+			continue
+		}
+		loc := a.location(p)
+		if ignored {
+			if seen := a.presence(ctx, p.ChatID, loc, now); seen.Tracked && !seen.LastSign.After(last) {
+				continue
+			}
+		}
+		if reason := a.writeHold(ctx, p, loc, now, logic.TopicEventQuestion); reason != "" {
+			a.holdBack(ctx, p, loc, kindEventStart, "Не спросил про «"+e.Title+"»", reason)
 			continue
 		}
 		a.askEventStart(ctx, p, now, localDate, e, asked)
@@ -383,11 +425,42 @@ func quotedTitle(body string) string {
 	return title
 }
 
-// answerQuestionByText reads a short "да"/"нет" typed in reply to the start question (or right after
-// it, for channels without replies) as the answer. Anything longer stays with the dialog agent.
+func (a *App) refuseEvent(tx *gorm.DB, p models.ChatProfile, replyTo *int64) error {
+	now := time.Now().UTC()
+	q := tx.Where("chat_id = ? AND kind = ?", p.ChatID, models.QuestionEventStart)
+	if replyTo != nil {
+		q = q.Where("telegram_message_id = ?", *replyTo)
+	} else {
+		q = q.Where("asked_at > ?", now.Add(-textAnswerWindow))
+	}
+	var question models.BotQuestion
+	if err := q.Order("asked_at DESC").First(&question).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		return fmt.Errorf("load question for refusal: %w", err)
+	}
+	if err := tx.Model(&models.BotQuestion{}).Where("chat_id = ? AND task_id = ? AND local_date = ? AND answer IS NULL", p.ChatID, question.TaskID, question.LocalDate).
+		Updates(map[string]any{"answer": models.AnswerNo, "answered_at": now}).Error; err != nil {
+		return fmt.Errorf("save refusal: %w", err)
+	}
+	run, _, err := loadEventRun(tx, p.ChatID, question.TaskID, question.LocalDate)
+	if err != nil {
+		return err
+	}
+	run.StartedAt, run.EndedAt, run.Cancelled, run.Source = now, nil, true, models.EventRunSourceChat
+	if err := tx.Save(&run).Error; err != nil {
+		return fmt.Errorf("save cancelled event run: %w", err)
+	}
+	return nil
+}
+
 func (a *App) answerQuestionByText(tx *gorm.DB, p models.ChatProfile, content *string, replyTo *int64) error {
 	if content == nil {
 		return nil
+	}
+	if logic.ParseRefusal(*content) {
+		return a.refuseEvent(tx, p, replyTo)
 	}
 	answer, ok := logic.ParseYesNo(*content)
 	if !ok {

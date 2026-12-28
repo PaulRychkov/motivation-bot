@@ -168,12 +168,15 @@ func TestSurveyAfterAMeasuredWorkout(t *testing.T) {
 	if err := a.DB.Create(&models.DeviceEvent{ChatID: testChatID, DeviceID: "PKX110", Kind: logic.PhoneWorkout, OccurredAt: now.Add(-76 * time.Minute).UTC(), Detail: detail}).Error; err != nil {
 		t.Fatal(err)
 	}
-	a.syncWorkouts(ctx, p, loc, now, true)
+	silent := p
+	midnight, dayEnd := 0, 1440
+	silent.QuietStartMin, silent.QuietEndMin = &midnight, &dayEnd
+	a.syncWorkouts(ctx, silent, loc, now)
 	if got := len(sender.outgoing(t)); got != 0 {
 		t.Fatalf("%d messages in quiet hours", got)
 	}
-	a.syncWorkouts(ctx, p, loc, now, false)
-	a.syncWorkouts(ctx, p, loc, now.Add(time.Minute), false)
+	a.syncWorkouts(ctx, p, loc, now)
+	a.syncWorkouts(ctx, p, loc, now.Add(time.Minute))
 	out := sender.outgoing(t)
 	if len(out) != 1 || tasks.measured != 1 {
 		t.Fatalf("%d messages, %d measures: the survey must come once", len(out), tasks.measured)
@@ -204,7 +207,7 @@ func TestSurveyAfterAMeasuredWorkout(t *testing.T) {
 	if kept["calories"] != 210.0 {
 		t.Errorf("the survey lost what the band measured: %v", kept)
 	}
-	a.syncWorkouts(ctx, p, loc, now.Add(2*time.Minute), false)
+	a.syncWorkouts(ctx, p, loc, now.Add(2*time.Minute))
 	if got := len(sender.outgoing(t)); got != 1 {
 		t.Errorf("%d messages after the answers", got)
 	}
@@ -224,7 +227,7 @@ func TestNoSurveyWhenItIsSwitchedOff(t *testing.T) {
 	if err := a.DB.Create(&models.DeviceEvent{ChatID: testChatID, DeviceID: "PKX110", Kind: logic.PhoneWorkout, OccurredAt: now.Add(-2 * time.Hour), Detail: detail}).Error; err != nil {
 		t.Fatal(err)
 	}
-	a.syncWorkouts(ctx, p, a.location(p), now, false)
+	a.syncWorkouts(ctx, p, a.location(p), now)
 	if len(sender.outgoing(t)) != 0 || tasks.measured != 1 {
 		t.Errorf("%d messages, %d measures", len(sender.outgoing(t)), tasks.measured)
 	}

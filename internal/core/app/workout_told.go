@@ -268,6 +268,9 @@ func (a *App) SaveWorkout(ctx context.Context, chatID int64, in models.WorkoutTo
 	}
 	a.settleWorkoutForm(ctx, p, saved.id)
 	a.record(ctx, chatID, models.ThreadBody, kindWorkoutSave, "Записана тренировка "+workoutWhen(saved.date, saved.data, loc), models.RunDone, saved.data.Title)
+	if !in.NotDone {
+		a.closeTrainedDate(ctx, p, loc, now, saved.date)
+	}
 	return models.WorkoutSaved{Before: kept.before(), After: saved.state(), Program: plan.title, Untold: plan.untold(groups)}, nil
 }
 

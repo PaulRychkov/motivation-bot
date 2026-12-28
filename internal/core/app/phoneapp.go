@@ -112,13 +112,11 @@ func (a *App) checkPhoneApps(ctx context.Context, profiles []models.ChatProfile)
 		if err != nil {
 			continue
 		}
-		localDate := logic.LocalDate(now, loc)
-		quiet := silenceReason(p, localDate, logic.LocalMinutes(now, loc))
 		notices := logic.PhoneAppNotices(st, a.phoneAppAlerts(ctx, p.ChatID), now, a.phoneAppSilent(), loc)
 		var keep *logic.PhoneAppAlerts
 		for _, n := range notices {
 			if n.Text != "" {
-				if quiet != "" {
+				if quiet := a.writeHold(ctx, p, loc, now, logic.TopicPhoneApp); quiet != "" {
 					a.holdBack(ctx, p, loc, kindPhoneApp, "Не предупредил о приложении телефона", quiet)
 					break
 				}

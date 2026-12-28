@@ -1,6 +1,8 @@
 package logic
 
 import (
+	"maps"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -9,23 +11,48 @@ import (
 // EventDay is the plan of timed events for one local day together with what actually happened:
 // realized phases (confirmed starts, band workouts) and the events the user said he has not started.
 type EventDay struct {
-	Day      time.Time
-	Span     DaySpan
-	Events   []PlanEvent
-	Phases   []RealizedPhase
-	Declined map[string]bool
-	Workouts []HealthSession
+	Day       time.Time
+	Span      DaySpan
+	Events    []PlanEvent
+	Phases    []RealizedPhase
+	Declined  map[string]bool
+	Postponed map[string]bool
+	CalledOff map[string]bool
+	Workouts  []HealthSession
 
 	Incomplete bool
 }
 
 func (d EventDay) declinedChains() map[string]bool {
+	return fromFirstOf(d.Events, d.Declined)
+}
+
+func (d EventDay) notStartedChains() map[string]bool {
+	out := fromFirstOf(d.Events, d.Declined)
+	maps.Copy(out, fromFirstOf(d.Events, d.Postponed))
+	return out
+}
+
+func fromFirstOf(events []PlanEvent, off map[string]bool) map[string]bool {
 	out := map[string]bool{}
-	for _, chain := range EventChains(d.Events) {
-		declined := false
+	for _, chain := range EventChains(events) {
+		reached := false
 		for _, e := range chain {
-			declined = declined || d.Declined[e.TaskID]
-			if declined {
+			reached = reached || off[e.TaskID]
+			if reached {
+				out[e.TaskID] = true
+			}
+		}
+	}
+	return out
+}
+
+func CalledOffChains(events []PlanEvent, off map[string]bool) map[string]bool {
+	out := fromFirstOf(events, off)
+	maps.Copy(out, off)
+	for _, chain := range EventChains(events) {
+		if slices.ContainsFunc(chain, func(e PlanEvent) bool { return off[e.TaskID] && SportEvent(e) }) {
+			for _, e := range chain {
 				out[e.TaskID] = true
 			}
 		}
@@ -134,7 +161,7 @@ func (d EventDay) Busy(now time.Time) (string, bool) {
 			return p.Title, true
 		}
 	}
-	realized, declined := d.realizedChains(), d.declinedChains()
+	realized, declined := d.realizedChains(), d.notStartedChains()
 	for _, e := range d.Events {
 		if e.RequiresPomodoro || e.Missed || realized[e.TaskID] || declined[e.TaskID] || e.DurationMin <= 0 {
 			continue
@@ -166,7 +193,7 @@ func (d EventDay) LastOfflineEnd(now time.Time) (time.Time, bool) {
 		}
 		take(p.End)
 	}
-	realized, declined := d.realizedChains(), d.declinedChains()
+	realized, declined := d.realizedChains(), d.notStartedChains()
 	for _, e := range d.Events {
 		if e.RequiresPomodoro || e.Missed || realized[e.TaskID] || declined[e.TaskID] || e.DurationMin <= 0 {
 			continue
@@ -256,6 +283,50 @@ func ParseYesNo(text string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+var refusalPhrases = [][]string{
+	{"не", "пойду"}, {"не", "иду"}, {"не", "поеду"}, {"не", "буду"}, {"не", "получится"}, {"не", "смогу"}, {"не", "сегодня"},
+	{"пропущу"}, {"пропускаю"}, {"пропускаем"}, {"пропустил"}, {"пропустила"}, {"пропустить"},
+	{"отмена"}, {"отменяю"}, {"отменяем"}, {"отменил"}, {"отменила"}, {"отменить"}, {"отмени"},
+}
+
+var refusalFillers = map[string]bool{
+	"я": true, "сегодня": true, "в": true, "во": true, "на": true, "зал": true, "тренировку": true, "тренировка": true,
+	"тренировки": true, "туда": true, "это": true, "уже": true, "все": true, "нет": true, "неа": true, "наверное": true,
+	"наверно": true, "точно": true, "увы": true, "сборы": true,
+}
+
+const refusalMaxWords = 6
+
+func ParseRefusal(text string) bool {
+	words := strings.FieldsFunc(strings.ReplaceAll(strings.ToLower(text), "ё", "е"), func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsPunct(r)
+	})
+	if len(words) == 0 || len(words) > refusalMaxWords {
+		return false
+	}
+	refused := false
+	for i := 0; i < len(words); {
+		if n := refusalAt(words[i:]); n > 0 {
+			refused, i = true, i+n
+			continue
+		}
+		if !refusalFillers[words[i]] {
+			return false
+		}
+		i++
+	}
+	return refused
+}
+
+func refusalAt(words []string) int {
+	for _, phrase := range refusalPhrases {
+		if len(words) >= len(phrase) && slices.Equal(words[:len(phrase)], phrase) {
+			return len(phrase)
+		}
+	}
+	return 0
 }
 
 const questionCallbackPrefix = "q:"

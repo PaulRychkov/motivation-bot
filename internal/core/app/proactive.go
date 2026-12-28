@@ -59,7 +59,8 @@ func (a *App) proactiveTick(ctx context.Context) {
 		localDate := logic.LocalDate(now, loc)
 		localMin := logic.LocalMinutes(now, loc)
 		quiet := silenceReason(p, localDate, localMin)
-		a.syncWorkouts(ctx, p, loc, now, quiet != "")
+		a.syncWorkouts(ctx, p, loc, now)
+		a.closeTrainedEvents(ctx, p, loc, now, byID)
 		a.syncBody(ctx, p, loc)
 		a.refreshDayReports(ctx, p, loc, now)
 		if quiet != "" {
@@ -76,7 +77,7 @@ func (a *App) proactiveTick(ctx context.Context) {
 			dayOccs = occs
 		}
 		day := a.eventDay(ctx, p, loc, now, localDate, byID, dayOccs)
-		a.askEventStarts(ctx, p, now, localDate, localMin, day, occs)
+		a.askEventStarts(ctx, p, now, localDate, localMin, day, dayOccs)
 		a.correctClaims(ctx, p, loc, now, day)
 		a.remindMeetingsSoon(ctx, p, loc, now, byID, occs, localMin, localDate)
 		a.maybeWorkNudge(ctx, p, loc, now, byID, occs, localDate, localMin, day)

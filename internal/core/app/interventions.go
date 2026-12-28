@@ -21,7 +21,10 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/texts"
 )
 
+var errWriteHeld = errors.New("сообщение придержано")
+
 type createParams struct {
+	LocalDate      string
 	Kind           string
 	TriggeredBy    string
 	TaskSource     *string
@@ -32,10 +35,25 @@ type createParams struct {
 	Context        map[string]any
 }
 
+func (p createParams) topic() string {
+	reason, _ := p.Context["reason"].(string)
+	return logic.MessageTopic(p.Kind, reason, p.Stage != nil)
+}
+
+func interventionTopic(iv models.Intervention) string {
+	if iv.Topic != "" {
+		return iv.Topic
+	}
+	return logic.MessageTopic(iv.Kind, "", iv.Stage != nil)
+}
+
 func (a *App) createIntervention(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, params createParams) (*models.Intervention, error) {
 	localDate := logic.LocalDate(now, loc)
-	localMin := logic.LocalMinutes(now, loc)
-	if reason := silenceReason(p, localDate, localMin); reason != "" {
+	if params.LocalDate != "" {
+		localDate = params.LocalDate
+	}
+	topic := params.topic()
+	if reason := a.writeHold(ctx, p, loc, now, topic); reason != "" {
 		a.heldBack(ctx, p, loc, params, reason)
 		return nil, nil
 	}
@@ -78,6 +96,7 @@ func (a *App) createIntervention(ctx context.Context, p models.ChatProfile, loc 
 		SentAt:         now,
 		WindowEndsAt:   logic.WindowEnd(params.Kind, now, loc, localDate, p.EveningReviewMin, params.TargetDate),
 		Stage:          params.Stage,
+		Topic:          topic,
 		Outcome:        models.OutcomePending,
 		Evidence:       datatypes.JSON("[]"),
 		LocalDate:      ld,
@@ -198,7 +217,10 @@ func (a *App) HandleAgentResponse(ctx context.Context, value []byte) error {
 	if id, err := uuid.Parse(resp.RunID); err == nil {
 		runID = &id
 	}
-	return a.sendIntervention(ctx, iv, runID)
+	if err := a.sendIntervention(ctx, iv, runID); !errors.Is(err, errWriteHeld) {
+		return err
+	}
+	return nil
 }
 
 func (a *App) withhold(ctx context.Context, iv models.Intervention, reason, runID string) error {
@@ -223,6 +245,11 @@ func (a *App) sendIntervention(ctx context.Context, iv models.Intervention, runI
 	var p models.ChatProfile
 	if err := a.DB.WithContext(ctx).Where("id = ?", iv.ChatProfileID).First(&p).Error; err != nil {
 		return fmt.Errorf("load profile: %w", err)
+	}
+	loc := a.location(p)
+	if reason := a.writeHold(ctx, p, loc, time.Now().UTC(), interventionTopic(iv)); reason != "" {
+		a.skipped(ctx, p.ChatID, loc, models.KindThread(iv.Kind), kindHeld, "Не отправил «"+texts.KindTitle(iv.Kind)+"»: "+reason)
+		return errWriteHeld
 	}
 	ivID := iv.ID
 	shown, err := a.shownInDialog(ctx, iv.ID)

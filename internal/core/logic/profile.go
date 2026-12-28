@@ -2,6 +2,7 @@ package logic
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -111,6 +112,12 @@ func ValidateProfilePatch(patch map[string]any) (map[string]any, error) {
 				return nil, fmt.Errorf("muted_until %q: %w", s, err)
 			}
 			updates[key] = at.UTC()
+		case "messages":
+			switches, err := messageSwitches(val)
+			if err != nil {
+				return nil, err
+			}
+			updates[key] = switches
 		default:
 			return nil, fmt.Errorf("неизвестное поле профиля: %s", key)
 		}
@@ -124,6 +131,22 @@ func ValidateProfilePatch(patch map[string]any) (map[string]any, error) {
 		return nil, fmt.Errorf("quiet_start_min и quiet_end_min меняются только парой")
 	}
 	return updates, nil
+}
+
+func messageSwitches(val any) (map[string]bool, error) {
+	given, ok := val.(map[string]any)
+	if !ok || len(given) == 0 {
+		return nil, fmt.Errorf("messages: ожидался объект {вид: true|false}, виды: %s", strings.Join(messageTopics, ", "))
+	}
+	out := make(map[string]bool, len(given))
+	for topic, raw := range given {
+		on, isBool := raw.(bool)
+		if !KnownTopic(topic) || !isBool {
+			return nil, fmt.Errorf("messages: ожидалось true|false для одного из видов %s, получено %q: %v", strings.Join(messageTopics, ", "), topic, raw)
+		}
+		out[topic] = on
+	}
+	return out, nil
 }
 
 func Muted(until *time.Time, now time.Time) bool {

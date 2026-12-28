@@ -169,7 +169,7 @@ func reportEvents(in DayReportInput, loc *time.Location) ([]plannedEvent, []Even
 		if e.RequiresPomodoro || e.DurationMin <= 0 {
 			continue
 		}
-		sport := sportEvent(e)
+		sport := SportEvent(e)
 		start, end := d.plannedSpan(e)
 		switch {
 		case sport && evidence.trained && !realized[e.TaskID]:
@@ -220,18 +220,18 @@ func reportEvents(in DayReportInput, loc *time.Location) ([]plannedEvent, []Even
 	return events, lines
 }
 
-func sportEvent(e PlanEvent) bool {
+func SportEvent(e PlanEvent) bool {
 	return !e.RequiresPomodoro && (IsSportTitle(e.Title) || e.Measured())
 }
 
 func sportSiblings(events []PlanEvent) map[string]bool {
 	out := map[string]bool{}
 	for _, chain := range EventChains(events) {
-		if !slices.ContainsFunc(chain, sportEvent) {
+		if !slices.ContainsFunc(chain, SportEvent) {
 			continue
 		}
 		for _, e := range chain {
-			if !sportEvent(e) {
+			if !SportEvent(e) {
 				out[e.Title] = true
 			}
 		}

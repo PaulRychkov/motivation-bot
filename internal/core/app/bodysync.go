@@ -46,7 +46,7 @@ func measuredID(chatID int64, recordID string) uuid.UUID {
 	return uuid.NewSHA1(uuid.NameSpaceOID, fmt.Appendf(nil, "workout:%d:%s", chatID, recordID))
 }
 
-func (a *App) syncWorkouts(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, quiet bool) {
+func (a *App) syncWorkouts(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time) {
 	sessions, err := a.healthSessions(ctx, p.ChatID, now.Add(-workoutsSynced), now)
 	if err != nil {
 		a.Log.Warn("тренировки браслета", zap.Error(err))
@@ -76,7 +76,8 @@ func (a *App) syncWorkouts(ctx context.Context, p models.ChatProfile, loc *time.
 			a.recordOnChange(ctx, p.ChatID, models.ThreadBody, "workout:"+id.String(), "Тренировка "+workoutWhen(logic.LocalDate(s.Start, loc), tasksclient.Workout{StartedAt: &s.Start, EndedAt: &s.End}, loc), models.RunDone,
 				fmt.Sprintf("Пришла с браслета (%s, %s), записана в историю тренировок", logic.ExerciseTitle(s.Exercise), s.Source))
 		}
-		if quiet || !features[featureSurvey] || now.Sub(s.End) > surveyWithin || now.Sub(s.End) < surveySettles {
+		if !features[featureSurvey] || now.Sub(s.End) > surveyWithin || now.Sub(s.End) < surveySettles ||
+			a.writeHold(ctx, p, loc, now, logic.TopicWorkoutSurvey) != "" {
 			continue
 		}
 		a.surveyWorkout(ctx, p, loc, record)

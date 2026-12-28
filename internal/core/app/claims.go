@@ -85,6 +85,10 @@ func (a *App) correctMessage(ctx context.Context, p models.ChatProfile, c models
 	if a.DB.WithContext(ctx).Where("id = ?", c.InterventionID).First(&iv).Error == nil {
 		replyTo = iv.TelegramMessageID
 	}
+	if reason := a.writeHold(ctx, p, a.location(p), time.Now().UTC(), interventionTopic(iv)); reason != "" {
+		a.holdBack(ctx, p, a.location(p), kindCorrection, "Не отправил поправку к своему сообщению", reason)
+		return
+	}
 	ivID := c.InterventionID
 	runID := uuid.New()
 	a.sendBotMessage(ctx, p, correlationCorrection+c.ID.String(), text, replyTo, nil, &ivID, &runID)

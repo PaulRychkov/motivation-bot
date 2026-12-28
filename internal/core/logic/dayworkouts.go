@@ -45,8 +45,13 @@ func (in DayReportInput) toldSkipped() bool {
 	return !in.toldDone() && slices.ContainsFunc(in.Told, func(w ToldWorkout) bool { return w.Skipped })
 }
 
+func TrainingSession(s HealthSession) bool {
+	return s.Kind == PhoneWorkout && s.Exercise != "walking" && s.Exercise != "hiking"
+}
+
 func (in DayReportInput) dayWorkouts(loc *time.Location) []HealthSession {
-	return Workouts(in.Health, localMidnight(in.Date, in.From, loc), in.To)
+	all := Workouts(in.Health, localMidnight(in.Date, in.From, loc), in.To)
+	return slices.DeleteFunc(all, func(s HealthSession) bool { return !TrainingSession(s) })
 }
 
 func (in DayReportInput) trained(loc *time.Location) bool {

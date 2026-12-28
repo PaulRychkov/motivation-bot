@@ -58,6 +58,7 @@ func (a *App) createDayReport(ctx context.Context, p models.ChatProfile, loc *ti
 	}
 	text := logic.RenderDayReport(report)
 	iv, err := a.createIntervention(ctx, p, loc, now, createParams{
+		LocalDate:   localDate,
 		Kind:        models.KindDayReport,
 		TriggeredBy: models.TriggerSchedule,
 		Body:        text,

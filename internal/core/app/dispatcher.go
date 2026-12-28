@@ -180,6 +180,7 @@ func (a *App) processInboxEvent(ctx context.Context, ev models.InboxEvent) error
 		Payload:    payload,
 	}
 	var outcomes []outcomeChange
+	var praises []logic.PraiseTask
 	err := a.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		outcomes = outcomes[:0]
 		now := time.Now().UTC()
@@ -258,16 +259,17 @@ func (a *App) processInboxEvent(ctx context.Context, ev models.InboxEvent) error
 				}
 			}
 		}
-		for _, praise := range res.Praise {
-			if err := a.schedulePraise(tx, praise, now); err != nil {
-				a.Log.Warn("не удалось создать praise", zap.Error(err))
-			}
-		}
+		praises = res.Praise
 		return nil
 	})
 	if err == nil {
 		for _, o := range outcomes {
 			a.noteOutcome(ctx, o)
+		}
+		for _, praise := range praises {
+			if err := a.schedulePraise(ctx, praise, time.Now().UTC()); err != nil {
+				a.Log.Warn("не удалось создать praise", zap.Error(err))
+			}
 		}
 	}
 	return err
@@ -318,9 +320,10 @@ func (a *App) planTaskIDsForDate(tx *gorm.DB, date string) map[string]bool {
 	return ids
 }
 
-func (a *App) schedulePraise(tx *gorm.DB, praise logic.PraiseTask, now time.Time) error {
+func (a *App) schedulePraise(ctx context.Context, praise logic.PraiseTask, now time.Time) error {
 	var profiles []models.ChatProfile
-	if err := tx.Find(&profiles).Error; err != nil {
+	db := a.DB.WithContext(ctx)
+	if err := db.Find(&profiles).Error; err != nil {
 		return fmt.Errorf("load profiles: %w", err)
 	}
 	for _, p := range profiles {
@@ -329,18 +332,16 @@ func (a *App) schedulePraise(tx *gorm.DB, praise logic.PraiseTask, now time.Time
 			continue
 		}
 		localDate := logic.LocalDate(now, loc)
-		if logic.IsPaused(p.PausedUntil, localDate) {
-			continue
-		}
-		if logic.InQuietHours(p.QuietStartMin, p.QuietEndMin, logic.LocalMinutes(now, loc)) {
-			continue
-		}
 		var cnt int64
-		tx.Model(&models.Intervention{}).
+		db.Model(&models.Intervention{}).
 			Where("chat_profile_id = ? AND kind = ? AND task_source = ? AND task_external_id = ? AND local_date = ?",
 				p.ID, models.KindPraise, praise.Ref.Source, praise.Ref.ExternalID, localDate).
 			Count(&cnt)
 		if cnt > 0 {
+			continue
+		}
+		if reason := a.writeHold(ctx, p, loc, now, logic.TopicPraise); reason != "" {
+			a.skipped(ctx, p.ChatID, loc, models.KindThread(models.KindPraise), kindHeld, "Не отправил «"+texts.KindTitle(models.KindPraise)+"»: "+reason)
 			continue
 		}
 		ld, err := models.ParseDate(localDate)
@@ -351,6 +352,7 @@ func (a *App) schedulePraise(tx *gorm.DB, praise logic.PraiseTask, now time.Time
 		iv := models.Intervention{
 			ChatProfileID:  p.ID,
 			Kind:           models.KindPraise,
+			Topic:          logic.TopicPraise,
 			TriggeredBy:    models.TriggerSchedule,
 			TaskSource:     &src,
 			TaskExternalID: &ext,
@@ -362,7 +364,7 @@ func (a *App) schedulePraise(tx *gorm.DB, praise logic.PraiseTask, now time.Time
 			Evidence:       datatypes.JSON("[]"),
 			LocalDate:      ld,
 		}
-		if err := tx.Create(&iv).Error; err != nil {
+		if err := db.Create(&iv).Error; err != nil {
 			return fmt.Errorf("create praise: %w", err)
 		}
 		a.requestAgentText(iv, map[string]any{

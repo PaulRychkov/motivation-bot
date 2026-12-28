@@ -68,7 +68,7 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock) *Static {
 		})
 
 	s.Add("set_intervention_outcome",
-		"Закрыть интервенцию исходом из диалога: refused (пользователь отказался) или rescheduled (перенёс). Также допустимы activated/partial/ignored.",
+		"Записать ответ Павла на напоминание: rescheduled — «не сейчас», «позже», «через час»; refused — отказался совсем («не пойду», «сегодня без этого»); activated — начал; partial — сделал часть. Другие напоминания при этом остаются.",
 		map[string]any{
 			"type":     "object",
 			"required": []string{"intervention_id", "outcome"},
@@ -193,7 +193,7 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock) *Static {
 		})
 
 	s.Add("mute_nudges",
-		"Не напоминать о работе какое-то время: пользователь сказал, что отдыхает, занят или просит не торопить. Вопросы о начале событий и напоминания о встречах остаются. Без аргументов — на 2 часа. off=true — снова напоминать.",
+		"Не напоминать о работе какое-то время: пользователь сказал, что отдыхает, занят, или прямо просит не писать. Ответ «не сейчас» на одно напоминание сюда не относится. Вопросы о начале событий и напоминания о встречах остаются. Без аргументов — на 2 часа. off=true — снова напоминать.",
 		obj(map[string]any{
 			"minutes": prop("integer", "на сколько минут"),
 			"until":   prop("string", "до какого времени, HH:MM"),

@@ -322,6 +322,7 @@ func stored(text string) json.RawMessage {
 func (s *session) steps(since time.Time) ([]models.AgentStep, error) {
 	var steps []models.AgentStep
 	err := s.stand.db.Where("julianday(started_at) >= julianday(?)", since.UTC().Format(time.RFC3339Nano)).
+		Where("run_id IN (SELECT id FROM agent_runs WHERE thread = ?)", models.ThreadDialog).
 		Order("julianday(started_at), run_id, seq").Find(&steps).Error
 	return steps, err
 }

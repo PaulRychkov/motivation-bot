@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	stepsPerAttempt = 24
+	stepsPerAttempt = 14
 	outputForModel  = 12000
 	inputKept       = 6000
 	draftKept       = 1500

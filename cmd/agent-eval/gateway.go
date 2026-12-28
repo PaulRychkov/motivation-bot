@@ -21,10 +21,18 @@ const (
 	creditsStale   = 4 * time.Second
 	upstreamLimit  = 5 * time.Minute
 	creditsTimeout = 50 * time.Second
-	connectLimit   = 12 * time.Second
-	attemptLimit   = 70 * time.Second
 	slowAnswer     = 45 * time.Second
+	attemptLimit   = 100 * time.Second
+
+	connectLimit    = 5 * time.Second
+	connectPatience = 90 * time.Second
+	reconnectAfter  = time.Second
+	quietBeforePing = 15 * time.Second
+	pingPatience    = 10 * time.Second
+	lostMost        = 1
 )
+
+var errNoConnection = errors.New("нет соединения")
 
 type limits struct {
 	budget        float64
@@ -42,7 +50,7 @@ type credits struct {
 type gateway struct {
 	upstream string
 	key      string
-	routes   []*http.Client
+	client   *http.Client
 	limits   limits
 	dry      bool
 
@@ -59,16 +67,14 @@ type gateway struct {
 }
 
 func newGateway(upstream, key string, l limits) *gateway {
-	proxied := http.DefaultTransport.(*http.Transport).Clone()
-	proxied.DisableKeepAlives = true
-	direct := proxied.Clone()
-	direct.Proxy = nil
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: quietBeforePing, PingTimeout: pingPatience}
 	return &gateway{
 		upstream: strings.TrimRight(upstream, "/"),
 		key:      key,
 		limits:   l,
 		cases:    map[string]*Usage{},
-		routes:   []*http.Client{{Timeout: upstreamLimit, Transport: proxied}, {Timeout: upstreamLimit, Transport: direct}},
+		client:   &http.Client{Timeout: upstreamLimit, Transport: transport},
 	}
 }
 
@@ -122,10 +128,10 @@ func (g *gateway) close() {
 
 func (g *gateway) caseURL(id string) string { return g.address + "/case/" + id }
 
-func (g *gateway) once(ctx context.Context, client *http.Client, method, path string, body []byte) (*http.Response, []byte, error) {
+func (g *gateway) once(ctx context.Context, method, path string, body []byte) (*http.Response, []byte, error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	connecting := time.AfterFunc(connectLimit, func() { cancel(errors.New("нет соединения")) })
+	connecting := time.AfterFunc(connectLimit, func() { cancel(errNoConnection) })
 	defer connecting.Stop()
 	traced := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connecting.Stop() }})
 	req, err := http.NewRequestWithContext(traced, method, g.upstream+"/"+path, bytes.NewReader(body))
@@ -135,7 +141,7 @@ func (g *gateway) once(ctx context.Context, client *http.Client, method, path st
 	req.Header.Set("Authorization", "Bearer "+g.key)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Title", "activization-bot")
-	resp, err := client.Do(req)
+	resp, err := g.client.Do(req)
 	if err != nil {
 		if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
 			err = fmt.Errorf("%w: %v", cause, err)
@@ -150,34 +156,30 @@ func (g *gateway) once(ctx context.Context, client *http.Client, method, path st
 	return resp, raw, nil
 }
 
-var attempts = []struct {
-	route int
-	name  string
-}{{0, "через прокси"}, {0, "через прокси, повтор"}, {1, "напрямую"}}
-
 func (g *gateway) do(ctx context.Context, method, path string, body []byte) (*http.Response, []byte, int, error) {
-	var last error
-	failures := 0
-	for _, attempt := range attempts {
+	until, failures, lost := time.Now().Add(connectPatience), 0, 0
+	for {
 		started := time.Now()
 		limited, cancel := context.WithTimeout(ctx, attemptLimit)
-		resp, raw, err := g.once(limited, g.routes[attempt.route], method, path, body)
+		resp, raw, err := g.once(limited, method, path, body)
 		cancel()
 		spent := time.Since(started)
 		if err == nil {
 			if spent > slowAnswer {
-				fmt.Printf("модель отвечала %.0f с %s (%s, %d)\n", spent.Seconds(), attempt.name, path, resp.StatusCode)
+				fmt.Printf("модель отвечала %.0f с (%s, %d)\n", spent.Seconds(), path, resp.StatusCode)
 			}
 			return resp, raw, failures, nil
 		}
-		last = err
 		failures++
-		fmt.Printf("нет ответа модели за %.0f с %s (%s): %s\n", spent.Seconds(), attempt.name, path, oneLine(err.Error(), 200))
-		if ctx.Err() != nil {
-			break
+		if !errors.Is(err, errNoConnection) {
+			lost++
 		}
+		fmt.Printf("нет ответа модели за %.0f с (%s): %s\n", spent.Seconds(), path, oneLine(err.Error(), 200))
+		if ctx.Err() != nil || lost > lostMost || time.Now().After(until) {
+			return nil, nil, failures, err
+		}
+		time.Sleep(reconnectAfter)
 	}
-	return nil, nil, failures, last
 }
 
 func (g *gateway) readCredits(ctx context.Context) (credits, error) {

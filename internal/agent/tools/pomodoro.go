@@ -1,11 +1,13 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -238,7 +240,7 @@ func NewPomodoroTools(base string, tasks TaskRef, now Clock) *Static {
 		})
 
 	s.Add("pomodoro_sessions",
-		"Прошедшие помидоры и перерывы за день: id, время, длина, на какую задачу, исход. Нужно, чтобы перепривязать сессию через pomodoro_relabel_session.",
+		"Помидоры за день: сколько засчитано, брошено и прервано, минуты работы, на какие дела, каждый с временем и session_id.",
 		obj(map[string]any{"date": prop("string", "день, по умолчанию сегодня")}),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			var in struct {
@@ -258,7 +260,7 @@ func NewPomodoroTools(base string, tasks TaskRef, now Clock) *Static {
 			if err != nil {
 				return "", err
 			}
-			return compactSessions(raw), nil
+			return sessionsText(raw, p.now().Location()), nil
 		})
 
 	s.Add("pomodoro_relabel_session",
@@ -291,7 +293,7 @@ func NewPomodoroTools(base string, tasks TaskRef, now Clock) *Static {
 			if err != nil {
 				return "", err
 			}
-			return compactSessions(raw), nil
+			return sessionsText(raw, p.now().Location()), nil
 		})
 
 	s.Add("pomodoro_presets",
@@ -647,70 +649,122 @@ func compactPlan(raw json.RawMessage) string {
 	return MustJSON(out)
 }
 
-func compactSessions(raw json.RawMessage) string {
-	type session struct {
-		ID                     string     `json:"id"`
-		Kind                   string     `json:"kind"`
-		StartedAt              time.Time  `json:"started_at"`
-		EndedAt                *time.Time `json:"ended_at"`
-		PlannedDurationSeconds int        `json:"planned_duration_seconds"`
-		FocusSeconds           *int       `json:"focus_seconds"`
-		Outcome                *string    `json:"outcome"`
-		Label                  *string    `json:"label"`
-		TaskExternalID         *string    `json:"task_external_id"`
-		TaskTitleSnapshot      *string    `json:"task_title_snapshot"`
-	}
+type pomodoroSession struct {
+	ID        string     `json:"id"`
+	Kind      string     `json:"kind"`
+	Started   time.Time  `json:"started_at"`
+	Ended     *time.Time `json:"ended_at"`
+	Seconds   *int       `json:"focus_seconds"`
+	Outcome   *string    `json:"outcome"`
+	Label     *string    `json:"label"`
+	TaskID    *string    `json:"task_external_id"`
+	TaskTitle *string    `json:"task_title_snapshot"`
+}
+
+const (
+	focusKind   = "focus"
+	underWay    = "идёт сейчас"
+	withoutTask = "без дела"
+)
+
+var outcomeWords = map[string]string{"completed": "засчитан", "abandoned": "брошен", "interrupted": "прерван"}
+
+func sessionsIn(raw json.RawMessage) []pomodoroSession {
 	var wrap struct {
-		Sessions []session `json:"sessions"`
-		Session  *session  `json:"session"`
+		Sessions []pomodoroSession `json:"sessions"`
+		Session  *pomodoroSession  `json:"session"`
 	}
-	var list []session
 	if err := json.Unmarshal(raw, &wrap); err == nil && (wrap.Sessions != nil || wrap.Session != nil) {
-		list = wrap.Sessions
 		if wrap.Session != nil {
-			list = append(list, *wrap.Session)
+			return append(wrap.Sessions, *wrap.Session)
 		}
-	} else {
-		var one session
-		if err := json.Unmarshal(raw, &one); err != nil || one.ID == "" {
-			return string(raw)
-		}
-		list = []session{one}
+		return wrap.Sessions
 	}
-	type view struct {
-		ID      string `json:"session_id"`
-		Kind    string `json:"kind"`
-		Start   string `json:"start"`
-		End     string `json:"end,omitempty"`
-		Minutes int    `json:"focus_minutes,omitempty"`
-		What    string `json:"what,omitempty"`
-		TaskID  string `json:"task_id,omitempty"`
-		Outcome string `json:"outcome,omitempty"`
+	var one pomodoroSession
+	if err := json.Unmarshal(raw, &one); err != nil || one.ID == "" {
+		return nil
 	}
-	out := make([]view, 0, len(list))
+	return []pomodoroSession{one}
+}
+
+func (s pomodoroSession) about() string {
+	switch {
+	case s.TaskTitle != nil && *s.TaskTitle != "":
+		return *s.TaskTitle
+	case s.Label != nil && *s.Label != "":
+		return *s.Label
+	}
+	return withoutTask
+}
+
+func (s pomodoroSession) result() string {
+	if s.Outcome == nil {
+		return underWay
+	}
+	return cmp.Or(outcomeWords[*s.Outcome], *s.Outcome)
+}
+
+func (s pomodoroSession) minutes() int {
+	if s.Seconds == nil {
+		return 0
+	}
+	return *s.Seconds / 60
+}
+
+type tally struct {
+	order []string
+	count map[string]int
+}
+
+func (t *tally) add(word string) {
+	if t.count == nil {
+		t.count = map[string]int{}
+	}
+	if t.count[word]++; t.count[word] == 1 {
+		t.order = append(t.order, word)
+	}
+}
+
+func (t *tally) text() string {
+	words := make([]string, len(t.order))
+	for i, word := range t.order {
+		words[i] = fmt.Sprintf("%s — %d", word, t.count[word])
+	}
+	return strings.Join(words, ", ")
+}
+
+func sessionsText(raw json.RawMessage, loc *time.Location) string {
+	list := sessionsIn(raw)
+	if list == nil && !json.Valid(raw) {
+		return truncateText(string(raw), 3000)
+	}
+	slices.SortStableFunc(list, func(a, b pomodoroSession) int { return a.Started.Compare(b.Started) })
+	var results, themes tally
+	var rows []string
+	minutes, breaks := 0, 0
 	for _, s := range list {
-		v := view{ID: s.ID, Kind: s.Kind, Start: s.StartedAt.Local().Format("15:04")}
-		if s.EndedAt != nil {
-			v.End = s.EndedAt.Local().Format("15:04")
+		if s.Kind != focusKind {
+			breaks++
+			continue
 		}
-		if s.FocusSeconds != nil {
-			v.Minutes = *s.FocusSeconds / 60
+		results.add(s.result())
+		themes.add(s.about())
+		minutes += s.minutes()
+		row := fmt.Sprintf("%d. с %s", len(rows)+1, s.Started.In(loc).Format("15:04"))
+		if s.Ended != nil {
+			row += " до " + s.Ended.In(loc).Format("15:04")
 		}
-		switch {
-		case s.TaskTitleSnapshot != nil:
-			v.What = *s.TaskTitleSnapshot
-		case s.Label != nil:
-			v.What = *s.Label
+		row += fmt.Sprintf(", работа %d мин, %s, %s, session_id %s", s.minutes(), s.about(), s.result(), s.ID)
+		if s.TaskID != nil {
+			row += ", task_id " + *s.TaskID
 		}
-		if s.TaskExternalID != nil {
-			v.TaskID = *s.TaskExternalID
-		}
-		if s.Outcome != nil {
-			v.Outcome = *s.Outcome
-		}
-		out = append(out, v)
+		rows = append(rows, row)
 	}
-	return MustJSON(out)
+	if len(rows) == 0 {
+		return fmt.Sprintf("Помидоров нет, перерывов %d.", breaks)
+	}
+	return fmt.Sprintf("Помидоров %d (%s), работы %d мин. По делам: %s. Перерывов %d.\n%s",
+		len(rows), results.text(), minutes, themes.text(), breaks, strings.Join(rows, "\n"))
 }
 
 // compactActivity keeps the totals and the main activities of the laptop tracker's day report.

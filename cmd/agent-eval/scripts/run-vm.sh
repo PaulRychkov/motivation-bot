@@ -25,6 +25,10 @@ true*)
     trap 'rm -f "$env"' EXIT
     settings bot-agent-service | grep -E '^(OPENROUTER_API_KEY|HTTPS_PROXY|NO_PROXY|BOT_LLM_[A-Z_]+|BOT_HELPER_[A-Z_]+|BOT_REACT_[A-Z_]+)=' >"$env" || true
     settings bot-core-service | grep -E '^(BOT_DAY_REPORT_[A-Z_]+|BOT_MEETING_[A-Z_]+|BOT_DEFAULT_TIMEZONE)=' >>"$env" || true
+    for pair in ${EVAL_SET:-}; do
+        sed -i "/^${pair%%=*}=/d" "$env"
+        echo "$pair" >>"$env"
+    done
     image=$(docker_ inspect -f '{{.Config.Image}}' bot-agent-service)
     chmod -R a+rX "$R/world" "$R/bin" "$R/cases" "$R/photos"
     chmod u+rwx "$R/runs/$NAME"

@@ -28,7 +28,7 @@ func indented(prefix, text string) string {
 }
 
 func shownValue(value any) string {
-	if raw, ok := value.(json.RawMessage); ok {
+	if raw, err := json.Marshal(value); err == nil {
 		if text, ok := readable(raw); ok {
 			return oneLine(text, draftShown)
 		}
@@ -47,6 +47,9 @@ func brief(value any) string {
 func render(res Result) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "=== %s · %s · сейчас %s · %s · %.0f с · $%.4f", res.ID, res.Category, res.At, res.Status, res.Seconds, res.Totals.CostUSD)
+	if res.Build != "" {
+		b.WriteString(" · сборка " + res.Build)
+	}
 	if res.Dry {
 		b.WriteString(" · БЕЗ МОДЕЛИ")
 	}
@@ -166,7 +169,7 @@ func message(m Shown) string {
 		head = "БОТ (старое сообщение #" + m.Ref + " от " + m.At + ")"
 	}
 	if m.Deleted {
-		head += " [УДАЛЕНО]"
+		return head + " [УДАЛЕНО]: " + oneLine(m.Text, valueShown) + "\n"
 	}
 	if m.Edited {
 		head += " [исправлено]"

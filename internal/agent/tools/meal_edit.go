@@ -55,7 +55,7 @@ func directionOf(said string) (appraise.Direction, error) {
 }
 
 func (s Scope) addEditMeal(to *Static) {
-	way := enumProp([]string{less, more}, "куда сдвинуть, если Павел это сказал: less — завышено, было меньше; more — занижено, было больше")
+	way := enumProp([]string{less, more}, "только если Павел сам сказал «меньше/больше/завышено/занижено»: less — должно стать меньше, more — больше. Он уточнил состав, напиток или добавку — direction не передавай, новое число выйдет из состава")
 	recheck := prop("boolean", "оценить заново: Павел считает число неверным или уточнил размер словами, а точного веса нет")
 	to.Add("edit_meal",
 		"Изменить записанную еду: поправить строку, убрать, добавить, перенести на другой день, удалить целиком (remove у всех строк). Меняются только названные строки, остальные остаются как были. Вернёт, что было и что стало.",
@@ -225,12 +225,12 @@ func (r *foodRow) change(l models.MealLine, c rowChange) error {
 	if err != nil {
 		return err
 	}
-	other := c.Name != "" && !sameText(c.Name, r.item.Name)
+	other, another := c.Name != "" && !sameText(c.Name, r.item.Name), c.Name != "" && !portion.Refines(c.Name, r.item.Name)
 	if other {
 		r.item.Name, r.item.English, r.item.Generic, r.item.Group, r.item.State, r.item.Food = strings.TrimSpace(c.Name), c.English, "", "", "", ""
 	}
 	if mark := strings.TrimSpace(c.Brand); mark != "" && !strings.EqualFold(mark, r.item.Brand) {
-		r.item.Brand, r.item.Label, r.item.Per100, other = mark, models.ProductLabel{}, nil, true
+		r.item.Brand, r.item.Label, r.item.Per100, other, another = mark, models.ProductLabel{}, nil, true, true
 	}
 	if c.Amount != "" {
 		r.item.Amount = strings.TrimSpace(c.Amount)
@@ -248,7 +248,7 @@ func (r *foodRow) change(l models.MealLine, c rowChange) error {
 		if c.Protein > 0 {
 			r.told.Nutrient = portion.StatedNutrient{Key: portion.Protein, Grams: c.Protein, Word: proteinWord}
 		}
-		if other && want == "" {
+		if another && want == "" {
 			r.was = nil
 		}
 		if r.recipe != nil && c.Grams > 0 {

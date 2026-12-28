@@ -556,3 +556,28 @@ func TestAHugeRequestIsCutAndMarked(t *testing.T) {
 		t.Errorf("a small request: %+v", small)
 	}
 }
+
+func TestASearchThatFindsNothingNewEndsWithAnAnswer(t *testing.T) {
+	var asked []any
+	step := func(i int) func(openrouter.ChatRequest) (openrouter.Message, error) {
+		return func(in openrouter.ChatRequest) (openrouter.Message, error) {
+			asked = append(asked, in.ToolChoice)
+			if in.ToolChoice == choiceNone {
+				return openrouter.Message{Role: "assistant", Content: "записей нет"}, nil
+			}
+			return toolCallMsg(fmt.Sprintf("c%d", i), "get_profile", fmt.Sprintf(`{"text":"слово %d"}`, i)), nil
+		}
+	}
+	llm := &scriptLLM{}
+	for i := range 8 {
+		llm.steps = append(llm.steps, step(i))
+	}
+	tls := &mockTools{defs: []openrouter.Tool{profileTool()}, result: "Сообщений нет."}
+	e := &Engine{LLM: llm, Model: "m", MaxIterations: 14, StepTimeout: time.Second}
+	got, err := e.RunHooked(context.Background(), tls, []openrouter.Message{{Role: "user", Content: "найди"}}, Hooks{
+		Gate: func(_ context.Context, draft string) (Ruling, error) { return Ruling{Pass: true, Text: draft}, nil },
+	})
+	if err != nil || got != "записей нет" || len(asked) != 4 {
+		t.Errorf("answer %q, err %v, tool choices %v", got, err, asked)
+	}
+}

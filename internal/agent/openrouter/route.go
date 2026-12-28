@@ -12,75 +12,41 @@ import (
 )
 
 const (
-	requestTimeout = 120 * time.Second
-	connectTimeout = 12 * time.Second
-	routeRest      = time.Minute
+	requestTimeout  = 120 * time.Second
+	connectTimeout  = 5 * time.Second
+	connectPatience = 90 * time.Second
+	reconnectAfter  = time.Second
+	quietBeforePing = 15 * time.Second
+	pingPatience    = 10 * time.Second
 )
 
 var errNoConnection = errors.New("нет связи со шлюзом модели")
 
-type route struct {
-	name string
-	http *http.Client
+func watched() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: quietBeforePing, PingTimeout: pingPatience}
+	return &http.Client{Timeout: requestTimeout, Transport: transport}
 }
 
-type path struct {
-	route int
-	model string
-}
-
-func routesTo(baseURL string) []route {
-	direct := http.DefaultTransport.(*http.Transport).Clone()
-	direct.Proxy = nil
-	plain := route{name: "direct", http: &http.Client{Timeout: requestTimeout, Transport: direct}}
-	req, err := http.NewRequest(http.MethodPost, baseURL, nil)
-	if err != nil {
-		return []route{plain}
-	}
-	if proxy, err := http.ProxyFromEnvironment(req); err != nil || proxy == nil {
-		return []route{plain}
-	}
-	return []route{{name: "proxy", http: &http.Client{Timeout: requestTimeout}}, plain}
-}
-
-func modelKey(model string) string { return "model " + model }
-
-func (c *Client) routeKey(i int) string { return "route " + c.routes[i].name }
-
-func (c *Client) regionKey(p path) string { return c.routeKey(p.route) + " " + p.model }
-
-func (c *Client) close(key string, wait time.Duration) {
+func (c *Client) close(model string, wait time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed == nil {
 		c.closed = map[string]time.Time{}
 	}
-	c.closed[key] = time.Now().Add(wait)
+	c.closed[model] = time.Now().Add(wait)
 }
 
-func (c *Client) open(models []string) (path, time.Duration) {
+func (c *Client) open(models []string) (string, time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	best, shortest := path{model: models[0]}, time.Duration(-1)
+	best, shortest := models[0], time.Duration(-1)
 	for _, model := range models {
-		for i := range c.routes {
-			p, wait := path{route: i, model: model}, time.Duration(0)
-			for _, key := range []string{modelKey(model), c.routeKey(i), c.regionKey(p)} {
-				wait = max(wait, time.Until(c.closed[key]))
-			}
-			if shortest < 0 || wait < shortest {
-				best, shortest = p, wait
-			}
+		if wait := max(0, time.Until(c.closed[model])); shortest < 0 || wait < shortest {
+			best, shortest = model, wait
 		}
 	}
 	return best, shortest
-}
-
-func (c *Client) rest(delay time.Duration) time.Duration {
-	if len(c.routes) > 1 {
-		return c.RouteRest
-	}
-	return delay
 }
 
 func pause(ctx context.Context, wait time.Duration) bool {
@@ -98,7 +64,16 @@ func pause(ctx context.Context, wait time.Duration) bool {
 	}
 }
 
-func (c *Client) send(ctx context.Context, r route, body []byte) (int, []byte, time.Duration, error) {
+func (c *Client) send(ctx context.Context, body []byte) (int, []byte, time.Duration, error) {
+	for until := time.Now().Add(c.ConnectPatience); ; {
+		status, raw, again, err := c.sendOnce(ctx, body)
+		if !errors.Is(err, errNoConnection) || time.Now().After(until) || !pause(ctx, reconnectAfter) {
+			return status, raw, again, err
+		}
+	}
+}
+
+func (c *Client) sendOnce(ctx context.Context, body []byte) (int, []byte, time.Duration, error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	connecting := time.AfterFunc(c.ConnectTimeout, func() { cancel(errNoConnection) })
@@ -111,17 +86,17 @@ func (c *Client) send(ctx context.Context, r route, body []byte) (int, []byte, t
 	req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Title", "activization-bot")
-	resp, err := r.http.Do(req)
+	resp, err := c.http.Do(req)
 	if err != nil {
 		if cause := context.Cause(ctx); errors.Is(cause, errNoConnection) {
 			err = cause
 		}
-		return 0, nil, 0, fmt.Errorf("openrouter request (%s): %w", r.name, err)
+		return 0, nil, 0, fmt.Errorf("openrouter request: %w", err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return 0, nil, 0, fmt.Errorf("read openrouter response (%s): %w", r.name, err)
+		return 0, nil, 0, fmt.Errorf("read openrouter response: %w", err)
 	}
 	return resp.StatusCode, raw, retryAfter(resp.Header.Get("Retry-After"), time.Now()), nil
 }

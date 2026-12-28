@@ -165,13 +165,37 @@ type nutritionSummary struct {
 		Meals int                `json:"meals"`
 		Total map[string]float64 `json:"total"`
 		Score *float64           `json:"score"`
+		Parts []scorePart        `json:"score_parts"`
 	} `json:"days"`
 	Nutrients []nutrient `json:"nutrients"`
 	Findings  []struct {
 		Text string `json:"text"`
 	} `json:"findings"`
-	Score     *float64 `json:"score"`
-	ScoreNote string   `json:"score_note"`
+	Score     *float64    `json:"score"`
+	Parts     []scorePart `json:"score_parts"`
+	ScoreNote string      `json:"score_note"`
+}
+
+type scorePart struct {
+	Title  string  `json:"title"`
+	Points float64 `json:"points"`
+	Max    float64 `json:"max"`
+	Note   string  `json:"note"`
+}
+
+func scoreText(score *float64, parts []scorePart) string {
+	if score == nil || len(parts) == 0 {
+		return ""
+	}
+	var words []string
+	for _, p := range parts {
+		line := fmt.Sprintf("%s %s из %s", p.Title, figure(p.Points), figure(p.Max))
+		if p.Note != "" {
+			line += " (" + p.Note + ")"
+		}
+		words = append(words, line)
+	}
+	return fmt.Sprintf("%s из 100: %s", figure(*score), strings.Join(words, "; "))
 }
 
 func figure(v float64) string {
@@ -573,8 +597,13 @@ func (w *Wellness) nutritionText(ctx context.Context, days int, order string) (s
 	if o.LoggedDays == 0 {
 		b.WriteString("Еда за этот период не записана, оценивать нечего.\n")
 	} else {
-		if o.Score != nil {
-			fmt.Fprintf(&b, "Оценка рациона: %s из 100.\n", figure(*o.Score))
+		if text := scoreText(o.Score, o.Parts); text != "" {
+			b.WriteString("Оценка рациона: " + text + ".\n")
+			for _, d := range o.Days {
+				if text := scoreText(d.Score, d.Parts); text != "" {
+					b.WriteString("- " + dayWords(d.Date) + ": " + text + "\n")
+				}
+			}
 		} else if o.ScoreNote != "" {
 			fmt.Fprintf(&b, "Оценка рациона: %s.\n", o.ScoreNote)
 		}

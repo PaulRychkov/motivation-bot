@@ -109,7 +109,7 @@ fi
 
 echo "== прогон $name на $vm"
 status=0
-remote="bash agent-eval/run-vm.sh $(printf '%q ' "$name" "${args[@]}")"
+remote="EVAL_SET=$(printf '%q' "${EVAL_SET:-}") bash agent-eval/run-vm.sh $(printf '%q ' "$name" "${args[@]}" -build "$key")"
 on_vm "$remote" </dev/null || status=$?
 
 mkdir -p "$base/runs"

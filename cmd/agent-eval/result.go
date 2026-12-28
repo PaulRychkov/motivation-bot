@@ -175,6 +175,7 @@ type Result struct {
 	Status   string               `json:"status"`
 	Error    string               `json:"error,omitempty"`
 	Model    string               `json:"model"`
+	Build    string               `json:"build,omitempty"`
 	Dry      bool                 `json:"dry,omitempty"`
 	Want     []string             `json:"want,omitempty"`
 	Never    []string             `json:"never,omitempty"`

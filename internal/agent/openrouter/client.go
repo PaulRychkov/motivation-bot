@@ -16,7 +16,7 @@ import (
 type Client struct {
 	apiKey  string
 	baseURL string
-	routes  []route
+	http    *http.Client
 	// ReasoningEffort, when set ("none", "low", ...), is sent as reasoning.effort with every request that sets
 	// no reasoning options of its own.
 	ReasoningEffort string
@@ -24,7 +24,7 @@ type Client struct {
 	RetryDelays     []time.Duration
 	Interchangeable []string
 	ConnectTimeout  time.Duration
-	RouteRest       time.Duration
+	ConnectPatience time.Duration
 
 	mu     sync.Mutex
 	closed map[string]time.Time
@@ -45,11 +45,11 @@ func New(apiKey, baseURL string) *Client {
 	return &Client{
 		apiKey:  apiKey,
 		baseURL: baseURL,
-		routes:  routesTo(baseURL),
+		http:    watched(),
 
-		ConnectTimeout: connectTimeout,
-		RouteRest:      routeRest,
-		RetryDelays:    []time.Duration{1500 * time.Millisecond, 5 * time.Second, 12 * time.Second, 25 * time.Second},
+		ConnectTimeout:  connectTimeout,
+		ConnectPatience: connectPatience,
+		RetryDelays:     []time.Duration{1500 * time.Millisecond, 5 * time.Second, 12 * time.Second, 25 * time.Second},
 	}
 }
 
@@ -288,13 +288,12 @@ func (c *Client) once(ctx context.Context, in ChatRequest) (Message, error) {
 func (c *Client) sendRetrying(ctx context.Context, in ChatRequest) (string, int, []byte, int, error) {
 	models := c.options(in)
 	for attempt := 0; ; attempt++ {
-		way, _ := c.open(models)
-		in.Model = way.model
+		in.Model, _ = c.open(models)
 		body, err := json.Marshal(in)
 		if err != nil {
 			return in.Model, 0, nil, attempt, fmt.Errorf("marshal chat request: %w", err)
 		}
-		status, raw, retryAfter, err := c.send(ctx, c.routes[way.route], body)
+		status, raw, retryAfter, err := c.send(ctx, body)
 		if err != nil && ctx.Err() != nil {
 			return in.Model, status, raw, attempt + 1, err
 		}
@@ -304,14 +303,12 @@ func (c *Client) sendRetrying(ctx context.Context, in ChatRequest) (string, int,
 		}
 		wait := max(c.RetryDelays[attempt], retryAfter)
 		switch {
-		case err != nil:
-			c.close(c.routeKey(way.route), c.rest(wait))
 		case gone:
-			c.close(c.regionKey(way), unavailableFor)
+			c.close(in.Model, unavailableFor)
 		case limited:
-			c.close(modelKey(way.model), wait)
+			c.close(in.Model, wait)
 		}
-		if err != nil || gone || limited {
+		if gone || limited {
 			_, wait = c.open(models)
 		}
 		if wait > longestWait || !pause(ctx, wait) {

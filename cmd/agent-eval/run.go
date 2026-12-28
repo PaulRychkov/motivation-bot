@@ -30,6 +30,7 @@ type options struct {
 	photos      string
 	tasksBin    string
 	pomodoroBin string
+	build       string
 	parallel    int
 	retries     int
 	dry         bool
@@ -52,6 +53,7 @@ type runner struct {
 
 type summary struct {
 	Model        string   `json:"model"`
+	Build        string   `json:"build,omitempty"`
 	Dry          bool     `json:"dry,omitempty"`
 	Selected     int      `json:"selected"`
 	DoneBefore   int      `json:"done_before"`
@@ -97,6 +99,7 @@ func runCases(args []string) error {
 	flags.StringVar(&o.pomodoroBin, "pomodoro-bin", "", "pomodoro stand server built with the clock overlay")
 	flags.IntVar(&o.parallel, "parallel", 3, "cases played at once")
 	flags.IntVar(&o.retries, "retries", 1, "times a held answer is asked again, as core does later")
+	flags.StringVar(&o.build, "build", "", "label of the sources the programs were built from, kept with every result")
 	flags.BoolVar(&o.dry, "dry", false, "no model: a scripted answer, to check the stand itself")
 	flags.BoolVar(&o.keep, "keep", false, "keep the working copy of every case")
 	flags.DurationVar(&o.turnTimeout, "turn-timeout", 8*time.Minute, "limit of one turn")
@@ -156,10 +159,17 @@ func runCases(args []string) error {
 		return err
 	}
 	var queue []Case
+	stale := 0
 	for _, c := range picked {
-		if done[c.ID] != c.hash() {
+		before, ok := done[c.ID]
+		if !ok || before.hash != c.hash() {
 			queue = append(queue, c)
+		} else if before.build != o.build {
+			stale++
 		}
+	}
+	if stale > 0 {
+		fmt.Printf("внимание: %d готовых случаев сыграны другой сборкой и не повторяются; сыграть заново: --fresh или другое --name\n", stale)
 	}
 
 	if !o.dry && len(queue) > 0 && cfg.OpenRouterAPIKey == "" {
@@ -181,7 +191,7 @@ func runCases(args []string) error {
 	defer r.results.Close()
 
 	fmt.Printf("модель %s, снимок на %s, случаев %d, уже готово %d, параллельно %d\n", r.model, r.meta.Cutoff, len(picked), len(picked)-len(queue), o.parallel)
-	sum := summary{Model: r.model, Dry: o.dry, Selected: len(picked), DoneBefore: len(picked) - len(queue)}
+	sum := summary{Model: r.model, Build: o.build, Dry: o.dry, Selected: len(picked), DoneBefore: len(picked) - len(queue)}
 	started := time.Now()
 	var turnSeconds float64
 	var wait sync.WaitGroup
@@ -269,8 +279,13 @@ func (r *runner) stopReason() string {
 	return r.gateway.stopped()
 }
 
-func finished(path, model string) (map[string]string, error) {
-	done := map[string]string{}
+type earlier struct {
+	hash  string
+	build string
+}
+
+func finished(path, model string) (map[string]earlier, error) {
+	done := map[string]earlier{}
 	file, err := os.Open(path)
 	if os.IsNotExist(err) {
 		return done, nil
@@ -287,9 +302,10 @@ func finished(path, model string) (map[string]string, error) {
 			Status string `json:"status"`
 			Model  string `json:"model"`
 			Hash   string `json:"case_hash"`
+			Build  string `json:"build"`
 		}
 		if json.Unmarshal(scanner.Bytes(), &res) == nil && res.Status == statusOK && res.Model == model {
-			done[res.ID] = res.Hash
+			done[res.ID] = earlier{hash: res.Hash, build: res.Build}
 		}
 	}
 	return done, scanner.Err()
@@ -362,7 +378,7 @@ func (r *runner) playIsolated(ctx context.Context, c Case) (res Result) {
 	if c.At != "" {
 		at, _ = parseMoment(c.At)
 	}
-	res = Result{ID: c.ID, Hash: c.hash(), Category: c.Category, File: c.File, At: at.Format(momentLayout), Status: statusFailed, Model: r.model, Dry: r.dry, Want: c.Want, Never: c.Never}
+	res = Result{ID: c.ID, Hash: c.hash(), Category: c.Category, File: c.File, At: at.Format(momentLayout), Status: statusFailed, Model: r.model, Build: r.build, Dry: r.dry, Want: c.Want, Never: c.Never}
 	defer func() {
 		res.Seconds = time.Since(started).Seconds()
 		res.Totals = r.gateway.usageOf(c.ID)

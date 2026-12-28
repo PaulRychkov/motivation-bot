@@ -71,6 +71,10 @@ func SameProduct(was, now, brand string) bool {
 	return coverage(before, after) > itemMatchMoreThan
 }
 
+func Refines(name, known string) bool {
+	return coverage(contentWords(name), contentWords(known)) >= sameStem
+}
+
 func Named(names []string, query string) (int, bool) {
 	wanted, kind := contentWords(query), kindWords(query)
 	best, bestScore := -1, 0.0

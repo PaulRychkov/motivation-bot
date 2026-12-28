@@ -166,7 +166,7 @@ func (e *Engine) Run(ctx context.Context, src tools.Source, messages []openroute
 func (e *Engine) RunHooked(ctx context.Context, src tools.Source, messages []openrouter.Message, hooks Hooks) (string, error) {
 	t := &turn{
 		engine: e, src: src, hooks: hooks, msgs: append([]openrouter.Message{}, messages...),
-		known: knownTools(ctx, src), seen: map[string]outcome{}, choice: choiceAuto,
+		known: knownTools(ctx, src), seen: map[string]outcome{}, found: map[string]bool{}, choice: choiceAuto,
 	}
 	if hooks.Gate != nil {
 		return t.deliver(ctx)
@@ -179,6 +179,8 @@ const (
 	choiceNone = "none"
 
 	revisionsMost = 2
+	vainSteps     = 2
+	nothingNew    = "Тот же результат, что и на прошлый вызов: нового здесь нет.\n"
 	closingTries  = 2
 	closingNote   = "Инструменты по этому сообщению больше не вызываются. Напиши Павлу ответ сейчас, коротко и честно: что сделано, а если что-то из просьбы не сделано — что именно и почему."
 )
@@ -191,6 +193,8 @@ type turn struct {
 	known   map[string]bool
 	defs    []openrouter.Tool
 	seen    map[string]outcome
+	found   map[string]bool
+	vain    int
 	actions []action
 	choice  string
 }
@@ -214,7 +218,15 @@ func (t *turn) think(ctx context.Context, step int) (openrouter.Message, error) 
 	return normalize(resp, t.known, step), nil
 }
 
-func (t *turn) act(ctx context.Context, resp openrouter.Message) (fresh int) {
+func (t *turn) repeats(name, out string) bool {
+	key := name + "\x00" + out
+	known := t.found[key]
+	t.found[key] = true
+	return known
+}
+
+func (t *turn) act(ctx context.Context, resp openrouter.Message) bool {
+	fresh, told := 0, 0
 	t.emit(resp)
 	t.msgs = append(t.msgs, resp)
 	for _, tc := range resp.ToolCalls {
@@ -243,12 +255,20 @@ func (t *turn) act(ctx context.Context, resp openrouter.Message) (fresh int) {
 			if tools.ActionLabel(tc.Function.Name) != "" || errText != "" {
 				t.actions = append(t.actions, action{name: tc.Function.Name, key: key, err: errText})
 			}
+			if reads && errText == "" && t.repeats(tc.Function.Name, out) {
+				out = nothingNew + out
+			} else {
+				told++
+			}
 		}
 		toolMsg := openrouter.Message{Role: "tool", ToolCallID: tc.ID, Content: out}
 		t.emit(toolMsg)
 		t.msgs = append(t.msgs, toolMsg)
 	}
-	return fresh
+	if t.vain++; told > 0 {
+		t.vain = 0
+	}
+	return fresh > 0 && t.vain < vainSteps
 }
 
 func (t *turn) deliver(ctx context.Context) (string, error) {
@@ -276,7 +296,7 @@ func (t *turn) deliver(ctx context.Context) (string, error) {
 			return "", ErrStale
 		}
 		if len(resp.ToolCalls) > 0 {
-			if t.act(ctx, resp) == 0 {
+			if !t.act(ctx, resp) {
 				t.choice = choiceNone
 			}
 			continue
@@ -336,7 +356,7 @@ func (t *turn) answer(ctx context.Context) (string, error) {
 			reason = reasonSilent
 			break
 		}
-		if t.act(ctx, resp) == 0 {
+		if !t.act(ctx, resp) {
 			reason = reasonRepeats
 			break
 		}

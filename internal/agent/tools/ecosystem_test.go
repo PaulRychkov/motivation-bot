@@ -313,3 +313,19 @@ func checkProp(t *testing.T, path string, p any) {
 		checkProp(t, path+"[]", m["items"])
 	}
 }
+
+func TestPomodorosOfADayAreCountedByCodeInHisTime(t *testing.T) {
+	raw := json.RawMessage(`{"sessions":[
+		{"id":"c","kind":"focus","started_at":"2026-12-25T17:57:00Z","ended_at":"2026-12-25T18:06:00Z","focus_seconds":540,"outcome":"interrupted","label":"Чтение"},
+		{"id":"b","kind":"break","started_at":"2026-12-25T10:30:00Z","ended_at":"2026-12-25T10:35:00Z","outcome":"completed"},
+		{"id":"a","kind":"focus","started_at":"2026-12-25T10:03:00Z","ended_at":"2026-12-25T10:28:00Z","focus_seconds":1500,"outcome":"completed","task_external_id":"t1","task_title_snapshot":"Работа"}]}`)
+	want := "Помидоров 2 (засчитан — 1, прерван — 1), работы 34 мин. По делам: Работа — 1, Чтение — 1. Перерывов 1.\n" +
+		"1. с 15:03 до 15:28, работа 25 мин, Работа, засчитан, session_id a, task_id t1\n" +
+		"2. с 22:57 до 23:06, работа 9 мин, Чтение, прерван, session_id c"
+	if got := sessionsText(raw, time.FixedZone("+05", 5*3600)); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	if got := sessionsText(json.RawMessage(`{"sessions":[]}`), time.UTC); got != "Помидоров нет, перерывов 0." {
+		t.Errorf("an empty day: %s", got)
+	}
+}

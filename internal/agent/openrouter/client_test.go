@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -191,7 +190,7 @@ func TestTheOtherModelAnswersWhileOneIsOverItsLimit(t *testing.T) {
 	if !slices.Equal(asked, []string{"main", "spare", "spare"}) {
 		t.Errorf("asked %v: a model over its limit is left alone until the time the gateway named", asked)
 	}
-	c.close(modelKey("main"), 0)
+	c.close("main", 0)
 	limited["main"] = false
 	if msg, err := c.Chat(ctx, ChatRequest{Model: "main"}); err != nil || msg.Model != "main" {
 		t.Errorf("the model must return when its limit is over: %+v %v", msg, err)
@@ -410,48 +409,30 @@ func TestAnswerFromReasoning(t *testing.T) {
 	}
 }
 
-func TestTheDirectRouteAnswersWhileTheProxyIsDown(t *testing.T) {
-	var asked []string
+func TestAStalledTunnelIsDialledUntilItOpens(t *testing.T) {
+	asked := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var in struct {
-			Model string `json:"model"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&in)
-		asked = append(asked, in.Model)
-		if in.Model == "spare" {
-			w.WriteHeader(http.StatusForbidden)
-			_, _ = w.Write([]byte(`{"error":{"message":"spare is not available in your region","type":"model_unavailable_in_region"}}`))
-			return
-		}
+		asked++
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ок"}}]}`))
 	}))
 	defer srv.Close()
-	dead, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer dead.Close()
-	c := New("k", srv.URL)
-	c.Interchangeable = []string{"main", "spare"}
-	c.ConnectTimeout = 200 * time.Millisecond
-	silent := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(&url.URL{Scheme: "socks5", Host: dead.Addr().String()})}}
-	c.routes = []route{{name: "proxy", http: silent}, {name: "direct", http: srv.Client()}}
-	started := time.Now()
-	for range 2 {
-		if msg, err := c.Chat(context.Background(), ChatRequest{Model: "spare"}); err != nil || msg.Content != "ок" || msg.Model != "main" {
-			t.Fatalf("msg=%+v err=%v", msg, err)
+	c, dials := New("k", srv.URL), 0
+	c.ConnectTimeout = 50 * time.Millisecond
+	c.http = &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+		if dials++; dials < 3 {
+			<-ctx.Done()
+			return nil, ctx.Err()
 		}
+		return (&net.Dialer{}).DialContext(ctx, network, address)
+	}}}
+	msg, err := c.Chat(context.Background(), ChatRequest{Model: "m"})
+	if err != nil || msg.Content != "ок" || msg.Attempts != 1 || asked != 1 {
+		t.Fatalf("msg=%+v err=%v asked=%d dials=%d", msg, err, asked, dials)
 	}
-	if time.Since(started) > time.Second {
-		t.Errorf("the silent proxy held the answer for %v", time.Since(started))
-	}
-	if !slices.Equal(asked, []string{"spare", "main", "main"}) {
-		t.Errorf("asked %v", asked)
-	}
-	c.close(c.routeKey(0), 0)
-	c.routes[0].http = srv.Client()
-	if _, err := c.Chat(context.Background(), ChatRequest{Model: "spare"}); err != nil || asked[3] != "spare" {
-		t.Errorf("a model closed on one route stays open on the other: asked %v, err %v", asked, err)
+	dials, c.ConnectPatience, c.RetryDelays = -100, 0, nil
+	c.http.CloseIdleConnections()
+	if _, err := c.Chat(context.Background(), ChatRequest{Model: "m"}); !errors.Is(err, errNoConnection) {
+		t.Errorf("a tunnel that never opens: %v", err)
 	}
 }
 

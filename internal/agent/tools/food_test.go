@@ -133,7 +133,7 @@ func do(t *testing.T, tool *Static, name, args string) (string, error) {
 func TestKnownNumbersAreKeptAndTheRestIsAppraised(t *testing.T) {
 	k, n := &kitchen{beside: recordedBefore()}, &nutritionist{}
 	tool := mealDesk(t, k, n, func(s *Scope) {
-		s.Asked, s.Earlier = "обед: кекс 63 г и плов", "вчера был суп"
+		s.Asked, s.Earlier = "обед: кекс 63 г и плов с курицей", "вчера был суп"
 	})
 	out, err := do(t, tool, "log_meal", `{"title":"Обед","items":[
 		{"name":"кекс","amount":"1/6 упаковки","grams":63,"per_100":{"kcal":400,"protein":6,"fat":20,"carbs":49},"from":"этикетка на фото"},
@@ -141,7 +141,7 @@ func TestKnownNumbersAreKeptAndTheRestIsAppraised(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(n.sheets) != 1 || len(n.sheets[0].Rows) != 1 || n.sheets[0].Rows[0].Name != "плов с курицей" || n.sheets[0].Said != "обед: кекс 63 г и плов" || n.sheets[0].Earlier != "вчера был суп" {
+	if len(n.sheets) != 1 || len(n.sheets[0].Rows) != 1 || n.sheets[0].Rows[0].Name != "плов с курицей" || n.sheets[0].Said != "обед: кекс 63 г и плов с курицей" || n.sheets[0].Earlier != "вчера был суп" {
 		t.Fatalf("only the unknown row goes to the appraiser: %+v", n.sheets)
 	}
 	items := k.last().Items

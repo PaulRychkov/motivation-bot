@@ -113,7 +113,7 @@ func (s Scope) editMeal(ctx context.Context, in mealEdit, token string) (string,
 	if err != nil {
 		return "", err
 	}
-	rows, err := changedRows(open.Lines, in, s.heard)
+	rows, err := s.changedRows(open.Lines, in)
 	if err != nil {
 		return "", err
 	}
@@ -186,7 +186,7 @@ func rowNumber(lines []models.MealLine, c rowChange) (int, error) {
 	return 0, fmt.Errorf("строки %d в записи нет, в ней:\n%s", c.Row, LinesText(lines))
 }
 
-func changedRows(lines []models.MealLine, in mealEdit, heard func(float64) bool) ([]foodRow, error) {
+func (s Scope) changedRows(lines []models.MealLine, in mealEdit) ([]foodRow, error) {
 	changes := map[int]rowChange{}
 	for _, c := range in.Changes {
 		at, err := rowNumber(lines, c)
@@ -204,14 +204,16 @@ func changedRows(lines []models.MealLine, in mealEdit, heard func(float64) bool)
 		if changed && c.Remove {
 			continue
 		}
-		row := foodRow{item: recordedItem(l), settled: true}
+		row := foodRow{item: recordedItem(l), settled: true, derived: changed && c.Grams > 0 && !s.heard(c.Grams)}
 		if row.item.Appraisal == nil {
 			row.settled = false
 		}
 		switch {
 		case changed:
-			row.derived = c.Grams > 0 && !heard(c.Grams)
-			if err := row.change(l, c); err != nil {
+			if c.Name != "" && !sameText(c.Name, l.Name) {
+				c.Name = portion.WithoutUnsaid(c.Name, s.saidWith(lines))
+			}
+			if err := row.change(l, s.weighedChange(l, c)); err != nil {
 				return nil, err
 			}
 		case in.Recheck || in.Direction != "":
@@ -220,13 +222,29 @@ func changedRows(lines []models.MealLine, in mealEdit, heard func(float64) bool)
 		rows = append(rows, row)
 	}
 	for _, a := range in.Add {
-		row, err := newRow(a, heard)
+		a.Name = portion.WithoutUnsaid(a.Name, s.saidWith(lines))
+		row, err := s.newRow(a)
 		if err != nil {
 			return nil, err
 		}
 		rows = append(rows, row)
 	}
 	return rows, nil
+}
+
+func (s Scope) saidWith(lines []models.MealLine) string {
+	return s.toldAbout() + "\n" + strings.Join(lineNames(lines), "\n")
+}
+
+func (s Scope) weighedChange(l models.MealLine, c rowChange) rowChange {
+	told, found := s.measured(l.Name, c.Amount)
+	if !found || c.Grams > 0 {
+		return c
+	}
+	if tables, err := portion.DefaultTables(); err == nil && tables.OnlyMeasure(c.Amount) {
+		c.Grams = told.Weight()
+	}
+	return c
 }
 
 func (r *foodRow) review(l models.MealLine, want appraise.Direction) {

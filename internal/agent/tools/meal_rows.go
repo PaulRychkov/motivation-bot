@@ -78,7 +78,35 @@ func (s Scope) heard(figure float64) bool {
 	return named.Has(figure) || named.Has(figure/thousand)
 }
 
-func newRow(a foodArgs, heard func(float64) bool) (foodRow, error) {
+func (s Scope) hisWords() string {
+	return strings.Join([]string{s.Asked, s.Earlier, s.Said}, "\n")
+}
+
+func (s Scope) toldAbout() string {
+	said := []string{s.Asked, s.JustBefore, s.Earlier}
+	if s.Recognized != nil {
+		said = append(said, s.Recognized())
+	}
+	return strings.Join(said, "\n")
+}
+
+func (s Scope) measured(name, amount string) (appraise.Told, bool) {
+	tables, err := portion.DefaultTables()
+	if err != nil {
+		s.logger().Warn("таблицы порций", zap.Error(err))
+		return appraise.Told{}, false
+	}
+	said, poured, found := tables.Measured(portion.Line{Name: name, Amount: amount})
+	switch {
+	case !found || !tables.Quotes(amount, s.hisWords()):
+		return appraise.Told{}, false
+	case said.Grams > 0:
+		return appraise.Told{Grams: said.Grams}, true
+	}
+	return appraise.Told{ML: said.ML, Poured: poured}, true
+}
+
+func (s Scope) newRow(a foodArgs) (foodRow, error) {
 	name := strings.TrimSpace(a.Name)
 	if name == "" {
 		return foodRow{}, errors.New("у каждой еды нужен name")
@@ -88,7 +116,10 @@ func newRow(a foodArgs, heard func(float64) bool) (foodRow, error) {
 	}
 	row := foodRow{
 		item: models.MealItem{Name: name, English: a.English, Brand: strings.TrimSpace(a.Brand), Amount: strings.TrimSpace(a.Amount), Cafe: a.Cafe},
-		told: a.stated(), derived: a.Grams > 0 && !heard(a.Grams),
+		told: a.stated(), derived: a.Grams > 0 && !s.heard(a.Grams),
+	}
+	if told, found := s.measured(name, row.item.Amount); found && a.Grams == 0 {
+		row.told.Grams, row.told.ML, row.told.Poured = told.Grams, told.ML, told.Poured
 	}
 	if a.Protein > 0 {
 		row.told.Nutrient = portion.StatedNutrient{Key: portion.Protein, Grams: a.Protein, Word: proteinWord}
@@ -97,8 +128,8 @@ func newRow(a foodArgs, heard func(float64) bool) (foodRow, error) {
 	if row.recipe, err = a.composition(); err != nil {
 		return row, err
 	}
-	if row.recipe != nil && a.Grams > 0 {
-		row.settle(weighed(*row.recipe, a.Grams))
+	if row.recipe != nil && row.told.Weight() > 0 {
+		row.settle(weighed(*row.recipe, row.told.Weight()))
 	}
 	return row, nil
 }

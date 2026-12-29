@@ -32,6 +32,13 @@ func ToldIn(tables *portion.Tables, line portion.Line) Told {
 	return Told{Grams: a.Grams, ML: a.ML, Poured: poured, Kcal: a.Kcal, Kcal100: a.Kcal100, Nutrient: a.Nutrient}
 }
 
+func (t Told) Weight() float64 {
+	if t.Grams > 0 {
+		return t.Grams
+	}
+	return t.Poured
+}
+
 type Before struct {
 	Grams float64
 	Kcal  float64

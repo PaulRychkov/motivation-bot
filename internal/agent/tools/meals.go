@@ -57,7 +57,7 @@ type mealArgs struct {
 
 func foodProps() map[string]any {
 	return map[string]any{
-		"name":    prop("string", "что это и как приготовлено, его словами: «рис отварной», «пирожок с капустой печёный». Гарнир, мясо и соус с одной тарелки — отдельные строки; суп, салат, пирог — одна"),
+		"name":    prop("string", "что это, его словами: «рис отварной», «пирожок с капустой печёный». Воду, молоко, соус, другие добавки и способ готовки, которых нет в его словах и на фото, не дописывай. Гарнир, мясо и соус с одной тарелки — отдельные строки; суп, салат, пирог — одна"),
 		"english": prop("string", "то же по-английски, коротко: для поиска витаминов в таблице продуктов"),
 		"amount":  prop("string", "его слова о количестве этой еды, дословно: «2 маленьких», «половина пачки»; не говорил — пусто"),
 		"grams":   prop("number", "вес порции в граммах (у напитка мл), только если он известен: Павел назвал его, он напечатан на съеденной упаковке или прямо считается из его слов и упаковки («1/6 от 380 г» — 63). Прикидка на глаз сюда не идёт, оставь пустым: порцию оценит инструмент"),
@@ -152,7 +152,7 @@ func (s Scope) logMeal(ctx context.Context, in mealArgs, token string) (string, 
 	}
 	rows := make([]foodRow, len(in.Items))
 	for i, it := range in.Items {
-		if rows[i], err = newRow(it, s.heard); err != nil {
+		if rows[i], err = s.newRow(it); err != nil {
 			return "", err
 		}
 		report.Items = append(report.Items, rows[i].item)
@@ -163,6 +163,11 @@ func (s Scope) logMeal(ctx context.Context, in mealArgs, token string) (string, 
 	draft, err := s.draft(ctx, &report)
 	if err != nil {
 		return "", err
+	}
+	if s.dropUnsaid(rows, report.Items, draft.Lines) {
+		if draft, err = s.draft(ctx, &report); err != nil {
+			return "", err
+		}
 	}
 	if same, found := repeated(report.Items, draft.Beside); found && !in.Again {
 		return "", fmt.Errorf("такая еда за %s уже записана: %s\nПоправить её — edit_meal с meal=%s. Если это ещё одна порция, вызови log_meal с again=true", draft.Date, mealText(same), same.Number)
@@ -182,6 +187,18 @@ func (s Scope) logMeal(ctx context.Context, in mealArgs, token string) (string, 
 		return "", err
 	}
 	return s.mealSaved(ctx, card.Record, "Записано", nil, notes)
+}
+
+func (s Scope) dropUnsaid(rows []foodRow, items []models.MealItem, lines []models.MealLine) (dropped bool) {
+	said := s.toldAbout()
+	for i := range rows {
+		name := portion.WithoutUnsaid(items[i].Name, said)
+		if lines[i].Known != nil || name == items[i].Name {
+			continue
+		}
+		rows[i].item.Name, items[i].Name, dropped = name, name, true
+	}
+	return dropped
 }
 
 func (s Scope) photo(ref string) string {

@@ -124,6 +124,19 @@ func newDayWorld(t *testing.T, tasks ...map[string]any) *dayWorld {
 	return w
 }
 
+func (w *dayWorld) atLocalNoon(t *testing.T) {
+	t.Helper()
+	w.p.Timezone = noonZone()
+	loc, err := time.LoadLocation(w.p.Timezone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.loc = loc
+	if err := w.a.DB.Model(&models.ChatProfile{}).Where("id = ?", w.p.ID).Update("timezone", w.p.Timezone).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func gymTasks() []map[string]any {
 	prep := eventTask("prep", "Сборы в зал", 400, 30, false)
 	prep["confirm_start"] = true

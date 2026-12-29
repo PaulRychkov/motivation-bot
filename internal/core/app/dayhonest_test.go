@@ -80,6 +80,7 @@ func TestAStreakIsCountedToItsRealLength(t *testing.T) {
 
 func TestLateDataRewritesAPastDayReport(t *testing.T) {
 	w := newDayWorld(t, gymTasks()...)
+	w.atLocalNoon(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
 	date := w.a.dayAt(ctx, testChatID, w.loc, now, now).Date
@@ -139,6 +140,7 @@ func TestTheSnapshotSaysHowFarTheDataReach(t *testing.T) {
 
 func TestADayWithASentReportKeepsItsRating(t *testing.T) {
 	w := newDayWorld(t, gymTasks()...)
+	w.atLocalNoon(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
 	date := w.a.dayAt(ctx, testChatID, w.loc, now, now).Date

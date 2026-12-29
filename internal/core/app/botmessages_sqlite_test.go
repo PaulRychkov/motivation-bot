@@ -16,13 +16,17 @@ type startingNow struct {
 	minute int
 }
 
-func atLocalNoon(t *testing.T, f *gymFixture) {
-	t.Helper()
+func noonZone() string {
 	offset := 12 - time.Now().UTC().Hour()
 	if offset < -11 {
 		offset += 24
 	}
-	f.p.Timezone = fmt.Sprintf("Etc/GMT%+d", -offset)
+	return fmt.Sprintf("Etc/GMT%+d", -offset)
+}
+
+func atLocalNoon(t *testing.T, f *gymFixture) {
+	t.Helper()
+	f.p.Timezone = noonZone()
 	loc, err := time.LoadLocation(f.p.Timezone)
 	if err != nil {
 		t.Fatal(err)

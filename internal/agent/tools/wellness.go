@@ -150,6 +150,15 @@ type nutrient struct {
 	Known   float64 `json:"known"`
 }
 
+type dayFood struct {
+	Date    string             `json:"date"`
+	Meals   int                `json:"meals"`
+	Total   map[string]float64 `json:"total"`
+	Partial bool               `json:"partial"`
+	Score   *float64           `json:"score"`
+	Parts   []scorePart        `json:"score_parts"`
+}
+
 type nutritionSummary struct {
 	From       string `json:"from"`
 	To         string `json:"to"`
@@ -160,13 +169,7 @@ type nutritionSummary struct {
 		Deficit float64            `json:"deficit"`
 		Why     string             `json:"why"`
 	} `json:"targets"`
-	Days []struct {
-		Date  string             `json:"date"`
-		Meals int                `json:"meals"`
-		Total map[string]float64 `json:"total"`
-		Score *float64           `json:"score"`
-		Parts []scorePart        `json:"score_parts"`
-	} `json:"days"`
+	Days      []dayFood  `json:"days"`
 	Nutrients []nutrient `json:"nutrients"`
 	Findings  []struct {
 		Text string `json:"text"`
@@ -526,7 +529,7 @@ var dishOrders = []string{"frequent", "calories", "density", "worst", "best", "p
 
 func (w *Wellness) addNutrition(s *Static) {
 	s.Add("nutrition_overview",
-		"Питание за период: средние за день калории, БЖУ, клетчатка, витамины, минералы, соль, флавоноиды против нормы, чего не хватает и что выше нормы, еда по дням со временем и номерами записей; order — ещё и блюда в этом порядке (worst — самые слабые по составу, calories — самые калорийные).",
+		"Питание за период: средние за полный день калории, БЖУ, клетчатка, витамины, минералы, соль, флавоноиды против нормы, чего не хватает и что выше нормы, неполные дни отдельно, еда по дням со временем и номерами записей; order — ещё и блюда в этом порядке (worst — самые слабые по составу, calories — самые калорийные).",
 		obj(map[string]any{
 			"days":  prop("integer", "сколько дней до сегодня, по умолчанию 7"),
 			"order": enumProp(dishOrders, "показать блюда в этом порядке"),
@@ -588,7 +591,7 @@ func (w *Wellness) nutritionText(ctx context.Context, days int, order string) (s
 		return "", err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Питание с %s по %s, дней с записями: %d из %d.\n", o.From, o.To, o.LoggedDays, min(days, 180))
+	fmt.Fprintf(&b, "Питание с %s по %s, дней с записями: %d из %d.\n", o.From, o.To, max(o.LoggedDays, len(o.Days)), min(days, 180))
 	fmt.Fprintf(&b, "Цель дня: %s.", macros(o.Targets.Values))
 	if o.Targets.Deficit > 0 {
 		fmt.Fprintf(&b, " Дефицит %s ккал под цель по жиру.", figure(o.Targets.Deficit))
@@ -607,7 +610,9 @@ func (w *Wellness) nutritionText(ctx context.Context, days int, order string) (s
 		} else if o.ScoreNote != "" {
 			fmt.Fprintf(&b, "Оценка рациона: %s.\n", o.ScoreNote)
 		}
-		b.WriteString("В среднем за день с записями (норма):\n")
+		averaged, partial := partialDays(o.Days, today.Format("2006-01-02"))
+		b.WriteString(partial)
+		b.WriteString(averaged)
 		for _, n := range o.Nutrients {
 			line := fmt.Sprintf("- %s: %s %s", n.Title, figure(n.Average), n.Unit)
 			if n.Target > 0 {
@@ -644,6 +649,33 @@ func (w *Wellness) nutritionText(ctx context.Context, days int, order string) (s
 		}
 	}
 	return b.String(), nil
+}
+
+const (
+	overDays    = "В среднем за день с записями (норма):\n"
+	overFull    = "В среднем за полный день (норма):\n"
+	overPartial = "Полных дней нет: средние ниже посчитаны по неполным и суточным рационом не являются (норма):\n"
+)
+
+func partialDays(days []dayFood, today string) (header, list string) {
+	var partial []string
+	for _, d := range days {
+		if !d.Partial {
+			continue
+		}
+		why := "записано мало"
+		if d.Date == today {
+			why = "день ещё идёт"
+		}
+		partial = append(partial, fmt.Sprintf("%s — %s ккал, %s", dayWords(d.Date), figure(math.Round(d.Total["kcal"])), why))
+	}
+	switch {
+	case len(partial) == 0:
+		return overDays, ""
+	case len(partial) == len(days):
+		return overPartial, "Неполные дни: " + strings.Join(partial, "; ") + ".\n"
+	}
+	return overFull, "Неполные дни, в среднее не входят: " + strings.Join(partial, "; ") + ".\n"
 }
 
 var nutrientStatus = map[string]string{"low": "мало", "bit_low": "чуть меньше нормы", "high": "много", "ok": ""}

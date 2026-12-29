@@ -136,3 +136,13 @@ func TestResearchReadsPubMed(t *testing.T) {
 		t.Error("a Russian query went to PubMed")
 	}
 }
+
+func TestAPartDayIsShownAndKeptOutOfTheAverage(t *testing.T) {
+	_, s := wellnessTools(t, map[string]string{
+		"GET /api/v1/nutrition/overview": `{"from":"2026-12-12","to":"2026-12-14","logged_days":1,"targets":{"values":{"kcal":2000}},
+			"days":[{"date":"2026-12-12","total":{"kcal":1900}},{"date":"2026-12-13","total":{"kcal":500},"partial":true},{"date":"2026-12-14","total":{"kcal":900},"partial":true}],
+			"nutrients":[{"key":"kcal","title":"Калории","unit":"ккал","average":1900,"target":2000,"status":"ok","known":1}]}`,
+		"GET /api/v1/records/meal": `[]`,
+	})
+	contains(t, used(t, s, "nutrition_overview", `{"days":3}`), "дней с записями: 3 из 3", "Неполные дни, в среднее не входят: 13.12 (вс) — 500 ккал, записано мало; 14.12 (пн) — 900 ккал, день ещё идёт", "В среднем за полный день")
+}

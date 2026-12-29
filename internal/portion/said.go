@@ -93,6 +93,9 @@ func Impossible(t *Tables, items []Item) []string {
 	add := func(format string, args ...any) { out = append(out, fmt.Sprintf(format, args...)) }
 	for _, it := range items {
 		n := it.Per100
+		if it.namedByHim() {
+			continue
+		}
 		if sum := n[Protein] + n[Fat] + n[Carbs]; sum > macrosMost {
 			add("%s: в 100 г выходит %.0f г белков, жиров и углеводов", it.Name, sum)
 		}

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"go.uber.org/zap"
@@ -27,7 +26,9 @@ const (
 	visionTemperature = 0.1
 	wholePhoto        = "Разбери это фото."
 	photoQuestion     = "Разбери это фото. Особенно важно: "
+	photoCaption      = "Разбери это фото целиком, всё видимое, а не только то, о чём подпись. Подпись Павла к нему: "
 	photoUnread       = "Фото разобрать не получилось: "
+	seenTogether      = "Разобрано одним взглядом вместе с фото #%s: описание там."
 )
 
 var (
@@ -35,18 +36,26 @@ var (
 	errBlankLook = errors.New("модель ничего не написала о фото")
 )
 
-func (s *Service) look(ctx context.Context, run *trace.Run, id, question string) (string, error) {
-	mime, body, err := s.Core.Attachment(ctx, id)
-	if err != nil {
-		return "", fmt.Errorf("файл фото недоступен: %w", err)
+func asking(lead, said string) string {
+	if said = strings.TrimSpace(said); said != "" {
+		return lead + said
+	}
+	return wholePhoto
+}
+
+func (s *Service) look(ctx context.Context, run *trace.Run, request string, ids ...string) (string, error) {
+	images := make([]string, len(ids))
+	for i, id := range ids {
+		mime, body, err := s.Core.Attachment(ctx, id)
+		if err != nil {
+			return "", fmt.Errorf("файл фото недоступен: %w", err)
+		}
+		images[i] = "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(body)
 	}
 	if err := visionPace.Wait(ctx); err != nil {
 		return "", err
 	}
-	ask := openrouter.Message{Role: models.RoleUser, Content: wholePhoto, Images: []string{"data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(body)}}
-	if question = strings.TrimSpace(question); question != "" {
-		ask.Content = photoQuestion + question
-	}
+	ask := openrouter.Message{Role: models.RoleUser, Content: request, Images: images}
 	msg, err := s.ask(ctx, run, worklog.PurposePhoto, openrouter.ChatRequest{
 		Model: s.Cfg.LLMVisionModel, Temperature: openrouter.Float(visionTemperature),
 		Messages: []openrouter.Message{{Role: "system", Content: s.Prompts.Get("photo")}, ask},
@@ -80,26 +89,28 @@ func (s *Service) lookAtNew(ctx context.Context, a *attempt) {
 			fresh = append(fresh, id)
 		}
 	}
-	calls := make([]models.ToolCall, len(fresh))
-	var wait sync.WaitGroup
+	if len(fresh) == 0 {
+		return
+	}
+	text, err := s.look(ctx, a.run, asking(photoCaption, caption), fresh...)
+	if err != nil {
+		s.Log.Warn("фото не разобрано", zap.Strings("ids", fresh), zap.Error(err))
+	}
 	for i, id := range fresh {
-		wait.Go(func() {
-			input, _ := json.Marshal(photoRequest{Photo: id[:min(len(id), photoRef)], Question: caption})
-			call := models.ToolCall{Tool: transcript.PhotoTool, Input: string(input), Read: true, At: s.now().UTC().Add(time.Duration(i) * time.Microsecond)}
-			text, err := s.look(ctx, a.run, id, caption)
-			if call.Output = text; err != nil {
-				s.Log.Warn("фото не разобрано", zap.String("id", id), zap.Error(err))
-				call.Failed, call.Output = true, photoUnread+err.Error()
-			}
-			calls[i] = call
-		})
+		input, _ := json.Marshal(photoRequest{Photo: photoNumber(id), Question: caption})
+		call := models.ToolCall{Tool: transcript.PhotoTool, Input: string(input), Output: text, Read: true, At: s.now().UTC().Add(time.Duration(i) * time.Microsecond)}
+		switch {
+		case err != nil:
+			call.Failed, call.Output = true, photoUnread+err.Error()
+		case i > 0:
+			call.Output = fmt.Sprintf(seenTogether, photoNumber(fresh[0]))
+		}
+		a.order.Calls = append(a.order.Calls, call)
 	}
-	wait.Wait()
-	if len(calls) > 0 {
-		a.order.Calls = append(a.order.Calls, calls...)
-		s.keep(context.WithoutCancel(ctx), a)
-	}
+	s.keep(context.WithoutCancel(ctx), a)
 }
+
+func photoNumber(id string) string { return id[:min(len(id), photoRef)] }
 
 func seenOnPhotos(calls []models.ToolCall) string {
 	var out []string

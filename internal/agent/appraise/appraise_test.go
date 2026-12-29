@@ -135,7 +135,7 @@ func TestAnAnswerWithAnotherNumberOfRowsIsAskedAgain(t *testing.T) {
 func TestFaultsAreNamedToTheModelAndCorrected(t *testing.T) {
 	wrong := answer(row(1, 500, 380, 75, 7, 5))
 	m := &model{answers: []string{wrong, wrong, wrong, answer(row(1, 60, 380, 75, 7, 5))}}
-	got := appraised(t, m, Sheet{Rows: []Row{{Name: "протеин", Said: "45 белка", Told: Told{Nutrient: portion.StatedNutrient{Key: portion.Protein, Grams: 45, Word: "белка"}}}}})
+	got := appraised(t, m, Sheet{Rows: []Row{{Name: "протеин", Said: "45 белка", Told: Told{Named: []portion.StatedNutrient{{Key: portion.Protein, Grams: 45, Word: "белка"}}}}}})
 	near(t, "grams", got[0].Grams, 60)
 	told := slices.ContainsFunc(m.asked, func(req openrouter.ChatRequest) bool {
 		return strings.Contains(req.Messages[len(req.Messages)-1].Content, "он сам назвал 45 г белка, а в строке 375")
@@ -155,7 +155,7 @@ func TestHisOwnFiguresWinWhateverTheModelAnswers(t *testing.T) {
 	}{
 		"grams":           {Row{Name: "доритос", Told: Told{Grams: 40}}, row(1, 90, 500, 6, 26, 58), 40, 200},
 		"millilitres":     {Row{Name: "капучино", Told: Told{ML: 300, Poured: 300}}, row(1, 309, 45, 2.5, 2.3, 3.5), 300, 135},
-		"protein":         {Row{Name: "протеин", Told: Told{Nutrient: portion.StatedNutrient{Key: portion.Protein, Grams: 45, Word: "белка"}}}, row(1, 200, 380, 75, 7, 5), 60, 228},
+		"protein":         {Row{Name: "протеин", Told: Told{Named: []portion.StatedNutrient{{Key: portion.Protein, Grams: 45, Word: "белка"}}}}, row(1, 200, 380, 75, 7, 5), 60, 228},
 		"kcal per 100 g":  {Row{Name: "хлеб", Told: Told{Kcal100: 210}}, row(1, 100, 420, 12, 4, 84), 100, 210},
 		"kcal altogether": {Row{Name: "лапша", Told: Told{Kcal: 500}}, row(1, 100, 100, 3, 4, 13), 500, 500},
 	} {
@@ -256,7 +256,7 @@ func TestARecipeAlreadyRecordedIsKept(t *testing.T) {
 
 func TestADishToldTheSameWayIsRecalled(t *testing.T) {
 	known := models.Appraisal{Grams: 200, Low: 150, High: 250, Kcal: 120, Protein: 12, Fat: 5, Carbs: 6, Why: "порция столовой"}
-	protein := Told{Nutrient: portion.StatedNutrient{Key: portion.Protein, Grams: 30, Word: "белка"}}
+	protein := Told{Named: []portion.StatedNutrient{{Key: portion.Protein, Grams: 30, Word: "белка"}}}
 	for name, c := range map[string]struct {
 		row   Row
 		same  bool
@@ -267,6 +267,7 @@ func TestADishToldTheSameWayIsRecalled(t *testing.T) {
 		"his weight":              {row: Row{Told: Told{Grams: 320}}, grams: 320},
 		"his volume":              {row: Row{Told: Told{ML: 300, Poured: 309}}, grams: 309},
 		"his protein":             {row: Row{Told: protein}, grams: 250},
+		"his protein in a pack":   {row: Row{Told: protein, Packed: true}},
 		"his calories":            {row: Row{Told: Told{Kcal: 500}}, same: true},
 		"a portion seen on photo": {row: Row{Low: 100, High: 200}, same: true},
 	} {
@@ -319,5 +320,68 @@ func TestTheReasonNamesTheRecordedEnergy(t *testing.T) {
 		if got := explained([]Portion{p})[0].Why; got != want {
 			t.Errorf("%q стало %q, нужно %q", why, got, want)
 		}
+	}
+}
+
+func TestWhatHeLeftUneatenIsTakenOffTheNamedWeight(t *testing.T) {
+	recipe := models.Appraisal{Kcal: 400, Protein: 6, Fat: 14, Carbs: 60}
+	for name, c := range map[string]struct {
+		eaten   string
+		grams   float64
+		weighed bool
+	}{"part is left": {`"eaten":0.9,`, 90, false}, "all is eaten": {"", 100, true}} {
+		cooked := strings.Replace(row(1, 300, 400, 6, 14, 60), `"n":1,`, `"n":1,`+c.eaten, 1)
+		m := &model{answers: []string{answer(cooked)}}
+		got := appraised(t, m, Sheet{Rows: []Row{{Name: "лапша", Said: "бульон оставил", Recipe: &recipe, Told: Told{Grams: 100, Partial: true}}}})[0]
+		near(t, name, got.Grams, c.grams)
+		if got.Weighed != c.weighed || got.Kcal != 400 || len(m.asked) != Opinions || !strings.Contains(m.asked[0].Messages[1].Content, "поставь съеденную долю") {
+			t.Errorf("%s: asked %d times, %+v", name, len(m.asked), got)
+		}
+	}
+}
+
+func TestTheStateOfANamedWeightReachesTheModelAndTheResult(t *testing.T) {
+	raw := strings.Replace(row(1, 200, 110, 23, 1, 0), `"n":1,`, `"n":1,"weighed_as":"сырой",`, 1)
+	m := &model{answers: []string{answer(raw)}}
+	got := appraised(t, m, Sheet{Rows: []Row{{Name: "рыба жареная", Said: "200 г", Told: Told{Grams: 200, Phrase: "пожарил 200 г сырой рыбы"}}}})[0]
+	if !strings.Contains(m.asked[0].Messages[1].Content, "этот вес он назвал так: «пожарил 200 г сырой рыбы»") {
+		t.Errorf("the model does not see how the weight was told:\n%s", m.asked[0].Messages[1].Content)
+	}
+	if !strings.HasPrefix(got.Why, "вес он назвал до готовки (сырой)") {
+		t.Errorf("the result does not show it: %q", got.Why)
+	}
+}
+
+func TestAPartlyEatenDishIsRecalledOnlyByTheSameWords(t *testing.T) {
+	known := models.Appraisal{Grams: 70, Kcal: 400, Protein: 6, Fat: 14, Carbs: 60}
+	row := Row{Told: Told{Grams: 140, Partial: true}}
+	if _, ok := row.Recalled(known, false); ok {
+		t.Error("other words are recalled")
+	}
+	if got, ok := row.Recalled(known, true); !ok || got.Grams != 70 {
+		t.Errorf("%v %+v", ok, got)
+	}
+}
+
+func TestOnlyThePartHeSpokeOfChanges(t *testing.T) {
+	dish := models.Appraisal{Grams: 300, Low: 250, High: 350, Kcal: 120, Protein: 11, Fat: 3, Carbs: 14}
+	answered := strings.Replace(row(1, 240, 110, 8, 3, 17), `"n":1,`, `"n":1,"part":{"was":100,"now":40,"kcal100":165,"protein100":31,"fat100":4,"carbs100":0},`, 1)
+	m := &model{answers: []string{answer(answered)}}
+	got := appraised(t, m, Sheet{Rows: []Row{{Name: "гречка с мясом", Was: &Before{Grams: 300, Kcal: 360}, Want: Lower, Part: &Part{Name: "мясо", Said: "пара кусочков", Dish: dish}}}})[0]
+	near(t, "grams", got.Grams, 240)
+	near(t, "kcal", got.total(), 360-60*1.65)
+	near(t, "protein", got.Protein*got.Grams/100, 33-60*0.31)
+	near(t, "carbs stay", got.Carbs*got.Grams/100, 42)
+	if len(m.asked) != Opinions || !strings.Contains(m.asked[0].Messages[1].Content, "меняется только часть «мясо»") {
+		t.Errorf("asked %d times:\n%s", len(m.asked), m.asked[0].Messages[1].Content)
+	}
+}
+
+func TestAPartOfAWeighedDishLeavesTheWeightHeNamed(t *testing.T) {
+	dish := models.Appraisal{Grams: 300, Kcal: 120, Protein: 11, Fat: 3, Carbs: 14, Weighed: true}
+	got := Part{Name: "мясо", Dish: dish}.applied(partAnswered{Was: 100, Now: 40, Kcal: 165, Protein: 31, Fat: 4})
+	near(t, "grams", got.Grams, 300)
+	if got.total() >= 360 || !got.Weighed {
+		t.Errorf("less meat in the same weight is fewer calories: %+v", got)
 	}
 }

@@ -28,6 +28,7 @@ type rowChange struct {
 	Remove    bool   `json:"remove"`
 	Recheck   bool   `json:"recheck"`
 	Direction string `json:"direction"`
+	Part      string `json:"part"`
 }
 
 type mealEdit struct {
@@ -40,6 +41,7 @@ type mealEdit struct {
 	Direction string      `json:"direction"`
 	Changes   []rowChange `json:"changes"`
 	Add       []foodArgs  `json:"add"`
+	Confirm   string      `json:"confirm"`
 }
 
 func (in mealEdit) empty() bool {
@@ -67,14 +69,15 @@ func directionOf(said string) (appraise.Direction, error) {
 }
 
 func (s Scope) addEditMeal(to *Static) {
-	way := enumProp([]string{less, more}, "только если Павел сам сказал «меньше/больше/завышено/занижено»: less — должно стать меньше, more — больше. Он уточнил состав, напиток или добавку — direction не передавай, новое число выйдет из состава")
+	way := enumProp([]string{less, more}, "по смыслу его слов: less — еды или калорий должно стать меньше («завышено», «было чуть-чуть», не доел), more — больше. Уточнил только состав, напиток или марку — не передавай")
 	recheck := prop("boolean", "оценить заново: Павел считает число неверным или уточнил размер словами, а точного веса нет")
 	to.Add("edit_meal",
-		"Изменить записанную еду: поправить строку, убрать, добавить, перенести на другой день, удалить целиком (remove у всех строк). Меняются только названные строки, остальные остаются как были. Вернёт, что было и что стало.",
+		"Изменить записанную еду: поправить строку, убрать, добавить, перенести на другой день, удалить целиком (remove у всех строк). Меняются только названные строки, остальные остаются как были. Про часть внутри одной строки («курицы было мало») — part этой строки, строку не дели. «Удали» после разговора о еде — убрать эту еду (remove у её строки). Удаление всей записи или нескольких строк — в два вызова: первый только покажет, что исчезнет, и даст confirm. Вернёт, что было и что стало.",
 		obj(map[string]any{
 			"meal": prop("string", "номер записи; пусто — последняя записанная"),
 			"changes": listOf(foodSchema(map[string]any{
 				"row": prop("integer", "номер строки в записи"), "remove": prop("boolean", "убрать строку"), "recheck": recheck, "direction": way,
+				"part": prop("string", "часть составного блюда, о количестве которой он говорит: «курица», «соус». Меняется только она, его слова о ней — в amount"),
 			}, "row"), "строки, о которых речь: передавай только то, что меняется"),
 			"add":        listOf(foodSchema(nil, "name"), "забытая еда этой же записи"),
 			"direction":  way,
@@ -83,6 +86,7 @@ func (s Scope) addEditMeal(to *Static) {
 			"title":      prop("string", "новое название"),
 			"date":       prop("string", "перенести на день: YYYY-MM-DD, «сегодня», «вчера»"),
 			"time":       prop("string", "время еды, HH:MM"),
+			"confirm":    prop("string", "код из ответа первого вызова на удаление; передавай, только если исчезнуть должно именно это"),
 		}),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			var in mealEdit
@@ -113,8 +117,11 @@ func (s Scope) editMeal(ctx context.Context, in mealEdit, token string) (string,
 	if err != nil {
 		return "", err
 	}
-	rows, err := changedRows(open.Lines, in, s.heard)
+	rows, err := s.changedRows(open.Lines, in)
 	if err != nil {
+		return "", err
+	}
+	if err := s.confirmRemoval(open, in); err != nil {
 		return "", err
 	}
 	if err := s.sourced(ctx, in.foods()); err != nil {
@@ -127,8 +134,14 @@ func (s Scope) editMeal(ctx context.Context, in mealEdit, token string) (string,
 	if err != nil {
 		return "", err
 	}
+	if err := s.acquaint(ctx, open.Record, rows[len(rows)-len(in.Add):]); err != nil {
+		return "", err
+	}
 	notes, err := s.measure(ctx, rows, want)
 	if err != nil {
+		return "", err
+	}
+	if err := honoured(rows, open.Lines, in, want); err != nil {
 		return "", err
 	}
 	if in.TotalKcal > 0 {
@@ -186,7 +199,7 @@ func rowNumber(lines []models.MealLine, c rowChange) (int, error) {
 	return 0, fmt.Errorf("строки %d в записи нет, в ней:\n%s", c.Row, LinesText(lines))
 }
 
-func changedRows(lines []models.MealLine, in mealEdit, heard func(float64) bool) ([]foodRow, error) {
+func (s Scope) changedRows(lines []models.MealLine, in mealEdit) ([]foodRow, error) {
 	changes := map[int]rowChange{}
 	for _, c := range in.Changes {
 		at, err := rowNumber(lines, c)
@@ -198,35 +211,74 @@ func changedRows(lines []models.MealLine, in mealEdit, heard func(float64) bool)
 		}
 		changes[at] = c
 	}
+	for at, c := range changes {
+		if err := splitting(lines[at], at, c, in.Add); err != nil {
+			return nil, err
+		}
+	}
 	var rows []foodRow
 	for i, l := range lines {
 		c, changed := changes[i]
 		if changed && c.Remove {
 			continue
 		}
-		row := foodRow{item: recordedItem(l), settled: true}
+		row := foodRow{item: recordedItem(l), settled: true, derived: changed && c.Grams > 0 && !s.heard(c.Grams)}
+		if l.Item != nil {
+			row.before = l.Item.Appraisal
+		}
 		if row.item.Appraisal == nil {
 			row.settled = false
 		}
 		switch {
 		case changed:
-			row.derived = c.Grams > 0 && !heard(c.Grams)
+			row.exact = s.named(c.foodArgs)
+			if c.Name != "" && !sameText(c.Name, l.Name) {
+				c.Name = portion.WithoutUnsaid(c.Name, s.saidWith(lines))
+			}
+			if c.Part != "" && row.item.Appraisal != nil {
+				if err := row.changePart(l, c, s.partWeight(l, c)); err != nil {
+					return nil, err
+				}
+				break
+			}
+			c = s.weighedChange(l, c)
 			if err := row.change(l, c); err != nil {
 				return nil, err
 			}
-		case in.Recheck || in.Direction != "":
+			row.told.Partial = !onlyMeasure(c.Amount) && s.saidWeight(row.told)
+			row.told.Phrase = s.phraseWith(row.told)
+		case in.Direction != "":
 			row.review(l, "")
+		case in.Recheck:
+			row.review(l, "")
+			row.carry(l)
 		}
 		rows = append(rows, row)
 	}
 	for _, a := range in.Add {
-		row, err := newRow(a, heard)
+		a.Name = portion.WithoutUnsaid(a.Name, s.saidWith(lines))
+		row, err := s.newRow(a)
 		if err != nil {
 			return nil, err
 		}
 		rows = append(rows, row)
 	}
 	return rows, nil
+}
+
+func (s Scope) saidWith(lines []models.MealLine) string {
+	return s.toldAbout() + "\n" + strings.Join(lineNames(lines), "\n")
+}
+
+func (s Scope) weighedChange(l models.MealLine, c rowChange) rowChange {
+	told, found := s.measured(l.Name, c.Amount)
+	if !found || c.Grams > 0 {
+		return c
+	}
+	if tables, err := portion.DefaultTables(); err == nil && tables.OnlyMeasure(c.Amount) {
+		c.Grams = told.Weight()
+	}
+	return c
 }
 
 func (r *foodRow) review(l models.MealLine, want appraise.Direction) {
@@ -243,6 +295,11 @@ func (r *foodRow) change(l models.MealLine, c rowChange) error {
 	}
 	other, another := c.Name != "" && !sameText(c.Name, r.item.Name), c.Name != "" && !portion.Refines(c.Name, r.item.Name)
 	if other {
+		if r.before != nil {
+			renamed := *r.before
+			renamed.FoodFrom = ""
+			r.before = &renamed
+		}
 		r.item.Name, r.item.English, r.item.Generic, r.item.Group, r.item.State, r.item.Food = strings.TrimSpace(c.Name), c.English, "", "", "", ""
 	}
 	if mark := strings.TrimSpace(c.Brand); mark != "" && !strings.EqualFold(mark, r.item.Brand) {
@@ -257,17 +314,27 @@ func (r *foodRow) change(l models.MealLine, c rowChange) error {
 		return err
 	}
 	was := r.item.Appraisal
+	only := onlyMeasure(c.Amount)
+	partial := !only && (c.Grams > 0 || r.recipe != nil)
+	samePortion := !other && c.Grams == 0 && c.Amount == "" && r.recipe == nil && want == ""
+	if samePortion {
+		r.carry(l)
+	}
 	switch {
-	case c.Recheck || want != "" || c.Protein > 0 || was == nil || other && r.recipe == nil:
+	case c.Recheck || want != "" || was == nil || other && r.recipe == nil || partial:
 		r.review(l, want)
+		weight := r.told.Grams
 		r.told = c.stated()
-		if c.Protein > 0 {
-			r.told.Nutrient = portion.StatedNutrient{Key: portion.Protein, Grams: c.Protein, Word: proteinWord}
+		if samePortion {
+			r.told.Grams = weight
 		}
 		if another && want == "" {
 			r.was = nil
 		}
-		if r.recipe != nil && c.Grams > 0 {
+		if partial && r.recipe == nil && was != nil && !other {
+			r.recipe = compositionOf(*was)
+		}
+		if r.recipe != nil && c.Grams > 0 && only {
 			r.settle(weighed(*r.recipe, c.Grams))
 		}
 	case c.Grams > 0 || c.Kcal > 0 || r.recipe != nil:
@@ -276,6 +343,7 @@ func (r *foodRow) change(l models.MealLine, c rowChange) error {
 		r.review(l, "")
 		r.told = appraise.Told{}
 	}
+	r.told.Named = nutrientsOf(r.exact)
 	return nil
 }
 
@@ -290,7 +358,7 @@ func renumbered(was models.Appraisal, recipe *models.Appraisal, c rowChange) mod
 	if from := strings.TrimSpace(c.From); from != "" {
 		out.Why = from
 	}
-	if c.Kcal > 0 {
+	if c.Kcal > 0 && c.Protein == 0 && c.Fat == 0 && c.Carbs == 0 {
 		k := c.Kcal / (out.Grams * out.Kcal / 100)
 		if out.Weighed || out.Source == "" && recipe == nil && k > recipeLeast && k < recipeMost {
 			return energised(out, c.Kcal*100/out.Grams)
@@ -312,7 +380,7 @@ func reach(rows []foodRow, total float64) error {
 	fixed, free := 0.0, 0.0
 	for _, r := range rows {
 		kcal := r.item.Appraisal.Grams * r.item.Appraisal.Kcal / 100
-		if r.item.Appraisal.Weighed {
+		if r.fixedKcal() {
 			fixed += kcal
 		} else {
 			free += kcal
@@ -323,11 +391,12 @@ func reach(rows []foodRow, total float64) error {
 	}
 	k := (total - fixed) / free
 	for i, r := range rows {
-		if r.item.Appraisal.Weighed {
+		if r.fixedKcal() {
 			continue
 		}
 		out := *r.item.Appraisal
 		out.Grams, out.Low, out.High = out.Grams*k, out.Low*k, out.High*k
+		out.WeightFrom = weightTotal
 		rows[i].settle(out)
 	}
 	return nil

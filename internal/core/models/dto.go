@@ -156,6 +156,7 @@ type EventStartRequest struct {
 	EndedAt   *time.Time `json:"ended_at,omitempty"`
 	Cancelled bool       `json:"cancelled,omitempty"`
 	JustNow   bool       `json:"just_now,omitempty"`
+	Still     bool       `json:"-"`
 }
 
 type BotMessageKind struct {

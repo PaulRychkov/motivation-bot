@@ -80,3 +80,22 @@ func TestParseClockWrittenWithASpace(t *testing.T) {
 		}
 	}
 }
+
+func TestAnEventThatStillGoesOnHasNoStartFromHisWords(t *testing.T) {
+	now := time.Date(2026, 12, 14, 9, 40, 0, 0, time.UTC)
+	in, err := EventReport(json.RawMessage(`{"event":"Зал","still":true}`), now)
+	if err != nil || !in.JustNow || in.StartedAt != nil {
+		t.Fatalf("%+v, %v", in, err)
+	}
+	if !startUnsaid(in, models.EventRun{StartedAt: now.Add(-time.Second)}, now) {
+		t.Fatal("the moment of the message is not the start of the event")
+	}
+	if startUnsaid(in, models.EventRun{StartedAt: now.Add(-time.Hour)}, now) {
+		t.Fatal("a start known earlier stays known")
+	}
+	told := now.Add(-30 * time.Minute)
+	in.StartedAt = &told
+	if startUnsaid(in, models.EventRun{StartedAt: told}, now) {
+		t.Fatal("he named the start")
+	}
+}

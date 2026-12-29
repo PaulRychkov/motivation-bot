@@ -14,6 +14,8 @@ import (
 const (
 	opening        = "(переписка началась раньше)"
 	photoRefLength = 8
+	latestWhole    = 16
+	olderBotKept   = 240
 )
 
 var labelRe = regexp.MustCompile(`^\s*\[(?:\d{2}\.\d{2} )?\d{2}:\d{2}[^\]\n]*\]:?\s*`)
@@ -69,14 +71,34 @@ func recent(history []models.DialogMessage, limit int) []models.DialogMessage {
 	return out
 }
 
+func line(m models.DialogMessage, loc *time.Location, text string) string {
+	who := "Павел"
+	if m.Role == models.RoleAssistant {
+		who = "Бот"
+	}
+	return fmt.Sprintf("%s %s: %s\n", Label(m, loc), who, text)
+}
+
 func Text(history []models.DialogMessage, loc *time.Location, limit int) string {
 	var b strings.Builder
 	for _, m := range recent(history, limit) {
-		who := "Павел"
-		if m.Role == models.RoleAssistant {
-			who = "Бот"
+		b.WriteString(line(m, loc, strings.TrimSpace(m.Text())))
+	}
+	return b.String()
+}
+
+func ForCheck(history []models.DialogMessage, loc *time.Location) string {
+	shown := windowed(history)
+	var b strings.Builder
+	if len(shown) < len(recent(history, 0)) {
+		b.WriteString(opening + "\n")
+	}
+	for i, m := range shown {
+		text := strings.TrimSpace(m.Text())
+		if m.Role == models.RoleAssistant && i < len(shown)-latestWhole {
+			text = clip(text, olderBotKept)
 		}
-		fmt.Fprintf(&b, "%s %s: %s\n", Label(m, loc), who, strings.TrimSpace(m.Text()))
+		b.WriteString(line(m, loc, text))
 	}
 	return b.String()
 }

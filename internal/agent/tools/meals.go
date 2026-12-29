@@ -134,7 +134,7 @@ func (s Scope) sourced(ctx context.Context, foods []foodArgs) error {
 		_, text, err := s.Page(ctx, address)
 		if err != nil {
 			s.logger().Info("страница состава не открылась", zap.String("source", address), zap.Error(err))
-			continue
+			return fmt.Errorf(unseenPage, food.Name, address)
 		}
 		if holds, readable := printed.HoldsEnergy(text, food.Per100.Kcal); readable && !holds {
 			return fmt.Errorf("%s: на странице %s нет %.0f ккал на 100 г. Открой её через open_page и передай число с неё, а если оно о другом продукте, вызови без per_100 и from", food.Name, address, food.Per100.Kcal)
@@ -194,6 +194,7 @@ func (s Scope) logMeal(ctx context.Context, in mealArgs, token string) (string, 
 	if err != nil {
 		return "", err
 	}
+	s.Undo.created(card.Record)
 	return s.mealSaved(ctx, card.Record, "Записано", nil, notes)
 }
 

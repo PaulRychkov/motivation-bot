@@ -118,3 +118,30 @@ func TestTheModelMayNotRepeatTheLabel(t *testing.T) {
 		t.Errorf("transcript: %q", text)
 	}
 }
+
+func TestTheCheckSeesHisEarlierWordsWholeAndOldBotRepliesClipped(t *testing.T) {
+	long := strings.Repeat("слово ", 100)
+	history := []models.DialogMessage{
+		said(models.RoleUser, models.OriginDialog, "Сейчас работа стартанула "+long, "2026-12-14 10:45"),
+		said(models.RoleAssistant, models.OriginDialog, long, "2026-12-14 10:46"),
+	}
+	for range latestWhole {
+		history = append(history, said(models.RoleAssistant, models.OriginDialog, long, "2026-12-14 10:47"))
+	}
+	lines := strings.Split(strings.TrimSpace(ForCheck(history, zone)), "\n")
+	if len(lines) != len(history) || !strings.HasSuffix(lines[0], strings.TrimSpace(long)) || !strings.Contains(lines[0], "Сейчас работа стартанула") {
+		t.Fatalf("%d lines, the first %q", len(lines), lines[0])
+	}
+	if !strings.HasSuffix(lines[1], "…") || len([]rune(lines[1])) > olderBotKept+60 {
+		t.Fatalf("an old reply of the bot is clipped: %q", lines[1])
+	}
+	if last := lines[len(lines)-1]; strings.HasSuffix(last, "…") {
+		t.Fatalf("the latest replies stay whole: %q", last)
+	}
+	for range windowMost {
+		history = append(history, said(models.RoleUser, models.OriginDialog, "ещё", "2026-12-14 10:48"))
+	}
+	if !strings.HasPrefix(ForCheck(history, zone), opening) {
+		t.Fatal("the check knows that the talk began earlier")
+	}
+}

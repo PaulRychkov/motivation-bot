@@ -220,7 +220,8 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock, heard ...str
 			"started_at": prop("string", "во сколько началось, HH:MM"),
 			"ended_at":   prop("string", "во сколько закончилось, HH:MM"),
 			"cancelled":  prop("boolean", "true — события сегодня не было"),
-			"just_now":   prop("boolean", "true — он делает это прямо сейчас или только что: «пошёл», «уже собираюсь», «только закончил»"),
+			"just_now":   prop("boolean", "true — началось или закончилось только что: «пошёл», «уже собираюсь», «только закончил»"),
+			"still":      prop("boolean", "true — идёт уже какое-то время, а когда началось, он не сказал: «ещё в зале», «до сих пор обедаю»"),
 		}, "event"),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			p, err := core.Profile(ctx, chatID)
@@ -241,6 +242,9 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock, heard ...str
 				return "", err
 			}
 			out := EventReportView(in.Title, run, loc)
+			if startUnsaid(in, run, now()) {
+				out["started"] = "раньше " + run.StartedAt.In(loc).Format("15:04") + ", во сколько — он не говорил; ещё идёт"
+			}
 			if len(dropped) > 0 {
 				out["not_taken"] = "времени " + strings.Join(dropped, " и ") + " он не называл, поэтому оно не записано как его"
 			}

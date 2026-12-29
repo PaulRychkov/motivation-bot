@@ -52,6 +52,7 @@ type Scope struct {
 	Attached   []string
 	Recognized func() string
 
+	Undo         *MealUndo
 	Brands       Brands
 	BrandTimeout time.Duration
 	Page         PageReader

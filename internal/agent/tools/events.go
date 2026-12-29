@@ -28,11 +28,12 @@ func EventReport(args json.RawMessage, now time.Time) (models.EventStartRequest,
 		EndedAt   string `json:"ended_at"`
 		Cancelled bool   `json:"cancelled"`
 		JustNow   bool   `json:"just_now"`
+		Still     bool   `json:"still"`
 	}
 	if err := decodeArgs(args, &in); err != nil {
 		return models.EventStartRequest{}, err
 	}
-	out := models.EventStartRequest{TaskID: strings.TrimSpace(in.TaskID), Title: strings.TrimSpace(in.Event), Cancelled: in.Cancelled, JustNow: in.JustNow}
+	out := models.EventStartRequest{TaskID: strings.TrimSpace(in.TaskID), Title: strings.TrimSpace(in.Event), Cancelled: in.Cancelled, JustNow: in.JustNow || in.Still, Still: in.Still}
 	if out.Title == "" {
 		out.Title = strings.TrimSpace(in.Title)
 	}
@@ -92,6 +93,10 @@ func EventReportView(title string, run models.EventRun, loc *time.Location) map[
 		v["ended"] = timeSaid(*run.EndedAt, run.EndByPlan, loc)
 	}
 	return v
+}
+
+func startUnsaid(in models.EventStartRequest, run models.EventRun, now time.Time) bool {
+	return in.Still && in.StartedAt == nil && now.Sub(run.StartedAt) < time.Minute
 }
 
 func timeSaid(at time.Time, byPlan bool, loc *time.Location) string {

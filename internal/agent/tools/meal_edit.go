@@ -18,6 +18,10 @@ const (
 	less = "less"
 	more = "more"
 
+	unseenPage = "%s: страница %s не открывается, числа с неё не проверены. Возьми их со страницы, которая открылась, или не передавай per_100 и from — состав оценится сам"
+	otherRow   = "строка %d в этой записи — «%s», а «%s» — строка %d. Повтори вызов с верной строкой"
+	noSuchRow  = "«%s» в этой записи нет, в ней:\n%s\nНужна другая запись — назови её номер в meal"
+
 	recipeLeast = 0.6
 	recipeMost  = 1.6
 )
@@ -25,6 +29,7 @@ const (
 type rowChange struct {
 	foodArgs
 	Row       int    `json:"row"`
+	Of        string `json:"of"`
 	Remove    bool   `json:"remove"`
 	Recheck   bool   `json:"recheck"`
 	Direction string `json:"direction"`
@@ -42,6 +47,7 @@ type mealEdit struct {
 	Changes   []rowChange `json:"changes"`
 	Add       []foodArgs  `json:"add"`
 	Confirm   string      `json:"confirm"`
+	Undo      bool        `json:"undo"`
 }
 
 func (in mealEdit) empty() bool {
@@ -76,9 +82,9 @@ func (s Scope) addEditMeal(to *Static) {
 		obj(map[string]any{
 			"meal": prop("string", "номер записи; пусто — последняя записанная"),
 			"changes": listOf(foodSchema(map[string]any{
-				"row": prop("integer", "номер строки в записи"), "remove": prop("boolean", "убрать строку"), "recheck": recheck, "direction": way,
+				"row": prop("integer", "номер строки в записи"), "of": prop("string", "как эта строка записана сейчас"), "remove": prop("boolean", "убрать строку"), "recheck": recheck, "direction": way,
 				"part": prop("string", "часть составного блюда, о количестве которой он говорит: «курица», «соус». Меняется только она, его слова о ней — в amount"),
-			}, "row"), "строки, о которых речь: передавай только то, что меняется"),
+			}, "row", "of"), "строки, о которых речь: передавай только то, что меняется"),
 			"add":        listOf(foodSchema(nil, "name"), "забытая еда этой же записи"),
 			"direction":  way,
 			"recheck":    recheck,
@@ -86,12 +92,16 @@ func (s Scope) addEditMeal(to *Static) {
 			"title":      prop("string", "новое название"),
 			"date":       prop("string", "перенести на день: YYYY-MM-DD, «сегодня», «вчера»"),
 			"time":       prop("string", "время еды, HH:MM"),
+			"undo":       prop("boolean", "true — вернуть запись точно такой, какой она была до твоих изменений в этом ответе; записанное в нём же — убрать"),
 			"confirm":    prop("string", "код из ответа первого вызова на удаление; передавай, только если исчезнуть должно именно это"),
 		}),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			var in mealEdit
 			if err := decodeArgs(args, &in); err != nil {
 				return "", err
+			}
+			if in.Undo {
+				return s.undoMeal(ctx, in.Meal, s.token("edit_meal", args))
 			}
 			if in.empty() {
 				return "", errors.New("нечего менять: нужны changes, add, direction, recheck, total_kcal, title, date или time")
@@ -130,6 +140,7 @@ func (s Scope) editMeal(ctx context.Context, in mealEdit, token string) (string,
 	if len(rows) == 0 {
 		return s.deleteMeal(ctx, open)
 	}
+	s.Undo.changing(open)
 	want, err := directionOf(in.Direction)
 	if err != nil {
 		return "", err
@@ -189,7 +200,7 @@ func (s Scope) deleteMeal(ctx context.Context, open models.OpenEstimate) (string
 
 func rowNumber(lines []models.MealLine, c rowChange) (int, error) {
 	if c.Row >= 1 && c.Row <= len(lines) {
-		return c.Row - 1, nil
+		return c.Row - 1, sameRow(lines, c)
 	}
 	if c.Row == 0 {
 		if at, found := portion.Named(lineNames(lines), c.Name); found {
@@ -197,6 +208,20 @@ func rowNumber(lines []models.MealLine, c rowChange) (int, error) {
 		}
 	}
 	return 0, fmt.Errorf("строки %d в записи нет, в ней:\n%s", c.Row, LinesText(lines))
+}
+
+func sameRow(lines []models.MealLine, c rowChange) error {
+	if strings.TrimSpace(c.Of) == "" {
+		return nil
+	}
+	written := lines[c.Row-1].Name
+	if _, same := portion.Named([]string{written}, c.Of); same {
+		return nil
+	}
+	if at, found := portion.Named(lineNames(lines), c.Of); found {
+		return fmt.Errorf(otherRow, c.Row, written, lines[at].Name, at+1)
+	}
+	return fmt.Errorf(noSuchRow, c.Of, LinesText(lines))
 }
 
 func (s Scope) changedRows(lines []models.MealLine, in mealEdit) ([]foodRow, error) {

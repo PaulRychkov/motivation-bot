@@ -25,7 +25,6 @@ const (
 	outputForModel  = 12000
 	inputKept       = 6000
 	draftKept       = 1500
-	dialogInGate    = 16
 	ordersRecalled  = 25
 	saidInAppraisal = 12
 	saidBefore      = 40 * time.Hour
@@ -71,9 +70,11 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 	t := &turn{service: s, attempt: a, model: engine.Model}
 	t.keeper = &gate.Keeper{
 		Ask: t.ask, Model: s.Cfg.LLMCheckModel, Prompt: s.Prompts.Get("judge"),
-		Order: a.order, Dialog: transcript.Text(history, loc, dialogInGate), State: known.text, Before: calledBefore(recent), Replied: repliedIn(history),
+		Order: a.order, Dialog: transcript.ForCheck(history, loc), State: known.text, Before: calledBefore(recent), Replied: repliedIn(history),
 	}
-	src := s.dialogTools(t.scope(history, known), known.hours, engine.Model != s.Cfg.LLMHelperModel, a)
+	src := consulted{s.dialogTools(t.scope(history, known), known.hours, engine.Model != s.Cfg.LLMHelperModel, a), &gate.Consent{
+		Ask: t.ask, Model: s.Cfg.LLMCheckModel, Prompt: s.Prompts.Get("consent"), Dialog: t.keeper.Dialog, Said: saidIn(a.order),
+	}}
 	_, err := engine.RunHooked(ctx, src, s.conversation(ctx, a, history, recent, known), react.Hooks{
 		Step:  func(step react.Step) { t.take(ctx, step) },
 		Gate:  t.rule,
@@ -163,7 +164,7 @@ func (t *turn) scope(history []models.DialogMessage, known knowledge) tools.Scop
 		Now: known.hours.now, Told: known.told, Today: known.day, Place: a.profile.Timezone, Log: s.Log,
 		Said: saidBy(history, asked), Asked: asked, JustBefore: saidJustBefore(history, a.order, known.told), Lately: saidLately(history, a.order, known.told), Earlier: transcript.Text(saidShortlyBefore(history, a.order, known.told), known.at.Location(), saidInAppraisal),
 		Attached: photosIn(history, a.order.Attachments), Recognized: func() string { return seenOnPhotos(a.order.Calls) },
-		Brands: s.Brands, Page: s.page(), Appraise: t.appraise, MayAsk: t.mayAsk,
+		Undo: tools.NewMealUndo(), Brands: s.Brands, Page: s.page(), Appraise: t.appraise, MayAsk: t.mayAsk,
 	}
 }
 

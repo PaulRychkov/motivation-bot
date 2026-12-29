@@ -1,21 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Denied, type Api } from '../api'
+import { Denied, unreachable, type Api } from '../api'
+import { cachedFeeds, cachedThreads, keepDialog, keepThreads } from '../model/cache'
 import { addPage, applyEvent, emptyFeed, type Feed } from '../timeline'
-import type { ChatEvent, Message, Thread, Usage } from '../types'
+import type { ChatEvent, Usage } from '../types'
 
 const summaryDelay = 1_500
 
-const textOf = (e: unknown) => (e instanceof TypeError ? 'Нет связи с ботом' : e instanceof Error ? e.message : String(e))
+const textOf = (e: unknown) => (unreachable(e) ? 'Нет связи с ботом' : e instanceof Error ? e.message : String(e))
 
 export function useFeeds(api: Api, onDenied: () => void, current: string) {
-  const [threads, setThreads] = useState<Thread[]>([])
+  const [threads, setThreads] = useState(cachedThreads)
   const [usage, setUsage] = useState<Usage | null>(null)
-  const [feeds, setFeeds] = useState<Record<string, Feed>>({})
-  const [waiting, setWaiting] = useState<Message[]>([])
+  const [feeds, setFeeds] = useState(cachedFeeds)
   const [live, setLive] = useState(false)
   const [problem, setProblem] = useState('')
   const currentRef = useRef(current)
   currentRef.current = current
+  const feedsRef = useRef(feeds)
+  feedsRef.current = feeds
 
   const failed = useCallback(
     (e: unknown) => {
@@ -23,6 +25,12 @@ export function useFeeds(api: Api, onDenied: () => void, current: string) {
       else setProblem(textOf(e))
     },
     [onDenied],
+  )
+  const loadFailed = useCallback(
+    (thread: string, e: unknown) => {
+      if (!unreachable(e) || !feedsRef.current[thread]) failed(e)
+    },
+    [failed],
   )
   const loadSummary = useCallback(async () => {
     const [list, spent] = await Promise.all([api.threads(), api.usage()])
@@ -37,20 +45,23 @@ export function useFeeds(api: Api, onDenied: () => void, current: string) {
     [api],
   )
   const refresh = useCallback(() => {
-    Promise.all([loadSummary(), loadThread(currentRef.current)]).then(() => setProblem(''), failed)
-  }, [loadSummary, loadThread, failed])
+    const thread = currentRef.current
+    Promise.all([loadSummary(), loadThread(thread)]).then(
+      () => setProblem(''),
+      (e) => loadFailed(thread, e),
+    )
+  }, [loadSummary, loadThread, loadFailed])
+
+  const dialogFeed: Feed | undefined = feeds.dialog
+  useEffect(() => {
+    if (dialogFeed) keepDialog(dialogFeed)
+  }, [dialogFeed])
+  useEffect(() => keepThreads(threads), [threads])
 
   useEffect(() => {
     let timer = 0
     const onEvent = (event: ChatEvent) => {
       setFeeds((old) => applyEvent(old, event))
-      const { message } = event
-      if (message?.role === 'user') {
-        setWaiting((old) => {
-          const index = old.findIndex((w) => w.content === (message.content ?? ''))
-          return index < 0 ? old : old.filter((_, i) => i !== index)
-        })
-      }
       window.clearTimeout(timer)
       timer = window.setTimeout(() => void loadSummary().catch(() => undefined), summaryDelay)
     }
@@ -65,5 +76,5 @@ export function useFeeds(api: Api, onDenied: () => void, current: string) {
     }
   }, [api, loadSummary, refresh])
 
-  return { threads, usage, feeds, setFeeds, waiting, setWaiting, live, problem, setProblem, failed, loadThread, refresh }
+  return { threads, usage, feeds, setFeeds, live, problem, setProblem, failed, loadFailed, loadThread, refresh }
 }

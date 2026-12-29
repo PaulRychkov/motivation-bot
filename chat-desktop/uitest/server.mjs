@@ -91,6 +91,10 @@ function reset() {
     runFetches: 0,
     sent: [],
     pressed: [],
+    muted: false,
+    down: false,
+    holding: false,
+    queued: [],
   }
   holdUntil = 0
 }
@@ -117,13 +121,19 @@ function threads() {
   })
 }
 
-const emit = (event) => viewers.forEach((res) => res.write(`data: ${JSON.stringify(event)}\n\n`))
+const emit = (event) => {
+  if (!state.muted) viewers.forEach((res) => res.write(`data: ${JSON.stringify(event)}\n\n`))
+}
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-async function answer(text, attachments) {
-  const mine = message('user', text, 0, { attachments })
+function store(text, attachments, replyTo) {
+  const mine = message('user', text, 0, { attachments, ...(replyTo ? { reply_to_id: replyTo } : {}) })
   state.messages.push(mine)
   emit({ type: 'message', message: mine })
+}
+
+async function answer(text, attachments, replyTo) {
+  store(text, attachments, replyTo)
   const live = { ...run('dialog', 'dialog', text || 'Фото', 0), status: 'running', finished_at: null }
   state.runs.push(live)
   emit({ type: 'run', run: eventRun(live) })
@@ -186,10 +196,12 @@ async function api(req, res, url) {
     return send(200, found)
   }
   if (path === 'messages') {
-    const { text, attachments } = JSON.parse(raw)
+    const { text, attachments, reply_to } = JSON.parse(raw)
     if (text === 'сломайся') return send(502, { error: { message: 'сообщение не передано, попробуй ещё раз' } })
-    state.sent.push({ text, attachments })
-    void answer(text, attachments)
+    if (text === 'откажись') return send(413, { error: { message: 'слишком большое сообщение' } })
+    state.sent.push({ text, attachments, reply_to })
+    if (state.holding) state.queued.push([text, attachments, reply_to])
+    else void answer(text, attachments, reply_to)
     return send(202, { sent_at: ago(0) })
   }
   if (path === 'buttons') {
@@ -263,6 +275,20 @@ function control(req, res, url) {
     viewers.forEach((v) => v.destroy())
   }
   if (url.pathname === '/test/legacy') state.legacy = query.get('on') !== '0'
+  if (url.pathname === '/test/mute') state.muted = query.get('on') !== '0'
+  if (url.pathname === '/test/hold') state.holding = query.get('on') !== '0'
+  if (url.pathname === '/test/release') state.queued.splice(0, Number(query.get('count') ?? 1)).forEach((kept) => store(...kept))
+  if (url.pathname === '/test/down') {
+    state.down = query.get('on') !== '0'
+    if (state.down) viewers.forEach((v) => v.destroy())
+  }
+  if (url.pathname === '/test/quote') {
+    const missing = query.get('missing') === '1'
+    const asked = state.messages.find((m) => m.role === 'user')
+    const said = message('assistant', missing ? 'Отвечаю на старое' : 'Отвечаю на твой вопрос', 0, { reply_to_id: missing ? randomUUID() : asked.id })
+    state.messages.push(said)
+    emit({ type: 'message', message: said })
+  }
   if (url.pathname === '/test/background') {
     const fresh = run('watch', 'self_review', 'Проверка своих сообщений', 0, { status: 'skipped', result: 'Нашёл неточность в сообщении про тренировку и исправил', steps: [] })
     state.runs.push(fresh)
@@ -297,6 +323,7 @@ createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost')
   if (url.pathname === '/healthz') return res.end('ok')
   if (url.pathname.startsWith('/test/')) return control(req, res, url)
+  if (state.down) return req.socket.destroy()
   if (url.pathname.startsWith('/api/')) return api(req, res, url)
   const name = url.pathname === '/' ? 'index.html' : normalize(url.pathname).replace(/^[\\/]+/, '')
   try {

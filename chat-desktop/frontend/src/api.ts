@@ -23,6 +23,12 @@ const silence = 45_000
 const pause = 2_000
 
 export class Denied extends Error {}
+export class Refused extends Error {}
+
+const refusals = [400, 413]
+const sendPatience = 30_000
+
+export const unreachable = (e: unknown) => e instanceof TypeError || (e instanceof DOMException && e.name === 'TimeoutError')
 
 export async function findKey(): Promise<{ base: string; token: string }> {
   const desktop = window.go?.main?.App
@@ -56,7 +62,8 @@ export class Api {
     if (res.status === 401) throw new Denied('ключ не подошёл')
     if (!res.ok) {
       const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null
-      throw new Error(body?.error?.message ?? `ошибка ${res.status}`)
+      const Failure = refusals.includes(res.status) ? Refused : Error
+      throw new Failure(body?.error?.message ?? `ошибка ${res.status}`)
     }
     return res
   }
@@ -65,8 +72,8 @@ export class Api {
     return (await this.ask(path)).json() as Promise<T>
   }
 
-  private async write<T>(path: string, body: unknown): Promise<T> {
-    const res = await this.ask(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  private async write<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+    const res = await this.ask(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal })
     return res.json() as Promise<T>
   }
 
@@ -85,8 +92,8 @@ export class Api {
     return this.read('usage')
   }
 
-  send(text: string, attachments: string[]): Promise<unknown> {
-    return this.write('messages', { text, attachments })
+  send(text: string, attachments: string[], replyTo: string | null): Promise<{ sent_at: string }> {
+    return this.write('messages', { text, attachments, reply_to: replyTo ?? undefined }, AbortSignal.timeout(sendPatience))
   }
 
   openForm(kind: 'meal' | 'workout'): Promise<FormCard> {
@@ -140,6 +147,8 @@ export class Api {
       if (document.visibilityState === 'visible' && Date.now() - heard > silence / 2) current?.abort()
     }
     document.addEventListener('visibilitychange', wake)
+    const drop = () => current?.abort()
+    window.addEventListener('offline', drop)
 
     const follow = async () => {
       current = new AbortController()
@@ -173,6 +182,7 @@ export class Api {
       stopped = true
       window.clearInterval(watch)
       document.removeEventListener('visibilitychange', wake)
+      window.removeEventListener('offline', drop)
       current?.abort()
     }
   }

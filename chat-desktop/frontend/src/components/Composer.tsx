@@ -1,45 +1,59 @@
 import { Camera, Dumbbell, LoaderCircle, Plus, SendHorizontal, Utensils } from 'lucide-react'
-import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react'
-import type { Draft } from '../hooks/useDraft'
+import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent, type MouseEvent, type RefObject } from 'react'
+import type { Draft, Send } from '../hooks/useDraft'
 import { IconButton } from '../ui/Button'
 import Chip from '../ui/Chip'
 import AddSheet from './AddSheet'
 import Attachments from './Attachments'
 import CameraPage from './CameraPage'
+import ReplyBar from './ReplyBar'
 
 const tallest = 128
+const chipsReturnAfter = 300
 
 interface ComposerProps {
   draft: Draft
-  onSend: (text: string, attachments: string[]) => Promise<boolean>
+  input: RefObject<HTMLTextAreaElement>
+  onSend: Send
   onForm: (kind: 'meal' | 'workout') => Promise<void>
 }
 
 const keepFocus = (e: MouseEvent) => e.preventDefault()
 
-export default function Composer({ draft, onSend, onForm }: ComposerProps) {
+export default function Composer({ draft, input, onSend, onForm }: ComposerProps) {
   const [adding, setAdding] = useState(false)
   const [camera, setCamera] = useState(false)
   const [focused, setFocused] = useState(false)
-  const area = useRef<HTMLTextAreaElement>(null)
+  const leaving = useRef(0)
   const files = useRef<HTMLInputElement>(null)
-  const { text, setText, photos, busy } = draft
+  const { text, setText, photos, busy, reply, setReply } = draft
 
   useEffect(() => {
-    if (!area.current) return
-    area.current.style.height = 'auto'
-    area.current.style.height = `${Math.min(area.current.scrollHeight, tallest)}px`
-  }, [text])
+    if (!input.current) return
+    input.current.style.height = 'auto'
+    input.current.style.height = `${Math.min(input.current.scrollHeight, tallest)}px`
+  }, [input, text])
+  useEffect(() => () => window.clearTimeout(leaving.current), [])
+
+  const enter = () => {
+    window.clearTimeout(leaving.current)
+    setFocused(true)
+  }
+  const leaveOnceTheTapHasLanded = () => {
+    leaving.current = window.setTimeout(() => setFocused(false), chipsReturnAfter)
+  }
 
   const ready = (text.trim() !== '' || photos.length > 0) && !busy
-  const quick = !focused && text === '' && photos.length === 0
-  const send = async () => {
-    if (ready && (await draft.submit(onSend))) area.current?.focus()
+  const quick = !focused && text === '' && photos.length === 0 && !reply
+  const send = () => {
+    if (!ready) return
+    void draft.submit(onSend)
+    input.current?.focus()
   }
   const onKey = (e: KeyboardEvent) => {
     if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || window.matchMedia('(pointer: coarse)').matches) return
     e.preventDefault()
-    void send()
+    send()
   }
   const onPaste = (e: ClipboardEvent) => {
     if (e.clipboardData.files.length === 0) return
@@ -65,6 +79,7 @@ export default function Composer({ draft, onSend, onForm }: ComposerProps) {
           </p>
         )}
         {photos.length > 0 && <Attachments photos={photos} onRemove={draft.remove} onRetry={draft.retry} />}
+        {reply && <ReplyBar reply={reply} onCancel={() => setReply(null)} />}
         {quick && (
           <div role="group" aria-label="Быстрые действия" className="no-bar flex gap-2 overflow-x-auto px-3 pt-1">
             <Chip tone="outline" icon={Utensils} onClick={() => void onForm('meal')}>
@@ -82,7 +97,7 @@ export default function Composer({ draft, onSend, onForm }: ComposerProps) {
           <IconButton icon={Plus} label="Добавить" onMouseDown={keepFocus} onClick={() => setAdding(true)} className="h-12 w-12 md:h-10 md:w-10" />
           <div className="relative min-w-0 flex-1 rounded-sheet border border-line bg-fill transition-colors duration-100 focus-within:border-accent focus-within:bg-surface focus-within:ring-1 focus-within:ring-accent">
             <textarea
-              ref={area}
+              ref={input}
               rows={1}
               value={text}
               placeholder="Напиши боту"
@@ -90,8 +105,8 @@ export default function Composer({ draft, onSend, onForm }: ComposerProps) {
               onChange={(e) => setText(e.target.value)}
               onKeyDown={onKey}
               onPaste={onPaste}
-              onFocus={() => setFocused(true)}
-              onBlur={() => setFocused(false)}
+              onFocus={enter}
+              onBlur={leaveOnceTheTapHasLanded}
               className="block min-h-[46px] w-full resize-none bg-transparent py-[11px] pl-4 pr-12 text-body text-ink outline-none placeholder:text-muted md:min-h-10 md:py-[9px] md:text-chat"
             />
             <IconButton icon={Camera} label="Сфотографировать" onMouseDown={keepFocus} onClick={() => setCamera(true)} className="absolute bottom-0 right-0 rounded-full" />
@@ -102,7 +117,7 @@ export default function Composer({ draft, onSend, onForm }: ComposerProps) {
             tone="filled"
             disabled={!ready}
             onMouseDown={keepFocus}
-            onClick={() => void send()}
+            onClick={send}
             className={`h-12 w-12 rounded-full md:h-10 md:w-10 ${busy ? '[&_svg]:animate-spin' : ''}`}
           />
         </div>

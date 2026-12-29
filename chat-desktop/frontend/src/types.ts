@@ -180,6 +180,7 @@ export interface Message {
   deleted_at?: string | null
   form?: FormCard | null
   buttons?: MessageButton[] | null
+  reply_to_id?: string | null
   created_at: string
 }
 

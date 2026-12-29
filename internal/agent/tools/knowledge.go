@@ -174,7 +174,7 @@ func (k *Knowledge) Tools(research *Research) *Static {
 			return "Такого раздела нет. Есть:\n" + k.Titles() + "Если нужного нет, ищи в исследованиях через research_search.", nil
 		})
 	s.Add("research_search",
-		"Поиск обзоров и мета-анализов в PubMed. Только когда в health_knowledge ответа нет. Запрос на английском, научными словами, без имени и личных данных.",
+		"Поиск обзоров и мета-анализов в PubMed. Только когда в health_knowledge ответа нет. Запрос на английском, научными словами, без имени и личных данных. Источнику приписывай только то, что есть в показанном тексте аннотации.",
 		obj(map[string]any{"query": prop("string", "например «creatine lean mass energy deficit»")}, "query"),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			var in struct {
@@ -236,13 +236,53 @@ func (t text) plain() string {
 	return strings.TrimSpace(strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&").Replace(b.String()))
 }
 
+type abstractPart struct {
+	Label    string `xml:"Label,attr"`
+	Category string `xml:"NlmCategory,attr"`
+	Inner    string `xml:",innerxml"`
+}
+
+func (p abstractPart) concludes() bool {
+	label := strings.ToUpper(p.Label)
+	return p.Category == "CONCLUSIONS" || strings.HasPrefix(label, "CONCLUSION") || label == "INTERPRETATION"
+}
+
+func ending(s string) string {
+	if r := []rune(s); len(r) > abstractLetters {
+		return "[начало обрезано] …" + string(r[len(r)-abstractLetters:])
+	}
+	return s
+}
+
+func abstractView(parts []abstractPart) string {
+	var conclusion, rest []string
+	for _, p := range parts {
+		if p.concludes() {
+			conclusion = append(conclusion, text{p.Inner}.plain())
+		} else {
+			rest = append(rest, text{p.Inner}.plain())
+		}
+	}
+	switch {
+	case len(parts) == 0:
+		return "  Аннотации нет."
+	case len(conclusion) == 0:
+		return "  Вывод авторов отдельно не выделен. Аннотация: " + ending(strings.Join(rest, " "))
+	}
+	view := "  Вывод авторов: " + strings.Join(conclusion, " ")
+	if len(rest) > 0 {
+		view += "\n  Остальная аннотация: " + ending(strings.Join(rest, " "))
+	}
+	return view
+}
+
 type articles struct {
 	List []struct {
-		ID       string `xml:"MedlineCitation>PMID"`
-		Title    text   `xml:"MedlineCitation>Article>ArticleTitle"`
-		Journal  string `xml:"MedlineCitation>MedlineJournalInfo>MedlineTA"`
-		Year     string `xml:"MedlineCitation>Article>Journal>JournalIssue>PubDate>Year"`
-		Abstract []text `xml:"MedlineCitation>Article>Abstract>AbstractText"`
+		ID       string         `xml:"MedlineCitation>PMID"`
+		Title    text           `xml:"MedlineCitation>Article>ArticleTitle"`
+		Journal  string         `xml:"MedlineCitation>MedlineJournalInfo>MedlineTA"`
+		Year     string         `xml:"MedlineCitation>Article>Journal>JournalIssue>PubDate>Year"`
+		Abstract []abstractPart `xml:"MedlineCitation>Article>Abstract>AbstractText"`
 	} `xml:"PubmedArticle"`
 }
 
@@ -278,15 +318,7 @@ func (r *Research) Find(ctx context.Context, query string) (string, error) {
 	}
 	var b strings.Builder
 	for _, a := range found.List {
-		parts := []string{}
-		for _, t := range a.Abstract {
-			parts = append(parts, t.plain())
-		}
-		abstract := []rune(strings.Join(parts, " "))
-		if len(abstract) > abstractLetters {
-			abstract = append([]rune("…"), abstract[len(abstract)-abstractLetters:]...)
-		}
-		fmt.Fprintf(&b, "- %s (%s, %s) https://pubmed.ncbi.nlm.nih.gov/%s/\n  %s\n", a.Title.plain(), a.Journal, a.Year, a.ID, string(abstract))
+		fmt.Fprintf(&b, "- %s (%s, %s) https://pubmed.ncbi.nlm.nih.gov/%s/\n%s\n", a.Title.plain(), a.Journal, a.Year, a.ID, abstractView(a.Abstract))
 	}
 	return b.String(), nil
 }

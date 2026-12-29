@@ -1,6 +1,9 @@
 package tools
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -55,5 +58,34 @@ func TestKnowledgeAnswersOnlyWithSectionsOfTheTopic(t *testing.T) {
 		if len(got) == 0 || got[0] != want[0] || slices.ContainsFunc(got, func(title string) bool { return !slices.Contains(want, title) }) {
 			t.Errorf("%q gave %q, want %q first and nothing outside %q", question, got, want, want)
 		}
+	}
+}
+
+func TestResearchShowsTheConclusionWholeAndMarksWhatIsCut(t *testing.T) {
+	long := strings.Repeat("background words ", 90)
+	verdict := "Authors conclude " + strings.Repeat("carefully ", 120) + "that nothing else was tested."
+	article := func(id, abstract string) string {
+		return `<PubmedArticle><MedlineCitation><PMID>` + id + `</PMID><Article><ArticleTitle>T` + id + `</ArticleTitle><Abstract>` + abstract + `</Abstract></Article></MedlineCitation></PubmedArticle>`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/esearch.fcgi" {
+			_, _ = w.Write([]byte(`{"esearchresult":{"idlist":["1","2","3"]}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`<PubmedArticleSet>` +
+			article("1", `<AbstractText Label="BACKGROUND" NlmCategory="BACKGROUND">`+long+`</AbstractText><AbstractText Label="INTERPRETATION" NlmCategory="CONCLUSIONS">`+verdict+`</AbstractText>`) +
+			article("2", `<AbstractText>Opening sentence. `+long+`Final sentence.</AbstractText>`) +
+			article("3", ``) +
+			`</PubmedArticleSet>`))
+	}))
+	t.Cleanup(srv.Close)
+	out, err := NewResearch(srv.URL).Find(context.Background(), "sleep and strength")
+	if err != nil {
+		t.Fatal(err)
+	}
+	contains(t, out, "Вывод авторов: "+verdict+"\n  Остальная аннотация: [начало обрезано] …",
+		"Вывод авторов отдельно не выделен. Аннотация: [начало обрезано] …", "Final sentence.", "T3 (, ) https://pubmed.ncbi.nlm.nih.gov/3/\n  Аннотации нет.")
+	if strings.Contains(out, "Opening sentence") {
+		t.Errorf("the beginning of a long abstract was not cut: %s", out)
 	}
 }

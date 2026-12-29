@@ -26,6 +26,7 @@ const (
 	visionTemperature = 0.1
 	wholePhoto        = "Разбери это фото."
 	photoQuestion     = "Разбери это фото. Особенно важно: "
+	photoCaption      = "Разбери это фото целиком, всё видимое, а не только то, о чём подпись. Подпись Павла к нему: "
 	photoUnread       = "Фото разобрать не получилось: "
 	seenTogether      = "Разобрано одним взглядом вместе с фото #%s: описание там."
 )
@@ -35,7 +36,14 @@ var (
 	errBlankLook = errors.New("модель ничего не написала о фото")
 )
 
-func (s *Service) look(ctx context.Context, run *trace.Run, question string, ids ...string) (string, error) {
+func asking(lead, said string) string {
+	if said = strings.TrimSpace(said); said != "" {
+		return lead + said
+	}
+	return wholePhoto
+}
+
+func (s *Service) look(ctx context.Context, run *trace.Run, request string, ids ...string) (string, error) {
 	images := make([]string, len(ids))
 	for i, id := range ids {
 		mime, body, err := s.Core.Attachment(ctx, id)
@@ -47,10 +55,7 @@ func (s *Service) look(ctx context.Context, run *trace.Run, question string, ids
 	if err := visionPace.Wait(ctx); err != nil {
 		return "", err
 	}
-	ask := openrouter.Message{Role: models.RoleUser, Content: wholePhoto, Images: images}
-	if question = strings.TrimSpace(question); question != "" {
-		ask.Content = photoQuestion + question
-	}
+	ask := openrouter.Message{Role: models.RoleUser, Content: request, Images: images}
 	msg, err := s.ask(ctx, run, worklog.PurposePhoto, openrouter.ChatRequest{
 		Model: s.Cfg.LLMVisionModel, Temperature: openrouter.Float(visionTemperature),
 		Messages: []openrouter.Message{{Role: "system", Content: s.Prompts.Get("photo")}, ask},
@@ -87,7 +92,7 @@ func (s *Service) lookAtNew(ctx context.Context, a *attempt) {
 	if len(fresh) == 0 {
 		return
 	}
-	text, err := s.look(ctx, a.run, caption, fresh...)
+	text, err := s.look(ctx, a.run, asking(photoCaption, caption), fresh...)
 	if err != nil {
 		s.Log.Warn("фото не разобрано", zap.Strings("ids", fresh), zap.Error(err))
 	}

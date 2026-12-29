@@ -102,3 +102,13 @@ func TestSeveralNewPhotosAreSeenInOneLook(t *testing.T) {
 		t.Errorf("calls %+v", calls)
 	}
 }
+
+func TestTheCaptionIsGivenAsACaptionNotAsAQuestion(t *testing.T) {
+	svc, llm, _ := stand(t, &fakeCore{}, openrouter.Message{Content: "На фото плов."})
+	llm.seen = plate
+	showPhoto(t, svc, "обед на завтра", uuid.NewString())
+	got := llm.looks[0].Messages[1].Content
+	if !strings.Contains(got, "Подпись Павла к нему: обед на завтра") || strings.Contains(got, "Особенно важно") {
+		t.Errorf("the request: %q", got)
+	}
+}

@@ -247,7 +247,7 @@ func NewPomodoroTools(base string, tasks TaskRef, now Clock) *Static {
 		})
 
 	s.Add("pomodoro_sessions",
-		"Помидоры за день: сколько засчитано, брошено и прервано, минуты работы, на какие дела, каждый с временем и session_id.",
+		"Помидоры за день: сколько засчитано, брошено и прервано, минуты работы (с идущим и стоящим на паузе), на какие дела, каждый с временем и session_id.",
 		obj(map[string]any{"date": prop("string", "день, по умолчанию сегодня")}),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			var in struct {
@@ -267,7 +267,7 @@ func NewPomodoroTools(base string, tasks TaskRef, now Clock) *Static {
 			if err != nil {
 				return "", err
 			}
-			return sessionsText(raw, p.now().Location()), nil
+			return sessionsText(raw, p.today()), nil
 		})
 
 	s.Add("pomodoro_relabel_session",
@@ -300,7 +300,7 @@ func NewPomodoroTools(base string, tasks TaskRef, now Clock) *Static {
 			if err != nil {
 				return "", err
 			}
-			return sessionsText(raw, p.now().Location()), nil
+			return sessionsText(raw, p.today()), nil
 		})
 
 	s.Add("pomodoro_presets",
@@ -353,7 +353,7 @@ func NewPomodoroTools(base string, tasks TaskRef, now Clock) *Static {
 		})
 
 	s.Add("pomodoro_activity",
-		"Что реально происходило на ноутбуке за день по трекеру: минуты полезного по плану, полезного вне плана, отдыха и простоя, главные занятия. Проверяй этим, когда пользователь спорит с напоминанием.",
+		"Что было за день по трекеру, с итогами по отдельности: работа за ноутбуком, полезное вне плана, отдых и отдельно то, что шло не за ноутбуком (зал, дорога) — это не работа. «Сколько работал» — только первое. Проверяй этим, когда пользователь спорит с напоминанием.",
 		obj(map[string]any{"date": prop("string", "день, по умолчанию сегодня")}),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			var in struct {
@@ -366,11 +366,16 @@ func NewPomodoroTools(base string, tasks TaskRef, now Clock) *Static {
 			if err != nil {
 				return "", err
 			}
-			raw, err := p.c.do(ctx, http.MethodGet, "/api/v1/activity/report?date="+url.QueryEscape(date), nil)
+			path := "/api/v1/activity/report?date=" + url.QueryEscape(date)
+			raw, err := p.c.do(ctx, http.MethodGet, path, nil)
 			if err != nil {
 				return "", err
 			}
-			return activityText(raw), nil
+			laptop, err := p.c.do(ctx, http.MethodGet, path+"&source=laptop", nil)
+			if err != nil {
+				laptop = nil
+			}
+			return activityText(raw, laptop), nil
 		})
 
 	return s
@@ -662,6 +667,9 @@ type pomodoroSession struct {
 	Started   time.Time  `json:"started_at"`
 	Ended     *time.Time `json:"ended_at"`
 	Seconds   *int       `json:"focus_seconds"`
+	Planned   int        `json:"planned_duration_seconds"`
+	PausedAt  *time.Time `json:"paused_at"`
+	Paused    int        `json:"paused_total_seconds"`
 	Outcome   *string    `json:"outcome"`
 	Label     *string    `json:"label"`
 	TaskID    *string    `json:"task_external_id"`
@@ -711,11 +719,21 @@ func (s pomodoroSession) result() string {
 	return cmp.Or(outcomeWords[*s.Outcome], *s.Outcome)
 }
 
-func (s pomodoroSession) minutes() int {
-	if s.Seconds == nil {
+func (s pomodoroSession) running() bool { return s.Ended == nil && s.Outcome == nil }
+
+func (s pomodoroSession) minutes(now time.Time) int {
+	switch {
+	case s.Seconds != nil:
+		return *s.Seconds / 60
+	case !s.running():
 		return 0
 	}
-	return *s.Seconds / 60
+	until := now
+	if s.PausedAt != nil {
+		until = *s.PausedAt
+	}
+	worked := int(until.Sub(s.Started).Seconds()) - s.Paused
+	return max(0, min(worked, s.Planned)) / 60
 }
 
 type tally struct {
@@ -740,7 +758,8 @@ func (t *tally) text() string {
 	return strings.Join(words, ", ")
 }
 
-func sessionsText(raw json.RawMessage, loc *time.Location) string {
+func sessionsText(raw json.RawMessage, now time.Time) string {
+	loc := now.Location()
 	list := sessionsIn(raw)
 	if list == nil && !json.Valid(raw) {
 		return truncateText(string(raw), 3000)
@@ -748,7 +767,7 @@ func sessionsText(raw json.RawMessage, loc *time.Location) string {
 	slices.SortStableFunc(list, func(a, b pomodoroSession) int { return a.Started.Compare(b.Started) })
 	var results, themes tally
 	var rows []string
-	minutes, breaks := 0, 0
+	minutes, breaks, open := 0, 0, ""
 	for _, s := range list {
 		if s.Kind != focusKind {
 			breaks++
@@ -756,12 +775,19 @@ func sessionsText(raw json.RawMessage, loc *time.Location) string {
 		}
 		results.add(s.result())
 		themes.add(s.about())
-		minutes += s.minutes()
+		minutes += s.minutes(now)
 		row := fmt.Sprintf("%d. с %s", len(rows)+1, s.Started.In(loc).Format("15:04"))
 		if s.Ended != nil {
 			row += " до " + s.Ended.In(loc).Format("15:04")
 		}
-		row += fmt.Sprintf(", работа %d мин, %s, %s, session_id %s", s.minutes(), s.about(), s.result(), s.ID)
+		state := s.result()
+		if s.running() && s.PausedAt != nil {
+			state = "на паузе с " + s.PausedAt.In(loc).Format("15:04")
+		}
+		if s.running() {
+			open = fmt.Sprintf(" (из них %d мин в незаконченном помидоре, %s)", s.minutes(now), state)
+		}
+		row += fmt.Sprintf(", работа %d мин, %s, %s, session_id %s", s.minutes(now), s.about(), state, s.ID)
 		if s.TaskID != nil {
 			row += ", task_id " + *s.TaskID
 		}
@@ -770,8 +796,8 @@ func sessionsText(raw json.RawMessage, loc *time.Location) string {
 	if len(rows) == 0 {
 		return fmt.Sprintf("Помидоров нет, перерывов %d.", breaks)
 	}
-	return fmt.Sprintf("Помидоров %d (%s), работы %d мин. По делам: %s. Перерывов %d.\n%s",
-		len(rows), results.text(), minutes, themes.text(), breaks, strings.Join(rows, "\n"))
+	return fmt.Sprintf("Помидоров %d (%s), работы %d мин%s. По делам: %s. Перерывов %d.\n%s",
+		len(rows), results.text(), minutes, open, themes.text(), breaks, strings.Join(rows, "\n"))
 }
 
 type activityReport struct {
@@ -803,27 +829,70 @@ var activityKinds = map[string]string{
 	"useful": "по плану", "remote": "удалённая работа", "unplanned": "полезное вне плана", "rest": "отдых", "idle": "экран без движения", "unknown": "не определено",
 }
 
-func activityText(raw json.RawMessage) string {
-	var r activityReport
-	if err := json.Unmarshal(raw, &r); err != nil {
-		return truncateText(string(raw), 3000)
+func (l activityLine) name() string { return cmp.Or(l.Activity, l.Topic, l.App) }
+
+func awayFromLaptop(all, laptop []activityLine) []activityLine {
+	own := map[string]int{}
+	for _, l := range laptop {
+		own[l.name()+l.Kind] += l.Seconds
 	}
-	t := r.Totals
+	var out []activityLine
+	for _, l := range all {
+		if l.Seconds -= own[l.name()+l.Kind]; l.Seconds >= 60 {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func listedActivities(lines []activityLine, tagged bool, kinds ...string) string {
+	var words []string
+	for _, l := range lines {
+		if l.Seconds < 60 || len(kinds) > 0 && !slices.Contains(kinds, l.Kind) || len(words) == activitiesListed {
+			continue
+		}
+		word := fmt.Sprintf("%s %d", l.name(), l.Seconds/60)
+		if tagged {
+			word += " (" + cmp.Or(activityKinds[l.Kind], l.Kind) + ")"
+		}
+		words = append(words, word)
+	}
+	if len(words) == 0 {
+		return ""
+	}
+	return ": " + strings.Join(words, ", ")
+}
+
+func activityText(full, laptop json.RawMessage) string {
+	var all, own activityReport
+	if err := json.Unmarshal(full, &all); err != nil {
+		return truncateText(string(full), 3000)
+	}
+	split := json.Unmarshal(laptop, &own) == nil
+	if !split {
+		own = all
+	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Активность за %s, минуты. Полезное по плану %d (из них удалённая работа %d), полезное вне плана %d, отдых %d, экран без движения %d, не определено %d.\n",
-		r.Date, (t.Useful+t.Remote)/60, t.Remote/60, t.Unplanned/60, t.Rest/60, t.Idle/60, t.Unknown/60)
+	fmt.Fprintf(&b, "Активность за %s, минуты.\n", all.Date)
+	if !split {
+		b.WriteString("Отделить ноутбук от остального не вышло: в цифрах ниже могут быть зал и дорога.\n")
+	}
+	t := own.Totals
+	fmt.Fprintf(&b, "Работа за ноутбуком по плану %d (из них удалённая %d)%s.\n", (t.Useful+t.Remote)/60, t.Remote/60, listedActivities(own.Activities, false, "useful", "remote"))
+	fmt.Fprintf(&b, "Полезное вне плана за ноутбуком %d%s.\n", t.Unplanned/60, listedActivities(own.Activities, false, "unplanned"))
+	fmt.Fprintf(&b, "Отдых за ноутбуком %d%s.\n", t.Rest/60, listedActivities(own.Activities, false, "rest"))
+	if away := awayFromLaptop(all.Activities, own.Activities); len(away) > 0 {
+		a := all.Totals
+		fmt.Fprintf(&b, "Не за ноутбуком, по данным бота, это не работа: по плану %d, вне плана %d, отдых %d%s.\n",
+			(a.Useful+a.Remote-t.Useful-t.Remote)/60, (a.Unplanned-t.Unplanned)/60, (a.Rest-t.Rest)/60, listedActivities(away, true))
+	}
+	fmt.Fprintf(&b, "Экран без движения %d, не определено %d.\n", all.Totals.Idle/60, all.Totals.Unknown/60)
 	for _, part := range []struct {
 		title string
 		lines []activityLine
-	}{{"Занятия", r.Activities}, {"Темы", r.Topics}, {"Программы", r.Apps}} {
-		var words []string
-		for _, l := range part.lines[:min(len(part.lines), activitiesListed)] {
-			if l.Seconds >= 60 {
-				words = append(words, fmt.Sprintf("%s %d (%s)", cmp.Or(l.Activity, l.Topic, l.App), l.Seconds/60, cmp.Or(activityKinds[l.Kind], l.Kind)))
-			}
-		}
-		if len(words) > 0 {
-			b.WriteString(part.title + ": " + strings.Join(words, ", ") + ".\n")
+	}{{"Темы", own.Topics}, {"Программы", own.Apps}} {
+		if words := listedActivities(part.lines, true); words != "" {
+			b.WriteString(part.title + words + ".\n")
 		}
 	}
 	return b.String()

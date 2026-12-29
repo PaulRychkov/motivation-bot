@@ -1,6 +1,9 @@
 package logic
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 const (
 	DayStartSleep    = "sleep"
@@ -9,7 +12,9 @@ const (
 
 	NightGap       = 3 * time.Hour
 	LatestDayStart = 12 * time.Hour
+	NightsForUsual = 14 * 24 * time.Hour
 	nightSleepMin  = 90 * time.Minute
+	fewestNights   = 5
 )
 
 type DaySpan struct {
@@ -42,7 +47,16 @@ func StartOfDay(midnight, now time.Time, sleeps []HealthSession, awake []Awake, 
 		}
 	}
 	if last.IsZero() || midnight.Sub(last) >= NightGap {
-		return midnight, DayStartMidnight
+		bedtime := midnight.Add(usualNightStart(midnight, sleeps))
+		up := slices.IndexFunc(awake, func(a Awake) bool { return a.From.After(midnight) && a.From.Before(bedtime) })
+		switch {
+		case up >= 0:
+			last = awake[up].To
+		case now.Before(bedtime):
+			return limit, DayStartActivity
+		default:
+			return midnight, DayStartMidnight
+		}
 	}
 	for _, a := range awake {
 		if !a.From.After(midnight) {
@@ -59,6 +73,20 @@ func StartOfDay(midnight, now time.Time, sleeps []HealthSession, awake []Awake, 
 		return within(last, midnight, limit), DayStartActivity
 	}
 	return limit, DayStartActivity
+}
+
+func usualNightStart(midnight time.Time, sleeps []HealthSession) time.Duration {
+	var starts []time.Duration
+	for night := midnight.Add(-NightsForUsual); night.Before(midnight); night = night.AddDate(0, 0, 1) {
+		if at, ok := nightSleepStart(night, sleeps); ok {
+			starts = append(starts, at.Sub(night))
+		}
+	}
+	if len(starts) < fewestNights {
+		return 0
+	}
+	slices.Sort(starts)
+	return starts[len(starts)/2]
 }
 
 func nightSleepStart(midnight time.Time, sleeps []HealthSession) (time.Time, bool) {

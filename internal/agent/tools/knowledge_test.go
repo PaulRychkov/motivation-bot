@@ -89,3 +89,34 @@ func TestResearchShowsTheConclusionWholeAndMarksWhatIsCut(t *testing.T) {
 		t.Errorf("the beginning of a long abstract was not cut: %s", out)
 	}
 }
+
+func TestResearchDropsTheLastWordsUntilSomethingIsFound(t *testing.T) {
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/esearch.fcgi" {
+			_, _ = w.Write([]byte(`<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID>7</PMID></MedlineCitation></PubmedArticle></PubmedArticleSet>`))
+			return
+		}
+		term, _, _ := strings.Cut(r.URL.Query().Get("term"), " AND ")
+		asked = append(asked, term)
+		if term == "energy surplus lean mass" {
+			_, _ = w.Write([]byte(`{"esearchresult":{"idlist":["7"]}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"esearchresult":{"idlist":[]}}`))
+	}))
+	t.Cleanup(srv.Close)
+	research := NewResearch(srv.URL)
+	out, err := research.Find(context.Background(), "energy surplus lean mass gain rate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	contains(t, out, "по словам «energy surplus lean mass»", "https://pubmed.ncbi.nlm.nih.gov/7/")
+	asked = nil
+	if out, err = research.Find(context.Background(), "sleep loss strength output men"); err != nil || strings.Contains(out, "https://") {
+		t.Fatalf("found %q, %v", out, err)
+	}
+	if last := asked[len(asked)-1]; last != "sleep loss strength" {
+		t.Errorf("stopped at %q, the topic must keep at least half of the words", last)
+	}
+}

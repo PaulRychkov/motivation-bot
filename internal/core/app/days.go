@@ -46,7 +46,7 @@ func (a *App) dayStart(ctx context.Context, chatID int64, midnight, now time.Tim
 }
 
 func (a *App) readDayStart(ctx context.Context, chatID int64, midnight, now time.Time) (time.Time, string) {
-	sleeps, err := a.healthSessions(ctx, chatID, midnight.Add(-logic.HealthLookback), midnight.Add(logic.LatestDayStart))
+	sleeps, err := a.healthSessions(ctx, chatID, midnight.Add(-logic.NightsForUsual-logic.HealthLookback), midnight.Add(logic.LatestDayStart))
 	if err != nil {
 		a.Log.Warn("сон для границы дня недоступен", zap.Error(err))
 		return midnight, logic.DayStartMidnight

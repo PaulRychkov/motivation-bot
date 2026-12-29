@@ -25,6 +25,8 @@ const (
 	titleWeight     = 3
 	keyWeight       = 4
 	studiesFound    = 4
+	shortestQuery   = 3
+	reviewsOnly     = " AND (systematic review[pt] OR meta-analysis[pt])"
 	abstractLetters = 900
 	researchEvery   = 350 * time.Millisecond
 	researchLimit   = 2 << 20
@@ -296,16 +298,12 @@ func (r *Research) Find(ctx context.Context, query string) (string, error) {
 			return "", fmt.Errorf("запрос нужен на английском, в PubMed аннотации английские")
 		}
 	}
-	ids, err := r.ids(ctx, query+" AND (systematic review[pt] OR meta-analysis[pt])")
-	if err == nil && len(ids) == 0 {
-		time.Sleep(researchEvery)
-		ids, err = r.ids(ctx, query)
-	}
+	ids, asked, err := r.closest(ctx, strings.Fields(query))
 	if err != nil {
 		return "", err
 	}
 	if len(ids) == 0 {
-		return "В PubMed ничего не нашлось, попробуй запрос короче.", nil
+		return "В PubMed по этим словам ничего нет даже после сокращения запроса: спроси другими словами или ищи через web_search.", nil
 	}
 	time.Sleep(researchEvery)
 	raw, err := r.get(ctx, "/efetch.fcgi", url.Values{"db": {"pubmed"}, "id": {strings.Join(ids, ",")}, "retmode": {"xml"}})
@@ -317,10 +315,28 @@ func (r *Research) Find(ctx context.Context, query string) (string, error) {
 		return "", fmt.Errorf("ответ PubMed: %w", err)
 	}
 	var b strings.Builder
+	if asked != query {
+		fmt.Fprintf(&b, "По всему запросу ничего, это по словам «%s»: проверь, что исследование о том, что нужно.\n", asked)
+	}
 	for _, a := range found.List {
 		fmt.Fprintf(&b, "- %s (%s, %s) https://pubmed.ncbi.nlm.nih.gov/%s/\n%s\n", a.Title.plain(), a.Journal, a.Year, a.ID, abstractView(a.Abstract))
 	}
 	return b.String(), nil
+}
+
+func (r *Research) closest(ctx context.Context, words []string) ([]string, string, error) {
+	least := min(len(words), max(shortestQuery, (len(words)+1)/2))
+	for n := len(words); n >= least; n-- {
+		asked := strings.Join(words[:n], " ")
+		for _, term := range []string{asked + reviewsOnly, asked} {
+			ids, err := r.ids(ctx, term)
+			if err != nil || len(ids) > 0 {
+				return ids, asked, err
+			}
+			time.Sleep(researchEvery)
+		}
+	}
+	return nil, "", nil
 }
 
 func (r *Research) ids(ctx context.Context, term string) ([]string, error) {

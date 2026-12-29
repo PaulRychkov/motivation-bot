@@ -44,6 +44,7 @@ type eventEvidence struct {
 	night        *HealthSession
 	busy         []LaptopSpan
 	bandCovers   bool
+	bandReaches  bool
 	trained      bool
 	trainings    []LaptopSpan
 	saidSkipped  bool
@@ -54,6 +55,7 @@ func evidenceOf(in DayReportInput, loc *time.Location) eventEvidence {
 	e := eventEvidence{
 		night:       NightSleep(in.Health, in.Date, loc),
 		bandCovers:  in.bandCoversDay(),
+		bandReaches: in.bandReachesReport(),
 		trained:     in.trained(loc),
 		saidSkipped: in.toldSkipped(),
 	}
@@ -85,11 +87,13 @@ func (e eventEvidence) sportJudge(start, end time.Time) (outcome, reason string)
 	switch {
 	case e.saidSkipped:
 		return OutcomeMissed, missedByAnswer
+	case e.bandCovers && e.asleep(start, end):
+		return OutcomeMissed, missedInSleep
 	case e.bandCovers:
 		return OutcomeMissed, missedNoWorkout
 	case e.asleep(start, end):
 		return OutcomeUnknown, missedInSleep
-	case e.atLaptop(start, end):
+	case e.bandReaches && e.atLaptop(start, end):
 		return OutcomeMissed, missedAtLaptop
 	}
 	return OutcomeUnknown, ""

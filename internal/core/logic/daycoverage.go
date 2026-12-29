@@ -1,14 +1,13 @@
 package logic
 
 import (
-	"slices"
-	"strings"
 	"time"
 )
 
 const (
 	phoneMeasuredShare = 0.7
 	phoneBlindAfter    = 30 * time.Minute
+	bandFreshWithin    = 2 * time.Hour
 	laptopSilentAfter  = 2 * time.Hour
 	openBandApp        = "открой Mi Fitness, данные подтянутся"
 )
@@ -60,7 +59,7 @@ type BlindLine struct {
 	Remedy string `json:"remedy,omitempty"`
 }
 
-func blindLines(in DayReportInput, r DayReport, cover screenCoverage, loc *time.Location) []BlindLine {
+func blindLines(in DayReportInput, r DayReport, cover screenCoverage, gap bandGap, loc *time.Location) []BlindLine {
 	out := []BlindLine{}
 	if !in.TasksOK {
 		out = append(out, BlindLine{What: "задачи", Reason: withReason("сервис задач не ответил", in.TasksErr)})
@@ -87,45 +86,58 @@ func blindLines(in DayReportInput, r DayReport, cover screenCoverage, loc *time.
 	case in.To.Sub(cover.phoneUntil) >= phoneBlindAfter:
 		phone = "телефон с " + cover.phoneUntil.In(loc).Format("15:04")
 	}
-	night, workout := r.Sleep == nil, unknownWorkout(r.Events)
-	band := bandGaps(night, workout)
+	night := r.Sleep == nil && !gap.tellsNight
 	reason, remedy := phoneBlindness(in)
-	if phone != "" && len(band) > 0 && !phoneCarriedBand(in, cover) && in.bandKnownUntil() == nil {
-		return append(out, BlindLine{What: listed(append([]string{phone}, band...)), Reason: reason, Remedy: remedy})
+	if phone != "" && night && phoneHoldsBand(in, cover) {
+		return append(out, BlindLine{What: phone + " и сон за ночь", Reason: reason, Remedy: remedy})
 	}
 	if phone != "" {
 		out = append(out, BlindLine{What: phone, Reason: reason, Remedy: remedy})
 	}
-	if len(band) > 0 {
-		reason, remedy = bandBlindness(in, workout, loc)
-		out = append(out, BlindLine{What: listed(band), Reason: reason, Remedy: remedy})
-	}
-	return out
-}
-
-func bandGaps(night, workout bool) []string {
-	var out []string
 	if night {
-		out = append(out, "сон за ночь")
-	}
-	if workout {
-		out = append(out, "тренировка")
+		reason, remedy = bandBlindness(in, false, loc)
+		out = append(out, BlindLine{What: "сон за ночь", Reason: reason, Remedy: remedy})
 	}
 	return out
 }
 
-func listed(items []string) string {
-	last := len(items) - 1
-	if last < 1 {
-		return strings.Join(items, "")
-	}
-	return strings.Join(items[:last], ", ") + " и " + items[last]
+func phoneHoldsBand(in DayReportInput, cover screenCoverage) bool {
+	return !phoneCarriedBand(in, cover) && in.bandKnownUntil() == nil
 }
 
-func unknownWorkout(events []EventLine) bool {
-	return slices.ContainsFunc(events, func(e EventLine) bool {
-		return e.Sport && e.Source == EventByPlan && e.Outcome == OutcomeUnknown
-	})
+type bandGap struct {
+	line       string
+	tellsNight bool
+}
+
+func workoutGap(in DayReportInput, r DayReport, cover screenCoverage, loc *time.Location) bandGap {
+	if !unknownSport(r.Events) || trainedOnReportDay(in, r) {
+		return bandGap{}
+	}
+	day := "сегодня"
+	if !in.DayOpen {
+		day = "этот день"
+	}
+	if in.bandReachesReport() {
+		return bandGap{line: "Тренировку за " + day + " браслет не записал (данные по " + clockText(*in.bandKnownUntil(), in.To, loc) + "): если был, напиши, что делал"}
+	}
+	about := "О тренировке за " + day
+	if in.To.Sub(cover.phoneUntil) >= phoneBlindAfter && r.PhoneSummaryAt == "" && phoneHoldsBand(in, cover) {
+		since := "телефон за день ничего не передал"
+		if cover.phoneUntil.After(in.From) {
+			since = "телефон передал данные только по " + clockText(cover.phoneUntil, in.To, loc)
+		}
+		return bandGap{line: about + " ничего не известно: " + since + ". Напиши, что делал"}
+	}
+	if r.Sleep == nil {
+		about += " и сне за ночь"
+	}
+	reason, remedy := bandBlindness(in, true, loc)
+	next := "Напиши, что делал"
+	if remedy != "" {
+		next = capitalized(remedy) + ", или напиши, что делал"
+	}
+	return bandGap{line: about + " ничего не известно: " + reason + ". " + next, tellsNight: r.Sleep == nil}
 }
 
 func phoneCarriedBand(in DayReportInput, cover screenCoverage) bool {

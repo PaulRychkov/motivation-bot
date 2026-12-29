@@ -167,6 +167,7 @@ func factLines(r DayReport) []string {
 		add(workoutsText(r.Workouts))
 		add(toldWorkoutsText(r.ToldWorkouts))
 	}
+	out = append(out, r.Training.lines()...)
 	if r.PhoneMeasured && r.DistractionMinutes > 0 && !told[tellDistraction] {
 		add(distractionText(r))
 	}
@@ -174,8 +175,7 @@ func factLines(r DayReport) []string {
 		add("Не за экраном " + DurationText(r.AwayMinutes))
 	}
 	add(studyText(r.Study))
-	add(foodText(r.Food))
-	return out
+	return append(out, foodLines(r.Food, r.Diet)...)
 }
 
 func sleepText(r DayReport) string {

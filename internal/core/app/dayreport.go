@@ -88,6 +88,7 @@ func (a *App) buildDayReport(ctx context.Context, p models.ChatProfile, loc *tim
 	if err != nil {
 		return logic.DayReport{}, err
 	}
+	a.addEvaluations(ctx, p, loc, date, &in)
 	in.History = a.daysBefore(ctx, p, loc, date, now, 1, reportHistoryDays)
 	report := logic.BuildDayReport(in)
 	for len(in.History) < longestStreakDays && logic.StreakContinues(report, in.History) {
@@ -188,9 +189,6 @@ func (a *App) dayReportInput(ctx context.Context, p models.ChatProfile, loc *tim
 	} else {
 		in.TasksErr = serviceReason(err)
 		a.Log.Warn("отчёт о дне: задачи недоступны", zap.Error(err))
-	}
-	if food, err := a.Tasks.Nutrition(ctx, date, date); err == nil {
-		in.Food = foodLine(food, date)
 	}
 	in.Study = a.studyLine(ctx, date)
 	if span.Has(now) {

@@ -79,6 +79,11 @@ func (in DayReportInput) bandCoversDay() bool {
 	return in.HealthOK && !in.DayOpen && known != nil && !known.Before(in.To)
 }
 
+func (in DayReportInput) bandReachesReport() bool {
+	known := in.bandKnownUntil()
+	return in.HealthOK && known != nil && !known.Before(in.To.Add(-bandFreshWithin))
+}
+
 func overlapsAny(sessions []HealthSession, from, to time.Time) bool {
 	return slices.ContainsFunc(sessions, func(s HealthSession) bool { return overlap(from, to, s.Start, s.End) > 0 })
 }

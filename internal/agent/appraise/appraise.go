@@ -47,10 +47,11 @@ const (
 	purposeRecheck  = "Исправляю ошибки в оценке порций"
 	purposeSearch   = "Ищу в интернете вес и калорийность"
 
-	onlyRows   = "Ответ не разобран. Верни один JSON-объект по схеме, в items ровно %d объектов в том же порядке, без текста вокруг."
-	faultsRule = "В ответе ошибки:\n%s\nИсправь эти строки, остальные не меняй, и верни весь JSON-объект заново, все %d строк."
-	searchRule = "\nИнтернет: найди вес порции и калорийность только для строк %s — в меню этой кофейни или кафе либо у производителя. Одного запроса на строку хватает. Остальные строки не ищи: это обычная еда. Страница — подсказка: оптовая упаковка, рецепт на всю форму или чужой размер не подходят. Адрес страницы, на которую опирался, поставь в source."
-	placeRule  = " Часовой пояс человека: %s. Меню и страницы бери для его страны, другие — только если таких нет."
+	onlyRows     = "Ответ не разобран. Верни один JSON-объект по схеме, в items ровно %d объектов в том же порядке, без текста вокруг."
+	faultsRule   = "В ответе ошибки:\n%s\nИсправь эти строки, остальные не меняй, и верни весь JSON-объект заново, все %d строк."
+	searchRule   = "\nИнтернет: найди вес порции и калорийность только для строк %s — в меню этой кофейни или кафе либо у производителя. Одного запроса на строку хватает. Остальные строки не ищи: это обычная еда. Страница — подсказка: оптовая упаковка, рецепт на всю форму или чужой размер не подходят. Адрес страницы, на которую опирался, поставь в source."
+	placeRule    = " Часовой пояс человека: %s. Меню и страницы бери для его страны, другие — только если таких нет."
+	weighedState = "вес он назвал до готовки (%s), состав взят для него; "
 )
 
 var (
@@ -72,16 +73,29 @@ type answered struct {
 	Plain   string  `json:"plain"`
 	Why     string  `json:"why"`
 	Source  string  `json:"source"`
+	Eaten   float64 `json:"eaten"`
+	State   string  `json:"weighed_as"`
+
+	Part partAnswered `json:"part"`
 }
 
 func (a answered) portion() Portion {
 	return Portion{
 		Appraisal: models.Appraisal{
 			Grams: a.Grams, Low: a.Low, High: a.High, Kcal: a.Kcal100, Protein: a.Protein, Fat: a.Fat, Carbs: a.Carbs, Fiber: a.Fiber,
-			Why: strings.TrimSpace(a.Why), Source: page(a.Source),
+			Why: a.reason(), Source: page(a.Source),
 		},
 		Plain: strings.TrimSpace(a.Plain),
+		Eaten: a.Eaten,
 	}
+}
+
+func (a answered) reason() string {
+	why, state := strings.TrimSpace(a.Why), strings.TrimSpace(a.State)
+	if state == "" {
+		return why
+	}
+	return fmt.Sprintf(weighedState, state) + why
 }
 
 func page(source string) string {
@@ -136,7 +150,7 @@ func (a *Appraiser) Appraise(ctx context.Context, sheet Sheet) ([]Portion, error
 	if len(own) == 0 {
 		own = [][]Portion{unsourced(found)}
 	}
-	out := middle(own)
+	out := backed(middle(own), sheet.Rows)
 	if found != nil {
 		for _, i := range sheet.searched() {
 			if a.confirmed(ctx, found[i]) {
@@ -161,6 +175,15 @@ func (a *Appraiser) confirmed(ctx context.Context, p Portion) bool {
 		a.logger().Info("на странице нет такой калорийности", zap.String("source", p.Source), zap.Float64("kcal", p.Kcal))
 	}
 	return holds
+}
+
+func backed(portions []Portion, rows []Row) []Portion {
+	for i, p := range portions {
+		if p.Source != "" && !slices.ContainsFunc(rows[i].Facts, func(fact string) bool { return strings.Contains(fact, p.Source) }) {
+			portions[i].Source = ""
+		}
+	}
+	return portions
 }
 
 func unsourced(portions []Portion) []Portion {
@@ -300,7 +323,11 @@ func (s Sheet) faults(rows []answered) []string {
 		for _, fault := range row.faults(s.Rows[i]) {
 			out = append(out, fmt.Sprintf("строка %d, %s: %s", i+1, s.Rows[i].Name, fault))
 		}
-		total += row.portion().total()
+		if s.Rows[i].Part != nil {
+			total += row.settled(s.Rows[i]).total()
+		} else {
+			total += row.portion().total()
+		}
 	}
 	if total > dayKcalMost {
 		out = append(out, fmt.Sprintf("всего %.0f ккал: столько за день не съесть", total))

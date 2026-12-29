@@ -64,7 +64,7 @@ func TestNothingLeavesWithoutThePassOfTheGate(t *testing.T) {
 		"right at once":            {[]openrouter.Message{said(right)}, right, []string{passedSummary}, false},
 		"held, then right":         {[]openrouter.Message{said("Не знаю."), call("look"), said(right)}, right, []string{heldSummary, passedSummary}, false},
 		"held three times":         {[]openrouter.Message{said("1"), said("2"), said("3"), said(right)}, right, []string{heldSummary, heldSummary, heldSummary, passedSummary}, false},
-		"never right":              {refusals, "", slices.Repeat([]string{heldSummary}, 5), true},
+		"never right":              {refusals, "", slices.Repeat([]string{heldSummary}, 4), true},
 		"the model is gone":        {[]openrouter.Message{said("Не знаю.")}, "", []string{heldSummary}, true},
 		"says it is ready already": {[]openrouter.Message{said("Не знаю."), said("ГОТОВО")}, "", []string{heldSummary, heldSummary}, true},
 	} {

@@ -106,9 +106,9 @@ func factKinds() []string {
 }
 
 func (s *Service) dialogTools(scope tools.Scope, at hours, delegates bool, a *attempt) tools.Source {
-	sources := append(s.dialogSources(scope.ChatID, at, scope.Asked, scope.JustBefore), s.Skills.Tools(), s.web(a.run, at), tools.NewEditTools(s.Core, scope.ChatID, nil),
+	sources := append(s.dialogSources(scope.ChatID, at, scope.Asked, scope.Lately), s.Skills.Tools(), s.web(a.run, at), tools.NewEditTools(s.Core, scope.ChatID, nil),
 		tools.NewPhotoTool(scope.Attached, func(ctx context.Context, id, question string) (string, error) {
-			return s.look(ctx, a.run, id, question)
+			return s.look(ctx, a.run, asking(photoQuestion, question), id)
 		}),
 		tools.NewChoiceTool(scope))
 	if s.TasksBase != "" {
@@ -157,7 +157,7 @@ func (s *Service) dialogSources(chatID int64, at hours, heard ...string) []tools
 		if s.PomodoroBase != "" {
 			options = append(options, tools.Pomodoros(s.PomodoroBase))
 		}
-		sources = append(sources, tools.NewTasksTools(s.TasksBase, at.today, options...), tools.NewWellness(s.TasksBase, at.now, at.today).Tools())
+		sources = append(sources, tools.NewTasksTools(s.TasksBase, at.today, options...), tools.NewWellness(s.TasksBase, at.now, at.today).WithBand(s.Core, chatID).Tools())
 		resolve = tools.TaskResolver(s.TasksBase, at.today)
 	}
 	if s.Knowledge != nil {

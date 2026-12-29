@@ -27,6 +27,7 @@ const (
 	movedByCode    = 0.12
 	dayKcalMost    = 7000.0
 	spreadUnknown  = 0.2
+	spreadEaten    = 0.1
 )
 
 func (p Portion) energy() float64 {
@@ -48,6 +49,9 @@ func (p Portion) of(nutrient string) float64 {
 func apart(got, want, share float64) bool { return math.Abs(got-want) > share*math.Abs(want) }
 
 func (a answered) faults(r Row) []string {
+	if r.Part != nil {
+		return r.Part.faults(a.Part, r.Want)
+	}
 	var out []string
 	add := func(format string, args ...any) { out = append(out, fmt.Sprintf(format, args...)) }
 	p := a.portion()
@@ -60,6 +64,9 @@ func (a answered) faults(r Row) []string {
 	}
 	out = append(out, Impossible(p.Appraisal)...)
 	out = append(out, r.Told.faults(p)...)
+	if r.tooHeavy(p) {
+		add("веса одной штуки нигде не напечатано, а в строке %.0f г: столько такие штуки не весят, это вес упаковки или порции из нескольких", p.Grams)
+	}
 	if r.Low > 0 && r.High > 0 && (p.Grams < r.Low || p.Grams > r.High) {
 		add("вес %.0f г, а по фото от %.0f до %.0f г", p.Grams, r.Low, r.High)
 	}
@@ -68,6 +75,8 @@ func (a answered) faults(r Row) []string {
 	}
 	return out
 }
+
+func (r Row) tooHeavy(p Portion) bool { return r.Most > 0 && !p.Weighed && p.Grams > r.Most }
 
 func Impossible(a models.Appraisal) []string {
 	var out []string
@@ -87,10 +96,10 @@ func Impossible(a models.Appraisal) []string {
 func (t Told) faults(p Portion) []string {
 	var out []string
 	add := func(format string, args ...any) { out = append(out, fmt.Sprintf(format, args...)) }
-	if t.Grams > 0 && apart(p.Grams, t.Grams, weightApart) {
+	if !t.Partial && t.Grams > 0 && apart(p.Grams, t.Grams, weightApart) {
 		add("он сам назвал вес: %.0f г, а в строке %.0f", t.Grams, p.Grams)
 	}
-	if t.Grams == 0 && t.ML > 0 && apart(p.Grams, t.Poured, volumeApart) {
+	if !t.Partial && t.Grams == 0 && t.ML > 0 && apart(p.Grams, t.Poured, volumeApart) {
 		add("он сам назвал объём: %.0f мл, это %.0f г, а в строке %.0f", t.ML, t.Poured, p.Grams)
 	}
 	if t.Kcal100 > 0 && apart(p.Kcal, t.Kcal100, productApart) {
@@ -99,8 +108,10 @@ func (t Told) faults(p Portion) []string {
 	if t.Kcal > 0 && (p.total() < t.Kcal*statedKcalLow || p.total() > t.Kcal*statedKcalHigh) {
 		add("он сам назвал %.0f ккал, а в строке %.0f", t.Kcal, p.total())
 	}
-	if got := p.of(t.Nutrient.Key) * p.Grams / 100; t.Nutrient.Grams > 0 && apart(got, t.Nutrient.Grams, nutrientApart) {
-		add("он сам назвал %.0f г %s, а в строке %.0f", t.Nutrient.Grams, t.Nutrient.Word, got)
+	for _, n := range t.Named {
+		if got := p.of(n.Key) * p.Grams / 100; n.Grams <= p.Grams && apart(got, n.Grams, nutrientApart) {
+			add("он сам назвал %.0f г %s, а в строке %.0f", n.Grams, n.Word, got)
+		}
 	}
 	return out
 }
@@ -144,6 +155,9 @@ func (p Portion) reaching(kcal float64) Portion {
 }
 
 func (a answered) settled(r Row) Portion {
+	if r.Part != nil {
+		return r.Part.applied(a.Part).limited()
+	}
 	p := a.portion()
 	if byTotal := a.Kcal * 100 / p.Grams; a.Kcal > 0 && p.energy() > 0 && math.Abs(byTotal-p.energy()) < math.Abs(p.Kcal-p.energy()) {
 		p.Kcal = byTotal
@@ -158,7 +172,10 @@ func (a answered) settled(r Row) Portion {
 	if r.Recipe != nil {
 		p = p.cooked(*r.Recipe)
 	}
-	p = r.Told.kept(p)
+	p = r.Told.kept(p, r.weighedByNutrient())
+	if r.tooHeavy(p) {
+		p = p.weighing(r.Most)
+	}
 	if r.Low > 0 && r.High > 0 && !p.Weighed {
 		p.Grams = min(r.High, max(r.Low, p.Grams))
 		p.Low, p.High = r.Low, r.High
@@ -176,18 +193,24 @@ func shifted(want Direction) float64 {
 	return 1 + movedByCode
 }
 
-func (t Told) kept(p Portion) Portion {
+func (t Told) kept(p Portion, byNutrient bool) Portion {
 	if t.Kcal100 > 0 && apart(p.Kcal, t.Kcal100, productApart) {
 		p = p.energised(t.Kcal100)
 	}
-	inside := p.of(t.Nutrient.Key)
 	switch {
 	case t.Grams > 0:
 		p.Grams, p.Weighed = t.Grams, true
 	case t.ML > 0:
 		p.Grams, p.Weighed = t.Poured, true
-	case t.Nutrient.Grams > 0 && inside > 0:
-		p = p.weighing(t.Nutrient.Grams / inside * 100)
+	case byNutrient && len(t.Named) > 0:
+		if inside := p.of(t.Named[0].Key); inside > 0 {
+			p = p.weighing(t.Named[0].Grams / inside * 100)
+		}
+	}
+	if t.Partial && p.Weighed && p.Eaten > 0 && p.Eaten < 1 {
+		whole := p.Grams
+		p.Grams, p.Weighed = whole*p.Eaten, false
+		p.Low, p.High = p.Grams*(1-spreadEaten), min(whole, p.Grams*(1+spreadEaten))
 	}
 	if t.Kcal > 0 && (p.total() < t.Kcal*statedKcalLow || p.total() > t.Kcal*statedKcalHigh) {
 		p = p.reaching(t.Kcal)

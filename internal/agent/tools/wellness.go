@@ -1,12 +1,14 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,12 +16,14 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/PaulRychkov/motivation-bot/internal/core/forms"
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 	"github.com/PaulRychkov/motivation-bot/internal/core/tasksclient"
 )
 
 const (
 	historyWorkouts = 14
 	historyMeals    = 20
+	periodMeals     = 5000
 	dishesListed    = 10
 	goalNotesShown  = 3
 	authorBot       = "бот"
@@ -31,6 +35,8 @@ type Wellness struct {
 	tasks *tasksclient.Client
 	now   Clock
 	today Clock
+
+	journal func(context.Context, models.JournalQuery) (models.Journal, error)
 }
 
 func NewWellness(base string, now, today Clock) *Wellness {
@@ -109,6 +115,7 @@ type goal struct {
 
 type goalView struct {
 	ID       string          `json:"id"`
+	Date     string          `json:"date"`
 	Data     json.RawMessage `json:"data"`
 	Goal     goal            `json:"goal"`
 	DaysLeft *int            `json:"days_left"`
@@ -131,11 +138,6 @@ type sportSummary struct {
 		Weight float64 `json:"weight"`
 		Reps   int     `json:"reps"`
 	} `json:"last"`
-	Week []struct {
-		Group   string `json:"group"`
-		Sets    int    `json:"sets"`
-		Planned int    `json:"planned"`
-	} `json:"week"`
 	Workouts int `json:"workouts"`
 }
 
@@ -150,6 +152,15 @@ type nutrient struct {
 	Known   float64 `json:"known"`
 }
 
+type dayFood struct {
+	Date    string             `json:"date"`
+	Meals   int                `json:"meals"`
+	Total   map[string]float64 `json:"total"`
+	Partial bool               `json:"partial"`
+	Score   *float64           `json:"score"`
+	Parts   []scorePart        `json:"score_parts"`
+}
+
 type nutritionSummary struct {
 	From       string `json:"from"`
 	To         string `json:"to"`
@@ -160,13 +171,7 @@ type nutritionSummary struct {
 		Deficit float64            `json:"deficit"`
 		Why     string             `json:"why"`
 	} `json:"targets"`
-	Days []struct {
-		Date  string             `json:"date"`
-		Meals int                `json:"meals"`
-		Total map[string]float64 `json:"total"`
-		Score *float64           `json:"score"`
-		Parts []scorePart        `json:"score_parts"`
-	} `json:"days"`
+	Days      []dayFood  `json:"days"`
 	Nutrients []nutrient `json:"nutrients"`
 	Findings  []struct {
 		Text string `json:"text"`
@@ -323,6 +328,7 @@ func macros(total map[string]float64) string {
 func (w *Wellness) Tools() *Static {
 	s := NewStatic()
 	w.addSport(s)
+	w.addSleep(s)
 	w.addNutrition(s)
 	w.addMealsOfDay(s)
 	w.addBody(s)
@@ -333,8 +339,22 @@ func (w *Wellness) Tools() *Static {
 
 func (w *Wellness) addSport(s *Static) {
 	s.Add("sport_overview",
-		"Спорт целиком: программа по дням, следующая тренировка, подходы по группам за неделю против плана, последние тренировки с датой и временем и рабочие веса.", nil,
-		func(ctx context.Context, _ json.RawMessage) (string, error) { return w.sportText(ctx) })
+		"Спорт целиком: программа по дням, следующая тренировка, тренировки за период с их числом и датами (записанные и видные только по браслету), последняя, выполнение круга программы по тренировкам (что не доделано, доделано потом, сверх), подходы за 7 дней против того, что требовал круг, балл за тренировки с раскладкой, состав последних и рабочие веса. Вопросы «сколько раз был», «когда тренировался», «что делал в прошлый раз» — сюда, как и совет о весах и упражнениях.",
+		obj(map[string]any{
+			"from": prop("string", "с какого дня считать тренировки: YYYY-MM-DD; пусто — 30 дней"),
+			"to":   prop("string", "по какой день; пусто — сегодня"),
+		}),
+		func(ctx context.Context, args json.RawMessage) (string, error) {
+			var in period
+			if err := decodeArgs(args, &in); err != nil {
+				return "", err
+			}
+			from, to, err := w.period(in.From, in.To, trainingPeriod)
+			if err != nil {
+				return "", err
+			}
+			return w.sportText(ctx, from, to)
+		})
 
 	exercise := obj(map[string]any{
 		"name": prop("string", ""), "sets": prop("integer", ""), "reps": prop("string", "например 8–12"), "weight": prop("number", "кг"),
@@ -385,7 +405,11 @@ func (w *Wellness) addSport(s *Static) {
 			}}); err != nil {
 				return "", err
 			}
-			return w.sportText(ctx)
+			from, to, err := w.period("", "", trainingPeriod)
+			if err != nil {
+				return "", err
+			}
+			return w.sportText(ctx, from, to)
 		})
 }
 
@@ -405,23 +429,18 @@ func groupWords(groups []tasksclient.PlannedGroup) string {
 	return strings.Join(out, ", ")
 }
 
-func (w *Wellness) sportText(ctx context.Context) (string, error) {
+func (w *Wellness) sportText(ctx context.Context, from, to time.Time) (string, error) {
 	var sport sportSummary
 	if err := w.read(ctx, "/sport/summary", nil, &sport); err != nil {
 		return "", err
 	}
 	var b strings.Builder
+	var program *cycleProgram
 	if sport.Program == nil {
 		b.WriteString("Программы нет.\n")
 	} else {
-		var program struct {
-			tasksclient.Program
-			Schedule struct {
-				Mode     string `json:"mode"`
-				Weekdays []int  `json:"weekdays"`
-			} `json:"schedule"`
-		}
-		if err := json.Unmarshal(sport.Program.Data, &program); err != nil {
+		program = &cycleProgram{id: sport.Program.ID}
+		if err := json.Unmarshal(sport.Program.Data, program); err != nil {
 			return "", fmt.Errorf("программа: %w", err)
 		}
 		order := "дни по кругу"
@@ -436,11 +455,26 @@ func (w *Wellness) sportText(ctx context.Context) (string, error) {
 	if sport.Next != nil {
 		fmt.Fprintf(&b, "Следующая: %s — %s\n", dayWords(sport.Next.Date), sport.Next.Title)
 	}
-	week := []string{}
-	for _, g := range sport.Week {
-		week = append(week, fmt.Sprintf("%s %d из %d", g.Group, g.Sets, g.Planned))
+	today := w.livedDay()
+	weekStart := today.AddDate(0, 0, 1-weekLength)
+	since := weekStart
+	if from.Before(since) {
+		since = from
 	}
-	fmt.Fprintf(&b, "За 7 дней тренировок: %d. Подходы: %s\n", sport.Workouts, strings.Join(week, ", "))
+	log, err := w.trainings(ctx, since, today)
+	if err != nil {
+		return "", err
+	}
+	b.WriteString(log.report(from, to, today, w.now().Location()))
+	weekly := len(log.trained(weekStart.Format(isoDay), today.Format(isoDay)))
+	if program == nil {
+		fmt.Fprintf(&b, "За 7 дней тренировок: %d.\n", weekly)
+	} else {
+		all := program.trainings(log, today.Format(isoDay))
+		fmt.Fprintf(&b, "За 7 дней тренировок: %d.%s\n", weekly, cycleVolume(within(all, weekStart.Format(isoDay), today.Format(isoDay))))
+		b.WriteString(cycleReport(within(all, from.Format(isoDay), to.Format(isoDay))))
+		b.WriteString(program.score(log, all, w.gymTask(ctx), from, to, today))
+	}
 	history, err := w.workoutLines(ctx)
 	if err != nil {
 		return "", err
@@ -459,74 +493,151 @@ func (w *Wellness) sportText(ctx context.Context) (string, error) {
 
 var workoutStatuses = map[string]string{"measured": "с браслета, что делал — не записано", "confirmed": "записано", "skipped": "не был"}
 
-func (w *Wellness) workoutLines(ctx context.Context) (string, error) {
+func (w *Wellness) workoutRows(ctx context.Context) ([]tasksclient.Record, error) {
 	var rows []tasksclient.Record
-	if err := w.read(ctx, "/records/workout", url.Values{"limit": {strconv.Itoa(historyWorkouts)}}, &rows); err != nil {
+	err := w.read(ctx, "/records/workout", url.Values{"limit": {strconv.Itoa(historyWorkouts)}}, &rows)
+	return rows, err
+}
+
+func (w *Wellness) workoutLines(ctx context.Context) (string, error) {
+	rows, err := w.workoutRows(ctx)
+	if err != nil {
 		return "", err
 	}
 	if len(rows) == 0 {
 		return "тренировок ещё нет\n", nil
 	}
-	loc := w.now().Location()
 	var b strings.Builder
 	for _, r := range rows {
-		var done struct {
-			tasksclient.Workout
-			Calories     int    `json:"calories"`
-			AvgHeartRate int    `json:"avg_heart_rate"`
-			Note         string `json:"note"`
+		if line := workoutLine(r, w.now().Location()); line != "" {
+			b.WriteString("- " + line + "\n")
 		}
-		if json.Unmarshal(r.Data, &done) != nil {
-			continue
-		}
-		fmt.Fprintf(&b, "- %s %s", shortID(r.ID), dayWords(r.Date))
-		if done.StartedAt != nil {
-			b.WriteString(" " + done.StartedAt.In(loc).Format("15:04"))
-			if done.EndedAt != nil {
-				b.WriteString("–" + done.EndedAt.In(loc).Format("15:04"))
-			}
-		}
-		fmt.Fprintf(&b, " %s [%s]", done.Title, workoutStatuses[done.Status])
-		parts, missed := []string{}, []string{}
-		for _, g := range done.Groups {
-			if g.Skipped {
-				missed = append(missed, g.Name)
-				continue
-			}
-			text := fmt.Sprintf("%s %d", g.Name, g.Sets)
-			for _, e := range g.Exercises {
-				text += fmt.Sprintf("; %s %d подх.", e.Name, e.Sets)
-				if e.Weight > 0 {
-					text += " " + forms.Figures(e.Weight, e.Reps)
-				}
-			}
-			parts = append(parts, text)
-		}
-		if len(parts) > 0 {
-			b.WriteString(": " + strings.Join(parts, " | "))
-		}
-		if len(missed) > 0 {
-			b.WriteString(". Не делал: " + strings.Join(missed, ", "))
-		}
-		if done.Calories > 0 {
-			fmt.Fprintf(&b, ". %d ккал", done.Calories)
-		}
-		if done.AvgHeartRate > 0 {
-			fmt.Fprintf(&b, ", средний пульс %d", done.AvgHeartRate)
-		}
-		if done.Note != "" {
-			b.WriteString(". " + done.Note)
-		}
-		b.WriteString("\n")
 	}
 	return b.String(), nil
+}
+
+type recordedTraining struct {
+	tasksclient.Workout
+	Calories     int    `json:"calories"`
+	AvgHeartRate int    `json:"avg_heart_rate"`
+	Note         string `json:"note"`
+}
+
+func workoutLine(r tasksclient.Record, loc *time.Location) string {
+	var done recordedTraining
+	if json.Unmarshal(r.Data, &done) != nil {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s %s", shortID(r.ID), dayWords(r.Date))
+	if done.StartedAt != nil {
+		b.WriteString(" " + done.StartedAt.In(loc).Format("15:04"))
+		if done.EndedAt != nil {
+			b.WriteString("–" + done.EndedAt.In(loc).Format("15:04"))
+		}
+	}
+	fmt.Fprintf(&b, " %s [%s]", done.Title, workoutStatuses[done.Status])
+	parts, missed := []string{}, []string{}
+	for _, g := range done.Groups {
+		if g.Skipped {
+			missed = append(missed, g.Name)
+			continue
+		}
+		parts = append(parts, briefGroup(g))
+	}
+	if len(parts) > 0 {
+		b.WriteString(": " + strings.Join(parts, " | "))
+	}
+	if len(missed) > 0 {
+		b.WriteString(". Не делал: " + strings.Join(missed, ", "))
+	}
+	if done.Calories > 0 {
+		fmt.Fprintf(&b, ". %d ккал", done.Calories)
+	}
+	if done.AvgHeartRate > 0 {
+		fmt.Fprintf(&b, ", средний пульс %d", done.AvgHeartRate)
+	}
+	if done.Note != "" {
+		b.WriteString(". " + done.Note)
+	}
+	return b.String()
+}
+
+func briefGroup(g tasksclient.DoneGroup) string {
+	text := g.Name
+	if g.Sets > 0 {
+		text += " " + strconv.Itoa(g.Sets)
+	}
+	for _, e := range g.Exercises {
+		text += "; " + e.Name
+		if e.Sets > 0 {
+			text += fmt.Sprintf(" %d подх.", e.Sets)
+		}
+		switch {
+		case len(e.BySet) > 0:
+			text += " (" + strings.Join(setRuns(e.BySet), ", ") + ")"
+		case e.Weight > 0:
+			text += " " + forms.Figures(e.Weight, e.Reps)
+		}
+	}
+	return text
+}
+
+func (w *Wellness) latest(ctx context.Context) (string, error) {
+	today := w.livedDay()
+	log, err := w.trainings(ctx, today.AddDate(0, 0, 1-trainingPeriod), today)
+	if err != nil {
+		return "", err
+	}
+	if dates := log.trained("", today.Format(isoDay)); len(dates) > 0 {
+		return log.line(dates[len(dates)-1], w.now().Location()), nil
+	}
+	rows, err := w.workoutRows(ctx)
+	if r, ok := lastDone(rows); ok {
+		return workoutLine(r, w.now().Location()), err
+	}
+	return "записанных нет", err
+}
+
+func (w *Wellness) standing(ctx context.Context) (string, string) {
+	var sport sportSummary
+	err := w.read(ctx, "/sport/summary", nil, &sport)
+	var last string
+	if err == nil {
+		last, err = w.latest(ctx)
+	}
+	if err != nil {
+		return "\nПоследнюю и следующую тренировку пересчитать не вышло: узнай их через sport_overview.", ""
+	}
+	next := "по программе не назначена"
+	if sport.Next != nil {
+		next = dayWords(sport.Next.Date) + " — " + sport.Next.Title
+	}
+	upcoming := ""
+	if sport.Next != nil {
+		upcoming = next
+	}
+	return "\nПосле этой правки (прочитанное раньше устарело): последняя тренировка — " + last + "\nСледующая по программе — " + next + ".", upcoming
+}
+
+func lastDone(rows []tasksclient.Record) (last tasksclient.Record, ok bool) {
+	for _, r := range rows {
+		var w tasksclient.Workout
+		if json.Unmarshal(r.Data, &w) != nil || w.Status == tasksclient.WorkoutSkipped {
+			continue
+		}
+		if !ok || r.Date > last.Date {
+			last, ok = r, true
+		}
+	}
+	return last, ok
 }
 
 var dishOrders = []string{"frequent", "calories", "density", "worst", "best", "protein", "fiber", "salt", "saturated", "sugar"}
 
 func (w *Wellness) addNutrition(s *Static) {
 	s.Add("nutrition_overview",
-		"Питание за период: средние за день калории, БЖУ, клетчатка, витамины, минералы, соль, флавоноиды против нормы, чего не хватает и что выше нормы, еда по дням со временем и номерами записей; order — ещё и блюда в этом порядке (worst — самые слабые по составу, calories — самые калорийные).",
+		"Питание за период: средние за полный день калории, БЖУ, клетчатка, витамины, минералы, соль, флавоноиды против нормы, чего не хватает и что выше нормы, что больше всего дало калорий, жиров, добавленного сахара, соли и белка, неполные дни отдельно, еда по дням со временем и номерами записей; order — ещё и блюда в этом порядке (worst — самые слабые по составу, calories — самые калорийные).",
 		obj(map[string]any{
 			"days":  prop("integer", "сколько дней до сегодня, по умолчанию 7"),
 			"order": enumProp(dishOrders, "показать блюда в этом порядке"),
@@ -588,7 +699,7 @@ func (w *Wellness) nutritionText(ctx context.Context, days int, order string) (s
 		return "", err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Питание с %s по %s, дней с записями: %d из %d.\n", o.From, o.To, o.LoggedDays, min(days, 180))
+	fmt.Fprintf(&b, "Питание с %s по %s, дней с записями: %d из %d.\n", o.From, o.To, max(o.LoggedDays, len(o.Days)), min(days, 180))
 	fmt.Fprintf(&b, "Цель дня: %s.", macros(o.Targets.Values))
 	if o.Targets.Deficit > 0 {
 		fmt.Fprintf(&b, " Дефицит %s ккал под цель по жиру.", figure(o.Targets.Deficit))
@@ -607,7 +718,9 @@ func (w *Wellness) nutritionText(ctx context.Context, days int, order string) (s
 		} else if o.ScoreNote != "" {
 			fmt.Fprintf(&b, "Оценка рациона: %s.\n", o.ScoreNote)
 		}
-		b.WriteString("В среднем за день с записями (норма):\n")
+		averaged, partial := partialDays(o.Days, today.Format("2006-01-02"))
+		b.WriteString(partial)
+		b.WriteString(averaged)
 		for _, n := range o.Nutrients {
 			line := fmt.Sprintf("- %s: %s %s", n.Title, figure(n.Average), n.Unit)
 			if n.Target > 0 {
@@ -646,19 +759,53 @@ func (w *Wellness) nutritionText(ctx context.Context, days int, order string) (s
 	return b.String(), nil
 }
 
+const (
+	overDays    = "В среднем за день с записями (норма):\n"
+	overFull    = "В среднем за полный день (норма):\n"
+	overPartial = "Полных дней нет: средние ниже посчитаны по неполным и суточным рационом не являются (норма):\n"
+)
+
+func partialDays(days []dayFood, today string) (header, list string) {
+	var partial []string
+	for _, d := range days {
+		if !d.Partial {
+			continue
+		}
+		why := "записано мало"
+		if d.Date == today {
+			why = "день ещё идёт"
+		}
+		partial = append(partial, fmt.Sprintf("%s — %s ккал, %s", dayWords(d.Date), figure(math.Round(d.Total["kcal"])), why))
+	}
+	switch {
+	case len(partial) == 0:
+		return overDays, ""
+	case len(partial) == len(days):
+		return overPartial, "Неполные дни: " + strings.Join(partial, "; ") + ".\n"
+	}
+	return overFull, "Неполные дни, в среднее не входят: " + strings.Join(partial, "; ") + ".\n"
+}
+
 var nutrientStatus = map[string]string{"low": "мало", "bit_low": "чуть меньше нормы", "high": "много", "ok": ""}
 
 func (w *Wellness) mealLines(ctx context.Context, from, to string) (string, error) {
 	var rows []tasksclient.Record
-	if err := w.read(ctx, "/records/meal", url.Values{"from": {from}, "to": {to}, "limit": {strconv.Itoa(historyMeals)}}, &rows); err != nil || len(rows) == 0 {
+	if err := w.read(ctx, "/records/meal", url.Values{"from": {from}, "to": {to}, "limit": {strconv.Itoa(periodMeals)}}, &rows); err != nil || len(rows) == 0 {
 		return "", err
 	}
 	var b strings.Builder
+	var eaten []datedFood
 	b.WriteString("Записанная еда, с последней:\n")
 	loc := w.now().Location()
-	for _, r := range rows {
+	for i, r := range rows {
 		var m tasksclient.Meal
 		if json.Unmarshal(r.Data, &m) != nil {
+			continue
+		}
+		for _, it := range m.Items {
+			eaten = append(eaten, datedFood{date: r.Date, FoodItem: it})
+		}
+		if i >= historyMeals {
 			continue
 		}
 		fmt.Fprintf(&b, "- %s %s", shortID(r.ID), dayWords(r.Date))
@@ -671,12 +818,50 @@ func (w *Wellness) mealLines(ctx context.Context, from, to string) (string, erro
 		}
 		fmt.Fprintf(&b, " %s (%s): %s\n", m.Title, strings.Join(items, ", "), macros(m.Total))
 	}
-	return b.String(), nil
+	return biggestSources(eaten) + b.String(), nil
+}
+
+type datedFood struct {
+	date string
+	tasksclient.FoodItem
+}
+
+const (
+	sourcesShown = 3
+	sourceLeast  = 0.05
+)
+
+var sourcedNutrients = []struct{ key, title, unit string }{
+	{"kcal", "калории", "ккал"},
+	{"fat", "жиры", "г"},
+	{"added_sugar", "добавленный сахар", "г"},
+	{"salt", "соль", "г"},
+	{"protein", "белок", "г"},
+}
+
+func biggestSources(eaten []datedFood) string {
+	var b strings.Builder
+	for _, n := range sourcedNutrients {
+		most := slices.DeleteFunc(slices.Clone(eaten), func(f datedFood) bool { return f.Nutrients[n.key] < sourceLeast })
+		if len(most) == 0 {
+			continue
+		}
+		slices.SortStableFunc(most, func(x, y datedFood) int { return cmp.Compare(y.Nutrients[n.key], x.Nutrients[n.key]) })
+		var named []string
+		for _, f := range most[:min(len(most), sourcesShown)] {
+			named = append(named, fmt.Sprintf("%s, %s — %s %s", f.Name, dayWords(f.date), figure(math.Round(f.Nutrients[n.key]*10)/10), n.unit))
+		}
+		fmt.Fprintf(&b, "- %s: %s\n", n.title, strings.Join(named, "; "))
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return "Откуда перебор — что больше всего дало за период (по записям, где это число есть):\n" + b.String()
 }
 
 func (w *Wellness) addBody(s *Static) {
 	s.Add("body_overview",
-		"Тело: вес, жир, рост, пульс покоя с датами и историей, состав тела, расход калорий, динамика за неделю.", nil,
+		"Тело: вес, жир, рост, пульс покоя с датами и историей, состав тела, расход калорий, динамика за неделю. Про сон по ночам — sleep_overview, про тренировки — sport_overview.", nil,
 		func(ctx context.Context, _ json.RawMessage) (string, error) {
 			var body bodySummary
 			if err := w.read(ctx, "/body", nil, &body); err != nil {
@@ -706,14 +891,16 @@ func (w *Wellness) addBody(s *Static) {
 			if len(lacks) > 0 {
 				b.WriteString("Неизвестно: " + strings.Join(lacks, ", ") + ".\n")
 			}
+			b.WriteString(w.sleepBrief(ctx))
 			return b.String(), nil
 		})
 
 	s.Add("log_body",
-		"Записать вес, процент жира или пульс покоя, которые назвал Павел.",
+		"Записать вес, процент жира или пульс покоя, которые назвал Павел. Повторный вызов за тот же день исправляет записанное с его слов («перепутал», «на самом деле») — прежнее значение заменится.",
 		obj(map[string]any{
 			"weight": prop("number", "кг"), "fat": prop("number", "процент жира"), "resting_hr": prop("integer", "пульс покоя"),
 			"estimate": prop("boolean", "значение на глаз, не измерено"),
+			"again":    prop("boolean", "это второе измерение за день, прежнее тоже верно"),
 			"date":     prop("string", "день: YYYY-MM-DD, «сегодня», «вчера»"), "time": prop("string", "HH:MM; пусто — сейчас"),
 		}),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
@@ -722,6 +909,7 @@ func (w *Wellness) addBody(s *Static) {
 				Fat       float64 `json:"fat"`
 				RestingHR int     `json:"resting_hr"`
 				Estimate  bool    `json:"estimate"`
+				Again     bool    `json:"again"`
 				Date      string  `json:"date"`
 				Time      string  `json:"time"`
 			}
@@ -740,16 +928,17 @@ func (w *Wellness) addBody(s *Static) {
 				}
 				at = *moment
 			}
-			if _, err := w.write(ctx, http.MethodPost, "/records/body", map[string]any{"date": day, "at": at, "data": map[string]any{
-				"weight": in.Weight, "fat": in.Fat, "resting_hr": in.RestingHR, "estimate": in.Estimate, "source": sourceWords,
-			}}); err != nil {
+			told := toldMeasure{day: day, at: at, timed: strings.TrimSpace(in.Time) != "", again: in.Again, estimate: in.Estimate,
+				values: map[string]float64{"weight": in.Weight, "fat": in.Fat, "resting_hr": float64(in.RestingHR)}}
+			done, err := w.keepMeasure(ctx, told)
+			if err != nil {
 				return "", err
 			}
 			var body bodySummary
 			if err := w.read(ctx, "/body", nil, &body); err != nil {
 				return "", err
 			}
-			return "Записано. " + body.words(w.now().Location()), nil
+			return done + body.words(w.now().Location()), nil
 		})
 
 	profileKeys := []string{"sex", "birth_date", "height", "activity", "extra_water", "note"}
@@ -797,7 +986,7 @@ func firstText(values ...string) string {
 }
 
 func (w *Wellness) addGoals(s *Static) {
-	s.Add("list_goals", "Все цели Павла с записями о ходе: и активные, и закрытые.", nil,
+	s.Add("list_goals", "Все цели Павла с записями о ходе: и активные, и закрытые. Отсюда бери номер цели перед save_goal.", nil,
 		func(ctx context.Context, _ json.RawMessage) (string, error) {
 			list, err := w.goals(ctx)
 			if err != nil {
@@ -814,7 +1003,7 @@ func (w *Wellness) addGoals(s *Static) {
 		})
 
 	s.Add("save_goal",
-		"Записать цель или что изменилось по ней, Павел видит записи во вкладке «Цели». Новая цель — без goal. Договорились о чём-то важном для цели, изменился подход или результат — добавь note к существующей.",
+		"Записать цель или что изменилось по ней, Павел видит записи во вкладке «Цели». Новая цель — без goal; goal — только номер цели о том же самом, чужую цель новой не переписывай. Договорились о чём-то важном для цели, изменился подход или результат — добавь note к существующей.",
 		obj(map[string]any{
 			"goal":     prop("string", "номер цели, если она уже есть"),
 			"title":    prop("string", "коротко: «Снизить жир до 10%»"),
@@ -849,21 +1038,16 @@ func (w *Wellness) saveGoal(ctx context.Context, args json.RawMessage) (string, 
 	if err != nil {
 		return "", err
 	}
-	id, data := uuid.NewString(), map[string]any{"author": authorBot, "log": []any{}}
-	title, _ := patch["title"].(string)
-	for _, g := range list {
-		ref := strings.ToLower(strings.Trim(strings.TrimSpace(in.Goal), "#№"))
-		if (len(ref) >= 4 && strings.HasPrefix(g.ID, ref)) || (ref == "" && title != "" && strings.EqualFold(g.Goal.Title, title) && g.Goal.Status == "active") {
-			id, data = g.ID, map[string]any{}
-			if err := json.Unmarshal(g.Data, &data); err != nil {
-				return "", fmt.Errorf("цель: %w", err)
-			}
-			in.Goal = ""
-			break
-		}
+	existing, err := namedGoal(list, in.Goal, patch)
+	if err != nil {
+		return "", err
 	}
-	if strings.TrimSpace(in.Goal) != "" {
-		return "", fmt.Errorf("цели %s нет, номера показывает list_goals", in.Goal)
+	id, date, data := uuid.NewString(), w.today().Format(isoDay), map[string]any{"author": authorBot, "log": []any{}}
+	if existing != nil {
+		id, date, data = existing.ID, cmp.Or(existing.Date, date), map[string]any{}
+		if err := json.Unmarshal(existing.Data, &data); err != nil {
+			return "", fmt.Errorf("цель: %w", err)
+		}
 	}
 	for k, v := range patch {
 		data[k] = v
@@ -875,7 +1059,7 @@ func (w *Wellness) saveGoal(ctx context.Context, args json.RawMessage) (string, 
 		entries, _ := data["log"].([]any)
 		data["log"] = append(entries, goalNote{At: w.now().UTC(), Text: note, Value: in.Value, By: authorBot})
 	}
-	saved, err := w.write(ctx, http.MethodPut, "/records/goal/"+id, map[string]any{"date": w.today().Format(isoDay), "data": data})
+	saved, err := w.write(ctx, http.MethodPut, "/records/goal/"+id, map[string]any{"date": date, "data": data})
 	if err != nil {
 		return "", err
 	}
@@ -883,7 +1067,14 @@ func (w *Wellness) saveGoal(ctx context.Context, args json.RawMessage) (string, 
 	if err := json.Unmarshal(saved.Data, &now); err != nil {
 		return "", err
 	}
-	return "Записано во вкладку «Цели»: " + shortID(id) + " " + goalView{Goal: now}.words(w.now().Location()), nil
+	out := "Записано во вкладку «Цели»: " + shortID(id) + " " + goalView{Goal: now}.words(w.now().Location())
+	if existing != nil {
+		var was goal
+		if json.Unmarshal(existing.Data, &was) == nil && was.headline() != now.headline() {
+			out += "\nБыло: " + was.headline() + ". Стало: " + now.headline() + "."
+		}
+	}
+	return out + otherGoals(list, id), nil
 }
 
 func (w *Wellness) addCommon(s *Static) {
@@ -908,7 +1099,11 @@ func (w *Wellness) addCommon(s *Static) {
 			if err := w.tasks.DeleteRecord(ctx, in.Kind, r.ID); err != nil {
 				return "", err
 			}
-			return "Удалено: " + shortID(r.ID), nil
+			if in.Kind != tasksclient.RecordWorkout {
+				return "Удалено: " + shortID(r.ID), nil
+			}
+			standing, _ := w.standing(ctx)
+			return "Удалено: " + shortID(r.ID) + standing, nil
 		})
 
 	s.Add("switch_section",

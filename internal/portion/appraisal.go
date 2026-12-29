@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -22,17 +23,21 @@ var (
 )
 
 type Appraisal struct {
-	Grams   float64 `json:"grams"`
-	Low     float64 `json:"low,omitempty"`
-	High    float64 `json:"high,omitempty"`
-	Kcal    float64 `json:"kcal"`
-	Protein float64 `json:"protein"`
-	Fat     float64 `json:"fat"`
-	Carbs   float64 `json:"carbs"`
-	Fiber   float64 `json:"fiber,omitempty"`
-	Why     string  `json:"why,omitempty"`
-	Source  string  `json:"source,omitempty"`
-	Weighed bool    `json:"weighed,omitempty"`
+	Grams   float64  `json:"grams"`
+	Low     float64  `json:"low,omitempty"`
+	High    float64  `json:"high,omitempty"`
+	Kcal    float64  `json:"kcal"`
+	Protein float64  `json:"protein"`
+	Fat     float64  `json:"fat"`
+	Carbs   float64  `json:"carbs"`
+	Fiber   float64  `json:"fiber,omitempty"`
+	Why     string   `json:"why,omitempty"`
+	Source  string   `json:"source,omitempty"`
+	Weighed bool     `json:"weighed,omitempty"`
+	Named   []string `json:"named,omitempty"`
+
+	WeightFrom string `json:"weight_from,omitempty"`
+	FoodFrom   string `json:"food_from,omitempty"`
 }
 
 func (a *Appraisal) usable() bool { return a != nil && a.Grams > 0 }
@@ -58,6 +63,10 @@ func (a Appraisal) interval() Interval {
 
 func (a Appraisal) basis() string {
 	why := strings.TrimSpace(a.Why)
+	if a.WeightFrom != "" || a.FoodFrom != "" {
+		parts := []string{"вес: " + a.WeightFrom, "состав: " + a.FoodFrom, why}
+		return strings.Join(slices.DeleteFunc(parts, func(part string) bool { return part == "" || strings.HasSuffix(part, ": ") }), "; ")
+	}
 	if !a.Weighed {
 		return why
 	}
@@ -105,9 +114,11 @@ func (i *Item) appraise(a Appraisal) {
 	i.Per100, i.Per100Sigma = borrowedMicros(i.Per100, a.macros()), sigmaMatch
 	i.Per100Lo, i.Per100Hi = a.Kcal*math.Exp(-intervalZ*sigmaMatch), a.Kcal*math.Exp(intervalZ*sigmaMatch)
 	i.Approx, i.Pieces, i.Scale, i.Origin = false, 0, 0, ""
-	if source := strings.TrimSpace(a.Source); source != "" {
+	if source := strings.TrimSpace(a.Source); source != "" && !strings.Contains(i.Basis, source) {
 		i.Origin = originAppraised + source
 	}
 }
+
+func (i Item) namedByHim() bool { return i.Appraised() && len(i.Told.Appraisal.Named) > 0 }
 
 func (i Item) Appraised() bool { return i.Told != nil && i.Told.Appraisal.usable() }

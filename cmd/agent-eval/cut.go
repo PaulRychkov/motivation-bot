@@ -98,7 +98,7 @@ func trimBot(c *cutter) {
 func trimTasks(c *cutter) {
 	c.run("records", `DELETE FROM records WHERE julianday(at) > julianday(:at)`)
 	c.run("records", `DELETE FROM records WHERE (at IS NULL OR at = '') AND date IS NOT NULL AND date > :today`)
-	c.run("records", `DELETE FROM records WHERE (at IS NULL OR at = '') AND date = :today AND julianday(created_at) > julianday(:at)`)
+	c.run("records", `DELETE FROM records WHERE julianday(created_at) > julianday(:at)`)
 	c.run("task_occurrences", `UPDATE task_occurrences SET status = 'pending', completed_at = NULL WHERE julianday(completed_at) > julianday(:at)`)
 	c.later("tasks", "created_at")
 	c.later("topics", "created_at")
@@ -109,7 +109,9 @@ func trimPomodoro(c *cutter) {
 	c.later("sessions", "started_at")
 	c.run("sessions", `UPDATE sessions SET
 		paused_total_seconds = 0,
-		paused_at = COALESCE((SELECT started_at FROM activity_segments a WHERE a.session_id = sessions.id AND a.kind = 'idle' AND julianday(a.started_at) <= julianday(:at) AND julianday(a.ended_at) > julianday(:at) ORDER BY julianday(a.started_at) DESC LIMIT 1), paused_at),
+		paused_at = COALESCE((SELECT started_at FROM activity_segments a WHERE a.session_id = sessions.id AND a.kind = 'idle' AND julianday(a.started_at) <= julianday(:at) AND julianday(a.ended_at) > julianday(:at) ORDER BY julianday(a.started_at) DESC LIMIT 1),
+			(SELECT MIN(b.started_at) FROM sessions b WHERE b.device = sessions.device AND julianday(b.started_at) > julianday(sessions.started_at) AND (b.ended_at IS NULL OR julianday(b.ended_at) > julianday(:at))),
+			paused_at),
 		ended_at = NULL, outcome = NULL, focus_seconds = NULL, credit_twelfths = NULL
 		WHERE julianday(ended_at) > julianday(:at) OR julianday(paused_at) > julianday(:at)`)
 	c.run("sessions", `UPDATE sessions SET paused_at = NULL WHERE julianday(paused_at) > julianday(:at)`)

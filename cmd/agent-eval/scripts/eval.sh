@@ -38,8 +38,8 @@ done
 [ -n "$base" ] && [ -n "$vm" ] || usage
 cases=${cases:-$base/cases}
 
-ssh_bin=/c/Windows/System32/OpenSSH/ssh.exe
-scp_bin=/c/Windows/System32/OpenSSH/scp.exe
+ssh_bin=${EVAL_SSH:-/c/Windows/System32/OpenSSH/ssh.exe}
+scp_bin=${EVAL_SCP:-/c/Windows/System32/OpenSSH/scp.exe}
 [ -x "$ssh_bin" ] || { ssh_bin=ssh; scp_bin=scp; }
 on_vm() { "$ssh_bin" -C -o ConnectTimeout=25 -o ServerAliveInterval=15 "${vm_opts[@]}" "$vm" "$@"; }
 on_pc() { "$ssh_bin" -C -o ConnectTimeout=25 -o ServerAliveInterval=15 "$pc" "$@"; }
@@ -47,7 +47,7 @@ on_pc() { "$ssh_bin" -C -o ConnectTimeout=25 -o ServerAliveInterval=15 "$pc" "$@
 sync_dir() {
     local sum there
     sum=$(cd "$2" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum | sha256sum | cut -c1-16)
-    there=$(on_vm "cat agent-eval/$1.key 2>/dev/null || true" </dev/null | tr -d '\r\n')
+    there=$(told "$1")
     [ "$sum" = "$there" ] && return 0
     echo "== доставка $1 на $vm"
     tar -czf - -C "$2" . | on_vm "rm -rf agent-eval/$1 agent-eval/$1.key && mkdir -p agent-eval/$1 && tar -xzf - -C agent-eval/$1 && echo $sum > agent-eval/$1.key"
@@ -61,34 +61,36 @@ trap 'rm -rf "$tmp"' EXIT
 (cd "$pomodoro_src" && tar -cf "$tmp/pomodoro.tar" --exclude=node_modules --exclude=dist go.mod go.sum internal cmd third_party)
 key=$(cat "$tmp/bot.tar" "$tmp/tasks.tar" "$tmp/pomodoro.tar" "$here/build.ps1" | sha256sum | cut -c1-12)
 
-running=$(on_vm 'sudo -n docker inspect -f "{{.State.Running}}" agent-eval </dev/null 2>/dev/null || true' </dev/null | tr -d '\r')
+vm_state=$(on_vm 'echo "running=$(sudo -n docker inspect -f "{{.State.Running}}" agent-eval </dev/null 2>/dev/null)"
+cd agent-eval 2>/dev/null || exit 0
+echo "key=$(cat bin/key 2>/dev/null | tr -d "\r\n")"
+echo "meta=$(sha256sum world/meta.json 2>/dev/null | cut -c1-64)"
+echo "cases=$(cat cases.key 2>/dev/null)"
+echo "photos=$(cat photos.key 2>/dev/null)"' </dev/null | tr -d '\r')
+[ -n "$vm_state" ] || { echo "нет связи с $vm" >&2; exit 1; }
+told() { sed -n "s/^$1=//p" <<<"$vm_state"; }
+running=$(told running)
 if [ "$running" != true ]; then
-    built=$(on_pc 'type pomotest\evals\out\key' </dev/null 2>/dev/null | tr -d '\r\n' || true)
-    delivered=$(on_vm 'cat agent-eval/bin/key 2>/dev/null || true' </dev/null | tr -d '\r\n')
+    delivered=$(told key) built=''
+    [ "$delivered" = "$key" ] || built=$(on_pc 'type pomotest\evals\out\key' </dev/null 2>/dev/null | tr -d '\r\n' || true)
     if [ -n "$rebuild" ] || { [ "$built" != "$key" ] && [ "$delivered" != "$key" ]; }; then
         echo "== сборка на $pc ($key)"
         gzip -1 "$tmp/bot.tar" "$tmp/tasks.tar" "$tmp/pomodoro.tar"
         for n in bot tasks pomodoro; do mv "$tmp/$n.tar.gz" "$tmp/$n.tgz"; done
         { printf '\xEF\xBB\xBF'; cat "$here/build.ps1"; } >"$tmp/build.ps1"
-        on_pc 'if not exist pomotest\evals\in mkdir pomotest\evals\in' </dev/null
-        (cd "$tmp" && "$scp_bin" -q -o ConnectTimeout=25 bot.tgz tasks.tgz pomodoro.tgz "$pc:pomotest/evals/in/")
-        (cd "$tmp" && "$scp_bin" -q -o ConnectTimeout=25 build.ps1 "$pc:pomotest/evals/build.ps1")
-        timeout 1500 "$ssh_bin" -C -o ConnectTimeout=25 -o ServerAliveInterval=15 "$pc" \
-            "powershell -NoProfile -ExecutionPolicy Bypass -File pomotest\\evals\\build.ps1 -Key $key" </dev/null | tee "$tmp/build.log" || true
+        tar -cf - -C "$tmp" bot.tgz tasks.tgz pomodoro.tgz build.ps1 | timeout 1500 "$ssh_bin" -C -o ConnectTimeout=60 -o ServerAliveInterval=15 "$pc" \
+            "(if not exist pomotest\\evals\\in mkdir pomotest\\evals\\in) & cd pomotest\\evals && tar -xf - -C in && move /y in\\build.ps1 build.ps1 >nul && cd ..\\.. && powershell -NoProfile -ExecutionPolicy Bypass -File pomotest\\evals\\build.ps1 -Key $key > pomotest\\evals\\build.log 2>&1 <nul & type pomotest\\evals\\build.log" | tee "$tmp/build.log" || true
         grep -q '^BUILD OK' "$tmp/build.log" || { echo "сборка не удалась" >&2; exit 1; }
         delivered=''
     fi
     if [ "$delivered" != "$key" ]; then
         echo "== доставка программ на $vm"
-        on_vm 'rm -rf agent-eval/bin && mkdir -p agent-eval/bin' </dev/null
-        on_pc "scp -q -o BatchMode=yes ${EVAL_SSH_OPTS:-} pomotest\\evals\\out\\agent-eval pomotest\\evals\\out\\tasks pomotest\\evals\\out\\evalserver pomotest\\evals\\out\\key $vm:agent-eval/bin/" </dev/null
-        on_vm 'chmod +x agent-eval/bin/agent-eval agent-eval/bin/tasks agent-eval/bin/evalserver' </dev/null
+        on_pc "ssh -o BatchMode=yes ${EVAL_SSH_OPTS:-} $vm \"rm -rf agent-eval/bin && mkdir -p agent-eval/bin\" <nul && scp -q -o BatchMode=yes ${EVAL_SSH_OPTS:-} pomotest\\evals\\out\\agent-eval pomotest\\evals\\out\\tasks pomotest\\evals\\out\\evalserver pomotest\\evals\\out\\key $vm:agent-eval/bin/ && ssh -o BatchMode=yes ${EVAL_SSH_OPTS:-} $vm \"chmod +x agent-eval/bin/agent-eval agent-eval/bin/tasks agent-eval/bin/evalserver\" <nul" </dev/null
     fi
     [ -n "$build_only" ] && exit 0
 
     meta=$(sha256sum "$base/world/meta.json" | cut -c1-64)
-    there=$(on_vm 'sha256sum agent-eval/world/meta.json 2>/dev/null | cut -c1-64 || true' </dev/null | tr -d '\r\n')
-    if [ "$meta" != "$there" ]; then
+    if [ "$meta" != "$(told meta)" ]; then
         echo "== доставка снимка на $vm"
         tar -czf - -C "$base/world" bot.db tasks.db pomodoro.db meta.json |
             on_vm 'rm -rf agent-eval/world.new && mkdir -p agent-eval/world.new && tar -xzf - -C agent-eval/world.new && rm -rf agent-eval/world && mv agent-eval/world.new agent-eval/world'
@@ -97,20 +99,20 @@ if [ "$running" != true ]; then
     sync_dir cases "$cases"
     mkdir -p "$base/photos"
     sync_dir photos "$base/photos"
-    tr -d '\r' <"$here/run-vm.sh" | on_vm 'cat > agent-eval/run-vm.sh'
 fi
 [ -n "$build_only" ] && exit 0
 
 [ -n "$name" ] || name="${dry:+dry-}$key"
+clean=:
 if [ -n "$fresh" ]; then
-    on_vm "rm -rf agent-eval/runs/$name" </dev/null
+    clean="rm -rf agent-eval/runs/$name"
     rm -rf "$base/runs/$name"
 fi
 
 echo "== прогон $name на $vm"
 status=0
 remote="EVAL_SET=$(printf '%q' "${EVAL_SET:-}") bash agent-eval/run-vm.sh $(printf '%q ' "$name" "${args[@]}" -build "$key")"
-on_vm "$remote" </dev/null || status=$?
+tr -d '\r' <"$here/run-vm.sh" | on_vm "cat > agent-eval/run-vm.sh; $clean; $remote </dev/null" || status=$?
 
 mkdir -p "$base/runs"
 on_vm "tar -czf - --exclude=work -C agent-eval/runs $name" </dev/null | tar -xzf - -C "$base/runs"

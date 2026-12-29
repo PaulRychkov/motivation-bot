@@ -4,6 +4,9 @@ const unknownLabel = "Параметр"
 
 var argLabels = map[string]string{
 	"workout":                "Запись о тренировке",
+	"as_last":                "Как в прошлый раз",
+	"add_weight":             "Прибавка к прошлому весу, кг",
+	"by_plan":                "По плану",
 	"whole":                  "Прежние группы неверны",
 	"url":                    "Адрес",
 	"times":                  "Сколько таких подряд",
@@ -98,6 +101,8 @@ var argLabels = map[string]string{
 	"order":                  "Порядок",
 	"outcome":                "Исход",
 	"parent":                 "Родительская тема",
+	"part":                   "Часть блюда",
+	"confirm":                "Подтверждение удаления",
 	"pause_until":            "Пауза до",
 	"phone_limit_minutes":    "Лимит отвлечений в день, мин",
 	"persona":                "Персона",
@@ -159,7 +164,7 @@ var argLabels = map[string]string{
 
 var toolLabels = map[string]map[string]string{
 	"delegate":                 {"task": "Поручение"},
-	"log_body":                 {"fat": "Жир, %"},
+	"log_body":                 {"fat": "Жир, %", "again": "Повторное измерение"},
 	"save_goal":                {"note": "Запись в ход цели", "start": "С чего начинаем"},
 	"nutrition_overview":       {"days": "Сколько дней"},
 	"meals_of_day":             {"date": "День"},

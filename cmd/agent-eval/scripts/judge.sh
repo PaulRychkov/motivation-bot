@@ -2,17 +2,21 @@
 set -euo pipefail
 
 if [ $# -lt 1 ] || [ -z "${EVAL_VM:-}" ]; then
-    echo 'usage: EVAL_VM=host [EVAL_SSH_OPTS=..] judge.sh labelled.jsonl [-parallel N] [-times N]' >&2
+    echo 'usage: EVAL_VM=host [EVAL_SSH_OPTS=..] [JUDGE_PROMPT=file.md] judge.sh labelled.jsonl [-parallel N] [-times N] [-effort LEVEL]' >&2
     exit 2
 fi
 file=$1
 shift
 read -r -a vm_opts <<<"${EVAL_SSH_OPTS:-}"
-ssh_bin=/c/Windows/System32/OpenSSH/ssh.exe
+ssh_bin=${EVAL_SSH:-/c/Windows/System32/OpenSSH/ssh.exe}
 [ -x "$ssh_bin" ] || ssh_bin=ssh
 on_vm() { "$ssh_bin" -C -o ConnectTimeout=25 -o ServerAliveInterval=15 "${vm_opts[@]}" "$EVAL_VM" "$@"; }
 
 on_vm 'umask 077; mkdir -p agent-eval/judge && cat > agent-eval/judge/labelled.jsonl' <"$file"
+if [ -n "${JUDGE_PROMPT:-}" ]; then
+    on_vm 'cat > agent-eval/judge/prompt.md' <"$JUDGE_PROMPT"
+    set -- -prompt /eval/judge/prompt.md "$@"
+fi
 {
     printf 'set -- %s\n' "$(printf '%q ' "$@")"
     cat <<'EOF'

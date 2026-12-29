@@ -365,6 +365,15 @@ func (f *Finder) check(ctx context.Context, q Query, c *candidate) {
 	if c.Pieces > 1 && !countsPieces(c.Quote+" "+found.text, c.Pieces) {
 		c.Pieces = 0
 	}
+	c.PieceGrams, c.Pieces = boundWeights(c.weighingText(found.text, numbers), c.PackGrams, c.PieceGrams, c.Pieces)
+}
+
+func (c candidate) weighingText(pageText string, pageNumbers []foundNumber) string {
+	printed := func(grams float64) bool { return grams > 0 && hasNumber(pageNumbers, grams) }
+	if printed(c.PackGrams) || printed(c.PieceGrams) {
+		return pageText
+	}
+	return c.Quote
 }
 
 func printedWeights(c candidate, pageNumbers []foundNumber) (pack, piece, pieces float64) {

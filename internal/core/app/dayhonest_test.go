@@ -83,6 +83,7 @@ func TestLateDataRewritesAPastDayReport(t *testing.T) {
 	w.atLocalNoon(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
+	unlockedAt(t, w.a, now)
 	date := w.a.dayAt(ctx, testChatID, w.loc, now, now).Date
 	yesterday := w.on(date, 0, 0).AddDate(0, 0, -1).Format("2006-01-02")
 	if err := w.a.createDayReport(ctx, w.p, w.loc, w.on(yesterday, 22, 0).UTC(), yesterday); err != nil {
@@ -143,6 +144,7 @@ func TestADayWithASentReportKeepsItsRating(t *testing.T) {
 	w.atLocalNoon(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
+	unlockedAt(t, w.a, now)
 	date := w.a.dayAt(ctx, testChatID, w.loc, now, now).Date
 	yesterday := w.on(date, 0, 0).AddDate(0, 0, -1).Format("2006-01-02")
 	if view, err := w.a.DayReport(ctx, testChatID, yesterday); err != nil || view.Sent != nil {

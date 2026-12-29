@@ -37,3 +37,12 @@ func TestTheRestOfTheDayIsCounted(t *testing.T) {
 		t.Errorf("за прошедший день: %s", got)
 	}
 }
+
+func TestTheDayShowsItsDietScore(t *testing.T) {
+	_, s := wellnessTools(t, map[string]string{
+		"GET /api/v1/records/meal": `[{"id":"8a787390-0000-4000-8000-000000000000","kind":"meal","date":"2026-12-13","at":"2026-12-13T07:00:00Z","data":{"title":"Обед","items":[{"name":"борщ","grams":300,"per100":{"kcal":50,"protein":3,"fat":2,"carbs":5}}]}}]`,
+		"GET /api/v1/nutrition/overview": `{"from":"2026-12-13","to":"2026-12-13","logged_days":1,"targets":{"values":{"kcal":2000}},"score":83,
+			"score_parts":[{"title":"Калории","points":20,"max":20},{"title":"Клетчатка","points":11,"max":20,"note":"15 г из 28"}]}`,
+	})
+	contains(t, used(t, s, "meals_of_day", `{"date":"вчера"}`), "Оценка рациона этого дня по записанному: 83 из 100: Калории 20 из 20; Клетчатка 11 из 20 (15 г из 28).")
+}

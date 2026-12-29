@@ -48,7 +48,7 @@ func TestSportOverviewNamesDatesTimesAndWeights(t *testing.T) {
 		"GET /api/v1/records/workout": `[{"id":"1a2b3c4d-0000-4000-8000-000000000000","date":"2026-12-14","data":{"title":"Бицепс","status":"confirmed","started_at":"2026-12-14T04:45:00Z","ended_at":"2026-12-14T05:21:00Z",
 			"groups":[{"name":"Бицепс","sets":6,"exercises":[{"name":"Молотки","sets":2,"weight":14,"reps":12}]},{"name":"Квадрицепс","skipped":true}],"calories":210}}]`,
 	})
-	contains(t, used(t, s, "sport_overview", `{}`), "Грудь: Грудь 6 (Жим лёжа)", "Следующая: 15.12 (вт) — Грудь", "Бицепс 6 из 6",
+	contains(t, used(t, s, "sport_overview", `{}`), "Грудь: Грудь 6 (Жим лёжа)", "Следующая: 15.12 (вт) — Грудь", "- 14.12: не по дням программы; сверх: Бицепс 6",
 		"#1a2b3c4d 14.12 (пн) 09:45–10:21 Бицепс [записано]: Бицепс 6; Молотки 2 подх. 14 кг × 12. Не делал: Квадрицепс. 210 ккал", "Молотки (Бицепс): 14.12 (пн), 14 кг × 12, 2 подх.")
 }
 
@@ -135,4 +135,14 @@ func TestResearchReadsPubMed(t *testing.T) {
 	if _, err := NewResearch(srv.URL).Find(context.Background(), "белок"); err == nil {
 		t.Error("a Russian query went to PubMed")
 	}
+}
+
+func TestAPartDayIsShownAndKeptOutOfTheAverage(t *testing.T) {
+	_, s := wellnessTools(t, map[string]string{
+		"GET /api/v1/nutrition/overview": `{"from":"2026-12-12","to":"2026-12-14","logged_days":1,"targets":{"values":{"kcal":2000}},
+			"days":[{"date":"2026-12-12","total":{"kcal":1900}},{"date":"2026-12-13","total":{"kcal":500},"partial":true},{"date":"2026-12-14","total":{"kcal":900},"partial":true}],
+			"nutrients":[{"key":"kcal","title":"Калории","unit":"ккал","average":1900,"target":2000,"status":"ok","known":1}]}`,
+		"GET /api/v1/records/meal": `[]`,
+	})
+	contains(t, used(t, s, "nutrition_overview", `{"days":3}`), "дней с записями: 3 из 3", "Неполные дни, в среднее не входят: 13.12 (вс) — 500 ккал, записано мало; 14.12 (пн) — 900 ккал, день ещё идёт", "В среднем за полный день")
 }

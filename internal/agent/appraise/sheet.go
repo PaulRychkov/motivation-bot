@@ -18,18 +18,26 @@ const (
 var directionWords = map[Direction]string{Lower: "должно стать меньше", Higher: "должно стать больше"}
 
 type Told struct {
-	Grams    float64
-	ML       float64
-	Poured   float64
-	Kcal     float64
-	Kcal100  float64
-	Nutrient portion.StatedNutrient
-	From     string
+	Grams   float64
+	ML      float64
+	Poured  float64
+	Kcal    float64
+	Kcal100 float64
+	Named   []portion.StatedNutrient
+	From    string
+	Partial bool
+	Phrase  string
 }
 
-func ToldIn(tables *portion.Tables, line portion.Line) Told {
-	a, poured := tables.AmountOf(line)
-	return Told{Grams: a.Grams, ML: a.ML, Poured: poured, Kcal: a.Kcal, Kcal100: a.Kcal100, Nutrient: a.Nutrient}
+func (t Told) silent() bool {
+	return t.Grams == 0 && t.ML == 0 && t.Poured == 0 && t.Kcal == 0 && t.Kcal100 == 0 && len(t.Named) == 0 && t.From == ""
+}
+
+func (t Told) Weight() float64 {
+	if t.Grams > 0 {
+		return t.Grams
+	}
+	return t.Poured
 }
 
 type Before struct {
@@ -39,31 +47,36 @@ type Before struct {
 }
 
 type Row struct {
-	Name  string
-	Said  string
-	Brand string
-	Flags []string
-	Facts []string
-	Told  Told
-	Low   float64
-	High  float64
-	Web   bool
-	Was   *Before
-	Want  Direction
+	Name   string
+	Said   string
+	Brand  string
+	Flags  []string
+	Facts  []string
+	Told   Told
+	Packed bool
+	Most   float64
+	Low    float64
+	High   float64
+	Web    bool
+	Was    *Before
+	Want   Direction
 
 	Recipe *models.Appraisal
+	Part   *Part
 }
 
 func (r Row) Recalled(known models.Appraisal, sameWords bool) (models.Appraisal, bool) {
 	if r.Low > 0 || r.Told.Kcal > 0 || r.Told.Kcal100 > 0 {
 		return known, false
 	}
-	if r.Told == (Told{}) {
+	if r.Told.silent() || r.Told.Partial {
 		return known, sameWords
 	}
-	p := r.Told.kept(Portion{Appraisal: known})
-	return p.Appraisal, p.Weighed || p.of(r.Told.Nutrient.Key) > 0
+	p := r.Told.kept(Portion{Appraisal: known}, r.weighedByNutrient())
+	return p.Appraisal, p.Weighed || r.weighedByNutrient() && len(r.Told.Named) > 0 && p.of(r.Told.Named[0].Key) > 0
 }
+
+func (r Row) weighedByNutrient() bool { return r.Was == nil && !r.Packed }
 
 type Sheet struct {
 	Earlier string
@@ -76,6 +89,7 @@ type Sheet struct {
 type Portion struct {
 	models.Appraisal
 	Plain string
+	Eaten float64
 }
 
 func (p Portion) total() float64 { return p.Grams * p.Kcal / 100 }
@@ -143,8 +157,14 @@ func (t Told) text() []string {
 	case t.ML > 0:
 		out = append(out, fmt.Sprintf("он назвал объём: %.0f мл, это %.0f г", t.ML, t.Poured))
 	}
-	if t.Nutrient.Grams > 0 {
-		out = append(out, fmt.Sprintf("он назвал %.0f г %s", t.Nutrient.Grams, t.Nutrient.Word))
+	if t.Partial && len(out) > 0 {
+		out[0] += "; всё ли это съедено, реши по его словам и поставь съеденную долю в eaten"
+	}
+	if t.Phrase != "" {
+		out = append(out, "этот вес он назвал так: «"+t.Phrase+"»")
+	}
+	for _, n := range t.Named {
+		out = append(out, fmt.Sprintf("он назвал %.0f г %s", n.Grams, n.Word))
 	}
 	return out
 }
@@ -178,6 +198,9 @@ func (r Row) text() string {
 		if word, known := directionWords[r.Want]; known {
 			b.WriteString("\n   он сказал: " + word)
 		}
+	}
+	if r.Part != nil {
+		b.WriteString(r.Part.text())
 	}
 	if r.Recipe != nil {
 		fmt.Fprintf(&b, "\n   факт: состав известен, %.0f ккал на 100 г: оцени только порцию", r.Recipe.Kcal)

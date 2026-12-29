@@ -279,11 +279,14 @@ func (t *turn) deliver(ctx context.Context) (string, error) {
 			return "", ErrStale
 		}
 		if closing > 0 || held > revisionsMost || i >= t.engine.maxIter()-1 || t.engine.lowOnTime(ctx) {
-			closing++
 			t.choice = choiceNone
-			if closing == 1 {
+			if closing == 0 {
 				t.msgs = append(t.msgs, openrouter.Message{Role: "system", Content: closingNote})
+				if held > revisionsMost {
+					closing++
+				}
 			}
+			closing++
 		}
 		resp, err := t.think(ctx, i)
 		if closing > 0 && errors.Is(err, context.DeadlineExceeded) {

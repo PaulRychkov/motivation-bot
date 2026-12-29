@@ -1,11 +1,11 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { Api } from '../api'
 import { useBack } from '../back'
 import type { Density } from '../model/turns'
 import { applyEvent } from '../timeline'
-import type { Message } from '../types'
 import { useDraft } from './useDraft'
 import { useFeeds } from './useFeeds'
+import { useOutbox } from './useOutbox'
 import { useUnread } from './useUnread'
 
 export const dialog = 'dialog'
@@ -22,14 +22,26 @@ export function useChat(api: Api, onDenied: () => void) {
   const feeds = useFeeds(api, onDenied, current)
   const unread = useUnread(feeds.threads, current)
   const draft = useDraft(api)
-  const { loadThread, failed, setFeeds, setWaiting, setProblem } = feeds
+  const { loadThread, loadFailed, failed, setFeeds, setProblem } = feeds
+  const delivered = useCallback(() => setProblem(''), [setProblem])
+  const outbox = useOutbox({ api, feed: feeds.feeds[dialog], failed, delivered })
+
+  const answered = draft.reply ? feeds.feeds[dialog]?.messages[draft.reply.id] : undefined
+  const { setReply } = draft
+  useEffect(() => {
+    if (answered?.deleted_at) setReply(null)
+  }, [answered?.deleted_at, setReply])
 
   const open = useCallback(
     (id: string) => {
       setCurrent(id)
-      loadThread(id).then(() => setProblem(''), failed)
+      setProblem('')
+      loadThread(id).then(
+        () => setProblem(''),
+        (e) => loadFailed(id, e),
+      )
     },
-    [loadThread, failed, setProblem],
+    [loadThread, loadFailed, setProblem],
   )
   useBack(current !== dialog, () => open(dialog))
 
@@ -38,29 +50,12 @@ export function useChat(api: Api, onDenied: () => void) {
     setDensity(next)
   }, [])
 
-  const send = useCallback(
-    async (text: string, attachments: string[]) => {
-      const now = new Date().toISOString()
-      const own: Message = { id: `waiting-${now}`, role: 'user', content: text, origin: 'dialog', run_id: null, attachments, created_at: now }
-      setWaiting((old) => [...old, own])
-      try {
-        await api.send(text, attachments)
-        setProblem('')
-        return true
-      } catch (e) {
-        setWaiting((old) => old.filter((w) => w.id !== own.id))
-        failed(e)
-        return false
-      }
-    },
-    [api, failed, setProblem, setWaiting],
-  )
   const openForm = useCallback(
     async (kind: 'meal' | 'workout') => {
       await api.openForm(kind).then(() => setProblem(''), failed)
-      await loadThread(dialog).catch(failed)
+      await loadThread(dialog).catch((e) => loadFailed(dialog, e))
     },
-    [api, failed, loadThread, setProblem],
+    [api, failed, loadFailed, loadThread, setProblem],
   )
   const press = useCallback(
     async (form: string, act: string) => {
@@ -72,5 +67,5 @@ export function useChat(api: Api, onDenied: () => void) {
     [api, failed, setFeeds, setProblem],
   )
 
-  return { ...feeds, ...unread, draft, current, open, density, chooseDensity, send, openForm, press }
+  return { ...feeds, ...unread, ...outbox, draft, current, open, density, chooseDensity, openForm, press }
 }

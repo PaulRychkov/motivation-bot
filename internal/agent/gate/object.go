@@ -16,7 +16,7 @@ const (
 	objectTries  = 2
 	temperature  = 0.0
 	onlyObject   = "Прошлый ответ не разобран. Верни только один JSON-объект по схеме, без текста вокруг."
-	answerTokens = 4000
+	answerTokens = 8000
 )
 
 var errNoObject = errors.New("в ответе модели нет JSON")
@@ -32,7 +32,7 @@ func decode(text string, into any) error {
 	return nil
 }
 
-func askObject[T any](ctx context.Context, ask Ask, model, purpose, system, user string) (T, error) {
+func askObject[T interface{ check() error }](ctx context.Context, ask Ask, model, purpose, system, user string) (T, error) {
 	var out T
 	msgs := []openrouter.Message{{Role: "system", Content: system}, {Role: "user", Content: user}}
 	var failure error
@@ -47,6 +47,9 @@ func askObject[T any](ctx context.Context, ask Ask, model, purpose, system, user
 		}
 		var parsed T
 		if failure = decode(text, &parsed); failure == nil {
+			failure = parsed.check()
+		}
+		if failure == nil {
 			return parsed, nil
 		}
 		if strings.TrimSpace(resp.Content) != "" {

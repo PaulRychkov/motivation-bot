@@ -25,6 +25,14 @@ const (
 	wateryApart        = 0.07
 )
 
+type DensityKind string
+
+const (
+	KindBulk   DensityKind = "bulk"
+	KindSolid  DensityKind = "solid"
+	KindLiquid DensityKind = "liquid"
+)
+
 type DensityRow struct {
 	NameRU     string
 	NameEN     string
@@ -229,14 +237,6 @@ func unitAmong(tokens []string) Unit {
 	return first
 }
 
-func ParseUnit(text string) Unit {
-	lower := strings.ToLower(strings.TrimSpace(text))
-	if u, ok := unitAliases[lower]; ok {
-		return u
-	}
-	return unitAmong(words(spokenSpoons(lower)))
-}
-
 func spokenSpoons(text string) string {
 	for _, abbreviation := range spoonAbbreviations {
 		text = abbreviation.pattern.ReplaceAllString(text, abbreviation.replacement)
@@ -303,55 +303,4 @@ func (t *Tables) UnitGrams(names []string, u Unit) (float64, bool) {
 		}
 	}
 	return best, bestScore > 0
-}
-
-type ReferenceRow struct {
-	Kind      string
-	NameRU    string
-	NameEN    string
-	Dimension string
-	TypicalMM float64
-	MinMM     float64
-	MaxMM     float64
-	Source    string
-	phrases   [][]string
-}
-
-func (r ReferenceRow) Fixed() bool { return r.MinMM == r.MaxMM }
-
-func (t *Tables) readReferences(text string) error {
-	rows, err := parseTable(text)
-	if err != nil {
-		return err
-	}
-	for _, r := range rows {
-		row := ReferenceRow{Kind: r["kind"], NameRU: r["name_ru"], NameEN: r["name_en"], Dimension: r["dimension"], Source: r["source"], phrases: r.phrases()}
-		var errs [3]error
-		row.TypicalMM, errs[0] = r.number("typical_mm")
-		row.MinMM, errs[1] = r.number("min_mm")
-		row.MaxMM, errs[2] = r.number("max_mm")
-		for _, err := range errs {
-			if err != nil {
-				return err
-			}
-		}
-		t.References = append(t.References, row)
-	}
-	return nil
-}
-
-func (t *Tables) ReferenceBounds(kind, what, dimension string) (ReferenceRow, bool) {
-	query := contentWords(what)
-	var best ReferenceRow
-	found := false
-	bestScore := -1.0
-	for _, r := range t.References {
-		if r.Kind != kind || (dimension != "" && r.Dimension != dimension) {
-			continue
-		}
-		if score := nameScore(query, r.phrases); score > bestScore {
-			best, bestScore, found = r, score, true
-		}
-	}
-	return best, found
 }

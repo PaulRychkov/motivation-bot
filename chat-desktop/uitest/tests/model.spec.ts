@@ -1,13 +1,15 @@
 import { expect, test } from '@playwright/test'
 import { plural, ruDates, stepsWord, took } from '../../frontend/src/format'
 import { journalDays } from '../../frontend/src/model/journal'
+import { again, outgoing, revive, settle } from '../../frontend/src/model/outbox'
+import { copyableText, previewOf } from '../../frontend/src/model/reply'
 import { labelled } from '../../frontend/src/model/readable'
 import { reportView } from '../../frontend/src/model/report'
 import { stepRow, stepTitle } from '../../frontend/src/model/steps'
 import { clampBlocks, glueUnits, parseBlocks, plainText } from '../../frontend/src/model/text'
 import { threadRow } from '../../frontend/src/model/threads'
 import { runTitle, turnView, visibleRows } from '../../frontend/src/model/turns'
-import type { Run, Step, Thread } from '../../frontend/src/types'
+import type { Message, Run, Step, Thread } from '../../frontend/src/types'
 
 const at = (minutes: number) => new Date(Date.parse('2026-12-15T12:00:00Z') - minutes * 60_000).toISOString()
 
@@ -283,4 +285,72 @@ test('a thread row says what happened last without ids or json', () => {
   expect(row.running).toBe(true)
   expect(row.unread).toBe(true)
   expect(threadRow({ ...thread, last_title: undefined, last_status: undefined }, false).line).toBe('Что бот видит')
+})
+
+const said = (id: string, content: string, minutes: number, more: Partial<Message> = {}): Message => ({
+  id,
+  role: 'user',
+  content,
+  origin: 'dialog',
+  run_id: null,
+  attachments: null,
+  created_at: at(minutes),
+  ...more,
+})
+
+const sentAt = (minutes: number, content = 'да', held: Message[] = []) => ({ ...outgoing(content, [], null, held, new Date(at(minutes))), sentAt: at(minutes) })
+
+test('each sent copy takes its own message, equal texts are not mixed up', () => {
+  const first = sentAt(2)
+  const second = sentAt(1.9)
+  const one = settle([first, second], [said('m1', 'да', 1.95)])
+  expect(one.map((c) => c.id)).toEqual([second.id])
+  expect(settle(one, [said('m1', 'да', 1.95)])).toBe(one)
+  expect(settle(one, [said('m1', 'да', 1.95), said('m2', 'да', 1.8)])).toEqual([])
+})
+
+test('an older message with the same text never swallows a new copy', () => {
+  const old = said('m0', 'да', 1)
+  const fresh = sentAt(0.9, 'да', [old])
+  expect(settle([fresh], [old])).toEqual([fresh])
+  const before = sentAt(1)
+  expect(settle([before], [said('m1', 'да', 10)])).toEqual([before])
+})
+
+test('a copy matches by photos and by the message it answers', () => {
+  const copy = { ...sentAt(1, ''), attachments: ['a', 'b'], replyTo: 'q1' }
+  expect(settle([copy], [said('m1', '', 0.9, { attachments: ['a'] })])).toEqual([copy])
+  expect(settle([copy], [said('m2', '', 0.9, { attachments: ['a', 'b'], reply_to_id: 'q2' })])).toEqual([copy])
+  expect(settle([copy], [said('m3', '', 0.9, { attachments: ['a', 'b'], reply_to_id: 'q1' })])).toEqual([])
+  expect(settle([copy], [said('m4', '', 0.9, { attachments: ['a', 'b'] })])).toEqual([])
+})
+
+test('the accepted copy is settled before the failed one', () => {
+  const lost = { ...outgoing('да', [], null, [], new Date(at(2))), failed: true }
+  const accepted = sentAt(1.9)
+  expect(settle([lost, accepted], [said('m1', 'да', 1.8)]).map((c) => c.id)).toEqual([lost.id])
+})
+
+test('after a reload an unanswered copy is unsent and a long accepted one is gone', () => {
+  const cut = outgoing('да', [], null, [], new Date(at(1)))
+  const recent = sentAt(1)
+  const stale = sentAt(30)
+  const kept = revive([cut, recent, stale], Date.parse(at(0)))
+  expect(kept.map((c) => [c.id, c.failed])).toEqual([
+    [cut.id, true],
+    [recent.id, false],
+  ])
+  const retried = again(kept[0], [said('m1', 'да', 0.5)], new Date(at(0)))
+  expect(retried.failed).toBe(false)
+  expect(settle([retried], [said('m1', 'да', 0.5)])).toEqual([retried])
+})
+
+test('a reply preview names a card by its title, photos by a word and drops markdown', () => {
+  const card = { id: 'f', kind: 'meal', status: 'open' as const, text: 'Частые блюда', view: { kind: 'meal', title: 'Обед: что ты съел?', rows: null } }
+  expect(previewOf(said('m', 'Что делал?', 1, { role: 'assistant', form: card }))).toBe('Обед: что ты съел?')
+  expect(previewOf(said('m', '', 1, { attachments: ['a'] }))).toBe('Фото')
+  expect(previewOf(said('m', '**Итог** дня\n\n- раз', 1))).toBe('Итог дня\nраз')
+  expect(previewOf(said('m', '| Время | Задача |\n|---|---|', 1))).toBe('Время · Задача')
+  expect(copyableText(said('m', '## Итог: **3 из 5**, `/day`', 1, { role: 'assistant' }))).toBe('Итог: 3 из 5, /day')
+  expect(copyableText(said('m', '**как есть**', 1))).toBe('**как есть**')
 })

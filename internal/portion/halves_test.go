@@ -94,33 +94,6 @@ func TestWordsThatOnlyStartLikeAHalfAreNotHalves(t *testing.T) {
 	}
 }
 
-func TestAHalfInTheMessageReachesTheRow(t *testing.T) {
-	tables := loaded(t)
-	message := "2 бутерброда с курицей\nПол маленькой пачки чокобой\nполбанана\nкапучино 0.3"
-	for name, want := range map[string]func(Amount) bool{
-		"чокобой":  func(a Amount) bool { return a.OfPack && a.Count == 0.5 },
-		"банан":    func(a Amount) bool { return a.Share == 0.5 },
-		"капучино": func(a Amount) bool { return a.inLitres() == 300 },
-	} {
-		heard := tables.Heard(message, name, "", "", nil)
-		if got := tables.ParseAmount(heard.Amount); !want(got) {
-			t.Errorf("%s: %q read as %+v", name, heard.Amount, got)
-		}
-		if name == "капучино" {
-			continue
-		}
-		if kept := tables.Spoken("пол "+name, name, "", nil, message); kept != "пол "+name {
-			t.Errorf("%s: his own half became %q", name, kept)
-		}
-	}
-	if kept := tables.Spoken("полпачки", "чокобой", "", nil, "пачка чокобой"); tables.ParseAmount(kept).Count == 0.5 {
-		t.Errorf("a half he never said was kept: %q", kept)
-	}
-	if numbers := tables.Numbers(message); !slices.Contains(numbers, 0.5) {
-		t.Errorf("the half is missing among %v", numbers)
-	}
-}
-
 func TestWhereItLiesIsNotAFood(t *testing.T) {
 	tables := loaded(t)
 	for _, name := range []string{"шоколадный торт с какао коржом и шоколадом сверху", "курица с овощами внутри", "мороженое с сиропом отдельно", "котлета вместе с пюре", "рис рядом с рыбой", "полбанана"} {

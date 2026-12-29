@@ -20,6 +20,7 @@ const (
 	kcalPerFat   = 9.0
 	leastSnack   = 100.0
 
+	dayScored  = "Оценка рациона этого дня по записанному: %s."
 	dayIsFull  = "Калории дня уже набраны (цель %.0f): доесть сверх этого не советуй, только чем заменить съеденное в другой день."
 	dayIsOver  = "Этот день прошёл, набрано %.0f %% цели (%.0f ккал): доесть за него уже нельзя, такого не советуй."
 	dayHasRoom = "До цели осталось %.0f ккал из %.0f, это не больше %.0f г углеводов или белка либо %.0f г жира: всё, что советуешь доесть сегодня, вместе укладывается в этот остаток."
@@ -154,7 +155,11 @@ func (w *Wellness) dayGoal(ctx context.Context, date string, eaten float64) stri
 	if w.read(ctx, "/nutrition/overview", url.Values{"from": {date}, "to": {date}}, &day) != nil || day.Targets.Values["kcal"] <= 0 {
 		return ""
 	}
-	return goalText(day.Targets.Values["kcal"], eaten, date < w.today().Format(isoDay))
+	out := goalText(day.Targets.Values["kcal"], eaten, date < w.today().Format(isoDay))
+	if score := scoreText(day.Score, day.Parts); score != "" {
+		out += "\n" + fmt.Sprintf(dayScored, score)
+	}
+	return out
 }
 
 func (w *Wellness) daysWithMeals(ctx context.Context, date string) (string, error) {

@@ -1,6 +1,7 @@
 package logic
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -113,5 +114,42 @@ func TestCompletedPlanEventCountsWithEventDay(t *testing.T) {
 	r := BuildDayReport(in)
 	if r.SportMinutes != 70 {
 		t.Errorf("зал по плану, отмеченный выполненным, — спорт: %d", r.SportMinutes)
+	}
+}
+
+func TestTheJournalTellsWhatKindOfActivityTheBandSaw(t *testing.T) {
+	start := time.Date(2026, 12, 14, 5, 0, 0, 0, time.UTC)
+	entries := BuildJournal(JournalInput{From: start.Add(-time.Hour), To: start.Add(2 * time.Hour), Health: []HealthSession{{Kind: PhoneWorkout, Exercise: "walking", Start: start, End: start.Add(time.Hour)}}})
+	if len(entries) != 1 || entries[0].Exercise != "walking" {
+		t.Errorf("entries %+v", entries)
+	}
+}
+
+func TestOverlappingSleepRecordsAreOneSleep(t *testing.T) {
+	at := func(clock string) time.Time {
+		moment, err := time.Parse("2006-01-02 15:04", "2026-12-13 "+clock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return moment
+	}
+	record := func(id, from, to string, stages ...[3]string) models.DeviceEvent {
+		var list []map[string]string
+		for _, s := range stages {
+			list = append(list, map[string]string{"start": at(s[0]).Format(time.RFC3339), "end": at(s[1]).Format(time.RFC3339), "stage": s[2]})
+		}
+		detail, _ := json.Marshal(map[string]any{"end": at(to).Format(time.RFC3339), "record_id": id, "stages": list})
+		return models.DeviceEvent{Kind: PhoneSleep, OccurredAt: at(from), Detail: detail}
+	}
+	got := HealthSessions([]models.DeviceEvent{
+		record("long", "03:00", "11:00", [3]string{"03:00", "04:00", "deep"}, [3]string{"04:00", "11:00", "light"}),
+		record("late", "09:00", "12:00", [3]string{"09:00", "12:00", "rem"}),
+		record("nap", "14:00", "15:00"),
+	})
+	if len(got) != 2 || !got[0].Start.Equal(at("03:00")) || !got[0].End.Equal(at("12:00")) {
+		t.Fatalf("sleeps %+v", got)
+	}
+	if line := sleepLine(got[0], time.UTC); line.Minutes != 540 || line.DeepMinutes != 60 || line.LightMinutes != 420 || line.RemMinutes != 60 {
+		t.Errorf("the night counts an hour twice: %+v", line)
 	}
 }

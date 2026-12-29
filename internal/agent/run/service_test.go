@@ -46,7 +46,11 @@ type script struct {
 	refuse   error
 }
 
-const approved = `{"done":true,"missing":""}`
+const approved = `{"asks":[{"what":"просьба","done":true}]}`
+
+func undone(what string) string {
+	return fmt.Sprintf(`{"asks":[{"what":%q,"by":"call","done":false}]}`, what)
+}
 
 var sheetRow = regexp.MustCompile(`(?m)^\d+\. `)
 
@@ -323,7 +327,7 @@ func TestTheDialogSeesTimesAndSendsOnlyTheAnswerThatPassed(t *testing.T) {
 	)
 	llm.judge = func(matter string) string {
 		if strings.HasSuffix(strings.TrimSpace(matter), "Во сколько был зал?") {
-			return `{"done":false,"missing":"Вопрос Павлу вместо ответа: время зала есть в журнале."}`
+			return undone("Вопрос Павлу вместо ответа: время зала есть в журнале.")
 		}
 		return approved
 	}

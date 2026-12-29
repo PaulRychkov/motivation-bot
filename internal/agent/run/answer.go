@@ -18,7 +18,6 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/agent/tools"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/transcript"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
-	"github.com/PaulRychkov/motivation-bot/internal/texts"
 )
 
 const (
@@ -30,14 +29,19 @@ const (
 	ordersRecalled  = 25
 	saidInAppraisal = 12
 	saidBefore      = 40 * time.Hour
+	repliesCompared = 6
 	sameTalk        = 30 * time.Minute
+	keptEnough      = 0.6
+	draftsRewritten = 1
+	draftsArgued    = 2
 
 	stillUnanswered = "[ответа на эти слова ещё не было]\n"
 	questionDraft   = "(вопрос кнопками) "
 	doneWord        = "готово"
 
-	cutShortText = "Довести это до конца не получилось. %s"
-	doneList     = " Сделано: %s."
+	notDoneText  = "Не вышло: %s."
+	doneList     = "Сделано: %s."
+	nothingReady = "Верного ответа на это у меня пока нет: ни один вариант не прошёл проверку по твоим данным."
 )
 
 var showing = map[string]bool{tools.ChoiceTool: true, "show_dishes": true, "show_workout_form": true}
@@ -49,6 +53,8 @@ type turn struct {
 	model   string
 	reply   reply
 	shown   bool
+	best    *gate.Ruling
+	held    int
 }
 
 func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
@@ -65,7 +71,7 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 	t := &turn{service: s, attempt: a, model: engine.Model}
 	t.keeper = &gate.Keeper{
 		Ask: t.ask, Model: s.Cfg.LLMCheckModel, Prompt: s.Prompts.Get("judge"),
-		Order: a.order, Dialog: transcript.Text(history, loc, dialogInGate), State: known.text, Before: calledBefore(recent),
+		Order: a.order, Dialog: transcript.Text(history, loc, dialogInGate), State: known.text, Before: calledBefore(recent), Replied: repliedIn(history),
 	}
 	src := s.dialogTools(t.scope(history, known), known.hours, engine.Model != s.Cfg.LLMHelperModel, a)
 	_, err := engine.RunHooked(ctx, src, s.conversation(ctx, a, history, recent, known), react.Hooks{
@@ -75,7 +81,7 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 	})
 	var unfulfilled *react.Unfulfilled
 	if errors.As(err, &unfulfilled) && ctx.Err() == nil {
-		return t.cutShort(unfulfilled.Reasons), nil
+		return t.cutShort(), nil
 	}
 	return t.reply, err
 }
@@ -90,6 +96,16 @@ func (s *Service) dialogBefore(ctx context.Context, a *attempt) []models.DialogM
 		history = []models.DialogMessage{{Role: models.RoleUser, Content: &asked, CreatedAt: a.order.CreatedAt}}
 	}
 	return history
+}
+
+func repliedIn(history []models.DialogMessage) []string {
+	var out []string
+	for _, m := range history {
+		if m.Role == models.RoleAssistant && m.DeletedAt == nil && m.Text() != "" {
+			out = append(out, m.Text())
+		}
+	}
+	return out[max(0, len(out)-repliesCompared):]
 }
 
 func saidIn(order models.Order) string { return strings.TrimSpace(strings.Join(order.Said, "\n")) }
@@ -145,7 +161,7 @@ func (t *turn) scope(history []models.DialogMessage, known knowledge) tools.Scop
 	return tools.Scope{
 		Core: s.Core, Tasks: s.TasksBase, ChatID: a.chatID, Channel: a.order.Channel, RunID: a.run.ID(), Order: a.order.ID,
 		Now: known.hours.now, Told: known.told, Today: known.day, Place: a.profile.Timezone, Log: s.Log,
-		Said: saidBy(history, asked), Asked: asked, JustBefore: saidJustBefore(history, a.order, known.told), Earlier: transcript.Text(saidShortlyBefore(history, a.order, known.told), known.at.Location(), saidInAppraisal),
+		Said: saidBy(history, asked), Asked: asked, JustBefore: saidJustBefore(history, a.order, known.told), Lately: saidLately(history, a.order, known.told), Earlier: transcript.Text(saidShortlyBefore(history, a.order, known.told), known.at.Location(), saidInAppraisal),
 		Attached: photosIn(history, a.order.Attachments), Recognized: func() string { return seenOnPhotos(a.order.Calls) },
 		Brands: s.Brands, Page: s.page(), Appraise: t.appraise, MayAsk: t.mayAsk,
 	}
@@ -183,6 +199,17 @@ func saidJustBefore(history []models.DialogMessage, order models.Order, told tim
 		return ""
 	}
 	return earlier[len(earlier)-1].Text()
+}
+
+func saidLately(history []models.DialogMessage, order models.Order, told time.Time) string {
+	earlier := saidShortlyBefore(history, order, told)
+	var out []string
+	for i, next := len(earlier)-1, told; i >= 0 && next.Sub(earlier[i].CreatedAt) <= sameTalk; i-- {
+		next = earlier[i].CreatedAt
+		out = append(out, earlier[i].Text())
+	}
+	slices.Reverse(out)
+	return strings.Join(out, "\n")
 }
 
 func (t *turn) ask(ctx context.Context, purpose string, req openrouter.ChatRequest) (openrouter.Message, error) {
@@ -234,7 +261,7 @@ func (t *turn) take(ctx context.Context, step react.Step) {
 }
 
 func (t *turn) rule(ctx context.Context, draft string) (react.Ruling, error) {
-	text := transcript.Once(transcript.Strip(draft))
+	text := transcript.WithoutApology(transcript.Once(transcript.Strip(draft)), saidIn(t.attempt.order))
 	if saysDone(text) {
 		text = ""
 	}
@@ -249,27 +276,65 @@ func (t *turn) rule(ctx context.Context, draft string) (react.Ruling, error) {
 		t.reply.text, t.reply.permit = ruling.Text, ruling.Permit
 		return react.Ruling{Pass: true, Text: ruling.Text}, nil
 	}
+	if t.best == nil || better(ruling, *t.best) {
+		t.best = &ruling
+	}
+	if t.held++; t.settled(ruling) {
+		t.reply = t.cutShort()
+		return react.Ruling{Pass: true, Text: t.reply.text}, nil
+	}
 	if text != "" && !slices.Contains(t.attempt.order.Rejected, text) {
 		t.attempt.order.Rejected = append(t.attempt.order.Rejected, clipped(text, draftKept))
 	}
 	return react.Ruling{Note: gate.Note(ruling), Reasons: ruling.Reasons}, nil
 }
 
+func better(now, best gate.Ruling) bool {
+	if (now.Spare == "") != (best.Spare == "") {
+		return now.Spare != ""
+	}
+	if len(now.Missing) != len(best.Missing) {
+		return len(now.Missing) < len(best.Missing)
+	}
+	return now.Kept >= best.Kept
+}
+
+func (t *turn) settled(now gate.Ruling) bool {
+	if now.Untrue && now.Kept >= keptEnough && t.held > draftsRewritten {
+		return true
+	}
+	return t.best.Spare != "" && t.held > draftsArgued
+}
+
 func saysDone(text string) bool {
 	return strings.Trim(strings.ToLower(text), " .!…*\n") == doneWord
 }
 
-func (t *turn) cutShort(reasons []string) reply {
-	why := strings.TrimSpace(strings.Join(reasons, " "))
-	if why == "" {
-		why = timeRanOut
+func (t *turn) cutShort() reply {
+	best := gate.Ruling{}
+	if t.best != nil {
+		best = *t.best
 	}
-	text := fmt.Sprintf(cutShortText, texts.Capitalize(strings.TrimRight(why, ". "))+".")
-	if done := changes(t.attempt.order.Calls); len(done) > 0 {
-		text += fmt.Sprintf(doneList, strings.Join(done, ", "))
+	text := best.Spare
+	if text == "" {
+		text = t.undone(best.Missing)
 	}
 	passed := gate.Pass(t.attempt.order, text, heldNeed)
 	return reply{text: passed.Text, permit: passed.Permit, waiting: t.reply.waiting}
+}
+
+func (t *turn) undone(missing []string) string {
+	var parts []string
+	if len(missing) > 0 {
+		parts = append(parts, fmt.Sprintf(notDoneText, strings.Join(missing, "; ")))
+	}
+	if done := changes(t.attempt.order.Calls); len(done) > 0 {
+		parts = append(parts, fmt.Sprintf(doneList, strings.Join(done, ", ")))
+	}
+	if len(parts) == 0 {
+		return nothingReady
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 func changes(calls []models.ToolCall) []string {

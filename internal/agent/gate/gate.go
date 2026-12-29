@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
@@ -13,45 +14,44 @@ const (
 	PurposeJudge = "Проверяю, выполнена ли просьба"
 
 	inputShown  = 1200
-	outputShown = 6000
-	shownInAll  = 30000
-	beforeInAll = 9000
-	beforeShown = 1500
+	outputShown = 12000
+	shownInAll  = 60000
+	beforeInAll = 20000
+	beforeShown = 4000
 	quoteShown  = 500
 	saidShown   = 6
 
 	emptyReply  = "Ответа нет."
-	notDone     = "Просьба не выполнена."
 	fulfilled   = "просьба Павла выполнена"
 	nothingDone = "Инструменты не вызывались.\n"
 	failedMark  = " — НЕ ВЫПОЛНЕНО"
 	hiddenCalls = "(ещё вызовов раньше: %d)\n"
+
+	noticedTitle = "\n## Замечено программой\n"
 )
 
 type Keeper struct {
-	Ask    Ask
-	Model  string
-	Prompt string
-	Order  models.Order
-	Dialog string
-	State  string
-	Before []models.ToolCall
+	Ask     Ask
+	Model   string
+	Prompt  string
+	Order   models.Order
+	Dialog  string
+	State   string
+	Before  []models.ToolCall
+	Replied []string
 }
 
 type Ruling struct {
 	Permit  *models.Permit
 	Text    string
 	Reasons []string
+	Spare   string
+	Kept    float64
+	Untrue  bool
+	Missing []string
 }
 
 func (r Ruling) Passed() bool { return r.Permit != nil }
-
-type verdict struct {
-	Asks    string `json:"asks"`
-	False   string `json:"false"`
-	Done    bool   `json:"done"`
-	Missing string `json:"missing"`
-}
 
 func Pass(order models.Order, text, need string) Ruling {
 	text = strings.TrimSpace(text)
@@ -64,44 +64,32 @@ func (k *Keeper) Rule(ctx context.Context, calls []models.ToolCall, draft string
 	if draft == "" {
 		return Ruling{Reasons: []string{emptyReply}}, nil
 	}
-	if invented := inventedScore(draft, k.matter(calls, ""), strings.Join(k.Order.Said, "\n")); invented != "" {
-		return Ruling{Reasons: []string{invented}}, nil
-	}
-	missing, err := Weigh(ctx, k.Ask, k.Model, k.Prompt, k.matter(calls, draft))
+	got, err := Weigh(ctx, k.Ask, k.Model, k.Prompt, k.matter(calls, draft))
 	if err != nil {
 		return Ruling{}, fmt.Errorf("проверка ответа: %w", err)
 	}
-	if missing == "" {
-		return Pass(k.Order, draft, fulfilled), nil
-	}
-	return Ruling{Reasons: []string{missing}}, nil
+	return k.ruled(draft, got), nil
 }
 
-func Weigh(ctx context.Context, ask Ask, model, prompt, matter string) (missing string, err error) {
-	got, err := askObject[verdict](ctx, ask, model, PurposeJudge, prompt, matter)
-	if err != nil {
-		return "", err
+func (k *Keeper) ruled(draft string, got Weighed) Ruling {
+	reasons := got.Reasons()
+	if len(reasons) == 0 {
+		return Pass(k.Order, draft, fulfilled)
 	}
-	untrue := told(got.False)
-	if got.Done {
-		return untrue, nil
-	}
-	for _, reason := range []string{told(got.Missing), untrue} {
-		if reason != "" {
-			return reason, nil
+	spare, whole, cut := without(draft, slices.Concat(got.Extra, got.doubtful))
+	if len(got.Undone)+len(got.Unasked)+len(got.Baseless) == 0 {
+		if cut && whole {
+			return Pass(k.Order, spare, fulfilled)
 		}
+		return Pass(k.Order, draft, fulfilled)
 	}
-	return notDone, nil
-}
-
-var nothingTold = []string{"", "-", "—", "нет", "пусто", "none", "null", "false"}
-
-func told(remark string) string {
-	remark = strings.TrimSpace(remark)
-	if slices.Contains(nothingTold, strings.ToLower(strings.TrimRight(remark, "."))) {
-		return ""
+	if got.idle {
+		spare = ""
 	}
-	return remark
+	return Ruling{
+		Reasons: reasons, Spare: spare, Missing: got.missing, Untrue: len(got.Undone)+len(got.Unasked) == 0,
+		Kept: float64(utf8.RuneCountInString(spare)) / float64(utf8.RuneCountInString(draft)),
+	}
 }
 
 func (k *Keeper) matter(calls []models.ToolCall, draft string) string {
@@ -118,8 +106,25 @@ func (k *Keeper) matter(calls []models.ToolCall, draft string) string {
 	}
 	b.WriteString(strings.TrimSpace(strings.Join(said, "\n")) + "\n")
 	b.WriteString("\n## Что сделали инструменты после этих слов\n" + callsText(calls, shownInAll, outputShown))
+	if seen := k.noticed(draft, b.String()); len(seen) > 0 {
+		b.WriteString(noticedTitle + "- " + strings.Join(seen, "\n- ") + "\n")
+	}
 	b.WriteString("\n## Черновик ответа\n" + draft + "\n")
 	return b.String()
+}
+
+func (k *Keeper) noticed(draft, evidence string) []string {
+	var out []string
+	if said := echoOf(draft, k.Replied); said != "" {
+		out = append(out, fmt.Sprintf(echoNoted, clip(said, quoteShown)))
+	}
+	if score := unknownScore(draft, evidence); score != "" {
+		out = append(out, fmt.Sprintf(scoreNoted, score))
+	}
+	if word := alienWord(draft, evidence); word != "" {
+		out = append(out, fmt.Sprintf(alienNoted, word))
+	}
+	return out
 }
 
 func callsText(calls []models.ToolCall, inAll, each int) string {
@@ -148,6 +153,6 @@ func callsText(calls []models.ToolCall, inAll, each int) string {
 }
 
 func Note(r Ruling) string {
-	return "Черновик не отправлен. " + strings.Join(r.Reasons, " ") +
-		"\nИсправь именно это: не сделано дело — сделай его инструментом, неверны слова — исправь слова. Данные, о которых Павел сейчас не просил, не трогай. Напиши новый ответ целиком, о проверке Павлу не пиши."
+	return "Черновик не отправлен:\n- " + strings.Join(r.Reasons, "\n- ") +
+		"\nИсправь только названное, остальное сохрани: верные части ответа, данные, предупреждение и более безопасный вариант не выбрасывай. Не сделано дело — сделай его инструментом; число или вывод неверны — поставь верные из данных или источника, а вычеркни только то, чему нет замены; сделано лишнее — верни, как было. Данные, о которых Павел сейчас не просил, не трогай. Напиши новый ответ целиком, о проверке Павлу не пиши."
 }

@@ -1,10 +1,12 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -13,14 +15,12 @@ import (
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/appraise"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/brand"
-	"github.com/PaulRychkov/motivation-bot/internal/agent/printed"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 	"github.com/PaulRychkov/motivation-bot/internal/portion"
 )
 
 const (
 	brandLookupTimeout = 90 * time.Second
-	proteinWord        = "белка"
 	thousand           = 1000
 	derivedSpread      = 0.15
 	sameRecipe         = "состав как в записи %s"
@@ -29,6 +29,8 @@ const (
 	brandUnfinished    = "Поиск страницы «%s» не закончился, строка оценена без неё."
 	notMeasured        = "не записано: оценить порции сейчас не получилось (%w). Попробуй ещё раз тем же вызовом"
 )
+
+var phraseEnd = regexp.MustCompile(`[!?;\n]+|\.(?:\s|$)`)
 
 type foodRow struct {
 	item    models.MealItem
@@ -39,6 +41,13 @@ type foodRow struct {
 	want    appraise.Direction
 	settled bool
 	derived bool
+	exact   map[string]float64
+	part    *appraise.Part
+
+	before   *models.Appraisal
+	judged   bool
+	recalled string
+	borrowed string
 }
 
 func sourcePage(from string) string {
@@ -70,37 +79,100 @@ func (a foodArgs) stated() appraise.Told {
 }
 
 func (s Scope) heard(figure float64) bool {
-	said := strings.Join([]string{s.Asked, s.Earlier, s.Said}, "\n")
+	said := s.hisWords()
 	if s.Recognized != nil {
 		said += "\n" + s.Recognized()
 	}
-	named := printed.Of(said)
-	return named.Has(figure) || named.Has(figure/thousand)
+	return heardIn(said, figure)
 }
 
-func newRow(a foodArgs, heard func(float64) bool) (foodRow, error) {
+func (s Scope) hisWords() string {
+	return strings.Join([]string{s.Asked, s.Earlier, s.Said}, "\n")
+}
+
+func (s Scope) toldAbout() string {
+	said := []string{s.Asked, s.JustBefore, s.Earlier}
+	if s.Recognized != nil {
+		said = append(said, s.Recognized())
+	}
+	return strings.Join(said, "\n")
+}
+
+func (s Scope) measured(name, amount string) (appraise.Told, bool) {
+	tables, err := portion.DefaultTables()
+	if err != nil {
+		s.logger().Warn("таблицы порций", zap.Error(err))
+		return appraise.Told{}, false
+	}
+	said, poured, found := tables.Measured(portion.Line{Name: name, Amount: amount})
+	switch {
+	case !found || !tables.Quotes(amount, s.hisWords()):
+		return appraise.Told{}, false
+	case said.Grams > 0:
+		return appraise.Told{Grams: said.Grams}, true
+	}
+	return appraise.Told{ML: said.ML, Poured: poured}, true
+}
+
+func (s Scope) newRow(a foodArgs) (foodRow, error) {
 	name := strings.TrimSpace(a.Name)
 	if name == "" {
 		return foodRow{}, errors.New("у каждой еды нужен name")
 	}
-	if a.Grams < 0 || a.Kcal < 0 || a.Protein < 0 {
+	if a.Grams < 0 || a.Kcal < 0 || a.Protein < 0 || a.Fat < 0 || a.Carbs < 0 {
 		return foodRow{}, fmt.Errorf("%s: числа не бывают отрицательными", name)
 	}
 	row := foodRow{
 		item: models.MealItem{Name: name, English: a.English, Brand: strings.TrimSpace(a.Brand), Amount: strings.TrimSpace(a.Amount), Cafe: a.Cafe},
-		told: a.stated(), derived: a.Grams > 0 && !heard(a.Grams),
+		told: a.stated(), derived: a.Grams > 0 && !s.heard(a.Grams),
 	}
-	if a.Protein > 0 {
-		row.told.Nutrient = portion.StatedNutrient{Key: portion.Protein, Grams: a.Protein, Word: proteinWord}
+	if told, found := s.measured(name, row.item.Amount); found && a.Grams == 0 {
+		row.told.Grams, row.told.ML, row.told.Poured = told.Grams, told.ML, told.Poured
 	}
+	row.exact = s.named(a)
+	row.told.Named = nutrientsOf(row.exact)
+	only := onlyMeasure(row.item.Amount)
+	row.told.Partial = !only && s.saidWeight(row.told)
+	row.told.Phrase = s.phraseWith(row.told)
 	var err error
 	if row.recipe, err = a.composition(); err != nil {
 		return row, err
 	}
-	if row.recipe != nil && a.Grams > 0 {
-		row.settle(weighed(*row.recipe, a.Grams))
+	if row.recipe != nil && row.told.Weight() > 0 && only {
+		row.settle(weighed(*row.recipe, row.told.Weight()))
 	}
 	return row, nil
+}
+
+func onlyMeasure(amount string) bool {
+	tables, err := portion.DefaultTables()
+	return err != nil || tables.OnlyMeasure(amount)
+}
+
+func (s Scope) saidWeight(told appraise.Told) bool {
+	figure := cmp.Or(told.Grams, told.ML)
+	return figure > 0 && s.heard(figure)
+}
+
+func (s Scope) phraseWith(told appraise.Told) string {
+	figure := cmp.Or(told.Grams, told.ML)
+	tables, err := portion.DefaultTables()
+	if figure <= 0 || err != nil {
+		return ""
+	}
+	for _, text := range []string{s.Asked, s.Earlier, s.Said} {
+		for _, phrase := range phraseEnd.Split(text, -1) {
+			numbers := tables.Numbers(phrase)
+			if slices.Contains(numbers, figure) || slices.Contains(numbers, figure/thousand) {
+				return strings.TrimSpace(phrase)
+			}
+		}
+	}
+	return ""
+}
+
+func compositionOf(a models.Appraisal) *models.Appraisal {
+	return &models.Appraisal{Kcal: a.Kcal, Protein: a.Protein, Fat: a.Fat, Carbs: a.Carbs, Fiber: a.Fiber, Why: a.Why, Source: a.Source}
 }
 
 func weighed(recipe models.Appraisal, grams float64) models.Appraisal {
@@ -112,16 +184,48 @@ func (r *foodRow) settle(as models.Appraisal) {
 	if as.Weighed && r.derived {
 		as.Weighed, as.Low, as.High = false, as.Grams*(1-derivedSpread), as.Grams*(1+derivedSpread)
 	}
-	r.item.Appraisal, r.settled = &as, true
+	r.item.Appraisal, r.settled, r.judged = &as, true, true
 }
 
 func (r *foodRow) sheetRow() appraise.Row {
+	pieceFact, most := r.unprintedPiece()
 	out := appraise.Row{
-		Name: r.item.Name, Said: r.item.Amount, Brand: r.item.Brand, Flags: r.item.Flags, Told: r.told, Recipe: r.recipe, Was: r.was, Want: r.want,
-		Facts: facts(labelFact(r.item.Label, r.item.Per100), knownFact(r.known), r.referenceFact()),
+		Name: r.item.Name, Said: r.item.Amount, Brand: r.item.Brand, Flags: r.item.Flags, Told: r.told, Recipe: r.recipe, Was: r.was, Want: r.want, Part: r.part,
+		Facts: facts(labelFact(r.item.Label, r.item.Per100), knownFact(r.known), r.referenceFact(), pieceFact), Most: most,
 	}
 	out.Web = r.recipe == nil && r.item.Label.Source == "" && r.known == nil && r.item.Brand != ""
+	out.Packed = r.item.Label.Pack > 0 || r.item.Label.Piece > 0
 	return out
+}
+
+const (
+	noPieceWeight = "веса одной штуки нигде не напечатано: оцени одну обычную штуку такого вида, вес упаковки и порцию из нескольких штук за штуку не принимай"
+	pieceSpread   = 3
+)
+
+func countedByPiece(a portion.Amount) bool {
+	return a.Count > 0 && !a.Bare && a.Unweighed() && a.Unit != portion.UnitPack
+}
+
+func (r *foodRow) unprintedPiece() (string, float64) {
+	label := r.item.Label
+	if r.item.Brand == "" && label.Source == "" || label.Piece > 0 || label.Pieces > 1 || r.told.Weight() > 0 || r.told.Kcal > 0 {
+		return "", 0
+	}
+	tables, err := portion.DefaultTables()
+	if err != nil {
+		return "", 0
+	}
+	counted := tables.ParseAmount(r.item.Amount)
+	if !countedByPiece(counted) {
+		return "", 0
+	}
+	for _, named := range []string{r.item.Name, label.Title} {
+		if piece, ok := tables.PieceWeight(named, r.item.Brand, counted.Unit); ok {
+			return noPieceWeight, counted.Count * piece * pieceSpread
+		}
+	}
+	return noPieceWeight, counted.Count * label.Pack
 }
 
 func (r *foodRow) referenceFact() string {
@@ -139,22 +243,38 @@ func (r *foodRow) referenceFact() string {
 	return fmt.Sprintf("справочник, «%s»: на 100 г %.0f ккал, Б %.1f, Ж %.1f, У %.1f", dish.NameRU, dish.Per100[portion.Kcal], dish.Per100[portion.Protein], dish.Per100[portion.Fat], dish.Per100[portion.Carbs])
 }
 
-func (r *foodRow) recall() bool {
+func (r *foodRow) recall(photos string) bool {
 	known := r.known
-	if r.was != nil || r.recipe != nil || known == nil || known.Appraisal == nil || !sameNotes(r.item.Flags, known.Flags) ||
+	if r.was != nil || r.recipe != nil || known == nil || known.Appraisal == nil || !sameNotes(r.item.Flags, known.Flags) || outsidePhysics(*known.Appraisal) ||
 		r.item.Label.Source != "" && !samePage(r.item.Label, known.Label) {
 		return false
 	}
-	recalled, ok := r.sheetRow().Recalled(*known.Appraisal, r.item.Amount != "" && sameText(r.item.Amount, known.Said))
+	recalled, ok := r.sheetRow().Recalled(*known.Appraisal, r.sameTelling(*known, photos))
 	if !ok {
 		return false
 	}
 	if math.Round(recalled.Grams) != math.Round(known.Appraisal.Grams) {
 		recalled.Why = fmt.Sprintf(sameRecipe, dayWords(known.Date))
 	}
-	r.item.Generic = known.Generic
+	r.item.Generic, r.recalled = known.Generic, known.Date
 	r.settle(recalled)
 	return true
+}
+
+func (r *foodRow) sameTelling(known models.KnownDish, photos string) bool {
+	if !sameText(r.item.Amount, known.Said) {
+		return false
+	}
+	return r.item.Amount != "" || !known.Weighed && !portion.Mentions(r.item.Name, portion.ContentWords(photos))
+}
+
+func (r *foodRow) borrow() {
+	known := r.known
+	if known == nil || known.Appraisal == nil || r.was != nil || r.part != nil || r.recipe != nil || r.item.Brand != "" || r.item.Label.Source != "" ||
+		!sameNotes(r.item.Flags, known.Flags) || outsidePhysics(*known.Appraisal) || !onlyMeasure(r.item.Amount) {
+		return
+	}
+	r.recipe, r.borrowed = compositionOf(*known.Appraisal), known.Date
 }
 
 func (s Scope) measure(ctx context.Context, rows []foodRow, want appraise.Direction) ([]string, error) {
@@ -165,25 +285,27 @@ func (s Scope) measure(ctx context.Context, rows []foodRow, want appraise.Direct
 		sheet.Photos = s.Recognized()
 	}
 	for i := range rows {
-		if rows[i].settled || rows[i].recall() {
+		if rows[i].settled || rows[i].recall(s.photos()) {
 			continue
 		}
+		rows[i].borrow()
 		asked = append(asked, i)
 		sheet.Rows = append(sheet.Rows, rows[i].sheetRow())
 	}
-	if len(asked) == 0 {
-		return notes, nil
-	}
-	portions, err := s.Appraise(ctx, sheet)
-	if err != nil {
-		return nil, fmt.Errorf(notMeasured, err)
-	}
-	for k, i := range asked {
-		if portions[k].Plain != "" && rows[i].item.Label.Source == "" {
-			rows[i].item.Generic = portions[k].Plain
+	if len(asked) > 0 {
+		portions, err := s.Appraise(ctx, sheet)
+		if err != nil {
+			return nil, fmt.Errorf(notMeasured, err)
 		}
-		rows[i].settle(portions[k].Appraisal)
+		for k, i := range asked {
+			if portions[k].Plain != "" && rows[i].item.Label.Source == "" {
+				rows[i].item.Generic = portions[k].Plain
+			}
+			rows[i].settle(portions[k].Appraisal)
+		}
 	}
+	notes = append(notes, keepNamed(rows)...)
+	s.attribute(rows)
 	return notes, nil
 }
 
@@ -255,7 +377,7 @@ func (s Scope) brandQuery(tables *portion.Tables, name, amount, mark string) (br
 	}
 	return brand.Query{
 		Brand: mark, Said: said, Product: strings.Join(append([]string{name}, size...), " "), Message: heard, Place: s.Place,
-		Counted:   counted.Count > 0 && !counted.Bare && counted.Unweighed() && counted.Unit != portion.UnitPack,
+		Counted:   countedByPiece(counted),
 		Unweighed: counted.Unweighed(),
 	}, len(size) > 0 || len(tables.SizeNames(name)) > 0
 }

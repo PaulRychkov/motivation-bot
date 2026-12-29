@@ -6,6 +6,7 @@ export interface Feed {
   runs: Record<string, Run>
   since: string | null
   more: boolean
+  stale?: string[]
 }
 
 export type Item = { at: string; message: Message; run?: undefined } | { at: string; run: Run; message?: undefined }
@@ -28,14 +29,16 @@ function wholeFrom(page: Page): string | null {
   return edges.length > 0 ? edges.reduce((a, b) => (Date.parse(a) > Date.parse(b) ? a : b)) : null
 }
 
+const without = <T>(held: Record<string, T>, ids: string[] = []) => Object.fromEntries(Object.entries(held).filter(([id]) => !ids.includes(id)))
+
 export function addPage(feed: Feed, page: Page, older: boolean): Feed {
   const edge = wholeFrom(page)
   const inside = (at: string) => edge === null || Date.parse(at) >= Date.parse(edge)
-  const messages = { ...feed.messages }
+  const messages = older ? { ...feed.messages } : without(feed.messages, feed.stale)
   const runs = { ...feed.runs }
   for (const m of page.messages) if (inside(m.created_at)) messages[m.id] = m
   for (const r of page.runs) if (inside(r.started_at)) runs[r.id] = mergeRun(runs[r.id], r)
-  if (!older && feed.since) return { ...feed, messages, runs }
+  if (!older && feed.since) return { ...feed, messages, runs, stale: undefined }
   return { messages, runs, since: edge, more: edge !== null }
 }
 

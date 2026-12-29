@@ -54,22 +54,6 @@ func oneOfMeasure(text string) (Unit, bool) {
 	return unitAmong(tokens), true
 }
 
-func (t *Tables) withMeasure(amount, fragment string) string {
-	own, said := t.ParseAmount(amount), t.ParseAmount(fragment)
-	if own.Stated() || own.Count == 0 || said.Count > 0 && said.Count != own.Count {
-		return amount
-	}
-	if slices.ContainsFunc(words(amount), func(word string) bool { _, known := knownUnit(word); return known }) {
-		return amount
-	}
-	for _, word := range words(fragment) {
-		if _, ok := partUnit(word); ok {
-			return amount + " " + word
-		}
-	}
-	return amount
-}
-
 func measureOfName(name string) (Unit, bool) {
 	tokens := words(name)
 	at := slices.IndexFunc(tokens, oneMeasure.MatchString)
@@ -113,46 +97,4 @@ func (t *Tables) partGrams(u Unit, group Group) (float64, bool) {
 		return 0, false
 	}
 	return t.Units[at].Amount, true
-}
-
-const sauceTitleWords = 2
-
-var plentyWord = regexp.MustCompile(`^(?:не)?(?:много|мало|чуть\p{L}*|капл\p{L}*|полит\p{L}*|налит\p{L}*)$`)
-
-func (t *Tables) TitleOfSauce(name string, others []string, messages ...string) string {
-	own := contentWords(name)
-	if len(own) == 0 || closeness(own[len(own)-1], sauceWord) == 0 {
-		return name
-	}
-	for _, message := range messages {
-		_, part := fragmentAbout(t.spokenText(message), name, "", others)
-		spans := spokenPattern.FindAllString(part, -1)
-		at := slices.IndexFunc(spans, func(span string) bool { return closeness(strings.ToLower(span), sauceWord) > 0 })
-		if at < 0 {
-			continue
-		}
-		title := name
-		for _, span := range spans[at+1 : min(len(spans), at+1+sauceTitleWords)] {
-			if !t.titles(span, others) {
-				break
-			}
-			title += " " + span
-		}
-		return title
-	}
-	return name
-}
-
-func (t *Tables) titles(span string, others []string) bool {
-	word := strings.ToLower(span)
-	if stopWords[word] || plentyWord.MatchString(word) || len([]rune(word)) < prefixLeast || figurePattern.MatchString(word) {
-		return false
-	}
-	if _, measure := knownUnit(word); measure || oneMeasure.MatchString(word) || len(t.ReadSizes([]string{word}).Rows) > 0 {
-		return false
-	}
-	if mods, _ := t.FindModifiers([]string{word}); len(mods) > 0 {
-		return false
-	}
-	return !spanLike(word, rivalsOf(nil, others))
 }

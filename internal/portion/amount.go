@@ -343,3 +343,7 @@ func (a Amount) inLitres() float64 {
 	}
 	return 0
 }
+
+func (a Amount) told() bool {
+	return a.Stated() || a.Count > 0 || a.OfPack || a.Share != whole || a.Sizing.Same || a.Sizing.Scale != whole || a.Kcal > 0 || a.Kcal100 > 0 || a.Nutrient.Grams > 0
+}

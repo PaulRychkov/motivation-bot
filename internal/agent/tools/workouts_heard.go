@@ -182,7 +182,7 @@ func (s Scope) dayGroups(ctx context.Context, date, record string) ([]tasksclien
 }
 
 func (s Scope) onlyHisFigures(ctx context.Context, date, record string, asked []groupArgs) error {
-	said := []string{s.Asked, s.JustBefore}
+	said := []string{s.Asked, s.JustBefore, s.Lately}
 	if s.Recognized != nil {
 		said = append(said, s.Recognized())
 	}

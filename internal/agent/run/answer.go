@@ -161,7 +161,7 @@ func (t *turn) scope(history []models.DialogMessage, known knowledge) tools.Scop
 	return tools.Scope{
 		Core: s.Core, Tasks: s.TasksBase, ChatID: a.chatID, Channel: a.order.Channel, RunID: a.run.ID(), Order: a.order.ID,
 		Now: known.hours.now, Told: known.told, Today: known.day, Place: a.profile.Timezone, Log: s.Log,
-		Said: saidBy(history, asked), Asked: asked, JustBefore: saidJustBefore(history, a.order, known.told), Earlier: transcript.Text(saidShortlyBefore(history, a.order, known.told), known.at.Location(), saidInAppraisal),
+		Said: saidBy(history, asked), Asked: asked, JustBefore: saidJustBefore(history, a.order, known.told), Lately: saidLately(history, a.order, known.told), Earlier: transcript.Text(saidShortlyBefore(history, a.order, known.told), known.at.Location(), saidInAppraisal),
 		Attached: photosIn(history, a.order.Attachments), Recognized: func() string { return seenOnPhotos(a.order.Calls) },
 		Brands: s.Brands, Page: s.page(), Appraise: t.appraise, MayAsk: t.mayAsk,
 	}
@@ -199,6 +199,17 @@ func saidJustBefore(history []models.DialogMessage, order models.Order, told tim
 		return ""
 	}
 	return earlier[len(earlier)-1].Text()
+}
+
+func saidLately(history []models.DialogMessage, order models.Order, told time.Time) string {
+	earlier := saidShortlyBefore(history, order, told)
+	var out []string
+	for i, next := len(earlier)-1, told; i >= 0 && next.Sub(earlier[i].CreatedAt) <= sameTalk; i-- {
+		next = earlier[i].CreatedAt
+		out = append(out, earlier[i].Text())
+	}
+	slices.Reverse(out)
+	return strings.Join(out, "\n")
 }
 
 func (t *turn) ask(ctx context.Context, purpose string, req openrouter.ChatRequest) (openrouter.Message, error) {

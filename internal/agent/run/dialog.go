@@ -106,7 +106,7 @@ func factKinds() []string {
 }
 
 func (s *Service) dialogTools(scope tools.Scope, at hours, delegates bool, a *attempt) tools.Source {
-	sources := append(s.dialogSources(scope.ChatID, at, scope.Asked, scope.JustBefore), s.Skills.Tools(), s.web(a.run, at), tools.NewEditTools(s.Core, scope.ChatID, nil),
+	sources := append(s.dialogSources(scope.ChatID, at, scope.Asked, scope.Lately), s.Skills.Tools(), s.web(a.run, at), tools.NewEditTools(s.Core, scope.ChatID, nil),
 		tools.NewPhotoTool(scope.Attached, func(ctx context.Context, id, question string) (string, error) {
 			return s.look(ctx, a.run, asking(photoQuestion, question), id)
 		}),

@@ -63,6 +63,9 @@ func (k *Keeper) Rule(ctx context.Context, calls []models.ToolCall, draft string
 	if draft == "" {
 		return Ruling{Reasons: []string{emptyReply}}, nil
 	}
+	if invented := inventedScore(draft, k.matter(calls, ""), strings.Join(k.Order.Said, "\n")); invented != "" {
+		return Ruling{Reasons: []string{invented}}, nil
+	}
 	got, err := askObject[verdict](ctx, k.Ask, k.Model, PurposeJudge, k.Prompt, k.matter(calls, draft))
 	if err != nil {
 		return Ruling{}, fmt.Errorf("проверка ответа: %w", err)

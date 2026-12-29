@@ -46,6 +46,7 @@ type foodArgs struct {
 
 type mealArgs struct {
 	Date  string     `json:"date"`
+	From  string     `json:"day_from"`
 	Time  string     `json:"time"`
 	Kind  string     `json:"kind"`
 	Title string     `json:"title"`
@@ -56,7 +57,7 @@ type mealArgs struct {
 
 func foodProps() map[string]any {
 	return map[string]any{
-		"name":    prop("string", "что это и как приготовлено, его словами: «рис отварной», «пирожок с капустой печёный»"),
+		"name":    prop("string", "что это и как приготовлено, его словами: «рис отварной», «пирожок с капустой печёный». Гарнир, мясо и соус с одной тарелки — отдельные строки; суп, салат, пирог — одна"),
 		"english": prop("string", "то же по-английски, коротко: для поиска витаминов в таблице продуктов"),
 		"amount":  prop("string", "его слова о количестве этой еды, дословно: «2 маленьких», «половина пачки»; не говорил — пусто"),
 		"grams":   prop("number", "вес порции в граммах (у напитка мл), только если он известен: Павел назвал его, он напечатан на съеденной упаковке или прямо считается из его слов и упаковки («1/6 от 380 г» — 63). Прикидка на глаз сюда не идёт, оставь пустым: порцию оценит инструмент"),
@@ -92,13 +93,14 @@ func (s Scope) addLogMeal(to *Static) {
 	to.Add("log_meal",
 		"Записать еду, которую съел Павел. Одна запись — один приём пищи или весь день. Каждая еда — отдельная строка, ничего из сказанного не пропускай и не добавляй. Известные числа (он назвал, этикетка, страница) передай точно; остальное инструмент сам найдёт в интернете, в прежних записях и оценит, вернёт строки с номерами, итог дня и остаток до цели. Меняешь уже записанное — edit_meal.",
 		obj(map[string]any{
-			"items": listOf(foodSchema(nil, "name"), "вся еда этой записи"),
-			"date":  prop("string", "день: YYYY-MM-DD, «сегодня», «вчера»; пусто — сегодня"),
-			"time":  prop("string", "когда ел, HH:MM, только если он назвал время"),
-			"kind":  enumProp([]string{"breakfast", "lunch", "dinner", "snack", wholeDay}, "приём пищи; day — рассказал сразу за весь день; пусто — по времени"),
-			"title": prop("string", "короткое название: «Гречка с курицей»"),
-			"photo": prop("string", "номер фото этой еды из метки сообщения, если оно есть"),
-			"again": prop("boolean", "true, если такая же еда за этот день уже записана и это ещё одна порция"),
+			"items":    listOf(foodSchema(nil, "name"), "вся еда этой записи"),
+			"date":     prop("string", "день, за который эта еда: YYYY-MM-DD, «сегодня», «вчера»; пусто — сегодня"),
+			"day_from": prop("string", dayFromAbout),
+			"time":     prop("string", "когда ел, HH:MM, только если он назвал время"),
+			"kind":     enumProp([]string{"breakfast", "lunch", "dinner", "snack", wholeDay}, "приём пищи; day — рассказал сразу за весь день; пусто — по времени"),
+			"title":    prop("string", "короткое название: «Гречка с курицей»"),
+			"photo":    prop("string", "номер фото этой еды из метки сообщения, если оно есть"),
+			"again":    prop("boolean", "true, если такая же еда за этот день уже записана и это ещё одна порция"),
 		}, "items"),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			var in mealArgs
@@ -144,6 +146,9 @@ func (s Scope) logMeal(ctx context.Context, in mealArgs, token string) (string, 
 	}
 	if report.Date, err = s.day(in.Date); err != nil {
 		return "", fmt.Errorf("date: %w", err)
+	}
+	if err = s.talkedDay(report.Date, in.From); err != nil {
+		return "", err
 	}
 	rows := make([]foodRow, len(in.Items))
 	for i, it := range in.Items {

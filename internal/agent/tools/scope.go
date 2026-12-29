@@ -46,6 +46,7 @@ type Scope struct {
 
 	Said       string
 	Asked      string
+	JustBefore string
 	Earlier    string
 	Attached   []string
 	Recognized func() string

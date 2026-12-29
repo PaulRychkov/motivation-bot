@@ -60,6 +60,7 @@ var argLabels = map[string]string{
 	"focus_minutes":          "Фокус, мин",
 	"free_ping_daily_budget": "Пингов в день",
 	"turn_off":               "Не присылать",
+	"day_from":               "День взят из слов",
 	"turn_on":                "Снова присылать",
 	"from":                   "С",
 	"goal":                   "Цель",

@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
-# Rolls the bot's core, agent, telegram and chat containers to the binaries next to this script.
+# Rolls the bot's core, agent, telegram and chat containers to the binaries next to this script; a service without one stays.
 # The running images are kept as <image>:pre-<version> and come back if a container fails to start.
 # Every image is the shared runtime plus the binary, so its depth stays the same however many releases there were.
 set -euo pipefail
 DIR=$(cd "$(dirname "$0")" && pwd)
 VER=$(cat "$DIR/VERSION")
 D="sudo -n docker"
-SVCS=(core-service agent-service telegram-service chat-service)
+SVCS=()
+for s in core-service agent-service telegram-service chat-service; do
+  if [ -f "$DIR/$s" ]; then SVCS+=("$s"); fi
+done
+if [ ${#SVCS[@]} -eq 0 ]; then echo "no binaries next to the script; nothing changed"; exit 1; fi
 KEPT_IMAGES=5
 
 wd=$($D inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' bot-core-service)
@@ -79,7 +83,11 @@ replaced || bad=" previous-image"
 for s in "${SVCS[@]}"; do
   st=$($D inspect -f '{{.State.Status}} restarts={{.RestartCount}}' "bot-$s" 2>/dev/null) || st=missing
   echo "bot-$s: $st"
-  case "$st" in "running restarts=0") ;; *) bad="$bad $s" ;; esac
+  case "$s $st" in
+    *" running restarts=0") ;;
+    "telegram-service running"*|"telegram-service restarting"*) echo "Telegram does not answer yet, the service keeps trying" ;;
+    *) bad="$bad $s" ;;
+  esac
 done
 if [ -n "$bad" ]; then
   echo "not healthy:$bad, rolling back"
@@ -88,6 +96,13 @@ if [ -n "$bad" ]; then
   for s in "${SVCS[@]}"; do
     if [ -n "${FIRST[$s]:-}" ]; then $D rm -f "bot-$s" >/dev/null; continue; fi
     img=${IMG[$s]}; $D tag "${img%:*}:pre-$VER" "$img"; kept+=("$s")
+    if [ "$s" = core-service ]; then
+      ctx=$(mktemp -d)
+      cp -r "$DIR/migrations" "$ctx/"
+      printf 'FROM %s\nCOPY migrations /app/migrations\n' "${img%:*}:pre-$VER" > "$ctx/Dockerfile"
+      $D build -q -t "$img" "$ctx" >/dev/null
+      rm -rf "$ctx"
+    fi
   done
   if [ -f "$wd/docker-compose.yml.pre-$VER" ]; then cp "$wd/docker-compose.yml.pre-$VER" "$wd/docker-compose.yml"; fi
   SVCS=("${kept[@]}")

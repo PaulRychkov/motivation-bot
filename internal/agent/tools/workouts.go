@@ -41,6 +41,7 @@ type groupArgs struct {
 type workoutArgs struct {
 	Workout string      `json:"workout"`
 	Date    string      `json:"date"`
+	From    string      `json:"day_from"`
 	Started string      `json:"started"`
 	Ended   string      `json:"ended"`
 	Title   string      `json:"title"`
@@ -82,13 +83,14 @@ func (s Scope) addSaveWorkout(to *Static) {
 	to.Add("save_workout",
 		"Записать, что Павел сделал на тренировке, или поправить записанное. Передавай ровно то, что он сказал: неназванные группы, подходы и веса не додумывай и из программы не подставляй. Если за этот день уже есть запись, названные группы заменят одноимённые, остальные останутся, а название и время записи сохранятся: время добавленного попадёт к самой группе. Время всей тренировки меняет вызов без groups. Вернёт, как стало и как было.",
 		obj(map[string]any{
-			"date":    prop("string", "день тренировки: YYYY-MM-DD, «сегодня», «вчера», «позавчера»"),
-			"groups":  listOf(group, "что сделал"),
-			"remove":  listOf(prop("string", ""), "группы, которые из записи надо убрать"),
-			"whole":   prop("boolean", "true — прежние группы записи неверны, оставить только названные сейчас"),
-			"title":   prop("string", "название, если он его дал"),
-			"started": prop("string", "начало HH:MM, если назвал"),
-			"ended":   prop("string", "конец HH:MM, если назвал"),
+			"date":     prop("string", "день тренировки: YYYY-MM-DD, «сегодня», «вчера», «позавчера»"),
+			"day_from": prop("string", dayFromAbout),
+			"groups":   listOf(group, "что сделал"),
+			"remove":   listOf(prop("string", ""), "группы, которые из записи надо убрать"),
+			"whole":    prop("boolean", "true — прежние группы записи неверны, оставить только названные сейчас"),
+			"title":    prop("string", "название, если он его дал"),
+			"started":  prop("string", "начало HH:MM, если назвал"),
+			"ended":    prop("string", "конец HH:MM, если назвал"),
 			"not_done": prop("boolean",
 				"тренировки в этот день не было"),
 			"note":    prop("string", "его слова обо всей тренировке: самочувствие, чего не помнит"),
@@ -168,6 +170,9 @@ func (s Scope) saveWorkout(ctx context.Context, in workoutArgs) (string, error) 
 	}
 	var err error
 	if told.Date, err = s.day(in.Date); err != nil {
+		return "", err
+	}
+	if err = s.talkedDay(told.Date, in.From); err != nil {
 		return "", err
 	}
 	if told.StartedAt, err = s.moment(in.Date, in.Started); err != nil {

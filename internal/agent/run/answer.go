@@ -30,6 +30,7 @@ const (
 	ordersRecalled  = 25
 	saidInAppraisal = 12
 	saidBefore      = 40 * time.Hour
+	sameTalk        = 30 * time.Minute
 
 	stillUnanswered = "[ответа на эти слова ещё не было]\n"
 	questionDraft   = "(вопрос кнопками) "
@@ -145,7 +146,7 @@ func (t *turn) scope(history []models.DialogMessage, known knowledge) tools.Scop
 	return tools.Scope{
 		Core: s.Core, Tasks: s.TasksBase, ChatID: a.chatID, Channel: a.order.Channel, RunID: a.run.ID(), Order: a.order.ID,
 		Now: known.hours.now, Told: known.told, Today: known.day, Place: a.profile.Timezone, Log: s.Log,
-		Said: saidBy(history, asked), Asked: asked, Earlier: transcript.Text(saidShortlyBefore(history, a.order, known.told), known.at.Location(), saidInAppraisal),
+		Said: saidBy(history, asked), Asked: asked, JustBefore: saidJustBefore(history, a.order, known.told), Earlier: transcript.Text(saidShortlyBefore(history, a.order, known.told), known.at.Location(), saidInAppraisal),
 		Attached: photosIn(history, a.order.Attachments), Recognized: func() string { return seenOnPhotos(a.order.Calls) },
 		Brands: s.Brands, Page: s.page(), Appraise: t.appraise, MayAsk: t.mayAsk,
 	}
@@ -175,6 +176,14 @@ func saidShortlyBefore(history []models.DialogMessage, order models.Order, told 
 	return slices.DeleteFunc(hisOwn(history), func(m models.DialogMessage) bool {
 		return m.CreatedAt.Before(told.Add(-saidBefore)) || slices.Contains(order.Said, m.Text())
 	})
+}
+
+func saidJustBefore(history []models.DialogMessage, order models.Order, told time.Time) string {
+	earlier := saidShortlyBefore(history, order, told)
+	if len(earlier) == 0 || told.Sub(earlier[len(earlier)-1].CreatedAt) > sameTalk {
+		return ""
+	}
+	return earlier[len(earlier)-1].Text()
 }
 
 func (t *turn) ask(ctx context.Context, purpose string, req openrouter.ChatRequest) (openrouter.Message, error) {

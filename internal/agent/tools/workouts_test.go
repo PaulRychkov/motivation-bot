@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -130,4 +131,33 @@ func TestEveryChangeOfAWorkoutNamesTheLastAndTheNextOne(t *testing.T) {
 		contains(t, out, want...)
 	}
 	contains(t, used(t, NewWellness(tasks.URL, clock, clock).Tools(), "delete_record", `{"kind":"workout","record":"#1a2b3c4d"}`), append(want, "Удалено: #1a2b3c4d")...)
+}
+
+func TestAReplacedGroupLeadsTheReplyWithTheNextDay(t *testing.T) {
+	_, tasks := newFake(t, map[string]string{"GET /api/v1/sport/summary": sportAnswer, "GET /api/v1/records/workout": `[]`})
+	done := func(group string) models.WorkoutState {
+		return models.WorkoutState{Date: "2026-12-14", Data: tasksclient.Workout{Status: "confirmed", Groups: []tasksclient.DoneGroup{{Name: group, Sets: 6}}}}
+	}
+	for name, c := range map[string]struct {
+		before, after string
+		lead          string
+	}{
+		"another group instead": {"Спина", "Грудь", "Замена: вместо «Спина» записано «Грудь». Дальше по кругу: следующая тренировка — 15.12 (вт) — Грудь — назови это в ответе.\n"},
+		"the same group again":  {"Грудь", "Грудь", ""},
+	} {
+		before := done(c.before)
+		core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(models.WorkoutSaved{Before: &before, After: done(c.after)})
+		}))
+		t.Cleanup(core.Close)
+		now := time.Date(2026, 12, 14, 21, 0, 0, 0, time.FixedZone("UTC+5", 5*3600))
+		s := NewWorkoutTools(Scope{Core: coreclient.New(core.URL), Tasks: tasks.URL, ChatID: 7, Now: func() time.Time { return now }, Told: now, Today: "2026-12-14"})
+		out, err := do(t, s, "save_workout", `{"date":"сегодня","groups":[{"name":"`+c.after+`"}]}`)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if c.lead == "" && strings.Contains(out, "Дальше по кругу") || c.lead != "" && !strings.HasPrefix(out, c.lead) {
+			t.Errorf("%s: %s", name, out)
+		}
+	}
 }

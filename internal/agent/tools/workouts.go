@@ -222,14 +222,47 @@ func (s Scope) saveWorkout(ctx context.Context, in workoutArgs) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	return copied + savedWorkoutText(saved, told) + s.sportStanding(ctx), nil
+	standing, next := s.sportStanding(ctx)
+	return copied + circleLead(saved, next) + savedWorkoutText(saved, told) + standing, nil
 }
 
-func (s Scope) sportStanding(ctx context.Context) string {
+func (s Scope) sportStanding(ctx context.Context) (string, string) {
 	if s.Tasks == "" {
-		return ""
+		return "", ""
 	}
 	return NewWellness(s.Tasks, s.Now, s.today).WithBand(s.Core, s.ChatID).standing(ctx)
+}
+
+func doneNames(state *models.WorkoutState) []string {
+	var out []string
+	if state == nil || state.Data.Status == tasksclient.WorkoutSkipped {
+		return out
+	}
+	for _, g := range state.Data.Groups {
+		if !g.Skipped {
+			out = append(out, g.Name)
+		}
+	}
+	return out
+}
+
+func without(names, gone []string) []string {
+	return slices.DeleteFunc(slices.Clone(names), func(name string) bool {
+		return slices.ContainsFunc(gone, func(other string) bool { return tasksclient.SameName(name, other) })
+	})
+}
+
+func circleLead(saved models.WorkoutSaved, next string) string {
+	before, after := doneNames(saved.Before), doneNames(&saved.After)
+	gone, came := without(before, after), without(after, before)
+	if next == "" || len(gone)+len(came) == 0 {
+		return ""
+	}
+	lead := "Дальше по кругу: следующая тренировка — " + next
+	if len(gone) == 0 || len(came) == 0 {
+		return lead + ".\n"
+	}
+	return "Замена: вместо «" + strings.Join(gone, "», «") + "» записано «" + strings.Join(came, "», «") + "». " + lead + " — назови это в ответе.\n"
 }
 
 func setsOrigin(after models.WorkoutState, told models.WorkoutTold) string {
@@ -443,7 +476,8 @@ func (s Scope) addMoveWorkout(to *Static) {
 			if moved.Left != nil {
 				out += "На прежнем дне осталось измеренное браслетом: " + WorkoutText(*moved.Left)
 			}
-			return out + s.sportStanding(ctx), nil
+			standing, _ := s.sportStanding(ctx)
+			return out + standing, nil
 		})
 }
 

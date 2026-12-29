@@ -48,7 +48,7 @@ func TestSportOverviewNamesDatesTimesAndWeights(t *testing.T) {
 		"GET /api/v1/records/workout": `[{"id":"1a2b3c4d-0000-4000-8000-000000000000","date":"2026-12-14","data":{"title":"Бицепс","status":"confirmed","started_at":"2026-12-14T04:45:00Z","ended_at":"2026-12-14T05:21:00Z",
 			"groups":[{"name":"Бицепс","sets":6,"exercises":[{"name":"Молотки","sets":2,"weight":14,"reps":12}]},{"name":"Квадрицепс","skipped":true}],"calories":210}}]`,
 	})
-	contains(t, used(t, s, "sport_overview", `{}`), "Грудь: Грудь 6 (Жим лёжа)", "Следующая: 15.12 (вт) — Грудь", "Бицепс 6 из 6",
+	contains(t, used(t, s, "sport_overview", `{}`), "Грудь: Грудь 6 (Жим лёжа)", "Следующая: 15.12 (вт) — Грудь", "- 14.12: не по дням программы; сверх: Бицепс 6",
 		"#1a2b3c4d 14.12 (пн) 09:45–10:21 Бицепс [записано]: Бицепс 6; Молотки 2 подх. 14 кг × 12. Не делал: Квадрицепс. 210 ккал", "Молотки (Бицепс): 14.12 (пн), 14 кг × 12, 2 подх.")
 }
 

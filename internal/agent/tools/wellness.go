@@ -136,11 +136,6 @@ type sportSummary struct {
 		Weight float64 `json:"weight"`
 		Reps   int     `json:"reps"`
 	} `json:"last"`
-	Week []struct {
-		Group   string `json:"group"`
-		Sets    int    `json:"sets"`
-		Planned int    `json:"planned"`
-	} `json:"week"`
 	Workouts int `json:"workouts"`
 }
 
@@ -339,7 +334,7 @@ func (w *Wellness) Tools() *Static {
 
 func (w *Wellness) addSport(s *Static) {
 	s.Add("sport_overview",
-		"Спорт целиком: программа по дням, следующая тренировка, тренировки за период с их числом и датами (записанные и видные только по браслету), последняя, подходы по группам за неделю против плана, состав последних и рабочие веса. Вопросы «сколько раз был», «когда тренировался», «что делал в прошлый раз» — сюда, как и совет о весах и упражнениях.",
+		"Спорт целиком: программа по дням, следующая тренировка, тренировки за период с их числом и датами (записанные и видные только по браслету), последняя, выполнение круга программы по тренировкам (что не доделано, доделано потом, сверх), подходы за 7 дней против того, что требовал круг, балл за тренировки с раскладкой, состав последних и рабочие веса. Вопросы «сколько раз был», «когда тренировался», «что делал в прошлый раз» — сюда, как и совет о весах и упражнениях.",
 		obj(map[string]any{
 			"from": prop("string", "с какого дня считать тренировки: YYYY-MM-DD; пусто — 30 дней"),
 			"to":   prop("string", "по какой день; пусто — сегодня"),
@@ -435,17 +430,12 @@ func (w *Wellness) sportText(ctx context.Context, from, to time.Time) (string, e
 		return "", err
 	}
 	var b strings.Builder
+	var program *cycleProgram
 	if sport.Program == nil {
 		b.WriteString("Программы нет.\n")
 	} else {
-		var program struct {
-			tasksclient.Program
-			Schedule struct {
-				Mode     string `json:"mode"`
-				Weekdays []int  `json:"weekdays"`
-			} `json:"schedule"`
-		}
-		if err := json.Unmarshal(sport.Program.Data, &program); err != nil {
+		program = &cycleProgram{id: sport.Program.ID}
+		if err := json.Unmarshal(sport.Program.Data, program); err != nil {
 			return "", fmt.Errorf("программа: %w", err)
 		}
 		order := "дни по кругу"
@@ -460,10 +450,6 @@ func (w *Wellness) sportText(ctx context.Context, from, to time.Time) (string, e
 	if sport.Next != nil {
 		fmt.Fprintf(&b, "Следующая: %s — %s\n", dayWords(sport.Next.Date), sport.Next.Title)
 	}
-	week := []string{}
-	for _, g := range sport.Week {
-		week = append(week, fmt.Sprintf("%s %d из %d", g.Group, g.Sets, g.Planned))
-	}
 	today := w.livedDay()
 	weekStart := today.AddDate(0, 0, 1-weekLength)
 	since := weekStart
@@ -475,7 +461,15 @@ func (w *Wellness) sportText(ctx context.Context, from, to time.Time) (string, e
 		return "", err
 	}
 	b.WriteString(log.report(from, to, today, w.now().Location()))
-	fmt.Fprintf(&b, "За 7 дней тренировок: %d. Подходы по записям: %s\n", len(log.trained(weekStart.Format(isoDay), today.Format(isoDay))), strings.Join(week, ", "))
+	weekly := len(log.trained(weekStart.Format(isoDay), today.Format(isoDay)))
+	if program == nil {
+		fmt.Fprintf(&b, "За 7 дней тренировок: %d.\n", weekly)
+	} else {
+		all := program.trainings(log, today.Format(isoDay))
+		fmt.Fprintf(&b, "За 7 дней тренировок: %d.%s\n", weekly, cycleVolume(within(all, weekStart.Format(isoDay), today.Format(isoDay))))
+		b.WriteString(cycleReport(within(all, from.Format(isoDay), to.Format(isoDay))))
+		b.WriteString(program.score(log, all, from, to, today))
+	}
 	history, err := w.workoutLines(ctx)
 	if err != nil {
 		return "", err

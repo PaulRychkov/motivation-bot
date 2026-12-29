@@ -61,6 +61,7 @@ type Row struct {
 	Want   Direction
 
 	Recipe *models.Appraisal
+	Part   *Part
 }
 
 func (r Row) Recalled(known models.Appraisal, sameWords bool) (models.Appraisal, bool) {
@@ -196,6 +197,9 @@ func (r Row) text() string {
 		if word, known := directionWords[r.Want]; known {
 			b.WriteString("\n   он сказал: " + word)
 		}
+	}
+	if r.Part != nil {
+		b.WriteString(r.Part.text())
 	}
 	if r.Recipe != nil {
 		fmt.Fprintf(&b, "\n   факт: состав известен, %.0f ккал на 100 г: оцени только порцию", r.Recipe.Kcal)

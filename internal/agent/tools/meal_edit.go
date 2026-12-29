@@ -28,6 +28,7 @@ type rowChange struct {
 	Remove    bool   `json:"remove"`
 	Recheck   bool   `json:"recheck"`
 	Direction string `json:"direction"`
+	Part      string `json:"part"`
 }
 
 type mealEdit struct {
@@ -67,14 +68,15 @@ func directionOf(said string) (appraise.Direction, error) {
 }
 
 func (s Scope) addEditMeal(to *Static) {
-	way := enumProp([]string{less, more}, "только если Павел сам сказал «меньше/больше/завышено/занижено»: less — должно стать меньше, more — больше. Он уточнил состав, напиток или добавку — direction не передавай, новое число выйдет из состава")
+	way := enumProp([]string{less, more}, "по смыслу его слов: less — еды или калорий должно стать меньше («завышено», «было чуть-чуть», не доел), more — больше. Уточнил только состав, напиток или марку — не передавай")
 	recheck := prop("boolean", "оценить заново: Павел считает число неверным или уточнил размер словами, а точного веса нет")
 	to.Add("edit_meal",
-		"Изменить записанную еду: поправить строку, убрать, добавить, перенести на другой день, удалить целиком (remove у всех строк). Меняются только названные строки, остальные остаются как были. Вернёт, что было и что стало.",
+		"Изменить записанную еду: поправить строку, убрать, добавить, перенести на другой день, удалить целиком (remove у всех строк). Меняются только названные строки, остальные остаются как были. Про часть внутри одной строки («курицы было мало») — part этой строки, строку не дели. Вернёт, что было и что стало.",
 		obj(map[string]any{
 			"meal": prop("string", "номер записи; пусто — последняя записанная"),
 			"changes": listOf(foodSchema(map[string]any{
 				"row": prop("integer", "номер строки в записи"), "remove": prop("boolean", "убрать строку"), "recheck": recheck, "direction": way,
+				"part": prop("string", "часть составного блюда, о количестве которой он говорит: «курица», «соус». Меняется только она, его слова о ней — в amount"),
 			}, "row"), "строки, о которых речь: передавай только то, что меняется"),
 			"add":        listOf(foodSchema(nil, "name"), "забытая еда этой же записи"),
 			"direction":  way,
@@ -129,6 +131,9 @@ func (s Scope) editMeal(ctx context.Context, in mealEdit, token string) (string,
 	}
 	notes, err := s.measure(ctx, rows, want)
 	if err != nil {
+		return "", err
+	}
+	if err := honoured(rows, open.Lines, in, want); err != nil {
 		return "", err
 	}
 	if in.TotalKcal > 0 {
@@ -198,6 +203,11 @@ func (s Scope) changedRows(lines []models.MealLine, in mealEdit) ([]foodRow, err
 		}
 		changes[at] = c
 	}
+	for at, c := range changes {
+		if err := splitting(lines[at], at, c, in.Add); err != nil {
+			return nil, err
+		}
+	}
 	var rows []foodRow
 	for i, l := range lines {
 		c, changed := changes[i]
@@ -213,6 +223,12 @@ func (s Scope) changedRows(lines []models.MealLine, in mealEdit) ([]foodRow, err
 			row.exact = s.named(c.foodArgs)
 			if c.Name != "" && !sameText(c.Name, l.Name) {
 				c.Name = portion.WithoutUnsaid(c.Name, s.saidWith(lines))
+			}
+			if c.Part != "" && row.item.Appraisal != nil {
+				if err := row.changePart(l, c, s.partWeight(l, c)); err != nil {
+					return nil, err
+				}
+				break
 			}
 			c = s.weighedChange(l, c)
 			if err := row.change(l, c); err != nil {

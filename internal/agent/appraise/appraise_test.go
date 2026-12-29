@@ -362,3 +362,26 @@ func TestAPartlyEatenDishIsRecalledOnlyByTheSameWords(t *testing.T) {
 		t.Errorf("%v %+v", ok, got)
 	}
 }
+
+func TestOnlyThePartHeSpokeOfChanges(t *testing.T) {
+	dish := models.Appraisal{Grams: 300, Low: 250, High: 350, Kcal: 120, Protein: 11, Fat: 3, Carbs: 14}
+	answered := strings.Replace(row(1, 240, 110, 8, 3, 17), `"n":1,`, `"n":1,"part":{"was":100,"now":40,"kcal100":165,"protein100":31,"fat100":4,"carbs100":0},`, 1)
+	m := &model{answers: []string{answer(answered)}}
+	got := appraised(t, m, Sheet{Rows: []Row{{Name: "гречка с мясом", Was: &Before{Grams: 300, Kcal: 360}, Want: Lower, Part: &Part{Name: "мясо", Said: "пара кусочков", Dish: dish}}}})[0]
+	near(t, "grams", got.Grams, 240)
+	near(t, "kcal", got.total(), 360-60*1.65)
+	near(t, "protein", got.Protein*got.Grams/100, 33-60*0.31)
+	near(t, "carbs stay", got.Carbs*got.Grams/100, 42)
+	if len(m.asked) != Opinions || !strings.Contains(m.asked[0].Messages[1].Content, "меняется только часть «мясо»") {
+		t.Errorf("asked %d times:\n%s", len(m.asked), m.asked[0].Messages[1].Content)
+	}
+}
+
+func TestAPartOfAWeighedDishLeavesTheWeightHeNamed(t *testing.T) {
+	dish := models.Appraisal{Grams: 300, Kcal: 120, Protein: 11, Fat: 3, Carbs: 14, Weighed: true}
+	got := Part{Name: "мясо", Dish: dish}.applied(partAnswered{Was: 100, Now: 40, Kcal: 165, Protein: 31, Fat: 4})
+	near(t, "grams", got.Grams, 300)
+	if got.total() >= 360 || !got.Weighed {
+		t.Errorf("less meat in the same weight is fewer calories: %+v", got)
+	}
+}

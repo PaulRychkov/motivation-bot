@@ -97,6 +97,7 @@ var argLabels = map[string]string{
 	"order":                  "Порядок",
 	"outcome":                "Исход",
 	"parent":                 "Родительская тема",
+	"part":                   "Часть блюда",
 	"pause_until":            "Пауза до",
 	"phone_limit_minutes":    "Лимит отвлечений в день, мин",
 	"persona":                "Персона",

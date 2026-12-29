@@ -49,6 +49,9 @@ func (p Portion) of(nutrient string) float64 {
 func apart(got, want, share float64) bool { return math.Abs(got-want) > share*math.Abs(want) }
 
 func (a answered) faults(r Row) []string {
+	if r.Part != nil {
+		return r.Part.faults(a.Part, r.Want)
+	}
 	var out []string
 	add := func(format string, args ...any) { out = append(out, fmt.Sprintf(format, args...)) }
 	p := a.portion()
@@ -147,6 +150,9 @@ func (p Portion) reaching(kcal float64) Portion {
 }
 
 func (a answered) settled(r Row) Portion {
+	if r.Part != nil {
+		return r.Part.applied(a.Part).limited()
+	}
 	p := a.portion()
 	if byTotal := a.Kcal * 100 / p.Grams; a.Kcal > 0 && p.energy() > 0 && math.Abs(byTotal-p.energy()) < math.Abs(p.Kcal-p.energy()) {
 		p.Kcal = byTotal

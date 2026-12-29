@@ -75,6 +75,8 @@ type answered struct {
 	Source  string  `json:"source"`
 	Eaten   float64 `json:"eaten"`
 	State   string  `json:"weighed_as"`
+
+	Part partAnswered `json:"part"`
 }
 
 func (a answered) portion() Portion {
@@ -312,7 +314,11 @@ func (s Sheet) faults(rows []answered) []string {
 		for _, fault := range row.faults(s.Rows[i]) {
 			out = append(out, fmt.Sprintf("строка %d, %s: %s", i+1, s.Rows[i].Name, fault))
 		}
-		total += row.portion().total()
+		if s.Rows[i].Part != nil {
+			total += row.settled(s.Rows[i]).total()
+		} else {
+			total += row.portion().total()
+		}
 	}
 	if total > dayKcalMost {
 		out = append(out, fmt.Sprintf("всего %.0f ккал: столько за день не съесть", total))

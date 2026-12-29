@@ -48,6 +48,18 @@ func WithoutUnsaid(name, words string) string {
 	return head
 }
 
+func Dropped(was, now string) []string {
+	kept := contentWords(now)
+	return slices.DeleteFunc(contentWords(was), func(word string) bool { return anyOf([]string{word}, kept) })
+}
+
+func Within(name, whole string) bool {
+	known := contentWords(whole)
+	return !slices.ContainsFunc(contentWords(name), func(word string) bool { return !anyOf([]string{word}, known) })
+}
+
+func Mentions(name string, words []string) bool { return anyOf(contentWords(name), words) }
+
 func anyOf(words, known []string) bool {
 	return slices.ContainsFunc(words, func(word string) bool {
 		return slices.ContainsFunc(known, func(other string) bool { return closeness(word, other) > 0 })

@@ -293,7 +293,9 @@ func TestLessOrMoreGoesToTheAppraiserWithWhatWas(t *testing.T) {
 }
 
 func TestTheWholeRecordIsAppraisedAgainWhenHeDisputesIt(t *testing.T) {
-	k, n := dinner(), &nutritionist{}
+	k, n := dinner(), &nutritionist{give: func(appraise.Row) appraise.Portion {
+		return appraise.Portion{Appraisal: models.Appraisal{Grams: 200, Kcal: 300}}
+	}}
 	if _, err := do(t, mealDesk(t, k, n, nil), "edit_meal", `{"direction":"more"}`); err != nil {
 		t.Fatal(err)
 	}

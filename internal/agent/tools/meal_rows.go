@@ -43,6 +43,7 @@ type foodRow struct {
 	settled bool
 	derived bool
 	exact   map[string]float64
+	part    *appraise.Part
 }
 
 func sourcePage(from string) string {
@@ -189,7 +190,7 @@ func (r *foodRow) settle(as models.Appraisal) {
 
 func (r *foodRow) sheetRow() appraise.Row {
 	out := appraise.Row{
-		Name: r.item.Name, Said: r.item.Amount, Brand: r.item.Brand, Flags: r.item.Flags, Told: r.told, Recipe: r.recipe, Was: r.was, Want: r.want,
+		Name: r.item.Name, Said: r.item.Amount, Brand: r.item.Brand, Flags: r.item.Flags, Told: r.told, Recipe: r.recipe, Was: r.was, Want: r.want, Part: r.part,
 		Facts: facts(labelFact(r.item.Label, r.item.Per100), knownFact(r.known), r.referenceFact()),
 	}
 	out.Web = r.recipe == nil && r.item.Label.Source == "" && r.known == nil && r.item.Brand != ""

@@ -37,6 +37,8 @@ var journalSources = map[string]string{
 	PhaseSourceConfirmed: "со слов Павла",
 	PhaseSourceWorkout:   "по браслету",
 	PhaseSourceChain:     "расчёт от соседнего события, не измерено",
+	PhaseSourceAssumed:   "было, по словам Павла; время по плану, он его не называл",
+	PhaseSourceEndOnly:   "конец со слов Павла; начало по плану, он его не называл",
 }
 
 var laptopKindTitles = map[string]string{

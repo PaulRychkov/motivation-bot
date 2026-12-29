@@ -12,6 +12,8 @@ const (
 	EventByConfirmed = PhaseSourceConfirmed
 	EventByWorkout   = PhaseSourceWorkout
 	EventByChain     = PhaseSourceChain
+	EventByWordOnly  = PhaseSourceAssumed
+	EventByEndOnly   = PhaseSourceEndOnly
 	EventByDeclined  = "declined"
 	EventByPending   = "pending"
 

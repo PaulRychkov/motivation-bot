@@ -96,16 +96,24 @@ func (d EventDay) FindEvent(taskID, title string) (PlanEvent, bool) {
 	return PlanEvent{}, false
 }
 
-func (d EventDay) StartBefore(e PlanEvent, end time.Time) time.Time {
+func (d EventDay) StartBefore(e PlanEvent, end time.Time) (start time.Time, measured bool) {
 	for _, p := range d.Phases {
 		if p.TaskID == e.TaskID && p.Start.Before(end) {
-			return p.Start.UTC()
+			return p.Start.UTC(), p.Source == PhaseSourceWorkout
 		}
 	}
 	if e.DurationMin > 0 {
-		return end.Add(-minutes(e.DurationMin))
+		return end.Add(-minutes(e.DurationMin)), false
 	}
-	return end.Add(-time.Minute)
+	return end.Add(-time.Minute), false
+}
+
+func (d EventDay) PlannedSpan(e PlanEvent) (time.Time, time.Time, bool) {
+	if e.DurationMin <= 0 {
+		return time.Time{}, time.Time{}, false
+	}
+	start := d.Day.Add(minutes(e.StartMin)).UTC()
+	return start, start.Add(minutes(e.DurationMin)), true
 }
 
 func (d EventDay) offline(taskID string) bool {

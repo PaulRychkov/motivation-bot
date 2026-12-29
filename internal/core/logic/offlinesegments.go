@@ -29,7 +29,7 @@ type offlineCandidate struct {
 	rank    int
 }
 
-var offlineRank = map[string]int{PhaseSourceWorkout: 0, PhaseSourceConfirmed: 2, PhaseSourceChain: 3}
+var offlineRank = map[string]int{PhaseSourceWorkout: 0, PhaseSourceConfirmed: 2, PhaseSourceEndOnly: 2, PhaseSourceAssumed: 3, PhaseSourceChain: 3}
 
 func (d EventDay) OfflineSegments(to time.Time) []OfflineSegment {
 	var candidates []offlineCandidate
@@ -106,6 +106,10 @@ func (d EventDay) offlineDetail(p RealizedPhase) string {
 		return "По данным браслета"
 	case PhaseSourceConfirmed:
 		return "Время со слов пользователя"
+	case PhaseSourceEndOnly:
+		return "Конец со слов пользователя, начало по плану"
+	case PhaseSourceAssumed:
+		return "Было со слов пользователя, время по плану"
 	default:
 		return "Время рассчитано от соседних событий"
 	}

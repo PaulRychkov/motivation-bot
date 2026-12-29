@@ -252,16 +252,18 @@ const (
 )
 
 type EventRun struct {
-	ID        uuid.UUID  `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
-	ChatID    int64      `gorm:"not null" json:"chat_id"`
-	TaskID    string     `gorm:"not null" json:"task_id"`
-	LocalDate string     `gorm:"not null" json:"local_date"`
-	StartedAt time.Time  `gorm:"not null" json:"started_at"`
-	EndedAt   *time.Time `json:"ended_at,omitempty"`
-	Cancelled bool       `gorm:"not null" json:"cancelled,omitempty"`
-	Source    string     `gorm:"not null" json:"source"`
-	CreatedAt time.Time  `json:"created_at"`
-	UpdatedAt time.Time  `json:"updated_at"`
+	ID          uuid.UUID  `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
+	ChatID      int64      `gorm:"not null" json:"chat_id"`
+	TaskID      string     `gorm:"not null" json:"task_id"`
+	LocalDate   string     `gorm:"not null" json:"local_date"`
+	StartedAt   time.Time  `gorm:"not null" json:"started_at"`
+	EndedAt     *time.Time `json:"ended_at,omitempty"`
+	Cancelled   bool       `gorm:"not null" json:"cancelled,omitempty"`
+	Source      string     `gorm:"not null" json:"source"`
+	StartByPlan bool       `gorm:"not null" json:"start_by_plan,omitempty"`
+	EndByPlan   bool       `gorm:"not null" json:"end_by_plan,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
 type BotQuestion struct {

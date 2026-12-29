@@ -16,7 +16,7 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
-func NewCoreTools(core *coreclient.Client, chatID int64, now Clock) *Static {
+func NewCoreTools(core *coreclient.Client, chatID int64, now Clock, heard ...string) *Static {
 	s := NewStatic()
 
 	s.Add("get_profile",
@@ -194,12 +194,13 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock) *Static {
 		})
 
 	s.Add("report_event",
-		"Записать, что уже было на самом деле с событием по времени (сборы в зал, зал, дорога, обед, встреча): когда началось, когда закончилось или что его не было. Вызывай, когда пользователь сам это говорит («пошёл в зал в 6:00», «уже собираюсь», «закончил тренировку в 8:10», «в зал сегодня не ходил») или поправляет неверное время. Названное время заменяет записанное раньше. Без времени начало = сейчас. Событие называй как в разделе «Сегодня». Не для планов: «сделай обед на полчаса», «перенеси зал» меняют расписание через навык tasks.",
+		"Записать, что уже было на самом деле с событием по времени (сборы в зал, зал, дорога, обед, встреча): когда началось, когда закончилось или что его не было. Вызывай, когда пользователь сам это говорит («пошёл в зал в 6:00», «уже собираюсь», «закончил тренировку в 8:10», «в зал сегодня не ходил») или поправляет неверное время. started_at и ended_at — только время из его слов; не называл — не передавай, время возьмётся по плану и так и будет названо. Названное время заменяет записанное раньше. Событие называй как в разделе «Сегодня». Не для планов: «сделай обед на полчаса», «перенеси зал» меняют расписание через навык tasks.",
 		obj(map[string]any{
 			"event":      prop("string", "название события, например «Зал» или «Сборы в зал»"),
 			"started_at": prop("string", "во сколько началось, HH:MM"),
 			"ended_at":   prop("string", "во сколько закончилось, HH:MM"),
 			"cancelled":  prop("boolean", "true — события сегодня не было"),
+			"just_now":   prop("boolean", "true — он делает это прямо сейчас или только что: «пошёл», «уже собираюсь», «только закончил»"),
 		}, "event"),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			p, err := core.Profile(ctx, chatID)
@@ -214,11 +215,19 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock) *Static {
 			if err != nil {
 				return "", err
 			}
+			var dropped []string
+			if len(heard) > 0 {
+				dropped = keepOnlyNamed(&in, strings.Join(heard, "\n"))
+			}
 			run, err := core.MarkEventStarted(ctx, chatID, in)
 			if err != nil {
 				return "", err
 			}
-			return MustJSON(EventReportView(in.Title, run, loc)), nil
+			out := EventReportView(in.Title, run, loc)
+			if len(dropped) > 0 {
+				out["not_taken"] = "времени " + strings.Join(dropped, " и ") + " он не называл, поэтому оно не записано как его"
+			}
+			return MustJSON(out), nil
 		})
 
 	s.Add("mute_nudges",

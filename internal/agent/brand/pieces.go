@@ -39,7 +39,7 @@ const (
 var (
 	pieceWords      = []string{"шт", "штук", "pcs", "piece"}
 	multiplePattern = regexp.MustCompile(`(?i)[(x×х]\s*(\d{1,3})(?:\s*\)|[^\d.,\p{L}]|$)`)
-	gramsPattern    = regexp.MustCompile(`(?i)(\d+(?:[.,]\d+)?)[\s\p{Z}]*(?:г|гр|грамм\p{L}*|g|gr|grams?)(?:[^\p{L}]|$)`)
+	gramsPattern    = regexp.MustCompile(`(?i)(\d+(?:[.,]\d+)?)[\s\p{Z}]*(г|гр|грамм\p{L}*|g|gr|grams?)(?:[^\p{L}]|$)`)
 )
 
 func (q Query) needsPiece(food models.BrandFood) bool {
@@ -114,59 +114,77 @@ func (f *Finder) piecesOf(ctx context.Context, q Query, food models.BrandFood) (
 		f.logger().Warn("ответ о весе штуки не прочитан", zap.String("key", food.Key), zap.Error(err))
 		return food, false
 	}
-	weights := make([]float64, len(claims))
+	read := make([]printedClaim, len(claims))
 	var wg sync.WaitGroup
 	for i := range claims[:min(len(claims), pagesAtMost)] {
-		wg.Go(func() { weights[i] = f.printedPiece(ctx, q, food, claims[i]) })
+		wg.Go(func() { read[i] = f.printedPiece(ctx, q, food, claims[i]) })
 	}
 	wg.Wait()
-	var found []float64
-	var sources []string
-	for i, w := range weights {
-		if w > 0 {
-			found = append(found, w)
-			address, _ := pageAddress(string(claims[i].URL))
-			sources = append(sources, address.String())
-		}
+	grams, sources := f.agreed(food.Key, claims, read, func(p printedClaim) float64 { return p.piece })
+	packed := grams == 0 && q.needsWeight(food)
+	if packed {
+		grams, sources = f.agreed(food.Key, claims, read, func(p printedClaim) float64 { return p.pack })
 	}
-	if len(found) == 0 {
+	if grams == 0 {
 		f.logger().Info("вес штуки не найден", zap.String("key", food.Key), zap.Int("pages", len(claims)))
 		return food, false
 	}
-	middle := median(found)
-	agreeing := slices.DeleteFunc(slices.Clone(found), func(w float64) bool { return math.Abs(w-middle) > pieceAgreement*middle })
-	if len(agreeing)*2 < len(found) {
-		f.logger().Info("веса штуки расходятся", zap.String("key", food.Key), zap.Float64s("grams", found))
-		return food, false
-	}
-	if found := rounded(median(agreeing)); q.needsWeight(food) && !q.Counted {
-		food.PackGrams = found
+	if packed {
+		food.PackGrams = grams
 	} else {
-		food.PieceGrams = found
+		food.PieceGrams = grams
 	}
 	for _, s := range sources {
 		if !slices.Contains(food.Sources, s) {
 			food.Sources = append(food.Sources, s)
 		}
 	}
-	f.logger().Info("вес штуки найден", zap.String("key", food.Key), zap.Float64("grams", max(food.PieceGrams, food.PackGrams)), zap.Int("pages", len(agreeing)))
+	f.logger().Info("вес найден", zap.String("key", food.Key), zap.Float64("grams", grams), zap.Bool("packed", packed), zap.Int("pages", len(sources)))
 	return food, true
 }
 
-func (f *Finder) printedPiece(ctx context.Context, q Query, food models.BrandFood, c claim) float64 {
+type printedClaim struct{ piece, pack float64 }
+
+func (f *Finder) agreed(key string, claims []claim, read []printedClaim, pick func(printedClaim) float64) (float64, []string) {
+	var found []float64
+	for _, p := range read {
+		if w := pick(p); w > 0 {
+			found = append(found, w)
+		}
+	}
+	if len(found) == 0 {
+		return 0, nil
+	}
+	middle := median(found)
+	apart := func(w float64) bool { return math.Abs(w-middle) > pieceAgreement*middle }
+	agreeing := slices.DeleteFunc(slices.Clone(found), apart)
+	if len(agreeing)*2 < len(found) {
+		f.logger().Info("веса расходятся", zap.String("key", key), zap.Float64s("grams", found))
+		return 0, nil
+	}
+	var sources []string
+	for i, p := range read {
+		if w := pick(p); w > 0 && !apart(w) {
+			address, _ := pageAddress(string(claims[i].URL))
+			sources = append(sources, address.String())
+		}
+	}
+	return rounded(median(agreeing)), sources
+}
+
+func (f *Finder) printedPiece(ctx context.Context, q Query, food models.BrandFood, c claim) printedClaim {
 	address, ok := pageAddress(string(c.URL))
 	if !ok {
-		return 0
+		return printedClaim{}
 	}
 	found, err := f.fetchPage(ctx, address.String())
 	if err != nil || !found.about(q, address.String()) {
-		return 0
+		return printedClaim{}
 	}
-	text, pack := found.text, food.PackGrams
 	if q.needsWeight(food) {
-		return c.printedWeight(text, q.Counted)
+		return c.printedWeight(found.text, q.Counted)
 	}
-	return c.pieceWithin(text, pack)
+	return printedClaim{piece: c.pieceWithin(found.text, food.PackGrams)}
 }
 
 func (c claim) several() bool {
@@ -176,29 +194,30 @@ func (c claim) several() bool {
 func (c claim) pieceWithin(text string, pack float64) float64 {
 	if one := c.PieceGrams.Value; one > 0 {
 		if one <= pack && printedByPieces(text, one) {
-			return one
+			return one / servingCount(text, one)
 		}
 		return 0
 	}
 	one := c.PackGrams.Value / max(c.Pieces.Value, 1)
-	if !c.several() || !printedByPieces(text, c.Pieces.Value) || !printedInGrams(text, c.PackGrams.Value) || one > pack {
+	if !c.several() || !packedTogether(text, c.PackGrams.Value, c.Pieces.Value) || one > pack {
 		return 0
 	}
 	return one
 }
 
-func (c claim) printedWeight(text string, counted bool) float64 {
-	switch {
-	case counted && printedInGrams(text, c.PieceGrams.Value):
-		return c.PieceGrams.Value
-	case !printedInGrams(text, c.PackGrams.Value):
-		return 0
-	case counted && c.several() && printedByPieces(text, c.Pieces.Value):
-		return c.PackGrams.Value / c.Pieces.Value
-	case counted && c.several():
-		return 0
+func (c claim) printedWeight(text string, counted bool) printedClaim {
+	var out printedClaim
+	if printedInGrams(text, c.PackGrams.Value) {
+		out.pack = c.PackGrams.Value
 	}
-	return c.PackGrams.Value
+	switch {
+	case !counted:
+	case printedInGrams(text, c.PieceGrams.Value):
+		out.piece = c.PieceGrams.Value / servingCount(text, c.PieceGrams.Value)
+	case c.several() && packedTogether(text, out.pack, c.Pieces.Value):
+		out.piece = out.pack / c.Pieces.Value
+	}
+	return out
 }
 
 func countsPieces(text string, count float64) bool {

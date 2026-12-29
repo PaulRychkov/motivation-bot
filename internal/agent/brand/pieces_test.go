@@ -129,8 +129,9 @@ func TestAProductWithoutAPrintedWeightIsLookedUpOnceMore(t *testing.T) {
 		pages       []pageClaim
 		pack, piece float64
 	}{
-		"counted pieces":           {counted: true, pages: []pageClaim{bar, box}, piece: 31},
+		"counted pieces":           {counted: true, pages: []pageClaim{bar, box}, piece: 30},
 		"a pack":                   {pages: []pageClaim{bar}, pack: 32},
+		"a counted pack":           {counted: true, pages: []pageClaim{bar}, pack: 32},
 		"a weight nobody printed":  {counted: true, pages: []pageClaim{bar.with("pack_g", 55)}},
 		"the hundred of the label": {counted: true, pages: []pageClaim{bar.with("pack_g", 454)}},
 	} {

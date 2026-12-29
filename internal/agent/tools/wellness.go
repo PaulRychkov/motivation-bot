@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ import (
 const (
 	historyWorkouts = 14
 	historyMeals    = 20
+	periodMeals     = 5000
 	dishesListed    = 10
 	goalNotesShown  = 3
 	authorBot       = "бот"
@@ -637,7 +639,7 @@ var dishOrders = []string{"frequent", "calories", "density", "worst", "best", "p
 
 func (w *Wellness) addNutrition(s *Static) {
 	s.Add("nutrition_overview",
-		"Питание за период: средние за полный день калории, БЖУ, клетчатка, витамины, минералы, соль, флавоноиды против нормы, чего не хватает и что выше нормы, неполные дни отдельно, еда по дням со временем и номерами записей; order — ещё и блюда в этом порядке (worst — самые слабые по составу, calories — самые калорийные).",
+		"Питание за период: средние за полный день калории, БЖУ, клетчатка, витамины, минералы, соль, флавоноиды против нормы, чего не хватает и что выше нормы, что больше всего дало калорий, жиров, добавленного сахара, соли и белка, неполные дни отдельно, еда по дням со временем и номерами записей; order — ещё и блюда в этом порядке (worst — самые слабые по составу, calories — самые калорийные).",
 		obj(map[string]any{
 			"days":  prop("integer", "сколько дней до сегодня, по умолчанию 7"),
 			"order": enumProp(dishOrders, "показать блюда в этом порядке"),
@@ -790,15 +792,22 @@ var nutrientStatus = map[string]string{"low": "мало", "bit_low": "чуть �
 
 func (w *Wellness) mealLines(ctx context.Context, from, to string) (string, error) {
 	var rows []tasksclient.Record
-	if err := w.read(ctx, "/records/meal", url.Values{"from": {from}, "to": {to}, "limit": {strconv.Itoa(historyMeals)}}, &rows); err != nil || len(rows) == 0 {
+	if err := w.read(ctx, "/records/meal", url.Values{"from": {from}, "to": {to}, "limit": {strconv.Itoa(periodMeals)}}, &rows); err != nil || len(rows) == 0 {
 		return "", err
 	}
 	var b strings.Builder
+	var eaten []datedFood
 	b.WriteString("Записанная еда, с последней:\n")
 	loc := w.now().Location()
-	for _, r := range rows {
+	for i, r := range rows {
 		var m tasksclient.Meal
 		if json.Unmarshal(r.Data, &m) != nil {
+			continue
+		}
+		for _, it := range m.Items {
+			eaten = append(eaten, datedFood{date: r.Date, FoodItem: it})
+		}
+		if i >= historyMeals {
 			continue
 		}
 		fmt.Fprintf(&b, "- %s %s", shortID(r.ID), dayWords(r.Date))
@@ -811,7 +820,45 @@ func (w *Wellness) mealLines(ctx context.Context, from, to string) (string, erro
 		}
 		fmt.Fprintf(&b, " %s (%s): %s\n", m.Title, strings.Join(items, ", "), macros(m.Total))
 	}
-	return b.String(), nil
+	return biggestSources(eaten) + b.String(), nil
+}
+
+type datedFood struct {
+	date string
+	tasksclient.FoodItem
+}
+
+const (
+	sourcesShown = 3
+	sourceLeast  = 0.05
+)
+
+var sourcedNutrients = []struct{ key, title, unit string }{
+	{"kcal", "калории", "ккал"},
+	{"fat", "жиры", "г"},
+	{"added_sugar", "добавленный сахар", "г"},
+	{"salt", "соль", "г"},
+	{"protein", "белок", "г"},
+}
+
+func biggestSources(eaten []datedFood) string {
+	var b strings.Builder
+	for _, n := range sourcedNutrients {
+		most := slices.DeleteFunc(slices.Clone(eaten), func(f datedFood) bool { return f.Nutrients[n.key] < sourceLeast })
+		if len(most) == 0 {
+			continue
+		}
+		slices.SortStableFunc(most, func(x, y datedFood) int { return cmp.Compare(y.Nutrients[n.key], x.Nutrients[n.key]) })
+		var named []string
+		for _, f := range most[:min(len(most), sourcesShown)] {
+			named = append(named, fmt.Sprintf("%s, %s — %s %s", f.Name, dayWords(f.date), figure(math.Round(f.Nutrients[n.key]*10)/10), n.unit))
+		}
+		fmt.Fprintf(&b, "- %s: %s\n", n.title, strings.Join(named, "; "))
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return "Откуда перебор — что больше всего дало за период (по записям, где это число есть):\n" + b.String()
 }
 
 func (w *Wellness) addBody(s *Static) {

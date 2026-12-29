@@ -152,6 +152,10 @@ func (a *App) remindMeetingsSoon(ctx context.Context, p models.ChatProfile, loc 
 			if localMin < start-lead || localMin >= start {
 				continue
 			}
+			if until, ok := a.snoozedUntil(ctx, p.ChatID, localDate, taskID); ok && now.Before(until) {
+				a.holdBack(ctx, p, loc, kindMeeting, meetingSubject(title), "ты просил подождать")
+				continue
+			}
 			if other, busy := eventAt(byID, occs, localMin, taskID, true); busy {
 				a.holdBack(ctx, p, loc, kindMeeting, meetingSubject(title), "в это время идёт «"+other+"»")
 				continue

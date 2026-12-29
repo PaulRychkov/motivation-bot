@@ -157,3 +157,28 @@ type EventStartRequest struct {
 	Cancelled bool       `json:"cancelled,omitempty"`
 	JustNow   bool       `json:"just_now,omitempty"`
 }
+
+type BotMessageKind struct {
+	Kind    string `json:"kind"`
+	When    string `json:"when,omitempty"`
+	Off     bool   `json:"off,omitempty"`
+	NotSent string `json:"not_sent,omitempty"`
+}
+
+type BotMessages struct {
+	Kinds     []BotMessageKind `json:"kinds"`
+	SilentNow string           `json:"silent_now,omitempty"`
+	Snoozed   []Snooze         `json:"snoozed,omitempty"`
+}
+
+type SnoozeRequest struct {
+	Event  string    `json:"event"`
+	TaskID string    `json:"task_id,omitempty"`
+	Until  time.Time `json:"until"`
+}
+
+type Snooze struct {
+	TaskID string    `json:"task_id"`
+	Title  string    `json:"title"`
+	Until  time.Time `json:"until"`
+}

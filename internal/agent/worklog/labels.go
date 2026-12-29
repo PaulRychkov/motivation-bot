@@ -177,6 +177,7 @@ var toolLabels = map[string]map[string]string{
 	"get_phone_activity":       {"since": "С какого дня"},
 	"tasks_update_task":        {"date": "Новый день", "title": "Новое название", "task": "Задача", "apply_to": "Какие дни"},
 	"report_event":             {"event": "Событие", "just_now": "Прямо сейчас"},
+	"mute_nudges":              {"event": "Только про дело"},
 	"pomodoro_set_slot":        {"label": "Метка"},
 	"pomodoro_relabel_session": {"label": "Новая метка", "task": "Новая задача"},
 	"set_intervention_outcome": {"outcome": "Реакция"},

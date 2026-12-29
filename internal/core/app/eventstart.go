@@ -187,7 +187,16 @@ func (a *App) askEventStarts(ctx context.Context, p models.ChatProfile, now time
 		if !e.ConfirmStart || !pending[e.TaskID] || e.DurationMin <= 0 {
 			continue
 		}
-		if localMin < e.StartMin || localMin >= e.EndMin() || d.ChainRealized(e.TaskID) || d.CalledOff[e.TaskID] {
+		until, deferred := a.snoozedUntil(ctx, p.ChatID, localDate, e.TaskID)
+		endMin := e.EndMin()
+		if deferred {
+			endMin = max(endMin, logic.LocalMinutes(until, a.location(p))+int(repeat/time.Minute))
+		}
+		if localMin < e.StartMin || localMin >= endMin || d.ChainRealized(e.TaskID) || d.CalledOff[e.TaskID] {
+			continue
+		}
+		if deferred && now.Before(until) {
+			a.holdBack(ctx, p, a.location(p), kindEventStart, "Не спросил про «"+e.Title+"»", "ты просил подождать")
 			continue
 		}
 		if !loaded {
@@ -211,7 +220,8 @@ func (a *App) askEventStarts(ctx context.Context, p models.ChatProfile, now time
 				yes = true
 			}
 		}
-		if yes || asked >= maxAsks || (asked > 0 && now.Sub(last) < repeat) {
+		resumed := deferred && until.After(last)
+		if yes || asked >= maxAsks || (asked > 0 && !resumed && now.Sub(last) < repeat) {
 			continue
 		}
 		loc := a.location(p)

@@ -47,6 +47,7 @@ type foodRow struct {
 	before   *models.Appraisal
 	judged   bool
 	recalled string
+	borrowed string
 }
 
 func sourcePage(from string) string {
@@ -211,13 +212,13 @@ func (r *foodRow) referenceFact() string {
 	return fmt.Sprintf("справочник, «%s»: на 100 г %.0f ккал, Б %.1f, Ж %.1f, У %.1f", dish.NameRU, dish.Per100[portion.Kcal], dish.Per100[portion.Protein], dish.Per100[portion.Fat], dish.Per100[portion.Carbs])
 }
 
-func (r *foodRow) recall() bool {
+func (r *foodRow) recall(photos string) bool {
 	known := r.known
 	if r.was != nil || r.recipe != nil || known == nil || known.Appraisal == nil || !sameNotes(r.item.Flags, known.Flags) || outsidePhysics(*known.Appraisal) ||
 		r.item.Label.Source != "" && !samePage(r.item.Label, known.Label) {
 		return false
 	}
-	recalled, ok := r.sheetRow().Recalled(*known.Appraisal, r.item.Amount != "" && sameText(r.item.Amount, known.Said))
+	recalled, ok := r.sheetRow().Recalled(*known.Appraisal, r.sameTelling(*known, photos))
 	if !ok {
 		return false
 	}
@@ -229,6 +230,22 @@ func (r *foodRow) recall() bool {
 	return true
 }
 
+func (r *foodRow) sameTelling(known models.KnownDish, photos string) bool {
+	if !sameText(r.item.Amount, known.Said) {
+		return false
+	}
+	return r.item.Amount != "" || !known.Weighed && !portion.Mentions(r.item.Name, portion.ContentWords(photos))
+}
+
+func (r *foodRow) borrow() {
+	known := r.known
+	if known == nil || known.Appraisal == nil || r.was != nil || r.part != nil || r.recipe != nil || r.item.Brand != "" || r.item.Label.Source != "" ||
+		!sameNotes(r.item.Flags, known.Flags) || outsidePhysics(*known.Appraisal) || !onlyMeasure(r.item.Amount) {
+		return
+	}
+	r.recipe, r.borrowed = compositionOf(*known.Appraisal), known.Date
+}
+
 func (s Scope) measure(ctx context.Context, rows []foodRow, want appraise.Direction) ([]string, error) {
 	notes := s.findPages(ctx, rows)
 	var asked []int
@@ -237,9 +254,10 @@ func (s Scope) measure(ctx context.Context, rows []foodRow, want appraise.Direct
 		sheet.Photos = s.Recognized()
 	}
 	for i := range rows {
-		if rows[i].settled || rows[i].recall() {
+		if rows[i].settled || rows[i].recall(s.photos()) {
 			continue
 		}
+		rows[i].borrow()
 		asked = append(asked, i)
 		sheet.Rows = append(sheet.Rows, rows[i].sheetRow())
 	}

@@ -134,6 +134,9 @@ func (s Scope) editMeal(ctx context.Context, in mealEdit, token string) (string,
 	if err != nil {
 		return "", err
 	}
+	if err := s.acquaint(ctx, open.Record, rows[len(rows)-len(in.Add):]); err != nil {
+		return "", err
+	}
 	notes, err := s.measure(ctx, rows, want)
 	if err != nil {
 		return "", err

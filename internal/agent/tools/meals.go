@@ -226,6 +226,24 @@ func (s Scope) draft(ctx context.Context, in *models.MealReport) (models.MealDra
 	return draft, nil
 }
 
+func (s Scope) acquaint(ctx context.Context, record string, rows []foodRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	report := models.MealReport{Record: record}
+	for _, r := range rows {
+		report.Items = append(report.Items, r.item)
+	}
+	draft, err := s.draft(ctx, &report)
+	if err != nil {
+		return err
+	}
+	for i := range rows {
+		rows[i].known = draft.Lines[i].Known
+	}
+	return nil
+}
+
 func repeated(items []models.MealItem, beside []models.DayMeal) (models.DayMeal, bool) {
 	for _, meal := range beside {
 		names, same := lineNames(meal.Lines), 0

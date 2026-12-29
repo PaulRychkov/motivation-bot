@@ -87,3 +87,18 @@ func TestTheSearchAnswersWithWhatWasFound(t *testing.T) {
 		t.Errorf("read %+v, sent %+v", got, core.sent)
 	}
 }
+
+func TestSeveralNewPhotosAreSeenInOneLook(t *testing.T) {
+	core := &fakeCore{}
+	svc, llm, _ := stand(t, core, openrouter.Message{Content: "Одна пачка с двух сторон."})
+	llm.seen = plate
+	first, second := uuid.NewString(), uuid.NewString()
+	showPhoto(t, svc, "вот пачка", first, second)
+	if len(llm.looks) != 1 || len(llm.looks[0].Messages[1].Images) != 2 {
+		t.Fatalf("looks %+v", llm.looks)
+	}
+	calls := core.orders[0].Calls
+	if len(calls) != 2 || calls[0].Output != plate || !strings.Contains(calls[1].Input, second[:8]) || !strings.Contains(calls[1].Output, first[:8]) {
+		t.Errorf("calls %+v", calls)
+	}
+}

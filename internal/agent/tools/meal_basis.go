@@ -119,6 +119,8 @@ func (s Scope) foodFrom(r *foodRow, a *models.Appraisal) string {
 	switch {
 	case r.recipe != nil && r.recipe.Source != "":
 		return page(r.recipe.Source)
+	case r.borrowed != "":
+		return fmt.Sprintf(fromRecord, dayWords(r.borrowed))
 	case r.recipe != nil && heardIn(s.photos(), r.recipe.Kcal):
 		return foodShot
 	case r.recipe != nil && heardIn(s.hisWords(), r.recipe.Kcal):

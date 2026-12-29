@@ -91,7 +91,7 @@ func (s Scope) addSaveWorkout(to *Static) {
 		"by_plan":   prop("boolean", "он сказал, что сделал эту группу по плану: число подходов возьмёт код из программы"),
 	}, "name")
 	to.Add("save_workout",
-		"Записать, что Павел сделал на тренировке, или поправить записанное. Передавай ровно то, что он сказал: неназванные группы, подходы и веса не додумывай и из программы не подставляй. «Как в прошлый раз», «то же самое», «те же веса» — as_last у группы: прошлую тренировку прочитает код и вернёт, из какой записи и что взял; числа из переписки за прошлый раз не выдавай. Если за этот день уже есть запись, вызов дополняет и поправляет её: что назвал — меняется, остальное остаётся; лишнее убирай через remove. Название и время записи сохранятся: время добавленного попадёт к самой группе, а время всей тренировки меняет вызов без groups. Вернёт, как стало и как было.",
+		"Записать, что Павел сделал на тренировке, или поправить записанное. Передавай ровно то, что он сказал: неназванные группы, подходы и веса не додумывай и из программы не подставляй: число, которого нет ни в его словах, ни в записи этой группы за этот день, код не примет. «Как в прошлый раз», «то же самое», «те же веса» — as_last у группы: прошлую тренировку прочитает код и вернёт, из какой записи и что взял; числа из переписки за прошлый раз не выдавай. Если за этот день уже есть запись, вызов дополняет и поправляет её: что назвал — меняется, остальное остаётся; лишнее убирай через remove. Название и время записи сохранятся: время добавленного попадёт к самой группе, а время всей тренировки меняет вызов без groups. Вернёт, как стало и как было.",
 		obj(map[string]any{
 			"date":     prop("string", "день тренировки: YYYY-MM-DD, «сегодня», «вчера», «позавчера»"),
 			"day_from": prop("string", dayFromAbout),
@@ -211,6 +211,9 @@ func (s Scope) saveWorkout(ctx context.Context, in workoutArgs) (string, error) 
 		}
 		told.Record = r.ID
 	}
+	if err = s.onlyHisFigures(ctx, told.Date, told.Record, in.Groups); err != nil {
+		return "", err
+	}
 	copied, err := s.repeatLast(ctx, told.Date, in.Groups, told.Groups)
 	if err != nil {
 		return "", err
@@ -219,14 +222,47 @@ func (s Scope) saveWorkout(ctx context.Context, in workoutArgs) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	return copied + savedWorkoutText(saved, told) + s.sportStanding(ctx), nil
+	standing, next := s.sportStanding(ctx)
+	return copied + circleLead(saved, next) + savedWorkoutText(saved, told) + standing, nil
 }
 
-func (s Scope) sportStanding(ctx context.Context) string {
+func (s Scope) sportStanding(ctx context.Context) (string, string) {
 	if s.Tasks == "" {
-		return ""
+		return "", ""
 	}
 	return NewWellness(s.Tasks, s.Now, s.today).WithBand(s.Core, s.ChatID).standing(ctx)
+}
+
+func doneNames(state *models.WorkoutState) []string {
+	var out []string
+	if state == nil || state.Data.Status == tasksclient.WorkoutSkipped {
+		return out
+	}
+	for _, g := range state.Data.Groups {
+		if !g.Skipped {
+			out = append(out, g.Name)
+		}
+	}
+	return out
+}
+
+func without(names, gone []string) []string {
+	return slices.DeleteFunc(slices.Clone(names), func(name string) bool {
+		return slices.ContainsFunc(gone, func(other string) bool { return tasksclient.SameName(name, other) })
+	})
+}
+
+func circleLead(saved models.WorkoutSaved, next string) string {
+	before, after := doneNames(saved.Before), doneNames(&saved.After)
+	gone, came := without(before, after), without(after, before)
+	if next == "" || len(gone)+len(came) == 0 {
+		return ""
+	}
+	lead := "Дальше по кругу: следующая тренировка — " + next
+	if len(gone) == 0 || len(came) == 0 {
+		return lead + ".\n"
+	}
+	return "Замена: вместо «" + strings.Join(gone, "», «") + "» записано «" + strings.Join(came, "», «") + "». " + lead + " — назови это в ответе.\n"
 }
 
 func setsOrigin(after models.WorkoutState, told models.WorkoutTold) string {
@@ -440,7 +476,8 @@ func (s Scope) addMoveWorkout(to *Static) {
 			if moved.Left != nil {
 				out += "На прежнем дне осталось измеренное браслетом: " + WorkoutText(*moved.Left)
 			}
-			return out + s.sportStanding(ctx), nil
+			standing, _ := s.sportStanding(ctx)
+			return out + standing, nil
 		})
 }
 

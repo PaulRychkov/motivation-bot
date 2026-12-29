@@ -473,7 +473,7 @@ func (w *Wellness) sportText(ctx context.Context, from, to time.Time) (string, e
 		all := program.trainings(log, today.Format(isoDay))
 		fmt.Fprintf(&b, "За 7 дней тренировок: %d.%s\n", weekly, cycleVolume(within(all, weekStart.Format(isoDay), today.Format(isoDay))))
 		b.WriteString(cycleReport(within(all, from.Format(isoDay), to.Format(isoDay))))
-		b.WriteString(program.score(log, all, from, to, today))
+		b.WriteString(program.score(log, all, w.gymTask(ctx), from, to, today))
 	}
 	history, err := w.workoutLines(ctx)
 	if err != nil {
@@ -599,7 +599,7 @@ func (w *Wellness) latest(ctx context.Context) (string, error) {
 	return "записанных нет", err
 }
 
-func (w *Wellness) standing(ctx context.Context) string {
+func (w *Wellness) standing(ctx context.Context) (string, string) {
 	var sport sportSummary
 	err := w.read(ctx, "/sport/summary", nil, &sport)
 	var last string
@@ -607,13 +607,17 @@ func (w *Wellness) standing(ctx context.Context) string {
 		last, err = w.latest(ctx)
 	}
 	if err != nil {
-		return "\nПоследнюю и следующую тренировку пересчитать не вышло: узнай их через sport_overview."
+		return "\nПоследнюю и следующую тренировку пересчитать не вышло: узнай их через sport_overview.", ""
 	}
 	next := "по программе не назначена"
 	if sport.Next != nil {
 		next = dayWords(sport.Next.Date) + " — " + sport.Next.Title
 	}
-	return "\nПосле этой правки (прочитанное раньше устарело): последняя тренировка — " + last + "\nСледующая по программе — " + next + "."
+	upcoming := ""
+	if sport.Next != nil {
+		upcoming = next
+	}
+	return "\nПосле этой правки (прочитанное раньше устарело): последняя тренировка — " + last + "\nСледующая по программе — " + next + ".", upcoming
 }
 
 func lastDone(rows []tasksclient.Record) (last tasksclient.Record, ok bool) {
@@ -1098,7 +1102,8 @@ func (w *Wellness) addCommon(s *Static) {
 			if in.Kind != tasksclient.RecordWorkout {
 				return "Удалено: " + shortID(r.ID), nil
 			}
-			return "Удалено: " + shortID(r.ID) + w.standing(ctx), nil
+			standing, _ := w.standing(ctx)
+			return "Удалено: " + shortID(r.ID) + standing, nil
 		})
 
 	s.Add("switch_section",

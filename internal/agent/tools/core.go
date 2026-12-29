@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/coreclient"
+	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
 )
 
 func NewCoreTools(core *coreclient.Client, chatID int64, now Clock) *Static {
@@ -231,7 +232,7 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock) *Static {
 		})
 
 	s.Add("get_day_report",
-		"Отчёт о дне с оценкой продуктивности (тот же, что бот присылает вечером): оценка и её части, продуктивные минуты, спорт, отвлечения, покрытие данными, выполнение плана и готовый текст. По умолчанию — сегодня (предварительный).",
+		"Отчёт о дне с оценкой продуктивности (тот же, что бот присылает вечером): оценка и её части, продуктивные минуты, спорт, отвлечения, покрытие данными, выполнение плана и готовый текст. По умолчанию — сегодня (предварительный). Если отчёт за этот день уже отправлен, score и message — из отправленного; когда по нынешним данным выходит другая оценка, придут обе (score и score_now) и что изменилось — назови обе и объясни разницу.",
 		map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -309,8 +310,9 @@ var dayReportView = []string{
 // CompactDayReport keeps the figures and the text of a day report and drops its timelines.
 func CompactDayReport(raw json.RawMessage) string {
 	var view struct {
-		Report  map[string]any `json:"report"`
-		Message string         `json:"message"`
+		Report  map[string]any       `json:"report"`
+		Message string               `json:"message"`
+		Sent    *logic.SentDayReport `json:"sent"`
 	}
 	if err := json.Unmarshal(raw, &view); err != nil || view.Report == nil {
 		return string(raw)
@@ -322,7 +324,23 @@ func CompactDayReport(raw json.RawMessage) string {
 		}
 	}
 	out["message"] = view.Message
+	if view.Sent != nil {
+		tellSent(out, *view.Sent)
+	}
 	return MustJSON(out)
+}
+
+func tellSent(out map[string]any, sent logic.SentDayReport) {
+	out["sent_at"], out["message"] = sent.At, sent.Text
+	if sent.ScoreNow == "" {
+		out["sent"] = "отчёт за этот день уже отправлен, оценка в нём та же"
+		return
+	}
+	out["score_parts_now"] = out["score_parts"]
+	delete(out, "score_parts")
+	out["score"], out["score_now"] = sent.Score, sent.ScoreNow
+	out["sent"] = "отчёт за этот день уже отправлен с оценкой score, а по нынешним данным выходит score_now: данные дополнились или изменились после отправки"
+	out["only_in_sent"], out["only_now"] = sent.Gone, sent.Added
 }
 
 const lastingSetting = "постоянная настройка: действует каждый день, пока её не поменяют. Только на один день её не задать — вернуть прежнее значение придётся отдельно"

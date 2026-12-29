@@ -176,6 +176,9 @@ var specs = map[string]spec{
 		title: func(c call) string { return "Смотрю отчёт о дне: " + c.day("date") },
 		summary: func(c call) string {
 			o := c.object()
+			if now := c.field("score_now"); now != "" {
+				return "оценка в отправленном отчёте " + c.field("score") + ", по нынешним данным " + now
+			}
 			if score, ok := o["score"].(float64); ok {
 				text := "оценка " + number(math.Round(score*10)/10) + " из 10"
 				if namesBy(o["score_gaps"], "title") != "" {

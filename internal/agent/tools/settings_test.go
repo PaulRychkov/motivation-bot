@@ -27,3 +27,14 @@ func TestASettingChangeSaysWhatItWasAndThatItStays(t *testing.T) {
 		t.Fatalf("изменилось только начало дня: %s", out)
 	}
 }
+
+func TestTheSentDayRatingLeadsTheAnswer(t *testing.T) {
+	raw := []byte(`{"report":{"date":"2026-12-11","score":8,"score_parts":[{"key":"volume"}]},"message":"свежий текст",
+		"sent":{"at":"12.12 в 00:05","text":"отправленный текст","score":"7,3 из 10","score_now":"8 из 10","added":["тренировка"]}}`)
+	out := CompactDayReport(raw)
+	for _, want := range []string{`"score":"7,3 из 10"`, `"score_now":"8 из 10"`, `"message":"отправленный текст"`, `"only_now":["тренировка"]`, `"score_parts_now"`} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("нет %s: %s", want, out)
+		}
+	}
+}

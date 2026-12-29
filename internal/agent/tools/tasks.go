@@ -29,8 +29,11 @@ type Clock func() time.Time
 
 // NewTasksTools is the task planner as the dialog sees it: a few tools with plain arguments (a task by its title,
 // times as HH:MM, dates as YYYY-MM-DD or "сегодня"/"завтра") on top of the tasks REST API.
-func NewTasksTools(base string, now Clock) *Static {
+func NewTasksTools(base string, now Clock, options ...TaskOption) *Static {
 	t := &tasksAPI{c: newRestClient("tasks", base), now: now}
+	for _, option := range options {
+		option(t)
+	}
 	s := NewStatic()
 
 	s.Add("tasks_list_day",
@@ -167,56 +170,7 @@ func NewTasksTools(base string, now Clock) *Static {
 			return MustJSON(map[string]any{"status": "удалена", "task_id": task.ID, "title": task.Title}), nil
 		})
 
-	s.Add("tasks_mark",
-		"Отметить задачу дня: done — сделана, skip — пропустить сегодня, progress — добавить минуты работы (можно отрицательные, чтобы исправить), undo нет.",
-		obj(map[string]any{
-			"task":          prop("string", "название задачи или её id"),
-			"occurrence_id": prop("string", "id вхождения, если известен"),
-			"date":          prop("string", "день, по умолчанию сегодня"),
-			"action":        enumProp([]string{"done", "skip", "progress"}, ""),
-			"minutes":       prop("integer", "для progress"),
-		}, "action"),
-		func(ctx context.Context, args json.RawMessage) (string, error) {
-			var in struct {
-				Task         string `json:"task"`
-				OccurrenceID string `json:"occurrence_id"`
-				Date         string `json:"date"`
-				Action       string `json:"action"`
-				Minutes      int    `json:"minutes"`
-			}
-			if err := decodeArgs(args, &in); err != nil {
-				return "", err
-			}
-			occ, err := t.findOccurrence(ctx, in.OccurrenceID, in.Task, in.Date)
-			if err != nil {
-				return "", err
-			}
-			var raw json.RawMessage
-			switch in.Action {
-			case "done":
-				raw, err = t.c.do(ctx, http.MethodPost, "/api/v1/occurrences/"+occ.ID+"/complete", map[string]any{})
-			case "skip":
-				raw, err = t.c.do(ctx, http.MethodPost, "/api/v1/occurrences/"+occ.ID+"/skip", map[string]any{})
-			case "progress":
-				if in.Minutes == 0 {
-					return "", fmt.Errorf("для progress нужно minutes")
-				}
-				raw, err = t.c.do(ctx, http.MethodPost, "/api/v1/occurrences/"+occ.ID+"/progress", map[string]any{"minutes": in.Minutes})
-			default:
-				return "", fmt.Errorf("action: done, skip или progress")
-			}
-			if err != nil {
-				return "", err
-			}
-			var after occurrence
-			if json.Unmarshal(raw, &after) == nil && after.ID != "" {
-				if after.Task == nil {
-					after.Task = occ.Task
-				}
-				return MustJSON(after.entry()), nil
-			}
-			return string(raw), nil
-		})
+	t.addMark(s)
 
 	s.Add("tasks_reschedule_missed",
 		"Сдвинуть пропущенные дни переносимой задачи (повторения из learning, разовые задачи) на сегодня и дальше. Ежедневные задачи не переносятся.",
@@ -317,8 +271,9 @@ type taskArgs struct {
 }
 
 type tasksAPI struct {
-	c   *restClient
-	now Clock
+	c    *restClient
+	now  Clock
+	said *string
 }
 
 func (t *tasksAPI) today() time.Time {
@@ -909,6 +864,15 @@ func (t *tasksAPI) findOccurrence(ctx context.Context, occurrenceID, ref, day st
 	if occurrenceID != "" {
 		if _, err := uuid.Parse(occurrenceID); err != nil {
 			return occurrence{}, fmt.Errorf("occurrence_id должен быть id вхождения")
+		}
+		occs, err := t.occurrences(ctx, date, "")
+		if err != nil {
+			return occurrence{}, err
+		}
+		for _, o := range occs {
+			if o.ID == occurrenceID {
+				return o, nil
+			}
 		}
 		return occurrence{ID: occurrenceID}, nil
 	}

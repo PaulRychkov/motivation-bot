@@ -232,6 +232,7 @@ var globalWords = map[string]string{
 
 var toolWords = map[string]map[string]string{
 	"set_program":   {"weekdays": "по дням недели"},
+	"tasks_mark":    {"reopen": "снять отметку"},
 	"save_goal":     {"done": "достигнута"},
 	"delete_record": {"workout": "тренировка", "meal": "запись о еде", "body": "запись о весе", "goal": "цель"},
 	"get_journal":   {"body": "вес", "meal": "еда", "workout": "тренировки", "task": "задачи"},

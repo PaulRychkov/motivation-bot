@@ -10,8 +10,6 @@ Tab-separated tables embedded into the `portion` package. Every row of every tab
 
 `units.tsv`: household units in millilitres or grams: metric teaspoon (5 ml), dessert spoon (10 ml), tablespoon (15 ml), the faceted glass, the nutrition-labelling cup (240 ml, US FDA 21 CFR 101.9), a leaf, a clove and a sprig (FNDDS 2017-2018) and chicken egg categories (GOST 31654-2012, midpoints of the printed weight ranges).
 
-`references.tsv`: objects of known size that can be seen in a photo and used for scale: bank card (ISO/IEC 7810 ID-1), A4 sheet (ISO 216), standard 12 fl oz can, circulation coins (Bank of Russia specifications) and typical plate diameters. The plate rows are typical ranges of retail sets: no standard exists, and the rows say so.
-
 `portions.tsv`: usual portions in grams (low, middle, high) per dish and per group. Dish rows quote published weights: canteen menus of a university catering service (weeks of 22.04.2024, 16.09.2024 and 06.01.2025), typical menus for pupils published by regional authorities and a research institute of hygiene, diet-delivery and ready-food product pages (net weight printed on the page) and a few cafe menus. The middle is the most frequent printed weight; where only one weight is printed, low and high are derived as 0.71 and 1.45 of it from Kang et al., Nutrients 2019;11(7):1449, and the row says so. Four rows (chicken, turkey, meat, fish without a named dish) are the canteen weight of a main course. Group rows are DERIVED (median of the middles of the dish rows of the group) and say so. Context is `canteen`, `home` or `diet_delivery` and breaks ties when two rows match one name.
 
 `canteen.tsv`: dishes of public canteens with a usual portion and the composition of 100 g. Every number is a median over published menus: first per document, then over documents, so one school with a long menu does not outweigh the others. The source column says how many menu lines and documents stand behind a row and lists them.
@@ -34,4 +32,4 @@ The canteen weights were read from published menu PDFs by a parser and checked b
 
 ## Licences
 
-USDA FNDDS and FoodData Central SR Legacy are public domain (US Government works). GOST and Rospotrebnadzor documents, ISO specifications, menus and product pages are cited for facts (weights, dimensions) and are not redistributed. Research papers are cited for ratios. Single facts in `cafe.tsv` quote product pages of Open Food Facts (ODbL); the rows link to them.
+USDA FNDDS and FoodData Central SR Legacy are public domain (US Government works). GOST and Rospotrebnadzor documents, menus and product pages are cited for facts (weights) and are not redistributed. Research papers are cited for ratios. Single facts in `cafe.tsv` quote product pages of Open Food Facts (ODbL); the rows link to them.

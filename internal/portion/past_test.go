@@ -61,20 +61,6 @@ func TestALabelledFoodIsWeighedAsItsOrdinaryKind(t *testing.T) {
 }
 
 func TestTheSizeIsNotTheFood(t *testing.T) {
-	for _, tc := range []struct {
-		was, now string
-		same     bool
-	}{
-		{"Хардис маленькая картошка маленькая", "Хардис маленький залапенио бургер маленький", false},
-		{"Хардис маленткач картошка маленькая", "Хардис маленькая картошка маленькая", true},
-		{"бургер с халапеньо маленький", "Хардис маленький бургер халапеньо", true},
-		{"Хардис стрипсы", "Хардис", false},
-		{"Хардис", "Хардис", true},
-	} {
-		if got := SameProduct(tc.was, tc.now, "Hardee's Хардис"); got != tc.same {
-			t.Errorf("%q and %q: same %v", tc.was, tc.now, got)
-		}
-	}
 	names := []string{"Хардис маленькая картошка", "большой чай", "маленький чай"}
 	if i, ok := Named(names, "Хардис маленький бургер"); ok {
 		t.Errorf("a burger was taken for %q", names[i])

@@ -55,18 +55,3 @@ func TestUnitsAndMeasures(t *testing.T) {
 		t.Error("an unknown food has a piece weight")
 	}
 }
-
-func TestReferenceObjectsHaveRealSizes(t *testing.T) {
-	tables := defaultTables(t)
-	card, ok := tables.ReferenceBounds("card", "банковская карта", "length")
-	if !ok || !card.Fixed() || card.TypicalMM != 85.6 {
-		t.Errorf("card: %+v %v", card, ok)
-	}
-	plate, ok := tables.ReferenceBounds("plate", "обеденная тарелка", "diameter")
-	if !ok || plate.Fixed() || plate.TypicalMM != 260 || plate.MinMM >= plate.TypicalMM || plate.MaxMM <= plate.TypicalMM {
-		t.Errorf("plate: %+v %v", plate, ok)
-	}
-	if _, ok := tables.ReferenceBounds("spaceship", "корабль", ""); ok {
-		t.Error("an unknown kind has bounds")
-	}
-}

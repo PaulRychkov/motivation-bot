@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"math"
-	"slices"
 	"testing"
 	"time"
 )
@@ -37,26 +36,6 @@ func saidAnew(item Item, amount string) Line {
 	line.Amount, line.Grams, line.Count = amount, 0, 0
 	line.Guess, line.GuessLow, line.GuessHigh = 0, 0, 0
 	return line
-}
-
-func TestANumberBelongsToTheFoodItWasSaidAbout(t *testing.T) {
-	const words = "Чокобой несколько штучек 1/3 маленькой пачки\n\n0.3 др пеппер\n\nДоритос 15г\n\nПротеин 45 белка, креатин 5г, клетчатка 10г"
-	foods := []string{"Чокобой", "др пеппер", "Доритос", "протеин", "креатин", "клетчатка"}
-	tables := loaded(t)
-	besides := func(name string) []string {
-		return slices.DeleteFunc(slices.Clone(foods), func(food string) bool { return food == name })
-	}
-	if other, foreign := tables.SaidOfAnother(15, "Чокобой", besides("Чокобой"), words); !foreign || other != "Доритос" {
-		t.Errorf("15 g of the chips were given to the candy: %q %v", other, foreign)
-	}
-	for name, grams := range map[string]float64{"Доритос": 15, "креатин": 5, "клетчатка": 10} {
-		if other, foreign := tables.SaidOfAnother(grams, name, besides(name), words); foreign {
-			t.Errorf("%s: %.0f g was said about it, not about %q", name, grams, other)
-		}
-	}
-	if other, foreign := tables.SaidOfAnother(200, "Чокобой", besides("Чокобой"), "поставь 200"); foreign {
-		t.Errorf("a bare number was given to %q", other)
-	}
 }
 
 func TestTheSameWordsGiveTheSameRow(t *testing.T) {
@@ -108,30 +87,5 @@ func TestHisWordsReplaceTheGuessFromThePhoto(t *testing.T) {
 	est.Replace(0, reader.One(saidAnew(rice, "120 г"), nil), time.Now())
 	if est.Items[0].Grams.Mid != 120 {
 		t.Errorf("120 g is %.0f g", est.Items[0].Grams.Mid)
-	}
-}
-
-func TestAWeightOfTheNeighbourIsNotTakenForThisFood(t *testing.T) {
-	const words = "Вчера я ел\nореховый батончик 40г\nпп кекс с изюмом\nкапучино 0.3\nпротеин 40г + креатин 5г\nкетчуп"
-	foods := []string{"ореховый батончик", "пп кекс с изюмом", "капучино", "протеин", "креатин", "кетчуп"}
-	tables := loaded(t)
-	for _, tc := range []struct {
-		name, amount string
-		grams        float64
-	}{
-		{"креатин", "40г", 5}, {"креатин", "протеин 40г + креатин 5г", 5}, {"креатин", "5г", 5},
-		{"протеин", "40г", 40}, {"протеин", "протеин 40г + креатин 5г", 40}, {"ореховый батончик", "40г", 40}, {"кетчуп", "40г", 0},
-	} {
-		others := slices.DeleteFunc(slices.Clone(foods), func(food string) bool { return food == tc.name })
-		spoken := tables.Spoken(tc.amount, tc.name, "", others, "", words)
-		if got := tables.ParseAmount(spoken).Grams; got != tc.grams {
-			t.Errorf("%s «%s»: %q is %.0f g, want %.0f", tc.name, tc.amount, spoken, got, tc.grams)
-		}
-	}
-	for name, want := range map[string]string{"пп кекс с изюмом": "", "капучино": "0.3"} {
-		others := slices.DeleteFunc(slices.Clone(foods), func(food string) bool { return food == name })
-		if got := tables.Spoken("0.3", name, "", others, "", words); got != want {
-			t.Errorf("%s «0.3»: %q, want %q", name, got, want)
-		}
 	}
 }

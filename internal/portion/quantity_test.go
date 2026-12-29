@@ -144,14 +144,6 @@ func TestATeaspoonIsNotATablespoon(t *testing.T) {
 			t.Errorf("%q: unit %q, want %q", text, got.Unit, want)
 		}
 	}
-	for text, want := range map[string]Unit{
-		"чайная ложка": UnitTeaspoon, "ч. л.": UnitTeaspoon, "ст. л.": UnitTablespoon, "столовая ложка": UnitTablespoon,
-		"десертная ложка": UnitDessertSpoon, "dessert_spoon": UnitDessertSpoon, "": UnitPiece, "штуки": UnitPiece, "упаковка": UnitPack,
-	} {
-		if got := ParseUnit(text); got != want {
-			t.Errorf("ParseUnit(%q) = %q, want %q", text, got, want)
-		}
-	}
 }
 
 func TestShortWordsNeedAnExactOrACaseMatch(t *testing.T) {

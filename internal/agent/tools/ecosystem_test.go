@@ -164,7 +164,8 @@ func TestOneBoundOfQuietHoursKeepsTheOtherAndTheSameZoneIsNoChange(t *testing.T)
 
 func TestTasksCreateBuildsBody(t *testing.T) {
 	f, srv := newFake(t, map[string]string{
-		"POST /api/v1/tasks": `{"id":"` + taskID + `","title":"Зал","recurrence_kind":"days_of_week","start_time_minutes":1140,"estimated_duration_minutes":90,"is_active":true}`,
+		"POST /api/v1/tasks":      `{"id":"` + taskID + `","title":"Зал","recurrence_kind":"days_of_week","start_time_minutes":1140,"estimated_duration_minutes":90,"is_active":true}`,
+		"GET /api/v1/occurrences": `[]`,
 	})
 	clock := func() time.Time { return time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC) }
 	s := NewTasksTools(srv.URL, clock)

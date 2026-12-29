@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
 	"github.com/PaulRychkov/motivation-bot/internal/core/tasksclient"
 )
 
@@ -258,22 +259,52 @@ func (t *tasksAPI) changeScope(ctx context.Context, task rule, in taskArgs) (rul
 	return task, "", nil
 }
 
-func (t *tasksAPI) notTwice(ctx context.Context, body map[string]any) error {
-	if kind, _ := body["recurrence_kind"].(string); kind != "once" {
-		return nil
-	}
+func (t *tasksAPI) notTwice(ctx context.Context, body map[string]any) (string, error) {
 	day, _ := body["start_date"].(string)
 	title, _ := body["title"].(string)
 	occs, err := t.occurrences(ctx, day, "")
 	if err != nil {
-		return err
+		return "", err
+	}
+	note := ""
+	if start, timed := currentInt(body["start_time_minutes"]); timed {
+		if work, ok := volumeWork(occs, title); ok {
+			title = makeReminder(body, work.Title)
+			note = fmt.Sprintf("это напоминание в %s рядом с «%s» (объём %d мин): само дело, его объём и помидоры не изменены", clockText(start), work.Title, *work.EffortMinutes)
+		}
+	}
+	if kind, _ := body["recurrence_kind"].(string); kind != "once" {
+		return note, nil
 	}
 	for _, o := range occs {
 		if o.Task != nil && o.Status == statusPending && sameName(o.Task.Title, title) {
-			return fmt.Errorf("на %s «%s» уже стоит (%s), вторую не создаю. Другое время или длительность только в этот день — tasks_update_task с apply_to=%s; правда нужна ещё одна — дай ей другое название", dayWords(day), o.Task.Title, o.Task.slotText(), day)
+			return "", fmt.Errorf("на %s «%s» уже стоит (%s), вторую не создаю. Другое время или длительность только в этот день — tasks_update_task с apply_to=%s; правда нужна ещё одна — дай ей другое название", dayWords(day), o.Task.Title, o.Task.slotText(), day)
 		}
 	}
-	return nil
+	return note, nil
+}
+
+func volumeWork(occs []occurrence, title string) (rule, bool) {
+	var found rule
+	for _, o := range occs {
+		if o.Task == nil || o.Status == statusSkipped || !sameName(o.Task.Title, title) {
+			continue
+		}
+		if o.Task.StartTimeMinutes != nil || o.Task.EffortMinutes == nil {
+			return rule{}, false
+		}
+		found = *o.Task
+	}
+	return found, found.ID != ""
+}
+
+func makeReminder(body map[string]any, work string) string {
+	title := "Напоминание: " + work
+	body["title"] = title
+	body["estimated_duration_minutes"] = logic.MomentMaxMin
+	body["requires_pomodoro"] = false
+	body["confirm_start"] = false
+	return title
 }
 
 func sameName(a, b string) bool {

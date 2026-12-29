@@ -112,7 +112,7 @@ func NewTasksTools(base string, now Clock, options ...TaskOption) *Static {
 		})
 
 	s.Add("tasks_create_task",
-		"Создать задачу. Событие в конкретное время (зал, встреча, дорога) — start_time и end_time или duration_minutes; помидоры на нём не нужны. Работа, которую делают помидорами (английский, поиск работы), — effort_minutes без времени. По умолчанию разовая на сегодня.",
+		"Создать задачу. Событие в конкретное время (зал, встреча, дорога) — start_time и end_time или duration_minutes; помидоры на нём не нужны. Работа, которую делают помидорами (английский, поиск работы), — effort_minutes без времени. Напомнить в час о такой работе — то же название и start_time: получится напоминание на 5 мин, сама работа не меняется. По умолчанию разовая на сегодня.",
 		obj(taskProps(false), "title"),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			var in taskArgs
@@ -126,14 +126,15 @@ func NewTasksTools(base string, now Clock, options ...TaskOption) *Static {
 			if err != nil {
 				return "", err
 			}
-			if err := t.notTwice(ctx, body); err != nil {
+			note, err := t.notTwice(ctx, body)
+			if err != nil {
 				return "", err
 			}
 			raw, err := t.c.do(ctx, http.MethodPost, "/api/v1/tasks", body)
 			if err != nil {
 				return "", err
 			}
-			return t.saved(raw, "создана")
+			return t.saved(raw, "создана", note)
 		})
 
 	updateProps := taskProps(true)
@@ -597,7 +598,7 @@ func timeKeepsEffort(in taskArgs, body map[string]any) error {
 	case moves && adds:
 		return fmt.Errorf("у задачи бывает либо время начала, либо объём effort_minutes, не оба сразу: выбери одно; нужно и то и другое — это две задачи")
 	case moves && effort > 0 && in.EffortMinutes == nil:
-		return fmt.Errorf("«%v» — задача на объём %d мин, а у задачи со временем начала объёма нет: цель по минутам пропала бы, поэтому ничего не изменено. Нужно напоминание к этой работе — создай отдельную задачу со start_time, эту не трогай. Павел сам меняет работу на событие по времени — повтори с effort_minutes=0", body["title"], effort)
+		return fmt.Errorf("«%v» — задача на объём %d мин, а у задачи со временем начала объёма нет: цель по минутам пропала бы, поэтому ничего не изменено. Нужно напоминание к этой работе — tasks_create_task с тем же названием и start_time, эту не трогай. Павел сам меняет работу на событие по времени — повтори с effort_minutes=0", body["title"], effort)
 	case adds && timed && !isNone(in.StartTime):
 		at := timeRange(&start, &lasts)
 		return fmt.Errorf("«%v» стоит по времени %s, у такой задачи объёма нет, поэтому ничего не изменено. Сделать её работой на объём вместо события — передай вместе с effort_minutes start_time=«нет»", body["title"], at)
@@ -644,13 +645,16 @@ func recurrenceParams(kind string, in taskArgs) (any, error) {
 	return nil, fmt.Errorf("неизвестное повторение %q: %s", kind, strings.Join(repeatKinds, ", "))
 }
 
-func (t *tasksAPI) saved(raw json.RawMessage, status string) (string, error) {
+func (t *tasksAPI) saved(raw json.RawMessage, status string, notes ...string) (string, error) {
 	var task rule
 	if err := json.Unmarshal(raw, &task); err != nil || task.ID == "" {
 		return string(raw), nil
 	}
-	v := task.view()
-	return MustJSON(map[string]any{"status": status, "task": v}), nil
+	out := map[string]any{"status": status, "task": task.view()}
+	if note := strings.Join(notes, " "); note != "" {
+		out["note"] = note
+	}
+	return MustJSON(out), nil
 }
 
 type topic struct {

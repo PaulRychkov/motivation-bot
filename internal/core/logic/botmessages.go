@@ -7,6 +7,8 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
+const MomentMaxMin = 5
+
 type MessageRules struct {
 	DayReport         bool
 	DayReportMin      int
@@ -35,8 +37,8 @@ func BotMessageKinds(p models.ChatProfile, r MessageRules) []models.BotMessageKi
 		TopicDayReport:     "каждый день в " + clock(r.DayReportMin) + ", с оценкой дня",
 		TopicPraise:        "когда задача отмечена сделанной, раз в день на задачу",
 		TopicDeadline:      "когда срок задачи сегодня или завтра, один раз на срок",
-		TopicMeeting: fmt.Sprintf("за %d мин до дела со временем не длиннее %d мин; у дела с помидорами ещё в начале и через %d мин, если помидор не запущен",
-			r.MeetingLeadMin, r.MeetingMaxMin, r.MeetingSilenceMin),
+		TopicMeeting: fmt.Sprintf("за %d мин до дела со временем не длиннее %d мин; у дела с помидорами ещё в начале и через %d мин, если помидор не запущен; дело без помидоров не длиннее %d мин — напоминание, приходит в своё время",
+			r.MeetingLeadMin, r.MeetingMaxMin, r.MeetingSilenceMin, MomentMaxMin),
 		TopicEventQuestion: fmt.Sprintf("«Начал собираться?» в начале дела, где нужно подтвердить старт; без ответа повторяет каждые %d мин, всего до %d раз",
 			r.EventRepeatMin, r.EventMaxAsks),
 		TopicWorkoutSurvey: "после тренировки по браслету — форма с подходами",

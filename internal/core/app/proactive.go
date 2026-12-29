@@ -105,11 +105,12 @@ const (
 	stageStart      = "start"
 	stageNoPomodoro = "no_pomodoro"
 	stageResume     = "resume"
+	stageMoment     = "moment"
 )
 
 func reasonForStage(stage string) string {
 	switch stage {
-	case stageStart:
+	case stageStart, stageMoment:
 		return "meeting_start"
 	case stageNoPomodoro:
 		return "meeting_no_pomodoro"
@@ -162,6 +163,12 @@ func (a *App) remindMeetingsSoon(ctx context.Context, p models.ChatProfile, loc 
 			}
 			continue
 		}
+		if isMoment(task) {
+			if localMin >= start && localMin <= start+silence {
+				a.createMeetingReminder(ctx, p, loc, now, taskID, title, localDate, start, 0, stageMoment, false)
+			}
+			continue
+		}
 		if !requires {
 			if localMin < start-lead || localMin >= start {
 				continue
@@ -209,6 +216,11 @@ func (a *App) nudgeBlocked(ctx context.Context, p models.ChatProfile, loc *time.
 		a.holdBack(ctx, p, loc, kind, subject, "идёт «"+busy+"»")
 	}
 	return true
+}
+
+func isMoment(task map[string]any) bool {
+	lasts, ok := task["estimated_duration_minutes"].(float64)
+	return ok && lasts > 0 && int(lasts) <= logic.MomentMaxMin && !requiresPomodoro(task)
 }
 
 func requiresPomodoro(task map[string]any) bool {

@@ -40,8 +40,8 @@ func heedingHisRequest(p models.ChatProfile, askedFor bool) models.ChatProfile {
 	return p
 }
 
-func resumes(stage *string) bool {
-	return stage != nil && *stage == stageResume
+func askedByHim(stage *string) bool {
+	return stage != nil && (*stage == stageResume || *stage == stageMoment)
 }
 
 func (a *App) presence(ctx context.Context, chatID int64, loc *time.Location, now time.Time) logic.Presence {

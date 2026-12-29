@@ -123,12 +123,13 @@ func phaseEntry(p RealizedPhase) models.JournalEntry {
 func healthEntry(s HealthSession) models.JournalEntry {
 	e := models.JournalEntry{At: s.Start, End: ptrTime(s.End), Source: "браслет, " + s.Source}
 	if s.Kind != PhoneSleep {
-		e.Kind, e.Title = JournalWorkout, "Тренировка: "+ExerciseTitle(s.Exercise)
+		e.Kind, e.Title, e.Exercise = JournalWorkout, "Тренировка: "+ExerciseTitle(s.Exercise), s.Exercise
 		e.Detail = s.Measured.words()
 		return e
 	}
 	line := sleepLine(s, time.UTC)
 	e.Kind, e.Title = JournalSleep, "Сон"
+	e.Sleep = &models.SleepFigures{Asleep: line.Minutes, Deep: line.DeepMinutes, Light: line.LightMinutes, Rem: line.RemMinutes, Awake: line.AwakeMinutes}
 	e.Detail = "спал " + MinutesWords(line.Minutes)
 	if len(s.Stages) > 0 {
 		e.Detail += fmt.Sprintf(": глубокий %d мин, лёгкий %d мин, быстрый %d мин, без сна %d мин",

@@ -17,6 +17,7 @@ type WorkoutTold struct {
 	EndedAt   *time.Time              `json:"ended_at,omitempty"`
 	Groups    []tasksclient.DoneGroup `json:"groups,omitempty"`
 	Remove    []string                `json:"remove,omitempty"`
+	ByPlan    []string                `json:"by_plan,omitempty"`
 	Note      *string                 `json:"note,omitempty"`
 }
 

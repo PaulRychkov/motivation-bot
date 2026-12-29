@@ -154,7 +154,7 @@ func (s *Service) dialogSources(chatID int64, at hours, heard ...string) []tools
 		if len(heard) > 0 {
 			spoken = append(spoken, tools.Heard(heard...))
 		}
-		sources = append(sources, tools.NewTasksTools(s.TasksBase, at.today, spoken...), tools.NewWellness(s.TasksBase, at.now, at.today).Tools())
+		sources = append(sources, tools.NewTasksTools(s.TasksBase, at.today, spoken...), tools.NewWellness(s.TasksBase, at.now, at.today).WithBand(s.Core, chatID).Tools())
 		resolve = tools.TaskResolver(s.TasksBase, at.today)
 	}
 	if s.Knowledge != nil {

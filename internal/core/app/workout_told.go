@@ -96,29 +96,96 @@ func (a *App) properNames(ctx context.Context, summary tasksclient.SportSummary,
 	return out
 }
 
+func listed(names []string, name string) bool {
+	return slices.ContainsFunc(names, func(n string) bool { return sameName(n, name) })
+}
+
+func groupAt(groups []tasksclient.DoneGroup, name string) int {
+	return slices.IndexFunc(groups, func(g tasksclient.DoneGroup) bool { return sameName(g.Name, name) })
+}
+
 func toldGroups(kept []tasksclient.DoneGroup, in models.WorkoutTold) []tasksclient.DoneGroup {
-	groups := slices.Clone(kept)
-	if in.Whole {
-		groups = nil
+	var groups []tasksclient.DoneGroup
+	for _, g := range kept {
+		if !in.Whole || groupAt(in.Groups, g.Name) >= 0 {
+			groups = append(groups, g.Without(in.Remove))
+		}
 	}
 	for _, g := range in.Groups {
-		at := slices.IndexFunc(groups, func(k tasksclient.DoneGroup) bool { return sameName(k.Name, g.Name) })
-		if at < 0 {
+		if at := groupAt(groups, g.Name); at >= 0 {
+			groups[at] = groups[at].Overlaid(g)
+		} else {
 			groups = append(groups, g)
+		}
+	}
+	return slices.DeleteFunc(groups, func(g tasksclient.DoneGroup) bool { return listed(in.Remove, g.Name) })
+}
+
+func ownSets(kept []tasksclient.DoneGroup, in models.WorkoutTold) []tasksclient.DoneGroup {
+	var leaving []int
+	for _, g := range kept {
+		if g.Sets > 0 && (listed(in.Remove, g.Name) || in.Whole && groupAt(in.Groups, g.Name) < 0) {
+			leaving = append(leaving, g.Sets)
+		}
+	}
+	out := slices.Clone(in.Groups)
+	for i, g := range out {
+		if len(g.Exercises) == 0 && groupAt(kept, g.Name) < 0 && slices.Contains(leaving, g.Sets) {
+			out[i].Sets = 0
+		}
+	}
+	return out
+}
+
+func shortened(kept []tasksclient.DoneGroup, in models.WorkoutTold) error {
+	for _, g := range in.Groups {
+		at := groupAt(kept, g.Name)
+		if at < 0 || listed(in.Remove, g.Name) {
 			continue
 		}
-		groups[at] = g
-	}
-	groups = slices.DeleteFunc(groups, func(g tasksclient.DoneGroup) bool {
-		return slices.ContainsFunc(in.Remove, func(name string) bool { return sameName(name, g.Name) })
-	})
-	for i := range groups {
-		groups[i].Order = i + 1
-		if groups[i].Exercises == nil {
-			groups[i].Exercises = []tasksclient.DoneExercise{}
+		for _, e := range g.Exercises {
+			was := kept[at].Exercise(e.Name)
+			if was < 0 || listed(in.Remove, e.Name) || !e.Partial || e.Sets > 0 || len(e.BySet) == 0 {
+				continue
+			}
+			if old := kept[at].Exercises[was]; len(e.BySet) < old.Count() {
+				return fmt.Errorf("%w: у «%s» уже записано подходов: %d%s, а сейчас названа только часть, и остальные пропали бы. Передай в done все подходы вместе с его изменениями, без partial", models.ErrInvalid, old.Name, old.Count(), setsList(old))
+			}
 		}
 	}
-	return groups
+	return nil
+}
+
+func setsList(e tasksclient.DoneExercise) string {
+	var out []string
+	for _, s := range e.BySet {
+		if s.Weight > 0 {
+			out = append(out, forms.Figures(s.Weight, s.Reps))
+		}
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(out, ", ") + ")"
+}
+
+func takePlanned(groups []tasksclient.DoneGroup, named []string) {
+	for i, g := range groups {
+		if g.Sets == 0 && g.PlannedSets > 0 && listed(named, g.Name) {
+			groups[i].Sets, groups[i].Partial = g.PlannedSets, false
+		}
+	}
+}
+
+func numbered(groups []tasksclient.DoneGroup) []tasksclient.DoneGroup {
+	out := append([]tasksclient.DoneGroup{}, groups...)
+	for i := range out {
+		out[i].Order = i + 1
+		if out[i].Exercises == nil {
+			out[i].Exercises = []tasksclient.DoneExercise{}
+		}
+	}
+	return out
 }
 
 func (a *App) storedWorkout(ctx context.Context, date string, in models.WorkoutTold) (storedWorkout, error) {
@@ -176,8 +243,13 @@ func planOf(summary tasksclient.SportSummary, date string, kept tasksclient.Work
 	return workoutPlan{program: program, day: index, title: title, groups: day.Groups}
 }
 
+func (p workoutPlan) replaces(kept tasksclient.Workout) bool {
+	return kept.ProgramDay != nil && (p.day == nil || *p.day != *kept.ProgramDay || p.program != kept.ProgramID)
+}
+
 func (p workoutPlan) mark(groups []tasksclient.DoneGroup) {
 	for i, g := range groups {
+		groups[i].PlannedSets = 0
 		for _, planned := range p.groups {
 			if sameName(planned.Name, g.Name) {
 				groups[i].PlannedSets = planned.Sets
@@ -277,17 +349,28 @@ func (a *App) SaveWorkout(ctx context.Context, chatID int64, in models.WorkoutTo
 	if addsTo(kept.data, in) {
 		in = partOf(in, loc)
 	}
+	if err := shortened(kept.data.Groups, in); err != nil {
+		return models.WorkoutSaved{}, err
+	}
+	in.Groups = ownSets(kept.data.Groups, in)
 	groups := toldGroups(kept.data.Groups, in)
 	kind := firstOf(in.Type, kept.data.Type, typeStrength)
 	change := map[string]any{"status": tasksclient.WorkoutConfirmed, "type": kind}
 	var plan workoutPlan
 	if in.NotDone {
-		groups = []tasksclient.DoneGroup{}
+		groups = nil
 		change["status"] = tasksclient.WorkoutSkipped
 	} else if kind == typeStrength {
-		plan = planOf(summary, in.Date, tasksclient.Workout{Type: kind}, groups)
+		plan = planOf(summary, in.Date, tasksclient.Workout{Type: kind, ProgramID: kept.data.ProgramID, ProgramDay: kept.data.ProgramDay}, groups)
 	}
 	plan.mark(groups)
+	takePlanned(groups, in.ByPlan)
+	if plan.replaces(kept.data) {
+		groups = slices.DeleteFunc(groups, func(g tasksclient.DoneGroup) bool {
+			return g.Skipped && g.PlannedSets == 0 && groupAt(in.Groups, g.Name) < 0
+		})
+	}
+	groups = numbered(groups)
 	change["groups"], change["title"] = groups, toldTitle(in, plan, groups)
 	change["program_id"], change["program_day"] = plan.program, plan.day
 	if in.StartedAt != nil {

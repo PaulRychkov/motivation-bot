@@ -291,13 +291,24 @@ type DialogQuery struct {
 }
 
 type JournalEntry struct {
-	Kind   string     `json:"kind"`
-	At     time.Time  `json:"at"`
-	End    *time.Time `json:"end,omitempty"`
-	Open   bool       `json:"open,omitempty"`
-	Title  string     `json:"title"`
-	Detail string     `json:"detail,omitempty"`
-	Source string     `json:"source,omitempty"`
+	Kind     string     `json:"kind"`
+	Exercise string     `json:"exercise,omitempty"`
+	At       time.Time  `json:"at"`
+	End      *time.Time `json:"end,omitempty"`
+	Open     bool       `json:"open,omitempty"`
+	Title    string     `json:"title"`
+	Detail   string     `json:"detail,omitempty"`
+	Source   string     `json:"source,omitempty"`
+
+	Sleep *SleepFigures `json:"sleep,omitempty"`
+}
+
+type SleepFigures struct {
+	Asleep int `json:"asleep"`
+	Deep   int `json:"deep"`
+	Light  int `json:"light"`
+	Rem    int `json:"rem"`
+	Awake  int `json:"awake"`
 }
 
 type Journal struct {

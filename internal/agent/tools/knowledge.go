@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -19,6 +20,8 @@ import (
 const (
 	sectionsFound   = 3
 	stemLetters     = 5
+	exactLetters    = 2
+	endingLetters   = 2
 	titleWeight     = 3
 	keyWeight       = 4
 	studiesFound    = 4
@@ -31,7 +34,7 @@ const (
 type section struct {
 	topic string
 	title string
-	keys  []string
+	keys  [][]string
 	text  string
 }
 
@@ -61,7 +64,9 @@ func LoadKnowledge(fsys fs.FS) (*Knowledge, error) {
 			}
 			s := section{topic: topic, title: strings.TrimSpace(title), text: strings.TrimSpace(text)}
 			for _, key := range strings.Split(keys, ",") {
-				s.keys = append(s.keys, plainWord(key))
+				if parts := wordsOf(key); len(parts) > 0 {
+					s.keys = append(s.keys, parts)
+				}
 			}
 			k.sections = append(k.sections, s)
 		}
@@ -87,45 +92,54 @@ func sameRoot(a, b string) bool {
 	return strings.HasPrefix(b, string([]rune(a)[:stemLetters]))
 }
 
-func (s section) score(question string, words []string) int {
-	total := 0
+func formOf(word, key string) bool {
+	switch n := utf8.RuneCountInString(key); {
+	case n >= stemLetters:
+		return strings.HasPrefix(word, key)
+	case n <= exactLetters:
+		return word == key
+	default:
+		return strings.HasPrefix(word, key) && utf8.RuneCountInString(word)-n <= endingLetters
+	}
+}
+
+func (s section) keyHits(words []string) (keys, matched int) {
 	for _, key := range s.keys {
-		if strings.Contains(key, " ") {
-			if strings.Contains(question, key) {
-				total += keyWeight
-			}
-			continue
+		missing := func(part string) bool {
+			return !slices.ContainsFunc(words, func(w string) bool { return formOf(w, part) })
 		}
-		for _, w := range words {
-			if strings.HasPrefix(w, key) {
-				total += keyWeight
-				break
-			}
+		if !slices.ContainsFunc(key, missing) {
+			keys, matched = keys+1, matched+len(key)
 		}
 	}
+	return keys, matched
+}
+
+func (s section) titleHits(words []string) int {
+	hits := 0
 	for _, t := range wordsOf(s.title) {
-		for _, w := range words {
-			if utf8.RuneCountInString(w) > 3 && sameRoot(w, t) {
-				total += titleWeight
-				break
-			}
+		if slices.ContainsFunc(words, func(w string) bool { return utf8.RuneCountInString(w) > 3 && sameRoot(w, t) }) {
+			hits++
 		}
 	}
-	return total
+	return hits
 }
 
 func (k *Knowledge) Find(question string) []string {
-	plain, words := plainWord(question), wordsOf(question)
+	words := wordsOf(question)
 	type hit struct {
-		s     section
-		score int
+		s           section
+		keys, score int
 	}
 	var hits []hit
+	mostKeys := 0
 	for _, s := range k.sections {
-		if v := s.score(plain, words); v > 0 {
-			hits = append(hits, hit{s, v})
+		if keys, matched := s.keyHits(words); keys > 0 {
+			mostKeys = max(mostKeys, keys)
+			hits = append(hits, hit{s, keys, matched*keyWeight + s.titleHits(words)*titleWeight})
 		}
 	}
+	hits = slices.DeleteFunc(hits, func(h hit) bool { return 2*h.keys < mostKeys })
 	sort.SliceStable(hits, func(i, j int) bool { return hits[i].score > hits[j].score })
 	var out []string
 	for _, h := range hits[:min(len(hits), sectionsFound)] {
@@ -145,7 +159,7 @@ func (k *Knowledge) Titles() string {
 func (k *Knowledge) Tools(research *Research) *Static {
 	s := NewStatic()
 	s.Add("health_knowledge",
-		"База знаний по питанию, снижению жира, белку, добавкам и тренировкам, собранная по исследованиям, со ссылками. Смотри её перед любым советом по еде и спорту.",
+		"База знаний по питанию, снижению жира, белку, добавкам, сну, тренировкам и боли после них, собранная по исследованиям, со ссылками. Смотри её перед любым советом по еде, сну и спорту.",
 		obj(map[string]any{"question": prop("string", "о чём узнать, например «сколько белка в дефиците»")}, "question"),
 		func(_ context.Context, args json.RawMessage) (string, error) {
 			var in struct {

@@ -9,6 +9,7 @@ var actionLabels = map[string]string{
 	"tasks_update_task":        "изменил задачу",
 	"tasks_delete_task":        "удалил задачу",
 	"tasks_mark":               "отметил задачу",
+	"tasks_shift":              "сдвинул события",
 	"tasks_reschedule_missed":  "перенёс пропущенные дни",
 	"tasks_topics":             "обновил темы",
 	"pomodoro_start":           "запустил помидор",

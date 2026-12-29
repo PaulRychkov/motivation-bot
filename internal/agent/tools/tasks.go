@@ -203,6 +203,7 @@ func NewTasksTools(base string, now Clock, options ...TaskOption) *Static {
 		})
 
 	t.addMark(s)
+	t.addShift(s)
 
 	s.Add("tasks_reschedule_missed",
 		"Сдвинуть пропущенные дни переносимой задачи (повторения из learning, разовые задачи) на сегодня и дальше. Ежедневные задачи не переносятся.",

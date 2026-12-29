@@ -502,6 +502,10 @@ var specs = map[string]spec{
 			return joinFacts(quoted(c.field("title"))+" "+status, figuresIf("добавлено", minutesOf(c.object()["done_minutes"])))
 		},
 	},
+	"tasks_shift": {
+		title:   fixed("Сдвигаю события дня"),
+		summary: func(c call) string { return c.field("status") },
+	},
 	"tasks_reschedule_missed": {
 		title:   about("Переношу пропущенные дни задачи", "task"),
 		summary: fixed("пропущенные дни перенесены"),

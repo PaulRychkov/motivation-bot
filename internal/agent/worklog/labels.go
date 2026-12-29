@@ -177,6 +177,7 @@ var toolLabels = map[string]map[string]string{
 	"set_program":              {"title": "Название"},
 	"log_meal":                 {"title": "Название", "time": "Когда ел", "from": "Откуда числа", "kcal": "Ккал порции"},
 	"edit_meal":                {"title": "Название", "time": "Когда ел", "from": "Откуда числа", "kcal": "Ккал порции"},
+	"tasks_shift":              {"from": "Был час", "to": "Стал час", "minutes": "Сдвиг, мин", "tasks": "События"},
 	"move_workout":             {"from": "С дня", "to": "На день"},
 	"look_at_photo":            {"question": "Что узнать"},
 	"show_dishes":              {"time": "Когда ел"},

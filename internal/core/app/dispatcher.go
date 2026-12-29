@@ -179,9 +179,13 @@ func (a *App) processInboxEvent(ctx context.Context, ev models.InboxEvent) error
 		OccurredAt: ev.OccurredAt,
 		Payload:    payload,
 	}
+	replaced, err := a.followDayChange(ctx, &evt)
+	if err != nil || replaced {
+		return err
+	}
 	var outcomes []outcomeChange
 	var praises []logic.PraiseTask
-	err := a.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = a.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		outcomes = outcomes[:0]
 		now := time.Now().UTC()
 		var open []models.Intervention
@@ -266,7 +270,7 @@ func (a *App) processInboxEvent(ctx context.Context, ev models.InboxEvent) error
 		for _, o := range outcomes {
 			a.noteOutcome(ctx, o)
 		}
-		for _, praise := range praises {
+		for _, praise := range a.withoutDayCopies(ctx, praises) {
 			if err := a.schedulePraise(ctx, praise, time.Now().UTC()); err != nil {
 				a.Log.Warn("не удалось создать praise", zap.Error(err))
 			}

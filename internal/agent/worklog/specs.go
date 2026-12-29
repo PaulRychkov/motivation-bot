@@ -463,15 +463,25 @@ var specs = map[string]spec{
 		},
 	},
 	"tasks_update_task": {
-		title:   about("Меняю задачу", "task"),
-		summary: func(c call) string { return "изменена " + quoted(c.fieldOf("task", "title")) },
+		title: about("Меняю задачу", "task"),
+		summary: func(c call) string {
+			if now := c.field("now"); now != "" {
+				return joinFacts(c.field("status"), now)
+			}
+			return "изменена " + quoted(c.fieldOf("task", "title"))
+		},
 		response: func(c call) []models.Field {
 			return taskFacts(c)
 		},
 	},
 	"tasks_delete_task": {
-		title:   about("Удаляю задачу", "task"),
-		summary: func(c call) string { return "удалена " + quoted(c.field("title")) },
+		title: about("Удаляю задачу", "task"),
+		summary: func(c call) string {
+			if c.field("removed") != "" {
+				return c.field("status")
+			}
+			return "удалена " + quoted(c.field("title"))
+		},
 	},
 	"tasks_mark": {
 		title: func(c call) string {

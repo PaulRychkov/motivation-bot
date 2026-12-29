@@ -83,3 +83,11 @@ func TestTheReportComparesPomodorosWithTheMorningPlan(t *testing.T) {
 		t.Errorf("a plan nobody saw in time is not named:\n%s", text)
 	}
 }
+
+func TestAOneDayTaskKeepsThePlanOfTheRuleItReplaces(t *testing.T) {
+	plan := PlannedDay{{TaskID: "rule", Title: "Работа", Slots: 4}}
+	left := plan.StillDue([]models.DayTask{{TaskID: "copy", Replaces: "rule", Status: "pending"}})
+	if left.Slots() != 4 {
+		t.Fatalf("план дня не теряет слоты после разового изменения: %+v", left)
+	}
+}

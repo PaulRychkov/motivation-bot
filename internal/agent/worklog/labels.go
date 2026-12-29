@@ -174,7 +174,7 @@ var toolLabels = map[string]map[string]string{
 	"show_dishes":              {"time": "Когда ел"},
 	"edit_message":             {"text": "Новый текст"},
 	"pomodoro_activity":        {"date": "День"},
-	"tasks_update_task":        {"date": "Новый день", "title": "Новое название", "task": "Задача"},
+	"tasks_update_task":        {"date": "Новый день", "title": "Новое название", "task": "Задача", "apply_to": "Какие дни"},
 	"report_event":             {"event": "Событие"},
 	"pomodoro_set_slot":        {"label": "Метка"},
 	"pomodoro_relabel_session": {"label": "Новая метка", "task": "Новая задача"},
@@ -183,7 +183,7 @@ var toolLabels = map[string]map[string]string{
 
 var enumArgs = map[string]bool{
 	"action": true, "activity_kind": true, "area": true, "default_tone": true, "kind": true, "kinds": true, "mode": true, "turn_off": true, "turn_on": true,
-	"order": true, "outcome": true, "repeat": true, "sex": true, "status": true, "type": true, "direction": true,
+	"order": true, "outcome": true, "repeat": true, "sex": true, "status": true, "type": true, "direction": true, "apply_to": true,
 }
 
 func labelFor(tool, key string) string {
@@ -231,14 +231,15 @@ var globalWords = map[string]string{
 }
 
 var toolWords = map[string]map[string]string{
-	"set_program":   {"weekdays": "по дням недели"},
-	"tasks_mark":    {"reopen": "снять отметку"},
-	"save_goal":     {"done": "достигнута"},
-	"delete_record": {"workout": "тренировка", "meal": "запись о еде", "body": "запись о весе", "goal": "цель"},
-	"get_journal":   {"body": "вес", "meal": "еда", "workout": "тренировки", "task": "задачи"},
-	"edit_meal":     {"less": "было меньше", "more": "было больше"},
-	"log_meal":      {"day": "весь день"},
-	"save_workout":  {"warmup": "разминочный", "work": "рабочий", "max": "максимум"},
+	"set_program":       {"weekdays": "по дням недели"},
+	"tasks_mark":        {"reopen": "снять отметку"},
+	"tasks_update_task": {"all": "все дни"},
+	"save_goal":         {"done": "достигнута"},
+	"delete_record":     {"workout": "тренировка", "meal": "запись о еде", "body": "запись о весе", "goal": "цель"},
+	"get_journal":       {"body": "вес", "meal": "еда", "workout": "тренировки", "task": "задачи"},
+	"edit_meal":         {"less": "было меньше", "more": "было больше"},
+	"log_meal":          {"day": "весь день"},
+	"save_workout":      {"warmup": "разминочный", "work": "рабочий", "max": "максимум"},
 }
 
 func valueWord(tool, value string) (string, bool) {

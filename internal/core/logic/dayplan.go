@@ -22,7 +22,7 @@ func (d PlannedDay) StillDue(tasks []models.DayTask) PlannedDay {
 	due := map[string]bool{}
 	for _, t := range tasks {
 		if !droppedStatuses[t.Status] {
-			due[t.TaskID] = true
+			due[t.TaskID], due[t.Replaces] = true, true
 		}
 	}
 	out := make(PlannedDay, 0, len(d))

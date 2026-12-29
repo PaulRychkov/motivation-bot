@@ -98,6 +98,7 @@ type DayTask struct {
 	RequiresPomodoro bool   `json:"requires_pomodoro"`
 	Reschedulable    bool   `json:"reschedulable"`
 	Recurrence       string `json:"recurrence"`
+	Replaces         string `json:"replaces,omitempty"`
 }
 
 type TaskSlots struct {

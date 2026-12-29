@@ -56,9 +56,15 @@ func NewTasksTools(base string, now Clock, options ...TaskOption) *Static {
 			if err != nil {
 				return "", err
 			}
+			notes, err := t.dayNotes(ctx, occs)
+			if err != nil {
+				return "", err
+			}
 			out := make([]dayEntry, 0, len(occs))
 			for _, o := range occs {
-				out = append(out, o.entry())
+				e := o.entry()
+				e.Note = notes[o.ID]
+				out = append(out, e)
 			}
 			sort.SliceStable(out, func(i, j int) bool { return out[i].sortKey() < out[j].sortKey() })
 			return MustJSON(map[string]any{"date": date, "tasks": out}), nil
@@ -84,14 +90,20 @@ func NewTasksTools(base string, now Clock, options ...TaskOption) *Static {
 			}
 			q := strings.ToLower(strings.TrimSpace(in.Query))
 			out := []ruleView{}
-			for _, task := range all {
+			today, err := t.date("")
+			if err != nil {
+				return "", err
+			}
+			for _, task := range originals(all) {
 				if !task.IsActive && !in.IncludeInactive {
 					continue
 				}
 				if q != "" && !strings.Contains(strings.ToLower(task.Title), q) {
 					continue
 				}
-				out = append(out, task.view())
+				v := task.view()
+				v.DayChanges = dayChangesSince(all, task.ID, today)
+				out = append(out, v)
 			}
 			if len(out) > 40 {
 				out = out[:40]
@@ -114,6 +126,9 @@ func NewTasksTools(base string, now Clock, options ...TaskOption) *Static {
 			if err != nil {
 				return "", err
 			}
+			if err := t.notTwice(ctx, body); err != nil {
+				return "", err
+			}
 			raw, err := t.c.do(ctx, http.MethodPost, "/api/v1/tasks", body)
 			if err != nil {
 				return "", err
@@ -123,8 +138,9 @@ func NewTasksTools(base string, now Clock, options ...TaskOption) *Static {
 
 	updateProps := taskProps(true)
 	updateProps["task"] = prop("string", "название задачи или её id")
+	updateProps["apply_to"] = prop("string", "для повторяющейся задачи при смене времени, длительности, объёма, названия или даты обязательно: «сегодня», «завтра» или YYYY-MM-DD — только этот день, остальные не меняются; all — само правило, все дни")
 	s.Add("tasks_update_task",
-		"Изменить задачу: время, длительность, объём, дату, повторение, название, тему, приоритет, выключить (is_active=false). Передавай только то, что меняется. Перенести разовую задачу на другой день — date. Перенести событие на другое время — start_time.",
+		"Изменить задачу: время, длительность, объём, дату, повторение, название, тему, приоритет, выключить (is_active=false). Передавай только то, что меняется. Перенести разовую задачу на другой день — date. Перенести событие на другое время — start_time. Изменить повторяющуюся в один день («сегодня начну в 11», «завтра на два часа позже») — apply_to с этим днём, а не правка правила и не новая задача.",
 		obj(updateProps, "task"),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			var in taskArgs
@@ -135,19 +151,14 @@ func NewTasksTools(base string, now Clock, options ...TaskOption) *Static {
 			if err != nil {
 				return "", err
 			}
-			current, err := t.c.getObject(ctx, "/api/v1/tasks/"+task.ID)
+			target, day, err := t.changeScope(ctx, task, in)
 			if err != nil {
 				return "", err
 			}
-			body, err := t.input(ctx, in, current)
-			if err != nil {
-				return "", err
+			if day != "" {
+				return t.changeDay(ctx, target, day, in)
 			}
-			raw, err := t.c.do(ctx, http.MethodPut, "/api/v1/tasks/"+task.ID, body)
-			if err != nil {
-				return "", err
-			}
-			return t.saved(raw, "изменена")
+			return t.changeRule(ctx, target, in)
 		})
 
 	s.Add("tasks_delete_task",
@@ -164,8 +175,20 @@ func NewTasksTools(base string, now Clock, options ...TaskOption) *Static {
 			if err != nil {
 				return "", err
 			}
+			if task.isDayCopy() {
+				return t.cancelDayChange(ctx, task)
+			}
+			copies, err := t.dayCopies(ctx, task.ID)
+			if err != nil {
+				return "", err
+			}
 			if _, err := t.c.do(ctx, http.MethodDelete, "/api/v1/tasks/"+task.ID, nil); err != nil {
 				return "", err
+			}
+			for _, c := range copies {
+				if _, err := t.c.do(ctx, http.MethodDelete, "/api/v1/tasks/"+c.ID, nil); err != nil {
+					return "", fmt.Errorf("задача удалена, но разовая на %s осталась (%s): %w", dayWords(c.StartDate), c.ID, err)
+				}
 			}
 			return MustJSON(map[string]any{"status": "удалена", "task_id": task.ID, "title": task.Title}), nil
 		})
@@ -268,6 +291,7 @@ type taskArgs struct {
 	ConfirmStart     *bool  `json:"confirm_start"`
 	ActivityKind     string `json:"activity_kind"`
 	IsActive         *bool  `json:"is_active"`
+	ApplyTo          string `json:"apply_to"`
 }
 
 type tasksAPI struct {
@@ -656,21 +680,26 @@ type rule struct {
 	Priority                 int     `json:"priority"`
 	IsActive                 bool    `json:"is_active"`
 	Topic                    *topic  `json:"topic"`
+	Source                   string  `json:"source"`
+	ExternalID               string  `json:"external_id"`
+	ActivityKind             string  `json:"activity_kind"`
+	Description              string  `json:"description"`
 }
 
 type ruleView struct {
-	TaskID        string `json:"task_id"`
-	Title         string `json:"title"`
-	Time          string `json:"time,omitempty"`
-	EffortMinutes int    `json:"effort_minutes,omitempty"`
-	Repeat        string `json:"repeat"`
-	Date          string `json:"date,omitempty"`
-	Due           string `json:"due,omitempty"`
-	Pomodoro      bool   `json:"pomodoro"`
-	Reschedulable bool   `json:"reschedulable"`
-	Priority      int    `json:"priority,omitempty"`
-	Topic         string `json:"topic,omitempty"`
-	Active        bool   `json:"active"`
+	TaskID        string   `json:"task_id"`
+	Title         string   `json:"title"`
+	Time          string   `json:"time,omitempty"`
+	EffortMinutes int      `json:"effort_minutes,omitempty"`
+	Repeat        string   `json:"repeat"`
+	Date          string   `json:"date,omitempty"`
+	Due           string   `json:"due,omitempty"`
+	Pomodoro      bool     `json:"pomodoro"`
+	Reschedulable bool     `json:"reschedulable"`
+	Priority      int      `json:"priority,omitempty"`
+	Topic         string   `json:"topic,omitempty"`
+	Active        bool     `json:"active"`
+	DayChanges    []string `json:"day_changes,omitempty"`
 }
 
 func timeRange(start, duration *int) string {
@@ -740,6 +769,7 @@ type dayEntry struct {
 	Reschedulable bool   `json:"reschedulable"`
 	Repeat        string `json:"repeat,omitempty"`
 	Topic         string `json:"topic,omitempty"`
+	Note          string `json:"note,omitempty"`
 }
 
 func (d dayEntry) sortKey() string {
@@ -786,7 +816,7 @@ func (t *tasksAPI) occurrences(ctx context.Context, date, taskID string) ([]occu
 	if err := json.Unmarshal(raw, &list); err != nil {
 		return nil, fmt.Errorf("parse occurrences: %w", err)
 	}
-	return list, nil
+	return withoutReplaced(list), nil
 }
 
 // resolve finds a task by id or by title: an exact title first, then a unique part of a title, active tasks first.
@@ -807,7 +837,13 @@ func (t *tasksAPI) resolve(ctx context.Context, ref string) (rule, error) {
 		}
 		return rule{}, fmt.Errorf("задачи с id %s нет", ref)
 	}
-	return pickRule(all, ref)
+	found, err := pickRule(originals(all), ref)
+	if err != nil {
+		if changed, other := pickRule(all, ref); other == nil {
+			return changed, nil
+		}
+	}
+	return found, err
 }
 
 func pickRule(all []rule, ref string) (rule, error) {
@@ -894,7 +930,7 @@ func (t *tasksAPI) findOccurrence(ctx context.Context, occurrenceID, ref, day st
 		}
 		r := *o.Task
 		r.ID = o.TaskID
-		if r.ID == ref {
+		if r.ID == ref || r.copies(ref) {
 			return o, nil
 		}
 		rules = append(rules, r)

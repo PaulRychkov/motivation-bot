@@ -29,6 +29,10 @@ func TaskResolver(base string, now Clock) TaskRef {
 	t := &tasksAPI{c: newRestClient("tasks", base), now: now}
 	return func(ctx context.Context, ref string) (string, string, error) {
 		r, err := t.resolve(ctx, ref)
+		if err != nil {
+			return "", "", err
+		}
+		r, err = t.todays(ctx, r)
 		return r.ID, r.Title, err
 	}
 }

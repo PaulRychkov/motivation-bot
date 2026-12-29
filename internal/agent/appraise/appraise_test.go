@@ -322,3 +322,20 @@ func TestTheReasonNamesTheRecordedEnergy(t *testing.T) {
 		}
 	}
 }
+
+func TestWhatHeLeftUneatenIsTakenOffTheNamedWeight(t *testing.T) {
+	recipe := models.Appraisal{Kcal: 400, Protein: 6, Fat: 14, Carbs: 60}
+	for name, c := range map[string]struct {
+		eaten   string
+		grams   float64
+		weighed bool
+	}{"part is left": {`"eaten":0.9,`, 90, false}, "all is eaten": {"", 100, true}} {
+		cooked := strings.Replace(row(1, 300, 400, 6, 14, 60), `"n":1,`, `"n":1,`+c.eaten, 1)
+		m := &model{answers: []string{answer(cooked)}}
+		got := appraised(t, m, Sheet{Rows: []Row{{Name: "лапша", Said: "бульон оставил", Recipe: &recipe, Told: Told{Grams: 100, Partial: true}}}})[0]
+		near(t, name, got.Grams, c.grams)
+		if got.Weighed != c.weighed || got.Kcal != 400 || len(m.asked) != Opinions || !strings.Contains(m.asked[0].Messages[1].Content, "поставь съеденную долю") {
+			t.Errorf("%s: asked %d times, %+v", name, len(m.asked), got)
+		}
+	}
+}

@@ -25,6 +25,7 @@ type Told struct {
 	Kcal100 float64
 	Named   []portion.StatedNutrient
 	From    string
+	Partial bool
 }
 
 func (t Told) silent() bool {
@@ -85,6 +86,7 @@ type Sheet struct {
 type Portion struct {
 	models.Appraisal
 	Plain string
+	Eaten float64
 }
 
 func (p Portion) total() float64 { return p.Grams * p.Kcal / 100 }
@@ -151,6 +153,9 @@ func (t Told) text() []string {
 		out = append(out, fmt.Sprintf("он назвал вес: %.0f г", t.Grams))
 	case t.ML > 0:
 		out = append(out, fmt.Sprintf("он назвал объём: %.0f мл, это %.0f г", t.ML, t.Poured))
+	}
+	if t.Partial && len(out) > 0 {
+		out[0] += "; всё ли это съедено, реши по его словам и поставь съеденную долю в eaten"
 	}
 	for _, n := range t.Named {
 		out = append(out, fmt.Sprintf("он назвал %.0f г %s", n.Grams, n.Word))

@@ -37,3 +37,35 @@ func TestAWeightInTheWordsOfAnEditNeedsNoAppraiser(t *testing.T) {
 		t.Errorf("only the added food is appraised: %+v", n.sheets)
 	}
 }
+
+func TestWordsBesidesTheWeightSendTheRowToTheAppraiserWithItsComposition(t *testing.T) {
+	k, n := &kitchen{}, &nutritionist{}
+	desk := mealDesk(t, k, n, func(s *Scope) {
+		s.Asked = "съел пачку 140 г, бульон оставил, и печенье 30 г"
+	})
+	if _, err := do(t, desk, "log_meal", `{"items":[
+		{"name":"лапша","amount":"пачку 140 г, бульон оставил","grams":140,"per_100":{"kcal":380,"protein":8,"fat":14,"carbs":55},"from":"этикетка на фото"},
+		{"name":"печенье","amount":"30 г","grams":30,"per_100":{"kcal":450,"protein":6,"fat":18,"carbs":66},"from":"этикетка на фото"}]}`); err != nil {
+		t.Fatal(err)
+	}
+	if len(n.sheets) != 1 || len(n.sheets[0].Rows) != 1 {
+		t.Fatalf("only the partly eaten row is judged: %+v", n.sheets)
+	}
+	if row := n.sheets[0].Rows[0]; row.Name != "лапша" || row.Recipe == nil || row.Recipe.Kcal != 380 || row.Told.Grams != 140 || !row.Told.Partial {
+		t.Errorf("%+v %+v", row, row.Recipe)
+	}
+}
+
+func TestAnEditWithMoreThanAWeightKeepsTheCompositionAndAsksForThePortion(t *testing.T) {
+	k, n := dinner(), &nutritionist{}
+	desk := mealDesk(t, k, n, func(s *Scope) { s.Asked = "штруделя было 100 г, начинку оставил" })
+	if _, err := do(t, desk, "edit_meal", `{"changes":[{"row":1,"grams":100,"amount":"100 г, начинку оставил"}]}`); err != nil {
+		t.Fatal(err)
+	}
+	if len(n.sheets) != 1 || len(n.sheets[0].Rows) != 1 {
+		t.Fatalf("%+v", n.sheets)
+	}
+	if row := n.sheets[0].Rows[0]; row.Recipe == nil || row.Recipe.Kcal != 250 || row.Told.Grams != 100 || !row.Told.Partial {
+		t.Errorf("%+v %+v", row, row.Recipe)
+	}
+}

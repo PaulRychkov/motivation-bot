@@ -136,7 +136,7 @@ func TestKnownNumbersAreKeptAndTheRestIsAppraised(t *testing.T) {
 		s.Asked, s.Earlier = "обед: кекс 63 г и плов с курицей", "вчера был суп"
 	})
 	out, err := do(t, tool, "log_meal", `{"title":"Обед","items":[
-		{"name":"кекс","amount":"1/6 упаковки","grams":63,"per_100":{"kcal":400,"protein":6,"fat":20,"carbs":49},"from":"этикетка на фото"},
+		{"name":"кекс","amount":"63 г","grams":63,"per_100":{"kcal":400,"protein":6,"fat":20,"carbs":49},"from":"этикетка на фото"},
 		{"name":"плов с курицей","amount":"тарелка"}]}`)
 	if err != nil {
 		t.Fatal(err)

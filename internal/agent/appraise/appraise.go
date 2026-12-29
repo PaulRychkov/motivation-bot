@@ -72,6 +72,7 @@ type answered struct {
 	Plain   string  `json:"plain"`
 	Why     string  `json:"why"`
 	Source  string  `json:"source"`
+	Eaten   float64 `json:"eaten"`
 }
 
 func (a answered) portion() Portion {
@@ -81,6 +82,7 @@ func (a answered) portion() Portion {
 			Why: strings.TrimSpace(a.Why), Source: page(a.Source),
 		},
 		Plain: strings.TrimSpace(a.Plain),
+		Eaten: a.Eaten,
 	}
 }
 

@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -127,14 +128,30 @@ func (s Scope) newRow(a foodArgs) (foodRow, error) {
 	}
 	row.exact = s.named(a)
 	row.told.Named = nutrientsOf(row.exact)
+	only := onlyMeasure(row.item.Amount)
+	row.told.Partial = !only && s.saidWeight(row.told)
 	var err error
 	if row.recipe, err = a.composition(); err != nil {
 		return row, err
 	}
-	if row.recipe != nil && row.told.Weight() > 0 {
+	if row.recipe != nil && row.told.Weight() > 0 && only {
 		row.settle(weighed(*row.recipe, row.told.Weight()))
 	}
 	return row, nil
+}
+
+func onlyMeasure(amount string) bool {
+	tables, err := portion.DefaultTables()
+	return err != nil || tables.OnlyMeasure(amount)
+}
+
+func (s Scope) saidWeight(told appraise.Told) bool {
+	figure := cmp.Or(told.Grams, told.ML)
+	return figure > 0 && s.heard(figure)
+}
+
+func compositionOf(a models.Appraisal) *models.Appraisal {
+	return &models.Appraisal{Kcal: a.Kcal, Protein: a.Protein, Fat: a.Fat, Carbs: a.Carbs, Fiber: a.Fiber, Why: a.Why, Source: a.Source}
 }
 
 func weighed(recipe models.Appraisal, grams float64) models.Appraisal {

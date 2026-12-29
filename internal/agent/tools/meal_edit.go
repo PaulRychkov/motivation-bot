@@ -214,9 +214,11 @@ func (s Scope) changedRows(lines []models.MealLine, in mealEdit) ([]foodRow, err
 			if c.Name != "" && !sameText(c.Name, l.Name) {
 				c.Name = portion.WithoutUnsaid(c.Name, s.saidWith(lines))
 			}
-			if err := row.change(l, s.weighedChange(l, c)); err != nil {
+			c = s.weighedChange(l, c)
+			if err := row.change(l, c); err != nil {
 				return nil, err
 			}
+			row.told.Partial = !onlyMeasure(c.Amount) && s.saidWeight(row.told)
 		case in.Direction != "":
 			row.review(l, "")
 		case in.Recheck:
@@ -279,12 +281,14 @@ func (r *foodRow) change(l models.MealLine, c rowChange) error {
 		return err
 	}
 	was := r.item.Appraisal
+	only := onlyMeasure(c.Amount)
+	partial := !only && (c.Grams > 0 || r.recipe != nil)
 	samePortion := !other && c.Grams == 0 && c.Amount == "" && r.recipe == nil && want == ""
 	if samePortion {
 		r.carry(l)
 	}
 	switch {
-	case c.Recheck || want != "" || was == nil || other && r.recipe == nil:
+	case c.Recheck || want != "" || was == nil || other && r.recipe == nil || partial:
 		r.review(l, want)
 		weight := r.told.Grams
 		r.told = c.stated()
@@ -294,7 +298,10 @@ func (r *foodRow) change(l models.MealLine, c rowChange) error {
 		if another && want == "" {
 			r.was = nil
 		}
-		if r.recipe != nil && c.Grams > 0 {
+		if partial && r.recipe == nil && was != nil && !other {
+			r.recipe = compositionOf(*was)
+		}
+		if r.recipe != nil && c.Grams > 0 && only {
 			r.settle(weighed(*r.recipe, c.Grams))
 		}
 	case c.Grams > 0 || c.Kcal > 0 || r.recipe != nil:

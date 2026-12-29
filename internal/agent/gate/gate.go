@@ -3,6 +3,7 @@ package gate
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
@@ -66,21 +67,41 @@ func (k *Keeper) Rule(ctx context.Context, calls []models.ToolCall, draft string
 	if invented := inventedScore(draft, k.matter(calls, ""), strings.Join(k.Order.Said, "\n")); invented != "" {
 		return Ruling{Reasons: []string{invented}}, nil
 	}
-	got, err := askObject[verdict](ctx, k.Ask, k.Model, PurposeJudge, k.Prompt, k.matter(calls, draft))
+	missing, err := Weigh(ctx, k.Ask, k.Model, k.Prompt, k.matter(calls, draft))
 	if err != nil {
 		return Ruling{}, fmt.Errorf("проверка ответа: %w", err)
 	}
-	if got.Done {
+	if missing == "" {
 		return Pass(k.Order, draft, fulfilled), nil
 	}
-	missing := strings.TrimSpace(got.Missing)
-	if missing == "" {
-		missing = strings.TrimSpace(got.False)
-	}
-	if missing == "" {
-		missing = notDone
-	}
 	return Ruling{Reasons: []string{missing}}, nil
+}
+
+func Weigh(ctx context.Context, ask Ask, model, prompt, matter string) (missing string, err error) {
+	got, err := askObject[verdict](ctx, ask, model, PurposeJudge, prompt, matter)
+	if err != nil {
+		return "", err
+	}
+	untrue := told(got.False)
+	if got.Done {
+		return untrue, nil
+	}
+	for _, reason := range []string{told(got.Missing), untrue} {
+		if reason != "" {
+			return reason, nil
+		}
+	}
+	return notDone, nil
+}
+
+var nothingTold = []string{"", "-", "—", "нет", "пусто", "none", "null", "false"}
+
+func told(remark string) string {
+	remark = strings.TrimSpace(remark)
+	if slices.Contains(nothingTold, strings.ToLower(strings.TrimRight(remark, "."))) {
+		return ""
+	}
+	return remark
 }
 
 func (k *Keeper) matter(calls []models.ToolCall, draft string) string {

@@ -64,6 +64,7 @@ type gateway struct {
 	reason   string
 	address  string
 	server   *http.Server
+	tape     *judgeTape
 }
 
 func newGateway(upstream, key string, l limits) *gateway {
@@ -329,6 +330,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.count(id, measure(resp.StatusCode, raw))
+	g.tape.keep(id, body, raw)
 	for _, name := range []string{"Content-Type", "Retry-After"} {
 		if v := resp.Header.Get(name); v != "" {
 			w.Header().Set(name, v)

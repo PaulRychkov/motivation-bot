@@ -32,7 +32,7 @@ func keeper(o *oracle, said ...string) *Keeper {
 }
 
 func TestADoneReplyGetsAPermitForExactlyItsText(t *testing.T) {
-	o := &oracle{answers: []string{`{"asks":"одно число","false":"","done":true,"missing":""}`}}
+	o := &oracle{answers: []string{`{"asks":"одно число","false":"нет.","done":true,"missing":""}`}}
 	r, err := keeper(o, "Одно число вес 3 кремобонов").Rule(context.Background(), nil, " 105 ")
 	if err != nil || !r.Passed() {
 		t.Fatalf("ruling %+v, %v", r, err)
@@ -47,8 +47,9 @@ func TestADoneReplyGetsAPermitForExactlyItsText(t *testing.T) {
 
 func TestAnUndoneReplyIsHeldWithWhatIsMissing(t *testing.T) {
 	for answer, want := range map[string]string{
-		`{"done":false,"missing":"в ответе вся таблица еды вместо одного числа"}`: "в ответе вся таблица еды вместо одного числа",
-		`{"done":false,"false":"написано «исправил», а запись не менялась"}`:      "написано «исправил», а запись не менялась",
+		`{"done":false,"missing":"в ответе вся таблица еды вместо одного числа"}`:   "в ответе вся таблица еды вместо одного числа",
+		`{"done":false,"false":"написано «исправил», а запись не менялась"}`:        "написано «исправил», а запись не менялась",
+		`{"done":true,"false":"написано «записал», а вызова не было","missing":""}`: "написано «записал», а вызова не было",
 		`{"done":false}`: notDone,
 	} {
 		o := &oracle{answers: []string{answer}}

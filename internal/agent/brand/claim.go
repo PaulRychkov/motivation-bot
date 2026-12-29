@@ -174,7 +174,7 @@ func screen(c claim) (candidate, bool) {
 	if !exact && !variant {
 		return candidate{}, false
 	}
-	if !c.Kcal.Set || !c.Protein.Set || !c.Fat.Set || !c.Carbs.Set {
+	if !c.Kcal.Set || !c.Protein.Set || !c.Fat.Set || !c.Carbs.Set || !namesBase(c) {
 		return candidate{}, false
 	}
 	base := float64(baseGramsDefault)

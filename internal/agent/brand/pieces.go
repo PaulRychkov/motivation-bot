@@ -37,8 +37,9 @@ const (
 )
 
 var (
-	pieceWords   = []string{"шт", "штук", "pcs", "piece"}
-	gramsPattern = regexp.MustCompile(`(?i)(\d+(?:[.,]\d+)?)[\s\p{Z}]*(?:г|гр|грамм\p{L}*|g|gr|grams?)(?:[^\p{L}]|$)`)
+	pieceWords      = []string{"шт", "штук", "pcs", "piece"}
+	multiplePattern = regexp.MustCompile(`(?i)[(x×х]\s*(\d{1,3})(?:\s*\)|[^\d.,\p{L}]|$)`)
+	gramsPattern    = regexp.MustCompile(`(?i)(\d+(?:[.,]\d+)?)[\s\p{Z}]*(?:г|гр|грамм\p{L}*|g|gr|grams?)(?:[^\p{L}]|$)`)
 )
 
 func (q Query) needsPiece(food models.BrandFood) bool {
@@ -198,6 +199,13 @@ func (c claim) printedWeight(text string, counted bool) float64 {
 		return 0
 	}
 	return c.PackGrams.Value
+}
+
+func countsPieces(text string, count float64) bool {
+	return printedByPieces(text, count) || slices.ContainsFunc(multiplePattern.FindAllStringSubmatch(text, -1), func(found []string) bool {
+		printed, err := strconv.ParseFloat(found[1], 64)
+		return err == nil && printed == count
+	})
 }
 
 func printedInGrams(text string, value float64) bool {

@@ -177,6 +177,10 @@ func runCases(args []string) error {
 	}
 	r.gateway = newGateway(cfg.OpenRouterBaseURL, cfg.OpenRouterAPIKey, o.limits)
 	r.gateway.dry = o.dry || len(queue) == 0
+	if r.gateway.tape, err = openTape(filepath.Join(o.out, "judge.jsonl")); err != nil {
+		return err
+	}
+	defer r.gateway.tape.close()
 	if err := r.gateway.start(ctx); err != nil {
 		return err
 	}

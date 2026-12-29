@@ -357,8 +357,14 @@ func (f *Finder) check(ctx context.Context, q Query, c *candidate) {
 	c.Fetched = true
 	numbers := numbersIn(found.text)
 	c.Named = found.about(q, c.URL)
+	if whole, ok := hundredColumn(numbers, c.Printed); ok {
+		c.Printed, c.Per100 = whole, whole.nutrition()
+	}
 	c.Confirmed = c.Named && printedTogether(numbers, c.Printed)
 	c.PackGrams, c.PieceGrams, c.Pieces = printedWeights(*c, numbers)
+	if c.Pieces > 1 && !countsPieces(c.Quote+" "+found.text, c.Pieces) {
+		c.Pieces = 0
+	}
 }
 
 func printedWeights(c candidate, pageNumbers []foundNumber) (pack, piece, pieces float64) {

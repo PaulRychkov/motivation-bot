@@ -57,6 +57,7 @@ func (a *App) DayReport(ctx context.Context, chatID int64, date string) (logic.D
 }
 
 func (a *App) createDayReport(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, localDate string) error {
+	seen, seenErr := a.lateDataStamp(ctx, p, loc, localDate, now)
 	report, err := a.buildDayReport(ctx, p, loc, localDate, now)
 	if err != nil {
 		return err
@@ -71,6 +72,9 @@ func (a *App) createDayReport(ctx context.Context, p models.ChatProfile, loc *ti
 	})
 	if err != nil {
 		return err
+	}
+	if iv != nil && seenErr == nil {
+		a.keepStamp(ctx, dayReportLateKey(p.ChatID, localDate), seen)
 	}
 	if iv != nil {
 		a.Log.Info("отчёт о дне создан",

@@ -35,7 +35,7 @@ object BandFetch {
         val facts = BandApp.facts(context, prefs, now, if (BandApp.inUse(context)) "cycle" else "screen_off")
             .put("woke", BandApp.unlockedSince(context, dayStart(now)))
             .put("written", written)
-            .put("running", PhoneCollector.granted(context).containsAll(PhoneCollector.healthNeeded))
+            .put("running", PhoneCollector.granted(context).containsAll(PhoneCollector.needed(context)))
             .put("option", true)
             .put("allowed", allowed(context))
         val verdict = JSONObject(Focus.judgeBandSync(facts.toString()))

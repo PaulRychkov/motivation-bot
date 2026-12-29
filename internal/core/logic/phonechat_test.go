@@ -35,9 +35,9 @@ func TestSilentFocusIsStillReportedAndSaysWhatTheChatSends(t *testing.T) {
 	focus := now.Add(-3 * time.Hour)
 
 	for access, want := range map[[2]string]string{
-		{"ok", "ok"}:   "сон, тренировки и экран доходят, только когда открыт чат.",
-		{"ok", "ask"}:  "чат при открытии передаёт только сон и тренировки",
-		{"ask", "ok"}:  "чат при открытии передаёт только экран",
+		{"ok", "ok"}:   "сон, тренировки и экран передаёт чат: сам в фоне и при открытии.",
+		{"ok", "ask"}:  "чат передаёт только сон и тренировки",
+		{"ask", "ok"}:  "чат передаёт только экран",
 		{"ask", "ask"}: "Открой чат и нажми в нём «Разрешить»",
 	} {
 		st := withChat(heartbeatState(focus, true), now.Add(-time.Minute), access[0], access[1])

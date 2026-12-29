@@ -77,10 +77,10 @@ func DataStatus(in DataStatusInput) []string {
 	out = append(out, laptop)
 
 	phone := "телефон: данных не было ни разу"
-	if in.Phone != nil && !in.Phone.ReceivedAt.IsZero() {
-		phone = "телефон: данные свежие, последние в " + clockText(in.Phone.ReceivedAt, in.Now, in.Location)
+	if contact := in.Phone.Contact(); !contact.IsZero() {
+		phone = "телефон: данные свежие, последние в " + clockText(contact, in.Now, in.Location)
 		if PhoneSilent(in.Phone, in.Now, in.PhoneSilent) {
-			phone = "телефон: молчит с " + clockText(in.Phone.ReceivedAt, in.Now, in.Location) + ", экран и всё после этого неизвестны"
+			phone = "телефон: молчит с " + clockText(contact, in.Now, in.Location) + ", экран и всё после этого неизвестны"
 		}
 	}
 	if in.PhoneUntil != nil && !in.PhoneUntil.IsZero() {

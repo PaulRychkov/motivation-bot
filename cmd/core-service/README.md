@@ -23,7 +23,9 @@ Public (`/api/v1`):
 - `GET /api/v1/interventions?chat_id=&limit=` — list of interventions
 
 Ingest (`/ingest/v1`, bearer `BOT_PHONE_INGEST_TOKEN`):
-- `POST /phone-usage` — CloudEvent `phone.usage.snapshot` (202, goes to `phone.events`) or `phone.activity.events` (200 {status: stored, received, stored, duplicates, skipped}; 503 when the database write fails)
+- `POST /phone-usage` — CloudEvent `phone.usage.snapshot` (202, goes to `phone.events`), `phone.activity.events` (200 {status: stored, received, stored, duplicates, skipped}; 503 when the database write fails), `phone.app.heartbeat` or `phone.chat.sync` (200)
+
+The phone data may come from two senders with the same device id and record ids: the Focus app and the chat app. `phone.chat.sync` is the chat app's report of what it could read and send ("ok", "ask", "failed", "unavailable"). The Focus silence warning still follows `BOT_PHONE_APP_SILENT_MINUTES` and says what the chat app covers meanwhile; only screen access counts as knowing what the phone does. A workout record keeps its heart rate and calories when a sender without them sends it again. Sleep, workouts and body figures alone do not count as screen coverage.
 
 Internal for agent-service and tools (`/internal/v1`):
 - `POST /profiles/ensure` {chat_id} → {profile, created} — onboarding

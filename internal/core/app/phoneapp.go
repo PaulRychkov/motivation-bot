@@ -16,6 +16,40 @@ import (
 
 func phoneAppKey(chatID int64) string       { return fmt.Sprintf("phone_app:%d", chatID) }
 func phoneAppAlertsKey(chatID int64) string { return fmt.Sprintf("phone_app_alerts:%d", chatID) }
+func phoneChatKey(chatID int64) string      { return fmt.Sprintf("phone_chat:%d", chatID) }
+
+func (a *App) storePhoneChatSync(ctx context.Context, env cloudevents.Envelope) (models.IngestResult, error) {
+	sync, err := logic.ParsePhoneChatSync(env.Data)
+	if err != nil {
+		return models.IngestResult{}, fmt.Errorf("%w: %v", models.ErrInvalid, err)
+	}
+	if sync.DeviceID == "" {
+		sync.DeviceID = env.Subject
+	}
+	value, err := json.Marshal(logic.PhoneChatState{Sync: sync, ReceivedAt: time.Now().UTC()})
+	if err != nil {
+		return models.IngestResult{}, fmt.Errorf("%w: отчёт чата: %v", models.ErrUnavailable, err)
+	}
+	if err := a.UpsertNote(ctx, phoneChatKey(sync.ChatID), value, nil); err != nil {
+		return models.IngestResult{}, fmt.Errorf("%w: сохранение отчёта чата: %v", models.ErrUnavailable, err)
+	}
+	a.Log.Info("отчёт чата на телефоне",
+		zap.Int64("chat_id", sync.ChatID), zap.String("device_id", sync.DeviceID), zap.String("version", sync.AppVersion),
+		zap.String("health", sync.Health), zap.String("usage", sync.Usage), zap.String("error", sync.Error))
+	return models.IngestResult{Status: models.IngestStored, Received: 1, Stored: 1}, nil
+}
+
+func (a *App) phoneChat(ctx context.Context, chatID int64) *logic.PhoneChatState {
+	var note models.AgentNote
+	if err := a.DB.WithContext(ctx).Where("key = ?", phoneChatKey(chatID)).First(&note).Error; err != nil {
+		return nil
+	}
+	var st logic.PhoneChatState
+	if json.Unmarshal(note.Value, &st) != nil || st.ReceivedAt.IsZero() {
+		return nil
+	}
+	return &st
+}
 
 // storePhoneAppHeartbeat keeps the last heartbeat of the phone app; the proactive tick compares it
 // with the clock and warns the user when the app goes silent or loses a permission.
@@ -53,23 +87,32 @@ func (a *App) storePhoneAppHeartbeat(ctx context.Context, env cloudevents.Envelo
 
 // PhoneAppStatus is the last heartbeat of the chat's phone app, or nil when none came yet.
 func (a *App) PhoneAppStatus(ctx context.Context, chatID int64) *logic.PhoneAppState {
-	return a.phoneHeartbeat(ctx, chatID)
+	st, chat := a.phoneHeartbeat(ctx, chatID), a.phoneChat(ctx, chatID)
+	switch {
+	case st != nil:
+		st.Chat = chat
+	case chat != nil:
+		st = &logic.PhoneAppState{Heartbeat: logic.PhoneAppHeartbeat{ChatID: chatID}, Chat: chat}
+	}
+	return st
 }
 
 // phoneAppState is the last heartbeat or, for an app that sends none, the last time its data came:
 // silence has to be noticed either way.
 func (a *App) phoneAppState(ctx context.Context, chatID int64) *logic.PhoneAppState {
+	chat := a.phoneChat(ctx, chatID)
 	if st := a.phoneHeartbeat(ctx, chatID); st != nil {
+		st.Chat = chat
 		return st
 	}
 	contact := a.phoneCoveredUntil(ctx, chatID)
 	if at := a.lastDeviceEvent(ctx, chatID, nil); at != nil && at.After(contact) {
 		contact = *at
 	}
-	if contact.IsZero() {
+	if contact.IsZero() && chat == nil {
 		return nil
 	}
-	return &logic.PhoneAppState{Heartbeat: logic.PhoneAppHeartbeat{ChatID: chatID, Enabled: true}, ReceivedAt: contact}
+	return &logic.PhoneAppState{Heartbeat: logic.PhoneAppHeartbeat{ChatID: chatID, Enabled: true}, ReceivedAt: contact, Chat: chat}
 }
 
 func (a *App) phoneHeartbeat(ctx context.Context, chatID int64) *logic.PhoneAppState {

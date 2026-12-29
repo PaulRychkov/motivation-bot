@@ -15,7 +15,7 @@ func TestTheReturnNamesTheSleepAndTheWorkoutsThatCame(t *testing.T) {
 	came := []HealthSession{
 		{Kind: PhoneSleep, Start: at(28, 23, 10), End: at(29, 6, 40)},
 		{Kind: PhoneWorkout, Start: at(28, 18, 0), End: at(28, 18, 20), Exercise: "other"},
-		{Kind: PhoneWorkout, Start: at(29, 9, 0), End: at(29, 9, 46), Exercise: "strength_training", Kcal: 320, AvgBPM: 128, MaxBPM: 165},
+		{Kind: PhoneWorkout, Start: at(29, 9, 0), End: at(29, 9, 46), Exercise: "strength_training", Measured: Measured{Kcal: 320, HeartAvg: 128, HeartMax: 165}},
 	}
 	for _, tt := range []struct {
 		name    string
@@ -25,7 +25,7 @@ func TestTheReturnNamesTheSleepAndTheWorkoutsThatCame(t *testing.T) {
 		{
 			name: "sleep and workouts", arrived: came,
 			want: "Приложение на телефоне снова на связи, молчало с 01:35. Пришло: сон 28.12 23:10–06:40, 7 ч 30 мин; " +
-				"тренировка 28.12 18:00–18:20, 20 мин; тренировка (силовая) 09:00–09:46, 46 мин, 320 ккал, пульс 128, максимальный пульс 165.",
+				"тренировка 28.12 18:00–18:20, 20 мин; тренировка (силовая) 09:00–09:46, 46 мин, пульс 128, макс. 165, 320 ккал.",
 		},
 		{name: "only screen time", want: "Приложение на телефоне снова на связи, молчало с 01:35."},
 	} {

@@ -202,14 +202,8 @@ func arrivedWorkout(s HealthSession, now time.Time, loc *time.Location) string {
 		name += " (" + title + ")"
 	}
 	out := name + " " + sessionSpan(s, now, loc) + ", " + DurationText(workoutLine(s, loc).Minutes)
-	if s.Kcal > 0 {
-		out += fmt.Sprintf(", %d ккал", s.Kcal)
-	}
-	if s.AvgBPM > 0 {
-		out += fmt.Sprintf(", пульс %d", s.AvgBPM)
-	}
-	if s.MaxBPM > 0 {
-		out += fmt.Sprintf(", максимальный пульс %d", s.MaxBPM)
+	if measured := s.Measured.words(); measured != "" {
+		out += ", " + measured
 	}
 	return out
 }

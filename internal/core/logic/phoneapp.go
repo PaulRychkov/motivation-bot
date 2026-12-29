@@ -83,6 +83,7 @@ type PhoneAppState struct {
 	Heartbeat  PhoneAppHeartbeat `json:"heartbeat"`
 	ReceivedAt time.Time         `json:"received_at"`
 	Arrived    []HealthSession   `json:"-"`
+	Chat       *PhoneChatState   `json:"chat,omitempty"`
 }
 
 // PhoneAppAlerts remembers what the user was already told, so a problem is reported once.
@@ -199,6 +200,10 @@ func silentText(st *PhoneAppState, now time.Time, loc *time.Location) string {
 	mins := int(now.Sub(st.ReceivedAt).Minutes())
 	facts := fmt.Sprintf("Приложение на телефоне не выходило на связь с %s (%s). Пока оно молчит, бот не видит экран, сон и тренировки.",
 		clockText(st.ReceivedAt, now, loc), DurationText(mins))
+	if st.Chat != nil {
+		facts = fmt.Sprintf("Focus на телефоне не выходил на связь с %s (%s). %s",
+			clockText(st.ReceivedAt, now, loc), DurationText(mins), st.Chat.whileFocusIsSilent())
+	}
 	if cause := silenceCause(st.Heartbeat); cause != "" {
 		return facts + "\n" + cause
 	}
@@ -316,7 +321,7 @@ func aboutSleep(c PhoneAppCheck) bool {
 // phoneAppCause names why the phone or band data is missing when the app reports it: a permission
 // that is not granted, or the band app writing nothing into Health Connect.
 func phoneAppCause(st *PhoneAppState, about func(PhoneAppCheck) bool) string {
-	if st == nil || st.ReceivedAt.IsZero() {
+	if st == nil || st.ReceivedAt.IsZero() || st.takenOverByChat() {
 		return ""
 	}
 	if !st.Heartbeat.Enabled {
@@ -346,8 +351,8 @@ func phoneAppCause(st *PhoneAppState, about func(PhoneAppCheck) bool) string {
 
 // PhoneSilent reports whether nothing came from the phone for longer than silentAfter.
 func PhoneSilent(st *PhoneAppState, now time.Time, silentAfter time.Duration) bool {
-	if st == nil || st.ReceivedAt.IsZero() {
+	if st.Contact().IsZero() {
 		return true
 	}
-	return silentAfter > 0 && now.Sub(st.ReceivedAt) > silentAfter
+	return silentAfter > 0 && now.Sub(st.Contact()) > silentAfter
 }

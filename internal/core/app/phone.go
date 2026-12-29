@@ -66,6 +66,8 @@ func (a *App) IngestPhoneUsage(ctx context.Context, raw []byte) (models.IngestRe
 		return a.storeActivityEvents(ctx, env)
 	case models.TypePhoneAppHeartbeat:
 		return a.storePhoneAppHeartbeat(ctx, env)
+	case models.TypePhoneChatSync:
+		return a.storePhoneChatSync(ctx, env)
 	}
 	if err := a.Prod.Send(kafkax.TopicPhoneEvents, env.Subject, raw); err != nil {
 		return models.IngestResult{}, fmt.Errorf("%w: публикация события телефона: %v", models.ErrUnavailable, err)

@@ -3,7 +3,6 @@ package logic
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"sort"
 	"strings"
 	"time"
@@ -49,6 +48,62 @@ var exerciseTitles = map[string]string{
 	"other":               "тренировка",
 }
 
+type Measured struct {
+	HeartAvg   int `json:"hr_avg,omitempty"`
+	HeartMin   int `json:"hr_min,omitempty"`
+	HeartMax   int `json:"hr_max,omitempty"`
+	Kcal       int `json:"kcal,omitempty"`
+	ActiveKcal int `json:"active_kcal,omitempty"`
+}
+
+var measuredKeys = []string{"hr_avg", "hr_min", "hr_max", "kcal", "active_kcal"}
+
+func (m Measured) Calories() int {
+	if m.Kcal > 0 {
+		return m.Kcal
+	}
+	return m.ActiveKcal
+}
+
+func (m Measured) words() string {
+	var out []string
+	if m.HeartAvg > 0 {
+		out = append(out, fmt.Sprintf("пульс %d", m.HeartAvg))
+	}
+	if m.HeartMax > 0 {
+		out = append(out, fmt.Sprintf("макс. %d", m.HeartMax))
+	}
+	if kcal := m.Calories(); kcal > 0 {
+		out = append(out, fmt.Sprintf("%d ккал", kcal))
+	}
+	return strings.Join(out, ", ")
+}
+
+func KeepMeasured(fresh *models.DeviceEvent, stale models.DeviceEvent) {
+	if fresh.Kind != PhoneWorkout || !fresh.OccurredAt.Equal(stale.OccurredAt) {
+		return
+	}
+	var now, was map[string]any
+	if json.Unmarshal(fresh.Detail, &now) != nil || json.Unmarshal(stale.Detail, &was) != nil || now["end"] != was["end"] {
+		return
+	}
+	kept := false
+	for _, key := range measuredKeys {
+		if _, known := now[key]; known {
+			continue
+		}
+		if value, had := was[key]; had {
+			now[key], kept = value, true
+		}
+	}
+	if !kept {
+		return
+	}
+	if merged, err := json.Marshal(now); err == nil {
+		fresh.Detail = merged
+	}
+}
+
 type HealthStage struct {
 	Start time.Time `json:"start"`
 	End   time.Time `json:"end"`
@@ -63,9 +118,7 @@ type HealthSession struct {
 	Source   string        `json:"source"`
 	Exercise string        `json:"exercise,omitempty"`
 	Stages   []HealthStage `json:"stages,omitempty"`
-	Kcal     int           `json:"kcal,omitempty"`
-	AvgBPM   int           `json:"avg_bpm,omitempty"`
-	MaxBPM   int           `json:"max_bpm,omitempty"`
+	Measured Measured      `json:"measured,omitzero"`
 	Modified int64         `json:"-"`
 	Seen     time.Time     `json:"-"`
 }
@@ -82,11 +135,18 @@ type SleepLine struct {
 }
 
 type WorkoutLine struct {
-	From    string `json:"from"`
-	To      string `json:"to"`
-	Minutes int    `json:"minutes"`
-	Title   string `json:"title"`
-	Source  string `json:"source"`
+	From     string `json:"from"`
+	To       string `json:"to"`
+	Minutes  int    `json:"minutes"`
+	Title    string `json:"title"`
+	Source   string `json:"source"`
+	HeartAvg int    `json:"heart_avg,omitempty"`
+	HeartMax int    `json:"heart_max,omitempty"`
+	Kcal     int    `json:"kcal,omitempty"`
+}
+
+func (w WorkoutLine) measuredWords() string {
+	return Measured{HeartAvg: w.HeartAvg, HeartMax: w.HeartMax, Kcal: w.Kcal}.words()
 }
 
 func IsHealthKind(kind string) bool {
@@ -96,14 +156,12 @@ func IsHealthKind(kind string) bool {
 var HealthKinds = []string{PhoneSleep, PhoneWorkout, PhoneBody}
 
 type healthDetail struct {
-	End        string  `json:"end"`
-	RecordID   string  `json:"record_id"`
-	ModifiedMs int64   `json:"modified_ms"`
-	Exercise   string  `json:"exercise"`
-	Kcal       float64 `json:"kcal"`
-	AvgBPM     float64 `json:"avg_bpm"`
-	MaxBPM     float64 `json:"max_bpm"`
-	FirstSeen  string  `json:"first_seen"`
+	Measured
+	End        string `json:"end"`
+	RecordID   string `json:"record_id"`
+	ModifiedMs int64  `json:"modified_ms"`
+	Exercise   string `json:"exercise"`
+	FirstSeen  string `json:"first_seen"`
 	Stages     []struct {
 		Start string `json:"start"`
 		End   string `json:"end"`
@@ -147,9 +205,7 @@ func HealthSessions(events []models.DeviceEvent) []HealthSession {
 			End:      end.UTC(),
 			Source:   healthSource(ev),
 			Exercise: strings.TrimSpace(d.Exercise),
-			Kcal:     int(math.Round(d.Kcal)),
-			AvgBPM:   int(math.Round(d.AvgBPM)),
-			MaxBPM:   int(math.Round(d.MaxBPM)),
+			Measured: d.Measured,
 			Modified: d.ModifiedMs,
 			Seen:     FirstSeen(ev),
 		}
@@ -308,10 +364,13 @@ func sleepLine(s HealthSession, loc *time.Location) *SleepLine {
 
 func workoutLine(s HealthSession, loc *time.Location) WorkoutLine {
 	return WorkoutLine{
-		From:    s.Start.In(loc).Format("15:04"),
-		To:      s.End.In(loc).Format("15:04"),
-		Minutes: int(s.End.Sub(s.Start) / time.Minute),
-		Title:   ExerciseTitle(s.Exercise),
-		Source:  s.Source,
+		From:     s.Start.In(loc).Format("15:04"),
+		To:       s.End.In(loc).Format("15:04"),
+		Minutes:  int(s.End.Sub(s.Start) / time.Minute),
+		Title:    ExerciseTitle(s.Exercise),
+		Source:   s.Source,
+		HeartAvg: s.Measured.HeartAvg,
+		HeartMax: s.Measured.HeartMax,
+		Kcal:     s.Measured.Calories(),
 	}
 }

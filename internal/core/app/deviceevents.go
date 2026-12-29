@@ -93,6 +93,11 @@ func replaceHealthRecords(tx *gorm.DB, batch logic.ActivityBatch) error {
 			if kept, ok := firstSeen[key]; !ok || seen.Before(kept) {
 				firstSeen[key] = seen
 			}
+			for i := range batch.Events {
+				if batch.Events[i].Kind == ev.Kind && logic.HealthRecordID(batch.Events[i]) == id {
+					logic.KeepMeasured(&batch.Events[i], ev)
+				}
+			}
 		}
 	}
 	if len(stale) == 0 {

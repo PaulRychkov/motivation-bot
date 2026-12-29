@@ -67,12 +67,12 @@ func TestThePhoneComingBackNamesTheSleepAndWorkoutItBrought(t *testing.T) {
 	healthBatch(t, a, "back", strings.Join([]string{
 		known,
 		session("sleep", "night", now.Add(-12*time.Hour), now.Add(-5*time.Hour), ""),
-		session("workout", "gym", now.Add(-4*time.Hour), now.Add(-4*time.Hour+46*time.Minute), `,"exercise":"strength_training","kcal":320,"avg_bpm":128`),
+		session("workout", "gym", now.Add(-4*time.Hour), now.Add(-4*time.Hour+46*time.Minute), `,"exercise":"strength_training","kcal":320,"hr_avg":128`),
 		unlock,
 	}, ","))
 	beat("h2")
 	text := check()
-	for _, want := range []string{"снова на связи", "Пришло: сон ", ", 7 ч; тренировка (силовая) ", ", 46 мин, 320 ккал, пульс 128."} {
+	for _, want := range []string{"снова на связи", "Пришло: сон ", ", 7 ч; тренировка (силовая) ", ", 46 мин, пульс 128, 320 ккал."} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in: %s", want, text)
 		}

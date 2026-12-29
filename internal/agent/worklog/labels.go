@@ -174,6 +174,7 @@ var toolLabels = map[string]map[string]string{
 	"show_dishes":              {"time": "Когда ел"},
 	"edit_message":             {"text": "Новый текст"},
 	"pomodoro_activity":        {"date": "День"},
+	"get_phone_activity":       {"since": "С какого дня"},
 	"tasks_update_task":        {"date": "Новый день", "title": "Новое название", "task": "Задача", "apply_to": "Какие дни"},
 	"report_event":             {"event": "Событие"},
 	"pomodoro_set_slot":        {"label": "Метка"},

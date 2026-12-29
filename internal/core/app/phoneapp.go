@@ -62,6 +62,7 @@ func (a *App) storePhoneAppHeartbeat(ctx context.Context, env cloudevents.Envelo
 		hb.DeviceID = env.Subject
 	}
 	st := logic.PhoneAppState{Heartbeat: hb, ReceivedAt: time.Now().UTC()}
+	a.recordSilence(ctx, hb.ChatID, a.phoneHeartbeat(ctx, hb.ChatID), st.ReceivedAt)
 	value, err := json.Marshal(st)
 	if err != nil {
 		return models.IngestResult{}, fmt.Errorf("%w: сигнал приложения: %v", models.ErrUnavailable, err)

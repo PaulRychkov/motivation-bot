@@ -87,7 +87,11 @@ var specs = map[string]spec{
 			if o == nil || o["updated_at"] == nil {
 				return "данных с телефона нет"
 			}
-			return joinFacts("экран сегодня "+minutesOf(o["today_minutes"]), "отвлечения "+minutesOf(o["today_distracting_minutes"]))
+			silent := ""
+			if since := scalarText(c.nested("link", "last_contact")); c.nested("link", "open_now") != nil {
+				silent = "молчит с " + since
+			}
+			return joinFacts("экран сегодня "+minutesOf(o["today_minutes"]), "отвлечения "+minutesOf(o["today_distracting_minutes"]), silent)
 		},
 		response: func(c call) []models.Field {
 			o := c.object()

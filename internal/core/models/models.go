@@ -289,3 +289,24 @@ type NudgeClaim struct {
 	Correction     *string    `json:"correction,omitempty"`
 	CreatedAt      time.Time  `json:"created_at"`
 }
+
+type PhoneSilence struct {
+	From     string `json:"from"`
+	To       string `json:"to,omitempty"`
+	Minutes  int    `json:"minutes"`
+	Duration string `json:"duration"`
+}
+
+type PhoneLink struct {
+	Since         string         `json:"since"`
+	Rule          string         `json:"rule"`
+	Count         int            `json:"count"`
+	Total         string         `json:"total"`
+	Silences      []PhoneSilence `json:"silences,omitempty"`
+	Open          *PhoneSilence  `json:"open_now,omitempty"`
+	TotalWithOpen string         `json:"total_with_open,omitempty"`
+	LastContact   string         `json:"last_contact"`
+	Version       string         `json:"app_version,omitempty"`
+	Checks        []string       `json:"checks_at_last_contact,omitempty"`
+	Exits         []string       `json:"app_stops,omitempty"`
+}

@@ -162,6 +162,10 @@ func (f *fakeService) DayReport(_ context.Context, chatID int64, date string) (l
 	return logic.DayReportView{Report: logic.DayReport{Date: date, Score: &score}, Message: "Итог дня: 6,5/10"}, nil
 }
 
+func (f *fakeService) PhoneLink(context.Context, int64, string) (models.PhoneLink, error) {
+	return models.PhoneLink{}, nil
+}
+
 func (f *fakeService) PhoneActivity(context.Context, int64) (models.PhoneActivity, error) {
 	return models.PhoneActivity{TodayMinutes: 120, TodayDistractingMinutes: 45}, nil
 }

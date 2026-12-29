@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/coreclient"
 	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
 func NewCoreTools(core *coreclient.Client, chatID int64, now Clock) *Static {
@@ -161,14 +163,34 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock) *Static {
 		})
 
 	s.Add("get_phone_activity",
-		"Активность в телефоне по данным приложения Focus: экранное время и отвлечения за сегодня (минуты), разбивка по категориям (games/social/video/…), топ приложений, отвлечения за последний час и прямо сейчас, приложение на переднем плане. Пусто, если данных ещё нет.",
-		nil,
-		func(ctx context.Context, _ json.RawMessage) (string, error) {
+		"Телефон по данным приложения Focus: экранное время и отвлечения за сегодня, топ приложений, что открыто сейчас. В link — связь с телефоном: посчитанные эпизоды молчания с since (начало, конец, длительность, сумма, незакрытый отдельно), время последней связи и проверки приложения на тот момент. «Сколько раз отваливался» и «почему молчит» отвечай только по link: чего там нет, то неизвестно.",
+		obj(map[string]any{"since": prop("string", "с какого дня считать молчания, YYYY-MM-DD; по умолчанию 7 дней")}),
+		func(ctx context.Context, args json.RawMessage) (string, error) {
+			var in struct {
+				Since string `json:"since"`
+			}
+			if err := decodeArgs(args, &in); err != nil {
+				return "", err
+			}
+			if strings.TrimSpace(in.Since) != "" {
+				day, err := ParseDay(in.Since, now())
+				if err != nil {
+					return "", err
+				}
+				in.Since = day
+			}
 			activity, err := core.PhoneActivity(ctx, chatID)
 			if err != nil {
 				return "", err
 			}
-			return MustJSON(activity), nil
+			link, err := core.PhoneLink(ctx, chatID, in.Since)
+			if err != nil {
+				return "", err
+			}
+			return MustJSON(struct {
+				models.PhoneActivity
+				Link models.PhoneLink `json:"link"`
+			}{activity, link}), nil
 		})
 
 	s.Add("report_event",

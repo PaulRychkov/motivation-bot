@@ -33,6 +33,7 @@ func TestKnowledgeAnswersOnlyWithSectionsOfTheTopic(t *testing.T) {
 		cut    = "Сон во время снижения веса"
 		lift   = "Прогресс в силовых: какой вес брать и когда отказ опасен"
 		near   = "До отказа или с запасом"
+		gain   = "Сколько калорий сверху и с какой скоростью набирать"
 	)
 	for question, want := range map[string][]string{
 		"сколько нужно спать":                {amount},
@@ -48,6 +49,7 @@ func TestKnowledgeAnswersOnlyWithSectionsOfTheTopic(t *testing.T) {
 		"какой вес брать от максимума":       {lift},
 		"сколько отдыхать между подходами":   {"Отдых между подходами"},
 		"когда отказ опасен":                 {lift, near},
+		"как набрать мышечную массу":         {gain},
 		"что приготовить на ужин":            nil,
 		"как прокачать навык публичной речи": nil,
 	} {

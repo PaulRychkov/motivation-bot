@@ -127,7 +127,13 @@ func groupsWords(groups []tasksclient.DoneGroup) string {
 	var out []string
 	for _, g := range groups {
 		if !g.Skipped {
-			out = append(out, fmt.Sprintf("%s %d", strings.ToLower(g.Name), g.Sets))
+			word := strings.ToLower(g.Name)
+			if g.Sets > 0 {
+				word += " " + strconv.Itoa(g.Sets)
+			} else {
+				word += " (подходы не названы)"
+			}
+			out = append(out, word)
 		}
 	}
 	if len(out) == 0 {

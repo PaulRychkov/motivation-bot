@@ -493,9 +493,15 @@ func (w *Wellness) workoutLines(ctx context.Context) (string, error) {
 				missed = append(missed, g.Name)
 				continue
 			}
-			text := fmt.Sprintf("%s %d", g.Name, g.Sets)
+			text := g.Name
+			if g.Sets > 0 {
+				text += " " + strconv.Itoa(g.Sets)
+			}
 			for _, e := range g.Exercises {
-				text += fmt.Sprintf("; %s %d подх.", e.Name, e.Sets)
+				text += "; " + e.Name
+				if e.Sets > 0 {
+					text += fmt.Sprintf(" %d подх.", e.Sets)
+				}
 				if e.Weight > 0 {
 					text += " " + forms.Figures(e.Weight, e.Reps)
 				}

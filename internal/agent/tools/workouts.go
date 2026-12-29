@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/PaulRychkov/motivation-bot/internal/core/forms"
@@ -39,6 +41,7 @@ type groupArgs struct {
 	Partial   bool           `json:"partial"`
 	Note      string         `json:"note"`
 	AsLast    bool           `json:"as_last"`
+	ByPlan    bool           `json:"by_plan"`
 }
 
 type workoutArgs struct {
@@ -81,18 +84,19 @@ func (s Scope) addSaveWorkout(to *Static) {
 	group := obj(map[string]any{
 		"name":      prop("string", "группа мышц, как в программе: «Грудь», «Бицепс», «Задние дельты»"),
 		"exercises": listOf(exercise, "упражнения, если он их назвал"),
-		"sets":      prop("integer", "подходов на группу всего, если он назвал число"),
+		"sets":      prop("integer", "подходов на эту группу всего — только число, которое он назвал именно для неё, не из другой группы"),
 		"partial":   prop("boolean", "true, если он назвал не всё, что делал на эту группу"),
 		"note":      prop("string", "его слова об этой группе"),
 		"as_last":   prop("boolean", "он сказал «как в прошлый раз»: упражнения, подходы и веса возьмёт код из прошлой записи этой группы; в exercises — только то, что было иначе"),
+		"by_plan":   prop("boolean", "он сказал, что сделал эту группу по плану: число подходов возьмёт код из программы"),
 	}, "name")
 	to.Add("save_workout",
-		"Записать, что Павел сделал на тренировке, или поправить записанное. Передавай ровно то, что он сказал: неназванные группы, подходы и веса не додумывай и из программы не подставляй. «Как в прошлый раз», «то же самое», «те же веса» — as_last у группы: прошлую тренировку прочитает код и вернёт, из какой записи и что взял; числа из переписки за прошлый раз не выдавай. Если за этот день уже есть запись, названные группы заменят одноимённые, остальные останутся, а название и время записи сохранятся: время добавленного попадёт к самой группе. Время всей тренировки меняет вызов без groups. Вернёт, как стало и как было.",
+		"Записать, что Павел сделал на тренировке, или поправить записанное. Передавай ровно то, что он сказал: неназванные группы, подходы и веса не додумывай и из программы не подставляй. «Как в прошлый раз», «то же самое», «те же веса» — as_last у группы: прошлую тренировку прочитает код и вернёт, из какой записи и что взял; числа из переписки за прошлый раз не выдавай. Если за этот день уже есть запись, вызов дополняет и поправляет её: что назвал — меняется, остальное остаётся; лишнее убирай через remove. Название и время записи сохранятся: время добавленного попадёт к самой группе, а время всей тренировки меняет вызов без groups. Вернёт, как стало и как было.",
 		obj(map[string]any{
 			"date":     prop("string", "день тренировки: YYYY-MM-DD, «сегодня», «вчера», «позавчера»"),
 			"day_from": prop("string", dayFromAbout),
 			"groups":   listOf(group, "что сделал"),
-			"remove":   listOf(prop("string", ""), "группы, которые из записи надо убрать"),
+			"remove":   listOf(prop("string", ""), "группы или упражнения, которые из записи надо убрать"),
 			"whole":    prop("boolean", "true — прежние группы записи неверны, оставить только названные сейчас"),
 			"title":    prop("string", "название, если он его дал"),
 			"started":  prop("string", "начало HH:MM, если назвал"),
@@ -179,6 +183,9 @@ func (s Scope) saveWorkout(ctx context.Context, in workoutArgs) (string, error) 
 			return "", err
 		}
 		told.Groups = append(told.Groups, done)
+		if g.ByPlan {
+			told.ByPlan = append(told.ByPlan, done.Name)
+		}
 	}
 	var err error
 	if told.Date, err = s.day(in.Date); err != nil {
@@ -212,7 +219,35 @@ func (s Scope) saveWorkout(ctx context.Context, in workoutArgs) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	return copied + savedWorkoutText(saved, told.Groups), nil
+	return copied + savedWorkoutText(saved, told), nil
+}
+
+func setsOrigin(after models.WorkoutState, told models.WorkoutTold) string {
+	var planned, unplanned []string
+	var borrowed strings.Builder
+	for _, g := range told.Groups {
+		at := slices.IndexFunc(after.Data.Groups, func(k tasksclient.DoneGroup) bool { return tasksclient.SameName(k.Name, g.Name) })
+		if at < 0 {
+			continue
+		}
+		saved, byPlan := after.Data.Groups[at], slices.ContainsFunc(told.ByPlan, func(name string) bool { return tasksclient.SameName(name, g.Name) })
+		switch {
+		case byPlan && saved.Sets == 0:
+			unplanned = append(unplanned, saved.Name)
+		case byPlan && g.Sets == 0 && saved.Sets == saved.PlannedSets:
+			planned = append(planned, saved.Name+" "+strconv.Itoa(saved.Sets))
+		case g.Sets > 0 && saved.Sets == 0:
+			fmt.Fprintf(&borrowed, "«%s»: число подходов %d не записано — столько было у убранной группы, а чужое число группе не переносится. Если он назвал его именно для «%s», передай отдельным вызовом.\n", saved.Name, g.Sets, saved.Name)
+		}
+	}
+	out := borrowed.String()
+	if len(planned) > 0 {
+		out += "Подходы взяты из программы, сам он числа не называл: " + strings.Join(planned, ", ") + ".\n"
+	}
+	if len(unplanned) > 0 {
+		out += "В дне программы нет числа подходов для: " + strings.Join(unplanned, ", ") + " — оно осталось пустым.\n"
+	}
+	return out
 }
 
 func keptGroups(saved models.WorkoutSaved, told []tasksclient.DoneGroup) string {
@@ -239,17 +274,18 @@ func keptGroups(saved models.WorkoutSaved, told []tasksclient.DoneGroup) string 
 	return "Из прежней записи остались группы, которых ты сейчас не передал: " + strings.Join(kept, ", ") + ". Так и должно быть, если он дополнил или уточнил часть. Убирай их через remove, только если он сам сказал, что их в этот день не было.\n"
 }
 
-func savedWorkoutText(saved models.WorkoutSaved, told []tasksclient.DoneGroup) string {
+func savedWorkoutText(saved models.WorkoutSaved, told models.WorkoutTold) string {
 	var b strings.Builder
 	now := WorkoutText(saved.After)
 	if saved.Before != nil && WorkoutText(*saved.Before) == now {
-		return "Запись уже была такой, ничего не изменилось: " + now
+		return "Запись уже была такой, ничего не изменилось: " + now + setsOrigin(saved.After, told)
 	}
 	b.WriteString("Записано: " + now)
 	if saved.Before != nil && len(saved.Before.Data.Groups) > 0 {
 		b.WriteString("До этого: " + WorkoutText(*saved.Before))
 	}
-	b.WriteString(keptGroups(saved, told))
+	b.WriteString(keptGroups(saved, told.Groups))
+	b.WriteString(setsOrigin(saved.After, told))
 	if saved.Program != "" {
 		b.WriteString("По программе это «" + saved.Program + "»")
 		if len(saved.Untold) > 0 {

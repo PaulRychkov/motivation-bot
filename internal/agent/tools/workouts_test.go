@@ -3,10 +3,13 @@ package tools
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/coreclient"
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 	"github.com/PaulRychkov/motivation-bot/internal/core/tasksclient"
 )
 
@@ -72,5 +75,31 @@ func TestAsLastTimeRefusesToGuess(t *testing.T) {
 	}
 	if len(g.told) != 0 {
 		t.Errorf("told %+v", g.told)
+	}
+}
+
+func TestTheReplySaysWhereTheSetsCameFrom(t *testing.T) {
+	g := &gym{}
+	out, err := do(t, gymDesk(t, g), "save_workout", `{"date":"вчера","groups":[{"name":"Трицепс","by_plan":true,"partial":true}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(g.told[0].ByPlan, []string{"Трицепс"}) {
+		t.Errorf("told %+v", g.told[0])
+	}
+	contains(t, out, "В дне программы нет числа подходов для: Трицепс")
+	after := models.WorkoutState{Data: tasksclient.Workout{Groups: []tasksclient.DoneGroup{{Name: "Грудь"}, {Name: "Бицепс", Sets: 6, PlannedSets: 6}}}}
+	contains(t, setsOrigin(after, models.WorkoutTold{Groups: []tasksclient.DoneGroup{{Name: "грудь", Sets: 7}, {Name: "бицепс"}}, ByPlan: []string{"бицепс"}}),
+		"«Грудь»: число подходов 7 не записано", "Подходы взяты из программы, сам он числа не называл: Бицепс 6")
+}
+
+func TestUnnamedSetsAreNotShownAsZero(t *testing.T) {
+	_, s := wellnessTools(t, map[string]string{
+		"GET /api/v1/sport/summary": sportAnswer,
+		"GET /api/v1/records/workout": `[{"id":"1a2b3c4d-0000-4000-8000-000000000000","date":"2026-12-13","data":{"title":"Трицепс","status":"confirmed",
+			"groups":[{"name":"Трицепс","sets":0,"exercises":[{"name":"Разгибания","sets":0}]}]}}]`,
+	})
+	if out := used(t, s, "sport_overview", `{}`); !strings.Contains(out, "[записано]: Трицепс; Разгибания\n") {
+		t.Errorf("unknown is shown as none:\n%s", out)
 	}
 }

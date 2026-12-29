@@ -143,3 +143,66 @@ func TestATellingClosesTheOpenSurvey(t *testing.T) {
 		t.Errorf("%d survey messages are left", shown)
 	}
 }
+
+func recordedWorkout(t *testing.T, tasks *fakeTasks) tasksclient.Workout {
+	t.Helper()
+	var w tasksclient.Workout
+	tasks.only(t, tasksclient.RecordWorkout, &w)
+	return w
+}
+
+func setsOf(weight float64, reps, times int) []tasksclient.Set {
+	return slices.Repeat([]tasksclient.Set{{Weight: weight, Reps: reps}}, times)
+}
+
+func TestALaterTellingKeepsWhatItDoesNotMention(t *testing.T) {
+	a, _, tasks := formsApp(t)
+	date := daysAgo(t, a, 1)
+	chest := tasksclient.DoneGroup{Name: "Грудь", Sets: 5, Exercises: []tasksclient.DoneExercise{{Name: "Жим лёжа", Sets: 3, BySet: setsOf(80, 8, 3)}, {Name: "Разводки", Sets: 2, BySet: setsOf(14, 12, 2)}}}
+	tellWorkout(t, a, models.WorkoutTold{Date: date, Groups: []tasksclient.DoneGroup{chest, {Name: "Бицепс", Sets: 6}}})
+	tellWorkout(t, a, models.WorkoutTold{Date: date, Groups: []tasksclient.DoneGroup{{Name: "Грудь", Note: "тяжело", Partial: true}}})
+	if w := recordedWorkout(t, tasks); len(w.Groups) != 2 || w.Groups[0].Sets != 5 || len(w.Groups[0].Exercises) != 2 || w.Groups[0].Exercises[0].Count() != 3 {
+		t.Fatalf("a remark rewrote the group: %+v", w.Groups)
+	}
+	part := tasksclient.DoneGroup{Name: "Грудь", Exercises: []tasksclient.DoneExercise{{Name: "жим лёжа", Partial: true, BySet: setsOf(100, 1, 1)}}}
+	if _, err := a.SaveWorkout(context.Background(), testChatID, models.WorkoutTold{Date: date, Groups: []tasksclient.DoneGroup{part}}); err == nil || !strings.Contains(err.Error(), "подходов: 3") {
+		t.Errorf("a part of the sets replaced all of them: %v", err)
+	}
+	tellWorkout(t, a, models.WorkoutTold{Date: date, Remove: []string{"разводки"}})
+	if w := recordedWorkout(t, tasks); w.Groups[0].Sets != 3 || len(w.Groups[0].Exercises) != 1 || w.Groups[1].Sets != 6 {
+		t.Errorf("removing one exercise left %+v", w.Groups)
+	}
+}
+
+func TestANewGroupDoesNotTakeTheSetsOfTheRemovedOne(t *testing.T) {
+	a, _, tasks := formsApp(t)
+	date, day, id := daysAgo(t, a, 1), 1, uuid.NewString()
+	raw, _ := json.Marshal(tasksclient.Workout{Title: "Бицепс", Type: "strength", Status: tasksclient.WorkoutConfirmed, ProgramID: "p1", ProgramDay: &day,
+		Groups: []tasksclient.DoneGroup{{Name: "Бицепс", Sets: 6, PlannedSets: 6}, {Name: "Квадрицепс", Skipped: true, PlannedSets: 6}}})
+	tasks.records[id] = tasksclient.Record{ID: id, Kind: tasksclient.RecordWorkout, Date: date, Data: raw}
+	saved := tellWorkout(t, a, models.WorkoutTold{Date: date, Groups: []tasksclient.DoneGroup{{Name: "Спина", Sets: 6, Partial: true}}, Remove: []string{"Бицепс"}})
+	if w := recordedWorkout(t, tasks); len(w.Groups) != 1 || w.Groups[0].Name != "Спина" || w.Groups[0].Sets != 0 || w.ProgramDay == nil || *w.ProgramDay != 0 || saved.Program != "Спина" {
+		t.Fatalf("the replaced day became %+v", w)
+	}
+	tellWorkout(t, a, models.WorkoutTold{Date: date, Groups: []tasksclient.DoneGroup{{Name: "Спина", Sets: 6}}})
+	if w := recordedWorkout(t, tasks); w.Groups[0].Sets != 6 {
+		t.Errorf("the number named for the group itself is lost: %+v", w.Groups)
+	}
+}
+
+func TestByPlanTakesTheSetsFromTheProgram(t *testing.T) {
+	a, _, tasks := formsApp(t)
+	told := []tasksclient.DoneGroup{{Name: "бицепс", Partial: true}, {Name: "квадрицепс", Partial: true}, {Name: "Грудь", Partial: true}}
+	tellWorkout(t, a, models.WorkoutTold{Date: daysAgo(t, a, 1), Groups: told, ByPlan: []string{"бицепс", "грудь"}})
+	w := recordedWorkout(t, tasks)
+	if w.Groups[0].Sets != 6 || w.Groups[0].Partial || w.Groups[1].Sets != 0 || w.Groups[2].Sets != 0 {
+		t.Errorf("by plan %+v", w.Groups)
+	}
+}
+
+func TestTheJournalDoesNotCountUnnamedSetsAsNone(t *testing.T) {
+	got := groupsWords([]tasksclient.DoneGroup{{Name: "Трицепс"}, {Name: "Спина", Sets: 7}})
+	if got != "подходы: трицепс (подходы не названы), спина 7" {
+		t.Errorf("%q", got)
+	}
+}

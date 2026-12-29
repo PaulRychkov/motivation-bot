@@ -5,6 +5,9 @@ import android.os.Build
 import android.util.Log
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.HealthConnectFeatures
+import androidx.health.connect.client.records.HeartRateRecord
+import androidx.health.connect.client.time.TimeRangeFilter
+import dev.rychkov.collect.BandApp
 import dev.rychkov.collect.HealthReader
 import dev.rychkov.collect.SentRecords
 import dev.rychkov.collect.UsageReader
@@ -12,6 +15,7 @@ import focus.Focus
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import java.io.File
+import java.time.Instant
 import java.util.TimeZone
 import java.util.concurrent.Executors
 
@@ -22,7 +26,9 @@ object PhoneCollector {
     private const val SEND_FAILED = "send_failed"
     private const val PROBLEM = "problem"
     private const val SENT_AT = "sent_at"
+    private const val BAND_WRITTEN = "band_written_ms"
     private const val EVERY_MS = 60_000L
+    private const val BAND_BEATS_MS = 12L * 60 * 60 * 1000
 
     val healthNeeded = setOf(HealthReader.sleep, HealthReader.exercise)
     val healthWanted = healthNeeded + HealthReader.heartRate + HealthReader.totalCalories +
@@ -53,10 +59,14 @@ object PhoneCollector {
         }.getOrDefault(emptySet())
     }
 
+    fun bandWrittenAt(context: Context): Long = prefs(context).getLong(BAND_WRITTEN, 0L)
+
     fun state(context: Context): String {
         val prefs = prefs(context)
+        val health = healthState(context, granted(context), needed(context), prefs.getBoolean(HEALTH_FAILED, false))
+        val opensBand = !BandFetch.wanted(context) || BandFetch.allowed(context)
         return JSONObject()
-            .put("health", healthState(context, granted(context), needed(context), prefs.getBoolean(HEALTH_FAILED, false)))
+            .put("health", if (health == "ok" && !opensBand) "ask" else health)
             .put("usage", usageState(UsageReader.hasAccess(context), prefs.getBoolean(SEND_FAILED, false)))
             .put("error", prefs.getString(PROBLEM, ""))
             .put("sent_at", prefs.getLong(SENT_AT, 0L))
@@ -80,7 +90,7 @@ object PhoneCollector {
         }
     }
 
-    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     private fun healthState(context: Context, granted: Set<String>, required: Set<String>, failed: Boolean) = when {
         !healthAvailable(context) -> "unavailable"
@@ -145,9 +155,23 @@ object PhoneCollector {
             HealthReader.read(client, granted, now, found)
             HealthReader.lines(context, client, granted, found)
         }
+        noteBandWrites(context, client, granted, found, now)
         val passed = SentRecords.passNew(prefs(context), SENT, lines) { Focus.recordHealth(it) }
         check(passed.rejected == 0) { "не принято записей: ${passed.rejected}" }
         return found.problems
+    }
+
+    private fun noteBandWrites(context: Context, client: HealthConnectClient, granted: Set<String>, found: HealthReader.Found, now: Long) {
+        val beats = if (HealthReader.heartRate in granted) {
+            val lately = TimeRangeFilter.between(Instant.ofEpochMilli(now - BAND_BEATS_MS), Instant.ofEpochMilli(now))
+            runCatching { runBlocking { HealthReader.readAll(client, HeartRateRecord::class, lately) } }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        val latest = (found.writers() + beats.asSequence().map { it.metadata })
+            .filter { BandApp.isOne(it.dataOrigin.packageName) }
+            .maxOfOrNull { it.lastModifiedTime.toEpochMilli() } ?: return
+        if (latest > bandWrittenAt(context)) prefs(context).edit().putLong(BAND_WRITTEN, latest).apply()
     }
 
     private fun send(context: Context, usage: Boolean, zone: TimeZone, now: Long) {

@@ -25,6 +25,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.TextView
+import android.widget.Toast
 import android.window.OnBackInvokedDispatcher
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
@@ -140,11 +141,19 @@ class MainActivity : Activity() {
         val granted = PhoneCollector.granted(this)
         val needsHealth = PhoneCollector.healthAvailable(this) && !granted.containsAll(PhoneCollector.needed(this))
         val needsUsage = !UsageReader.hasAccess(this)
+        val needsBand = BandFetch.wanted(this) && !BandFetch.allowed(this)
         when {
             needsHealth && (!needsUsage || granted.none { it in PhoneCollector.healthNeeded }) ->
                 askHealth(PhoneCollector.wanted(this) - granted)
             needsUsage -> openUsageAccess()
+            needsBand -> openOverlayAccess()
         }
+    }
+
+    private fun openOverlayAccess() {
+        Toast.makeText(this, R.string.band_overlay, Toast.LENGTH_LONG).show()
+        val list = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+        openFirst(Intent(list).setData(Uri.parse("package:$packageName")), list)
     }
 
     private fun askHealth(missing: Set<String>) {

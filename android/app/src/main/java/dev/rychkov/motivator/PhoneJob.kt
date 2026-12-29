@@ -10,7 +10,9 @@ import android.content.Context
 class PhoneJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         FocusCollector.ensure(applicationContext)
-        PhoneCollector.collect(applicationContext, force = true, background = true) { jobFinished(params, false) }
+        PhoneCollector.collect(applicationContext, force = true, background = true) {
+            BandFetch.run(applicationContext) { jobFinished(params, false) }
+        }
         return true
     }
 

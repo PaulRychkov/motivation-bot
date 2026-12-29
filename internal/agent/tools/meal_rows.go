@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -29,6 +30,8 @@ const (
 	brandUnfinished    = "Поиск страницы «%s» не закончился, строка оценена без неё."
 	notMeasured        = "не записано: оценить порции сейчас не получилось (%w). Попробуй ещё раз тем же вызовом"
 )
+
+var phraseEnd = regexp.MustCompile(`[!?;\n]+|\.(?:\s|$)`)
 
 type foodRow struct {
 	item    models.MealItem
@@ -130,6 +133,7 @@ func (s Scope) newRow(a foodArgs) (foodRow, error) {
 	row.told.Named = nutrientsOf(row.exact)
 	only := onlyMeasure(row.item.Amount)
 	row.told.Partial = !only && s.saidWeight(row.told)
+	row.told.Phrase = s.phraseWith(row.told)
 	var err error
 	if row.recipe, err = a.composition(); err != nil {
 		return row, err
@@ -148,6 +152,23 @@ func onlyMeasure(amount string) bool {
 func (s Scope) saidWeight(told appraise.Told) bool {
 	figure := cmp.Or(told.Grams, told.ML)
 	return figure > 0 && s.heard(figure)
+}
+
+func (s Scope) phraseWith(told appraise.Told) string {
+	figure := cmp.Or(told.Grams, told.ML)
+	tables, err := portion.DefaultTables()
+	if figure <= 0 || err != nil {
+		return ""
+	}
+	for _, text := range []string{s.Asked, s.Earlier, s.Said} {
+		for _, phrase := range phraseEnd.Split(text, -1) {
+			numbers := tables.Numbers(phrase)
+			if slices.Contains(numbers, figure) || slices.Contains(numbers, figure/thousand) {
+				return strings.TrimSpace(phrase)
+			}
+		}
+	}
+	return ""
 }
 
 func compositionOf(a models.Appraisal) *models.Appraisal {

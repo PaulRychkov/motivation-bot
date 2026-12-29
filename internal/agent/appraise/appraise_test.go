@@ -339,3 +339,26 @@ func TestWhatHeLeftUneatenIsTakenOffTheNamedWeight(t *testing.T) {
 		}
 	}
 }
+
+func TestTheStateOfANamedWeightReachesTheModelAndTheResult(t *testing.T) {
+	raw := strings.Replace(row(1, 200, 110, 23, 1, 0), `"n":1,`, `"n":1,"weighed_as":"сырой",`, 1)
+	m := &model{answers: []string{answer(raw)}}
+	got := appraised(t, m, Sheet{Rows: []Row{{Name: "рыба жареная", Said: "200 г", Told: Told{Grams: 200, Phrase: "пожарил 200 г сырой рыбы"}}}})[0]
+	if !strings.Contains(m.asked[0].Messages[1].Content, "этот вес он назвал так: «пожарил 200 г сырой рыбы»") {
+		t.Errorf("the model does not see how the weight was told:\n%s", m.asked[0].Messages[1].Content)
+	}
+	if !strings.HasPrefix(got.Why, "вес он назвал до готовки (сырой)") {
+		t.Errorf("the result does not show it: %q", got.Why)
+	}
+}
+
+func TestAPartlyEatenDishIsRecalledOnlyByTheSameWords(t *testing.T) {
+	known := models.Appraisal{Grams: 70, Kcal: 400, Protein: 6, Fat: 14, Carbs: 60}
+	row := Row{Told: Told{Grams: 140, Partial: true}}
+	if _, ok := row.Recalled(known, false); ok {
+		t.Error("other words are recalled")
+	}
+	if got, ok := row.Recalled(known, true); !ok || got.Grams != 70 {
+		t.Errorf("%v %+v", ok, got)
+	}
+}

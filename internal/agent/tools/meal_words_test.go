@@ -69,3 +69,14 @@ func TestAnEditWithMoreThanAWeightKeepsTheCompositionAndAsksForThePortion(t *tes
 		t.Errorf("%+v %+v", row, row.Recipe)
 	}
 }
+
+func TestTheAppraiserSeesHowTheWeightWasToldEvenAfterARename(t *testing.T) {
+	k, n := &kitchen{}, &nutritionist{}
+	desk := mealDesk(t, k, n, func(s *Scope) { s.Asked = "пожарил 250 г сырой рыбы. потом чай" })
+	if _, err := do(t, desk, "log_meal", `{"items":[{"name":"рыба жареная","amount":"250 г","grams":250}]}`); err != nil {
+		t.Fatal(err)
+	}
+	if told := n.sheets[0].Rows[0].Told; told.Phrase != "пожарил 250 г сырой рыбы" {
+		t.Errorf("%+v", told)
+	}
+}

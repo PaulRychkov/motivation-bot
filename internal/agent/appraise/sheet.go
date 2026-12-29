@@ -26,6 +26,7 @@ type Told struct {
 	Named   []portion.StatedNutrient
 	From    string
 	Partial bool
+	Phrase  string
 }
 
 func (t Told) silent() bool {
@@ -66,7 +67,7 @@ func (r Row) Recalled(known models.Appraisal, sameWords bool) (models.Appraisal,
 	if r.Low > 0 || r.Told.Kcal > 0 || r.Told.Kcal100 > 0 {
 		return known, false
 	}
-	if r.Told.silent() {
+	if r.Told.silent() || r.Told.Partial {
 		return known, sameWords
 	}
 	p := r.Told.kept(Portion{Appraisal: known}, r.weighedByNutrient())
@@ -156,6 +157,9 @@ func (t Told) text() []string {
 	}
 	if t.Partial && len(out) > 0 {
 		out[0] += "; всё ли это съедено, реши по его словам и поставь съеденную долю в eaten"
+	}
+	if t.Phrase != "" {
+		out = append(out, "этот вес он назвал так: «"+t.Phrase+"»")
 	}
 	for _, n := range t.Named {
 		out = append(out, fmt.Sprintf("он назвал %.0f г %s", n.Grams, n.Word))

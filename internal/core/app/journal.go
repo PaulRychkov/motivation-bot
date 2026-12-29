@@ -154,7 +154,7 @@ func (a *App) journal(ctx context.Context, p models.ChatProfile, loc *time.Locat
 		in.Extra = append(in.Extra, a.journalMessages(ctx, p, from, to)...)
 	}
 	if wanted(logic.JournalTask) {
-		in.Extra = append(in.Extra, a.journalTasks(ctx, from, to)...)
+		in.Extra = append(in.Extra, a.journalTasks(ctx, from, to, loc)...)
 	}
 	entries := logic.BuildJournal(in)
 	if wanted(logic.JournalWorkout, logic.JournalMeal, logic.JournalBody) {
@@ -259,7 +259,16 @@ var taskEventTitles = map[string]string{
 	"task.completed":         "Задача закрыта",
 }
 
-func (a *App) journalTasks(ctx context.Context, from, to time.Time) []models.JournalEntry {
+func aboutOtherDay(payload map[string]any, at time.Time, loc *time.Location) string {
+	date, _ := payload["date"].(string)
+	day, err := time.Parse(time.DateOnly, date)
+	if err != nil || date == logic.LocalDate(at, loc) {
+		return ""
+	}
+	return " (за " + day.Format("02.01") + ", а не за день отметки)"
+}
+
+func (a *App) journalTasks(ctx context.Context, from, to time.Time, loc *time.Location) []models.JournalEntry {
 	kinds := make([]string, 0, len(taskEventTitles))
 	for k := range taskEventTitles {
 		kinds = append(kinds, k)
@@ -282,7 +291,7 @@ func (a *App) journalTasks(ctx context.Context, from, to time.Time) []models.Jou
 		if title == "" {
 			continue
 		}
-		out = append(out, models.JournalEntry{Kind: logic.JournalTask, At: ev.OccurredAt, Title: changes.title(ev.Type, payload) + ": " + title, Source: "задачи"})
+		out = append(out, models.JournalEntry{Kind: logic.JournalTask, At: ev.OccurredAt, Title: changes.title(ev.Type, payload) + ": " + title + aboutOtherDay(payload, ev.OccurredAt, loc), Source: "задачи"})
 	}
 	return out
 }

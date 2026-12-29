@@ -5,9 +5,43 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#FFFFFF" />
     <title>Чат</title>
+    <style>
+      #boot {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        padding: 32px;
+        text-align: center;
+        background: #f8fafc;
+        color: #64748b;
+        font: 14px/1.5 Inter, system-ui, sans-serif;
+      }
+      #boot::before {
+        content: '';
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        border: 3px solid #e2e8f0;
+        border-top-color: #007d9c;
+        animation: boot-turn 1s linear infinite;
+      }
+      @keyframes boot-turn {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      #root:not(:empty) + #boot {
+        display: none;
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>
+    <div id="boot" role="status"><span id="boot-note">Загружаю…</span></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

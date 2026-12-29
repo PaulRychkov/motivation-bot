@@ -95,6 +95,9 @@ function reset() {
     down: false,
     holding: false,
     queued: [],
+    release: false,
+    breaks: null,
+    fetched: [],
   }
   holdUntil = 0
 }
@@ -282,6 +285,11 @@ function control(req, res, url) {
     state.down = query.get('on') !== '0'
     if (state.down) viewers.forEach((v) => v.destroy())
   }
+  if (url.pathname === '/test/deploy') state.release = query.get('on') !== '0'
+  if (url.pathname === '/test/break') {
+    const [at, every] = ['at', 'every'].map((key) => (query.has(key) ? Number(query.get(key)) : null))
+    state.breaks = at === null && every === null ? null : { at, every }
+  }
   if (url.pathname === '/test/quote') {
     const missing = query.get('missing') === '1'
     const asked = state.messages.find((m) => m.role === 'user')
@@ -315,7 +323,47 @@ function control(req, res, url) {
     emit({ type: 'message', message: said })
   }
   res.setHeader('Content-Type', 'application/json')
-  res.end(JSON.stringify({ sent: state.sent, sizes: state.uploaded, uploaded: state.uploaded.length, runFetches: state.runFetches, pressed: state.pressed }))
+  res.end(JSON.stringify({ sent: state.sent, sizes: state.uploaded, uploaded: state.uploaded.length, runFetches: state.runFetches, pressed: state.pressed, fetched: state.fetched }))
+}
+
+const buildBlock = /<script id="build" type="application\/json">([\s\S]*?)<\/script>/
+
+async function released(name) {
+  const page = await readFile(join(root, 'index.html'), 'utf8')
+  const build = JSON.parse(page.match(buildBlock)[1])
+  const next = build.script.replace(/\.js$/, '-next.js')
+  const code = Buffer.concat([await readFile(join(root, build.script)), Buffer.from('\ndocument.documentElement.dataset.release = "next"\n')])
+  if (name === next) return code
+  if (name !== 'index.html') return null
+  const renamed = (file) => (file === build.script ? next : file)
+  const files = build.files.map(([file, size]) => [renamed(file), file === build.script ? code.length : size])
+  const changed = { ...build, script: next, preload: build.preload.map(renamed), files }
+  return Buffer.from(page.replace(buildBlock, () => `<script id="build" type="application/json">${JSON.stringify(changed)}</script>`))
+}
+
+async function hosted(req, res, asked) {
+  const name = asked.replaceAll('\\', '/')
+  const raw = (state.release ? await released(name) : null) ?? (await readFile(join(root, name)))
+  const range = /^bytes=(\d+)-$/.exec(req.headers.range ?? '')
+  const from = range ? Number(range[1]) : 0
+  const built = name.startsWith('assets/')
+  if (built) state.fetched.push({ name, from })
+  if (range && from >= raw.length) {
+    res.writeHead(416)
+    return res.end()
+  }
+  const body = raw.subarray(from)
+  res.writeHead(range ? 206 : 200, {
+    'Content-Type': mimes[extname(name)] ?? 'application/octet-stream',
+    'Content-Length': body.length,
+    'Cache-Control': built ? 'public, max-age=31536000, immutable' : 'no-cache',
+    ...(range ? { 'Content-Range': `bytes ${from}-${raw.length - 1}/${raw.length}` } : {}),
+  })
+  const arrives = state.breaks && built && name.endsWith('.js') ? (state.breaks.every ?? Math.max(0, state.breaks.at - from)) : body.length
+  if (arrives >= body.length) return res.end(body)
+  res.flushHeaders()
+  res.write(body.subarray(0, arrives))
+  return setTimeout(() => res.socket.destroy(), 50)
 }
 
 reset()
@@ -327,9 +375,7 @@ createServer(async (req, res) => {
   if (url.pathname.startsWith('/api/')) return api(req, res, url)
   const name = url.pathname === '/' ? 'index.html' : normalize(url.pathname).replace(/^[\\/]+/, '')
   try {
-    const raw = await readFile(join(root, name))
-    res.writeHead(200, { 'Content-Type': mimes[extname(name)] ?? 'application/octet-stream' })
-    return res.end(raw)
+    return await hosted(req, res, name)
   } catch {
     res.writeHead(404)
     return res.end()

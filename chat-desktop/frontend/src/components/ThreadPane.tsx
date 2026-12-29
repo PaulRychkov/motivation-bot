@@ -2,7 +2,8 @@ import { useState } from 'react'
 import type { ThreadRow } from '../model/threads'
 import type { Usage } from '../types'
 import ThreadList from './ThreadList'
-import UsagePanel, { UsageLine } from './UsagePanel'
+import UsageLine from './UsageLine'
+import { UsagePanel } from './views'
 
 interface ThreadPaneProps {
   rows: ThreadRow[]

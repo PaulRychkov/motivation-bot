@@ -149,7 +149,7 @@ func NewTasksTools(base string, now Clock, options ...TaskOption) *Static {
 	updateProps["task"] = prop("string", "название задачи или её id")
 	updateProps["apply_to"] = prop("string", "для повторяющейся задачи при смене времени, длительности, объёма, названия или даты обязательно: «сегодня», «завтра» или YYYY-MM-DD — только этот день, остальные не меняются; all — само правило, все дни")
 	s.Add("tasks_update_task",
-		"Изменить задачу: время, длительность, объём, дату, повторение, название, тему, приоритет, выключить (is_active=false). Передавай только то, что меняется. Перенести разовую задачу на другой день — date. Перенести событие на другое время — start_time. Изменить повторяющуюся в один день («сегодня начну в 11», «завтра на два часа позже») — apply_to с этим днём, а не правка правила и не новая задача.",
+		"Изменить задачу: время, длительность, объём, дату, повторение, название, тему, приоритет, выключить (is_active=false). Передавай только то, что меняется. Перенести разовую задачу на другой день — date. Перенести событие на другое время — start_time: событие без помидоров сдвигается целиком. У рабочего окна с помидорами один start_time меняет только начало, конец остаётся; перенести окно целиком — start_time и end_time. Изменить повторяющуюся в один день («сегодня начну в 11», «завтра на два часа позже») — apply_to с этим днём, а не правка правила и не новая задача.",
 		obj(updateProps, "task"),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			var in taskArgs
@@ -510,6 +510,12 @@ func (t *tasksAPI) input(ctx context.Context, in taskArgs, current map[string]an
 		start, hasStart = m, true
 		set("start_time_minutes", m)
 		set("effort_minutes", nil)
+		if in.onlyStart() && isWorkWindow(body) && lasts > 0 {
+			if m >= endedAt {
+				return nil, fmt.Errorf("начало %s не раньше конца окна %s: передай и end_time", clockText(m), clockText(endedAt))
+			}
+			set("estimated_duration_minutes", endedAt-m)
+		}
 	}
 	if in.EndTime != "" {
 		if !hasStart {
@@ -595,6 +601,13 @@ func (t *tasksAPI) input(ctx context.Context, in taskArgs, current map[string]an
 		delete(body, "start_time_minutes")
 	}
 	return body, nil
+}
+
+func (in taskArgs) onlyStart() bool { return in.EndTime == "" && in.DurationMinutes == nil }
+
+func isWorkWindow(body map[string]any) bool {
+	pomodoro, _ := body["requires_pomodoro"].(bool)
+	return pomodoro
 }
 
 func timeKeepsEffort(in taskArgs, body map[string]any) error {

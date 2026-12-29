@@ -194,3 +194,26 @@ func TestARuleChangeSaysWhatItWasAndWhichDaysItCovers(t *testing.T) {
 		t.Fatalf("выключенное правило не оставляет разовых копий: %s %+v", off, p.tasks)
 	}
 }
+
+func TestAWorkWindowStartedLaterKeepsItsEnd(t *testing.T) {
+	p, url := workingDay(t)
+	s := NewTasksTools(url, decemberEleventh)
+	out := run(t, s, "tasks_update_task", `{"task":"работа","start_time":"11:00","apply_to":"сегодня"}`)
+	if !strings.Contains(out, "время: 10:00–19:00 → 11:00–19:00") || p.tasks[1]["estimated_duration_minutes"] != 480.0 {
+		t.Fatalf("начинает позже, заканчивает как обычно: %s", out)
+	}
+	refused(t, s, "tasks_update_task", `{"task":"работа","start_time":"20:00","apply_to":"сегодня"}`, "end_time")
+	moved := run(t, s, "tasks_update_task", `{"task":"работа","start_time":"13:00","end_time":"22:00","apply_to":"сегодня"}`)
+	if !strings.Contains(moved, "время: 11:00–19:00 → 13:00–22:00") {
+		t.Fatalf("с концом окно переносится целиком: %s", moved)
+	}
+}
+
+func TestAnEventWithoutPomodorosMovesAsAWhole(t *testing.T) {
+	p, url := workingDay(t)
+	p.tasks[0]["requires_pomodoro"] = false
+	out := run(t, NewTasksTools(url, decemberEleventh), "tasks_update_task", `{"task":"работа","start_time":"11:00","apply_to":"сегодня"}`)
+	if !strings.Contains(out, "время: 10:00–19:00 → 11:00–20:00") {
+		t.Fatalf("событие сдвигается целиком: %s", out)
+	}
+}

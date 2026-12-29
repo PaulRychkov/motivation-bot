@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -55,7 +57,9 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock) *Static {
 			if err != nil {
 				return "", err
 			}
-			return MustJSON(map[string]any{"status": "сохранено", "profile": ProfileView(p)}), nil
+			out := map[string]any{"status": "сохранено", "profile": ProfileView(p)}
+			noteSettingChanges(out, ProfileView(current), ProfileView(p), "pause_until")
+			return MustJSON(out), nil
 		})
 
 	s.Add("list_pending_interventions",
@@ -319,4 +323,35 @@ func CompactDayReport(raw json.RawMessage) string {
 	}
 	out["message"] = view.Message
 	return MustJSON(out)
+}
+
+const lastingSetting = "постоянная настройка: действует каждый день, пока её не поменяют. Только на один день её не задать — вернуть прежнее значение придётся отдельно"
+
+func noteSettingChanges(out, before, after map[string]any, temporary ...string) {
+	keys := slices.Sorted(maps.Keys(before))
+	for k := range after {
+		if _, ok := before[k]; !ok {
+			keys = append(keys, k)
+		}
+	}
+	changed, lasting := []string{}, false
+	for _, k := range keys {
+		was, now := settingText(before[k]), settingText(after[k])
+		if was == now {
+			continue
+		}
+		changed = append(changed, k+": "+was+" → "+now)
+		lasting = lasting || !slices.Contains(temporary, k)
+	}
+	out["changed"] = changed
+	if lasting {
+		out["lasting"] = lastingSetting
+	}
+}
+
+func settingText(v any) string {
+	if v == nil {
+		return "нет"
+	}
+	return fmt.Sprint(v)
 }

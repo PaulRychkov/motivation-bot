@@ -226,6 +226,7 @@ func NewPomodoroTools(base string, tasks TaskRef, now Clock) *Static {
 			if err != nil {
 				return "", err
 			}
+			before := p.settingsView(current)
 			for k, v := range patch {
 				if k == "overlay" {
 					v = over(current[k], v)
@@ -240,7 +241,9 @@ func NewPomodoroTools(base string, tasks TaskRef, now Clock) *Static {
 			if err := json.Unmarshal(raw, &saved); err != nil {
 				return string(raw), nil
 			}
-			return MustJSON(map[string]any{"status": "сохранено", "settings": p.settingsView(saved)}), nil
+			out := map[string]any{"status": "сохранено", "settings": p.settingsView(saved)}
+			noteSettingChanges(out, before, p.settingsView(saved))
+			return MustJSON(out), nil
 		})
 
 	s.Add("pomodoro_sessions",

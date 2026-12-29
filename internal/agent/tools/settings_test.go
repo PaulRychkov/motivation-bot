@@ -1,0 +1,29 @@
+package tools
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/PaulRychkov/motivation-bot/internal/agent/coreclient"
+)
+
+func TestASettingChangeSaysWhatItWasAndThatItStays(t *testing.T) {
+	_, core := newFake(t, map[string]string{
+		"GET /api/v1/profiles/1":   `{"timezone":"Europe/Moscow","morning_plan_min":360,"evening_review_min":1200}`,
+		"PATCH /api/v1/profiles/1": `{"timezone":"Europe/Moscow","morning_plan_min":540,"evening_review_min":1200}`,
+	})
+	out := run(t, NewCoreTools(coreclient.New(core.URL), 1, time.Now), "update_profile", `{"morning_plan":"09:00"}`)
+	if !strings.Contains(out, "morning_plan: 06:00 → 09:00") || !strings.Contains(out, "постоянная настройка") {
+		t.Fatalf("прежнее и новое значение, и что это навсегда: %s", out)
+	}
+
+	_, timer := newFake(t, map[string]string{
+		"GET /api/v1/settings": `{"focus_duration_seconds":1500,"day_start_minutes":360,"day_end_minutes":1200}`,
+		"PUT /api/v1/settings": `{"focus_duration_seconds":1500,"day_start_minutes":540,"day_end_minutes":1200}`,
+	})
+	out = run(t, NewPomodoroTools(timer.URL, nil, time.Now), "pomodoro_update_settings", `{"day_start":"09:00"}`)
+	if !strings.Contains(out, "day_start: 06:00 → 09:00") || !strings.Contains(out, "постоянная настройка") || strings.Contains(out, "focus_minutes: ") {
+		t.Fatalf("изменилось только начало дня: %s", out)
+	}
+}

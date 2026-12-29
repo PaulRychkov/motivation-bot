@@ -178,3 +178,19 @@ func TestADayChangeDoesNotMakeATwinAndCanBeCancelled(t *testing.T) {
 		t.Fatalf("отмена возвращает обычный день: %s %+v", out, p.occs)
 	}
 }
+
+func TestARuleChangeSaysWhatItWasAndWhichDaysItCovers(t *testing.T) {
+	p, url := workingDay(t)
+	s := NewTasksTools(url, decemberEleventh)
+	run(t, s, "tasks_update_task", `{"task":"работа","start_time":"11:00","end_time":"19:00","apply_to":"сегодня"}`)
+	out := run(t, s, "tasks_update_task", `{"task":"работа","start_time":"09:00","end_time":"18:00","apply_to":"all"}`)
+	for _, want := range []string{"время: 10:00–19:00 → 09:00–18:00", "все дни по правилу (по будням), начиная с сегодня", "day_changes_kept", "11.12 (пт): «Работа» 11:00–19:00"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("в ответе нет %q: %s", want, out)
+		}
+	}
+	off := run(t, s, "tasks_update_task", `{"task":"работа","is_active":false}`)
+	if len(p.tasks) != 1 || !strings.Contains(off, "включена: да → нет") || !strings.Contains(off, "day_changes_removed") {
+		t.Fatalf("выключенное правило не оставляет разовых копий: %s %+v", off, p.tasks)
+	}
+}

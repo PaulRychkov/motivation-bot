@@ -299,7 +299,58 @@ func (t *tasksAPI) changeRule(ctx context.Context, task rule, in taskArgs) (stri
 	if err != nil {
 		return "", err
 	}
-	return t.saved(raw, "изменена")
+	var after rule
+	if err := json.Unmarshal(raw, &after); err != nil || after.ID == "" {
+		return string(raw), nil
+	}
+	out := map[string]any{"status": "изменена", "task": after.view(), "changed": ruleChanges(task, after), "applies_to": after.coverage()}
+	if err := t.noteDayChanges(ctx, after, out); err != nil {
+		return "", err
+	}
+	return MustJSON(out), nil
+}
+
+func (r rule) coverage() string {
+	switch {
+	case !r.IsActive:
+		return "задача выключена: с сегодняшнего дня не появляется"
+	case r.repeats():
+		return "все дни по правилу (" + r.repeatWords() + "), начиная с сегодня; прошедшие дни не меняются"
+	}
+	return "разовая задача, только " + dayWords(r.StartDate)
+}
+
+func (t *tasksAPI) noteDayChanges(ctx context.Context, task rule, out map[string]any) error {
+	today, err := t.date("")
+	if err != nil {
+		return err
+	}
+	copies, err := t.dayCopies(ctx, task.ID)
+	if err != nil {
+		return err
+	}
+	var kept, removed []string
+	for _, c := range copies {
+		if c.StartDate < today {
+			continue
+		}
+		line := fmt.Sprintf("%s: «%s» %s", dayWords(c.StartDate), c.Title, c.slotText())
+		if task.IsActive {
+			kept = append(kept, line)
+			continue
+		}
+		if _, err := t.c.do(ctx, http.MethodDelete, "/api/v1/tasks/"+c.ID, nil); err != nil {
+			return fmt.Errorf("задача выключена, но разовая на %s осталась (%s): %w", dayWords(c.StartDate), c.ID, err)
+		}
+		removed = append(removed, line)
+	}
+	if len(kept) > 0 {
+		out["day_changes_kept"] = kept
+	}
+	if len(removed) > 0 {
+		out["day_changes_removed"] = removed
+	}
+	return nil
 }
 
 func (t *tasksAPI) changeDay(ctx context.Context, original rule, day string, in taskArgs) (string, error) {

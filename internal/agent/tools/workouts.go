@@ -23,11 +23,13 @@ type setArgs struct {
 }
 
 type exerciseArgs struct {
-	Name    string    `json:"name"`
-	Sets    int       `json:"sets"`
-	Done    []setArgs `json:"done"`
-	Partial bool      `json:"partial"`
-	Note    string    `json:"note"`
+	Name      string    `json:"name"`
+	Sets      int       `json:"sets"`
+	Done      []setArgs `json:"done"`
+	Partial   bool      `json:"partial"`
+	Note      string    `json:"note"`
+	Weight    float64   `json:"weight"`
+	AddWeight float64   `json:"add_weight"`
 }
 
 type groupArgs struct {
@@ -36,6 +38,7 @@ type groupArgs struct {
 	Exercises []exerciseArgs `json:"exercises"`
 	Partial   bool           `json:"partial"`
 	Note      string         `json:"note"`
+	AsLast    bool           `json:"as_last"`
 }
 
 type workoutArgs struct {
@@ -67,11 +70,13 @@ func (s Scope) addSaveWorkout(to *Static) {
 		"kind":  enumProp([]string{tasksclient.SetWarmup, tasksclient.SetWork, tasksclient.SetMax}, "warmup — разминочный, max — максимум дня, work — рабочий; не сказал — не передавай"),
 	})
 	exercise := obj(map[string]any{
-		"name":    prop("string", "упражнение, как в программе или истории"),
-		"done":    listOf(set, "подходы, которые он назвал, по порядку"),
-		"sets":    prop("integer", "сколько всего подходов, если он назвал число"),
-		"partial": prop("boolean", "true, если подходов было больше, чем он назвал: сказал только максимум, «остальное не помню»"),
-		"note":    prop("string", "его слова об этом упражнении, которые не ложатся в числа"),
+		"name":       prop("string", "упражнение, как в программе или истории"),
+		"done":       listOf(set, "подходы, которые он назвал, по порядку"),
+		"sets":       prop("integer", "сколько всего подходов, если он назвал число"),
+		"partial":    prop("boolean", "true, если подходов было больше, чем он назвал: сказал только максимум, «остальное не помню»"),
+		"note":       prop("string", "его слова об этом упражнении, которые не ложатся в числа"),
+		"weight":     prop("number", "только с as_last: новый вес вместо прошлого, подходы и повторы прежние"),
+		"add_weight": prop("number", "только с as_last: на сколько кг больше прошлого, меньше — со знаком минус"),
 	}, "name")
 	group := obj(map[string]any{
 		"name":      prop("string", "группа мышц, как в программе: «Грудь», «Бицепс», «Задние дельты»"),
@@ -79,9 +84,10 @@ func (s Scope) addSaveWorkout(to *Static) {
 		"sets":      prop("integer", "подходов на группу всего, если он назвал число"),
 		"partial":   prop("boolean", "true, если он назвал не всё, что делал на эту группу"),
 		"note":      prop("string", "его слова об этой группе"),
+		"as_last":   prop("boolean", "он сказал «как в прошлый раз»: упражнения, подходы и веса возьмёт код из прошлой записи этой группы; в exercises — только то, что было иначе"),
 	}, "name")
 	to.Add("save_workout",
-		"Записать, что Павел сделал на тренировке, или поправить записанное. Передавай ровно то, что он сказал: неназванные группы, подходы и веса не додумывай и из программы не подставляй. Если за этот день уже есть запись, названные группы заменят одноимённые, остальные останутся, а название и время записи сохранятся: время добавленного попадёт к самой группе. Время всей тренировки меняет вызов без groups. Вернёт, как стало и как было.",
+		"Записать, что Павел сделал на тренировке, или поправить записанное. Передавай ровно то, что он сказал: неназванные группы, подходы и веса не додумывай и из программы не подставляй. «Как в прошлый раз», «то же самое», «те же веса» — as_last у группы: прошлую тренировку прочитает код и вернёт, из какой записи и что взял; числа из переписки за прошлый раз не выдавай. Если за этот день уже есть запись, названные группы заменят одноимённые, остальные останутся, а название и время записи сохранятся: время добавленного попадёт к самой группе. Время всей тренировки меняет вызов без groups. Вернёт, как стало и как было.",
 		obj(map[string]any{
 			"date":     prop("string", "день тренировки: YYYY-MM-DD, «сегодня», «вчера», «позавчера»"),
 			"day_from": prop("string", dayFromAbout),
@@ -140,6 +146,12 @@ func (g groupArgs) told() (tasksclient.DoneGroup, error) {
 	}
 	sum, all := 0, true
 	for _, e := range g.Exercises {
+		if !g.AsLast && (e.Weight != 0 || e.AddWeight != 0) {
+			return out, fmt.Errorf("%s: weight и add_weight — только с as_last, иначе подходы передай в done", e.Name)
+		}
+		if e.Weight < 0 {
+			return out, fmt.Errorf("%s: числа не бывают отрицательными", e.Name)
+		}
 		x, err := e.told()
 		if err != nil {
 			return out, err
@@ -192,11 +204,15 @@ func (s Scope) saveWorkout(ctx context.Context, in workoutArgs) (string, error) 
 		}
 		told.Record = r.ID
 	}
+	copied, err := s.repeatLast(ctx, told.Date, in.Groups, told.Groups)
+	if err != nil {
+		return "", err
+	}
 	saved, err := s.Core.SaveWorkout(ctx, s.ChatID, told)
 	if err != nil {
 		return "", err
 	}
-	return savedWorkoutText(saved, told.Groups), nil
+	return copied + savedWorkoutText(saved, told.Groups), nil
 }
 
 func keptGroups(saved models.WorkoutSaved, told []tasksclient.DoneGroup) string {

@@ -4,6 +4,8 @@ const unknownLabel = "Параметр"
 
 var argLabels = map[string]string{
 	"workout":                "Запись о тренировке",
+	"as_last":                "Как в прошлый раз",
+	"add_weight":             "Прибавка к прошлому весу, кг",
 	"whole":                  "Прежние группы неверны",
 	"url":                    "Адрес",
 	"times":                  "Сколько таких подряд",

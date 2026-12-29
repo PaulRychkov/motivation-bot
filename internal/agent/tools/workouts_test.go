@@ -1,0 +1,76 @@
+package tools
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/PaulRychkov/motivation-bot/internal/agent/coreclient"
+	"github.com/PaulRychkov/motivation-bot/internal/core/tasksclient"
+)
+
+const pastBack = `[
+	{"id":"aaaa1111-0000-4000-8000-000000000000","date":"2026-12-10","data":{"status":"confirmed","groups":[{"name":"Спина","sets":8,"exercises":[{"name":"Верхняя тяга","sets":4,"weight":55,"reps":10}]}]}},
+	{"id":"bbbb2222-0000-4000-8000-000000000000","date":"2026-12-12","data":{"status":"confirmed","groups":[
+		{"name":"Спина","sets":7,"note":"спина болела","exercises":[{"name":"Нижняя тяга","sets":1,"by_set":[{"weight":69,"reps":5,"kind":"max"}]},
+			{"name":"Верхняя тяга","sets":3,"by_set":[{"weight":68,"reps":5},{"weight":68,"reps":5},{"weight":68,"reps":5}]},{"name":"Тяга гантели","sets":3}]},
+		{"name":"Икры","sets":5,"exercises":[]}]}},
+	{"id":"cccc3333-0000-4000-8000-000000000000","date":"2026-12-13","data":{"status":"skipped","groups":[{"name":"Спина","sets":7}]}},
+	{"id":"dddd4444-0000-4000-8000-000000000000","date":"2026-12-14","data":{"status":"confirmed","groups":[{"name":"Спина","sets":2}]}}]`
+
+func sportDesk(t *testing.T, records string) (*gym, *Static) {
+	t.Helper()
+	g := &gym{}
+	core := httptest.NewServer(g)
+	t.Cleanup(core.Close)
+	tasks := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(records)) }))
+	t.Cleanup(tasks.Close)
+	now := time.Date(2026, 12, 14, 21, 0, 0, 0, time.FixedZone("UTC+5", 5*3600))
+	return g, NewWorkoutTools(Scope{Core: coreclient.New(core.URL), Tasks: tasks.URL, ChatID: 7, Now: func() time.Time { return now }, Told: now, Today: "2026-12-14"})
+}
+
+func TestAsLastTimeCopiesTheRecordedWorkoutAndOnlyIt(t *testing.T) {
+	g, s := sportDesk(t, pastBack)
+	out, err := do(t, s, "save_workout", `{"date":"сегодня","groups":[{"name":"спина","as_last":true,"exercises":[{"name":"верхняя тяга","add_weight":2}]},{"name":"Икры","as_last":true}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, calves := g.told[0].Groups[0], g.told[0].Groups[1]
+	if back.Sets != 7 || len(back.Exercises) != 3 || back.Note != "" {
+		t.Fatalf("back %+v", back)
+	}
+	if low := back.Exercises[0]; low.Count() != 1 || len(low.BySet) != 1 || low.BySet[0] != (tasksclient.Set{Weight: 69, Reps: 5, Kind: tasksclient.SetMax}) {
+		t.Errorf("one maximal set became %+v", low)
+	}
+	if up := back.Exercises[1]; up.Count() != 3 || up.BySet[2].Weight != 70 || up.BySet[2].Reps != 5 {
+		t.Errorf("the upper row is %+v", up)
+	}
+	if row := back.Exercises[2]; row.Count() != 3 || row.Weight != 0 || len(row.BySet) != 0 {
+		t.Errorf("figures were invented for %+v", row)
+	}
+	if calves.Sets != 5 || len(calves.Exercises) != 0 {
+		t.Errorf("calves %+v", calves)
+	}
+	contains(t, out, "Как в прошлый раз, из записи #bbbb2222 за 12.12 (сб)", "Изменено по его словам: Верхняя тяга +2 кг.",
+		"у «Тяга гантели» веса, повторов", "Икры: всего 5 подходов", "упражнений, весов и повторов", "Записано: тренировка")
+}
+
+func TestAsLastTimeRefusesToGuess(t *testing.T) {
+	g, s := sportDesk(t, pastBack)
+	for name, args := range map[string]string{
+		"a group never recorded":         `{"date":"сегодня","groups":[{"name":"Грудь","as_last":true}]}`,
+		"an exercise that was not there": `{"date":"сегодня","groups":[{"name":"Спина","as_last":true,"exercises":[{"name":"Шраги","add_weight":2}]}]}`,
+		"a new weight without last time": `{"date":"сегодня","groups":[{"name":"Спина","exercises":[{"name":"Верхняя тяга","add_weight":2}]}]}`,
+		"a weight that goes below zero":  `{"date":"сегодня","groups":[{"name":"Спина","as_last":true,"exercises":[{"name":"Верхняя тяга","add_weight":-90}]}]}`,
+		"both a delta and the sets anew": `{"date":"сегодня","groups":[{"name":"Спина","as_last":true,"exercises":[{"name":"Верхняя тяга","add_weight":2,"done":[{"weight":70}]}]}]}`,
+		"a day before the first of them": `{"date":"2026-12-09","groups":[{"name":"Спина","as_last":true}]}`,
+	} {
+		if _, err := do(t, s, "save_workout", args); err == nil {
+			t.Errorf("%s was recorded", name)
+		}
+	}
+	if len(g.told) != 0 {
+		t.Errorf("told %+v", g.told)
+	}
+}

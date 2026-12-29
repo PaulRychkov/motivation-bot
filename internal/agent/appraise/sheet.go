@@ -62,7 +62,7 @@ func (r Row) Recalled(known models.Appraisal, sameWords bool) (models.Appraisal,
 		return known, sameWords
 	}
 	p := r.Told.kept(Portion{Appraisal: known})
-	return p.Appraisal, p.Weighed
+	return p.Appraisal, p.Weighed || p.of(r.Told.Nutrient.Key) > 0
 }
 
 type Sheet struct {

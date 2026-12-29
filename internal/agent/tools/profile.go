@@ -3,6 +3,7 @@ package tools
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,7 +34,32 @@ func ProfileView(p models.ChatProfile) map[string]any {
 	if p.PausedUntil != nil {
 		v["pause_until"] = p.PausedUntil.String()
 	}
+	if len(p.MessagesOff) > 0 {
+		v["turned_off"] = []string(p.MessagesOff)
+	}
 	return v
+}
+
+var messageKinds = []string{
+	"morning_plan", "evening_review", "day_report", "praise", "deadline", "meeting", "event_question", "workout_survey", "phone_app", "phone_distraction", "idle_nudge", "ping",
+}
+
+const messageKindsAbout = "morning_plan — утренний план, evening_review — вечерний итог, day_report — отчёт о дне, praise — похвала, deadline — сроки задач, meeting — встречи, event_question — «начал собираться?», workout_survey — форма о тренировке, phone_app — телефон перестал присылать данные, phone_distraction — отвлёкся в телефоне, idle_nudge — отдых вместо дела за ноутбуком, ping — остальные сообщения бота по своей инициативе"
+
+func messageSwitches(off, on []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	for enabled, kinds := range map[bool][]string{false: off, true: on} {
+		for _, kind := range kinds {
+			if !slices.Contains(messageKinds, kind) {
+				return nil, fmt.Errorf("вида сообщений %q нет, есть: %s", kind, strings.Join(messageKinds, ", "))
+			}
+			if _, twice := out[kind]; twice {
+				return nil, fmt.Errorf("%s сразу в turn_off и turn_on", kind)
+			}
+			out[kind] = enabled
+		}
+	}
+	return out, nil
 }
 
 // ProfilePatch turns the dialog's profile arguments into the core's profile patch (minutes from midnight).
@@ -133,6 +159,20 @@ func ProfilePatch(args json.RawMessage, current models.ChatProfile, now time.Tim
 			}
 			patch["paused_until"] = d
 		}
+	}
+	var switches struct {
+		Off []string `json:"turn_off"`
+		On  []string `json:"turn_on"`
+	}
+	if err := decodeArgs(args, &switches); err != nil {
+		return nil, err
+	}
+	kinds, err := messageSwitches(switches.Off, switches.On)
+	if err != nil {
+		return nil, err
+	}
+	if len(kinds) > 0 {
+		patch["messages"] = kinds
 	}
 	if len(patch) == 0 {
 		var keys []string

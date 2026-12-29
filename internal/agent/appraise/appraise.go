@@ -15,6 +15,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
+	"github.com/PaulRychkov/motivation-bot/internal/agent/printed"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
@@ -25,6 +26,7 @@ type Appraiser struct {
 	Model  string
 	Prompt string
 	Place  string
+	Page   func(ctx context.Context, address string) (title, text string, err error)
 	Log    *zap.Logger
 
 	Patience time.Duration
@@ -132,15 +134,41 @@ func (a *Appraiser) Appraise(ctx context.Context, sheet Sheet) ([]Portion, error
 		return nil, err
 	}
 	if len(own) == 0 {
-		own = [][]Portion{found}
+		own = [][]Portion{unsourced(found)}
 	}
 	out := middle(own)
-	for _, i := range sheet.searched() {
-		if found != nil && found[i].Source != "" {
-			out[i] = found[i]
+	if found != nil {
+		for _, i := range sheet.searched() {
+			if a.confirmed(ctx, found[i]) {
+				out[i] = found[i]
+			}
 		}
 	}
 	return explained(sheet.agreed(out)), nil
+}
+
+func (a *Appraiser) confirmed(ctx context.Context, p Portion) bool {
+	if p.Source == "" || a.Page == nil {
+		return false
+	}
+	_, text, err := a.Page(ctx, p.Source)
+	if err != nil {
+		a.logger().Info("страница продукта не открылась", zap.String("source", p.Source), zap.Error(err))
+		return false
+	}
+	holds, _ := printed.HoldsEnergy(text, p.Kcal)
+	if !holds {
+		a.logger().Info("на странице нет такой калорийности", zap.String("source", p.Source), zap.Float64("kcal", p.Kcal))
+	}
+	return holds
+}
+
+func unsourced(portions []Portion) []Portion {
+	out := slices.Clone(portions)
+	for i := range out {
+		out[i].Source = ""
+	}
+	return out
 }
 
 func (a *Appraiser) gather(ctx context.Context, heard <-chan opinion, searching bool) (own [][]Portion, found []Portion, err error) {

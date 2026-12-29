@@ -13,6 +13,7 @@ import (
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/appraise"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/brand"
+	"github.com/PaulRychkov/motivation-bot/internal/agent/printed"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 	"github.com/PaulRychkov/motivation-bot/internal/portion"
 )
@@ -20,6 +21,8 @@ import (
 const (
 	brandLookupTimeout = 90 * time.Second
 	proteinWord        = "белка"
+	thousand           = 1000
+	derivedSpread      = 0.15
 	sameRecipe         = "состав как в записи %s"
 	brandAbsent        = "Страница «%s» в интернете не нашлась, строка оценена без неё."
 	brandUnfinished    = "Поиск страницы «%s» не закончился, строка оценена без неё."
@@ -34,6 +37,7 @@ type foodRow struct {
 	was     *appraise.Before
 	want    appraise.Direction
 	settled bool
+	derived bool
 }
 
 func sourcePage(from string) string {
@@ -64,7 +68,16 @@ func (a foodArgs) stated() appraise.Told {
 	return out
 }
 
-func newRow(a foodArgs) (foodRow, error) {
+func (s Scope) heard(figure float64) bool {
+	said := strings.Join([]string{s.Asked, s.Earlier, s.Said}, "\n")
+	if s.Recognized != nil {
+		said += "\n" + s.Recognized()
+	}
+	named := printed.Of(said)
+	return named.Has(figure) || named.Has(figure/thousand)
+}
+
+func newRow(a foodArgs, heard func(float64) bool) (foodRow, error) {
 	name := strings.TrimSpace(a.Name)
 	if name == "" {
 		return foodRow{}, errors.New("у каждой еды нужен name")
@@ -74,7 +87,7 @@ func newRow(a foodArgs) (foodRow, error) {
 	}
 	row := foodRow{
 		item: models.MealItem{Name: name, English: a.English, Brand: strings.TrimSpace(a.Brand), Amount: strings.TrimSpace(a.Amount), Cafe: a.Cafe},
-		told: a.stated(),
+		told: a.stated(), derived: a.Grams > 0 && !heard(a.Grams),
 	}
 	if a.Protein > 0 {
 		row.told.Nutrient = portion.StatedNutrient{Key: portion.Protein, Grams: a.Protein, Word: proteinWord}
@@ -95,16 +108,34 @@ func weighed(recipe models.Appraisal, grams float64) models.Appraisal {
 }
 
 func (r *foodRow) settle(as models.Appraisal) {
+	if as.Weighed && r.derived {
+		as.Weighed, as.Low, as.High = false, as.Grams*(1-derivedSpread), as.Grams*(1+derivedSpread)
+	}
 	r.item.Appraisal, r.settled = &as, true
 }
 
 func (r *foodRow) sheetRow() appraise.Row {
 	out := appraise.Row{
 		Name: r.item.Name, Said: r.item.Amount, Brand: r.item.Brand, Flags: r.item.Flags, Told: r.told, Recipe: r.recipe, Was: r.was, Want: r.want,
-		Facts: facts(labelFact(r.item.Label, r.item.Per100), knownFact(r.known)),
+		Facts: facts(labelFact(r.item.Label, r.item.Per100), knownFact(r.known), r.referenceFact()),
 	}
-	out.Web = r.recipe == nil && r.item.Label.Source == "" && r.known == nil && (r.item.Brand != "" || r.item.Cafe)
+	out.Web = r.recipe == nil && r.item.Label.Source == "" && r.known == nil && r.item.Brand != ""
 	return out
+}
+
+func (r *foodRow) referenceFact() string {
+	if r.recipe != nil || r.item.Brand != "" || r.item.Label.Source != "" {
+		return ""
+	}
+	tables, err := portion.DefaultTables()
+	if err != nil {
+		return ""
+	}
+	dish, found := tables.Reference(r.item.Name)
+	if !found {
+		return ""
+	}
+	return fmt.Sprintf("справочник, «%s»: на 100 г %.0f ккал, Б %.1f, Ж %.1f, У %.1f", dish.NameRU, dish.Per100[portion.Kcal], dish.Per100[portion.Protein], dish.Per100[portion.Fat], dish.Per100[portion.Carbs])
 }
 
 func (r *foodRow) recall() bool {

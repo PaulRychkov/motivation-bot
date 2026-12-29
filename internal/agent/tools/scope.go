@@ -52,6 +52,7 @@ type Scope struct {
 
 	Brands       Brands
 	BrandTimeout time.Duration
+	Page         PageReader
 	Appraise     func(ctx context.Context, sheet appraise.Sheet) ([]appraise.Portion, error)
 	MayAsk       func(ctx context.Context, question string) error
 }

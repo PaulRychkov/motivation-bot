@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,6 +73,20 @@ func TestToldGroupsAreAddedAndReplacedByName(t *testing.T) {
 	tasks.only(t, tasksclient.RecordWorkout, &w)
 	if len(w.Groups) != 1 || w.Title != "Спина" {
 		t.Errorf("the whole telling left %+v", w)
+	}
+}
+
+func TestAnAddedActivityKeepsTheTitleAndTheHoursOfTheWorkout(t *testing.T) {
+	a, _, tasks := formsApp(t)
+	date := daysAgo(t, a, 0)
+	first := tellWorkout(t, a, models.WorkoutTold{Date: date, Groups: []tasksclient.DoneGroup{{Name: "Бицепс", Sets: 6}}})
+	started := time.Now().UTC().Truncate(time.Minute).Add(-time.Hour)
+	ended := started.Add(20 * time.Minute)
+	tellWorkout(t, a, models.WorkoutTold{Date: date, Title: "Растяжка", StartedAt: &started, EndedAt: &ended, Groups: []tasksclient.DoneGroup{{Name: "Растяжка", Note: "20 минут"}}})
+	var w tasksclient.Workout
+	tasks.only(t, tasksclient.RecordWorkout, &w)
+	if len(w.Groups) != 2 || w.Title != first.After.Data.Title || w.StartedAt != nil || !strings.HasPrefix(w.Groups[1].Note, "20 минут, ") || !strings.Contains(w.Groups[1].Note, "–") {
+		t.Errorf("the workout became %+v", w)
 	}
 }
 

@@ -187,7 +187,7 @@ func (t Told) kept(p Portion) Portion {
 	case t.ML > 0:
 		p.Grams, p.Weighed = t.Poured, true
 	case t.Nutrient.Grams > 0 && inside > 0:
-		p.Grams, p.Weighed = t.Nutrient.Grams/inside*100, true
+		p = p.weighing(t.Nutrient.Grams / inside * 100)
 	}
 	if t.Kcal > 0 && (p.total() < t.Kcal*statedKcalLow || p.total() > t.Kcal*statedKcalHigh) {
 		p = p.reaching(t.Kcal)

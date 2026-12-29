@@ -212,7 +212,8 @@ func dinner() *kitchen {
 
 func TestAnEditTouchesOnlyTheNamedRow(t *testing.T) {
 	k, n := dinner(), &nutritionist{}
-	out, err := do(t, mealDesk(t, k, n, nil), "edit_meal", `{"changes":[{"row":1,"grams":100,"from":"сказал сам"}]}`)
+	desk := mealDesk(t, k, n, func(s *Scope) { s.Asked = "там 100 грамм" })
+	out, err := do(t, desk, "edit_meal", `{"changes":[{"row":1,"grams":100,"from":"сказал сам"}]}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,6 +227,55 @@ func TestAnEditTouchesOnlyTheNamedRow(t *testing.T) {
 	contains(t, out, "Исправлено", "Было 555 ккал, стало 430 ккал", "штрудель: было 150 г и 375 ккал, стало 100 г и 250 ккал")
 	if strings.Contains(out, "булочка: было") {
 		t.Errorf("the other row is told as changed:\n%s", out)
+	}
+}
+
+func TestAWeightHeDidNotNameStaysAnEstimate(t *testing.T) {
+	k := &kitchen{}
+	desk := mealDesk(t, k, &nutritionist{}, func(s *Scope) { s.Asked = "творог, 45 белка" })
+	if _, err := do(t, desk, "log_meal", `{"items":[{"name":"творог","grams":409,"per_100":{"kcal":100,"protein":11,"fat":4,"carbs":4},"from":"посчитано"}]}`); err != nil {
+		t.Fatal(err)
+	}
+	if curd := k.last().Items[0].Appraisal; curd.Weighed || curd.Grams != 409 || curd.Low >= 409 || curd.High <= 409 {
+		t.Errorf("a counted weight is told as his own: %+v", curd)
+	}
+}
+
+func TestCaloriesHeNamesChangeTheRecipeAndNotTheWeight(t *testing.T) {
+	k := dinner()
+	desk := mealDesk(t, k, &nutritionist{}, func(s *Scope) { s.Asked = "штрудель 300 ккал" })
+	if _, err := do(t, desk, "edit_meal", `{"changes":[{"row":1,"kcal":300,"from":"сказал сам"}]}`); err != nil {
+		t.Fatal(err)
+	}
+	if strudel := k.last().Items[0].Appraisal; strudel.Grams != 150 || strudel.Kcal != 200 || strudel.Protein != 3.2 {
+		t.Errorf("%+v", strudel)
+	}
+}
+
+func TestANumberIsCheckedOnThePageItIsTakenFrom(t *testing.T) {
+	k := &kitchen{}
+	desk := mealDesk(t, k, &nutritionist{}, func(s *Scope) {
+		s.Page = func(context.Context, string) (string, string, error) {
+			return "Компот", "Компот вишнёвый. Калорийность 40 ккал на 100 г", nil
+		}
+	})
+	const compote = `{"items":[{"name":"компот","per_100":{"kcal":%s,"carbs":10},"grams":200,"from":"https://food.example/compote"}]}`
+	if _, err := do(t, desk, "log_meal", strings.Replace(compote, "%s", "60", 1)); err == nil || !strings.Contains(err.Error(), "нет 60 ккал") || len(k.reports) != 0 {
+		t.Errorf("%v, saved %d", err, len(k.reports))
+	}
+	if _, err := do(t, desk, "log_meal", strings.Replace(compote, "%s", "40", 1)); err != nil || len(k.reports) != 1 {
+		t.Errorf("%v, saved %d", err, len(k.reports))
+	}
+}
+
+func TestOrdinaryFoodIsAppraisedByTheReferenceAndNotSearched(t *testing.T) {
+	n := &nutritionist{}
+	if _, err := do(t, mealDesk(t, &kitchen{}, n, nil), "log_meal", `{"items":[{"name":"борщ в столовой","cafe":true},{"name":"компот","cafe":true}]}`); err != nil {
+		t.Fatal(err)
+	}
+	rows := n.sheets[0].Rows
+	if rows[0].Web || rows[1].Web || len(rows[0].Facts) != 1 || !strings.Contains(rows[0].Facts[0], "борщ") || len(rows[1].Facts) != 1 || !strings.Contains(rows[1].Facts[0], "55 ккал") {
+		t.Errorf("rows %+v", rows)
 	}
 }
 

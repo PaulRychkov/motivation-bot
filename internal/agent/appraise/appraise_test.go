@@ -64,7 +64,7 @@ func soup(grams float64) string { return row(1, grams, 50, 4, 2, 4) }
 
 func appraised(t *testing.T, m *model, sheet Sheet) []Portion {
 	t.Helper()
-	a := Appraiser{Ask: m.ask, Model: "main", Prompt: "Ты нутрициолог", Patience: 2 * time.Second, Grace: 30 * time.Millisecond}
+	a := Appraiser{Ask: m.ask, Model: "main", Prompt: "Ты нутрициолог", Patience: 2 * time.Second, Grace: 30 * time.Millisecond, Page: menu}
 	got, err := a.Appraise(context.Background(), sheet)
 	if err != nil {
 		t.Fatal(err)
@@ -73,6 +73,19 @@ func appraised(t *testing.T, m *model, sheet Sheet) []Portion {
 		t.Fatalf("%d portions for %d rows", len(got), len(sheet.Rows))
 	}
 	return got
+}
+
+func menu(context.Context, string) (string, string, error) {
+	return "Меню", "Круассан, 90 г. Калорийность 420 ккал на 100 г", nil
+}
+
+func TestAPageThatDoesNotPrintTheCaloriesIsNotTaken(t *testing.T) {
+	own := answer(row(1, 60, 400, 8, 20, 47))
+	page := answer(`{"n":1,"grams":90,"kcal100":310,"protein100":8,"fat100":10,"carbs100":47,"kcal":279,"source":"https://cafe.example"}`)
+	got := appraised(t, &model{answers: []string{own}, found: page}, Sheet{Said: "круассан", Rows: []Row{{Name: "круассан", Web: true}}})
+	if got[0].Grams != 60 || got[0].Source != "" {
+		t.Errorf("%+v", got[0])
+	}
 }
 
 func near(t *testing.T, what string, got, want float64) {

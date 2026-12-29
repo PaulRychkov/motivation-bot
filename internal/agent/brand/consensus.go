@@ -17,6 +17,7 @@ const (
 	grossRatio         = 1.5
 	grossKcal          = 10
 	titleRunesAtMost   = 100
+	medianLeast        = 3
 )
 
 type group []candidate
@@ -172,6 +173,7 @@ func foodOf(key string, q Query, g group, at time.Time) models.BrandFood {
 	if source.Confirmed {
 		values = source.Per100
 	}
+	pack, pieces := g.pack()
 	return models.BrandFood{
 		Key:        key,
 		Brand:      q.Brand,
@@ -182,9 +184,9 @@ func foodOf(key string, q Query, g group, at time.Time) models.BrandFood {
 		Fat:        values.Fat,
 		Carbs:      values.Carbs,
 		Fiber:      values.Fiber,
-		PackGrams:  g.printed(func(c candidate) float64 { return c.PackGrams }),
-		PieceGrams: g.printed(func(c candidate) float64 { return c.PieceGrams }),
-		Pieces:     int(math.Round(g.printed(func(c candidate) float64 { return c.Pieces }))),
+		PackGrams:  pack,
+		PieceGrams: g.piece(),
+		Pieces:     int(pieces),
 		Source:     source.URL,
 		Sources:    sourcesOf(g),
 		FoundAt:    at,
@@ -260,15 +262,34 @@ func medianNutrition(g group) nutrition {
 	}
 }
 
-func (g group) printed(field func(candidate) float64) float64 {
-	if source := g.source(); source.official() && field(source) > 0 {
-		return field(source)
-	}
-	var values []float64
-	for _, c := range g {
-		if v := field(c); v > 0 {
-			values = append(values, v)
+func (g group) pack() (grams, pieces float64) {
+	for _, c := range g.ordered() {
+		if c.PackGrams > 0 {
+			return c.PackGrams, math.Round(c.Pieces)
 		}
+	}
+	return 0, 0
+}
+
+func (c candidate) onePiece() float64 {
+	if c.PieceGrams > 0 || c.PackGrams <= 0 || c.Pieces < 2 {
+		return c.PieceGrams
+	}
+	return rounded(c.PackGrams / c.Pieces)
+}
+
+func (g group) piece() float64 {
+	var values []float64
+	for _, c := range g.ordered() {
+		if one := c.onePiece(); one > 0 {
+			values = append(values, one)
+		}
+	}
+	if len(values) == 0 {
+		return 0
+	}
+	if len(values) < medianLeast || g.source().official() && g.source().onePiece() > 0 {
+		return values[0]
 	}
 	return median(values)
 }

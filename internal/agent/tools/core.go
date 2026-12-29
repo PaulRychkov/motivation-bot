@@ -26,7 +26,7 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock) *Static {
 		})
 
 	s.Add("update_profile",
-		"Изменить настройки бота. Передавай только то, что меняется: тихие часы «с 23 до 7» — quiet_start и quiet_end, часовой пояс не трогай. Время — HH:MM, «нет» убирает тихие часы, отчёт по своему времени или паузу. Пауза: pause_until=YYYY-MM-DD (или «завтра») — до какого дня включительно бот молчит сам.",
+		"Изменить настройки бота. Передавай только то, что меняется: тихие часы «с 23 до 7» — quiet_start и quiet_end, часовой пояс не трогай. Время — HH:MM, «нет» убирает тихие часы, отчёт по своему времени или паузу. Пауза: pause_until=YYYY-MM-DD (или «завтра») — до какого дня включительно бот молчит сам; до утра или на несколько часов — mute_nudges.",
 		obj(map[string]any{
 			"timezone":               prop("string", "IANA-таймзона Area/City; только когда Павел сказал, что сменил часовой пояс"),
 			"morning_plan":           prop("string", "время утреннего плана HH:MM"),
@@ -39,6 +39,8 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock) *Static {
 			"default_tone":           enumProp([]string{"gentle", "neutral", "energetic", "strict", "humorous"}, "тон сообщений"),
 			"persona":                prop("string", "как боту себя вести; «нет» — убрать"),
 			"pause_until":            prop("string", "YYYY-MM-DD или «нет» — снять паузу"),
+			"turn_off":               listOf(enumProp(messageKinds, ""), "какие сообщения бот больше не пишет сам, когда Павел просит их не присылать: "+messageKindsAbout),
+			"turn_on":                listOf(enumProp(messageKinds, ""), "какие сообщения снова присылать"),
 		}),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			current, err := core.Profile(ctx, chatID)

@@ -8,6 +8,9 @@ import (
 	"slices"
 	"strings"
 
+	"go.uber.org/zap"
+
+	"github.com/PaulRychkov/motivation-bot/internal/agent/printed"
 	"github.com/PaulRychkov/motivation-bot/internal/core/forms"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 	"github.com/PaulRychkov/motivation-bot/internal/core/tasksclient"
@@ -109,6 +112,27 @@ func (s Scope) addLogMeal(to *Static) {
 		})
 }
 
+func (s Scope) sourced(ctx context.Context, foods []foodArgs) error {
+	if s.Page == nil {
+		return nil
+	}
+	for _, food := range foods {
+		address := sourcePage(food.From)
+		if address == "" || food.Per100.Kcal <= 0 {
+			continue
+		}
+		_, text, err := s.Page(ctx, address)
+		if err != nil {
+			s.logger().Info("страница состава не открылась", zap.String("source", address), zap.Error(err))
+			continue
+		}
+		if holds, readable := printed.HoldsEnergy(text, food.Per100.Kcal); readable && !holds {
+			return fmt.Errorf("%s: на странице %s нет %.0f ккал на 100 г. Открой её через open_page и передай число с неё, а если оно о другом продукте, вызови без per_100 и from", food.Name, address, food.Per100.Kcal)
+		}
+	}
+	return nil
+}
+
 func (s Scope) logMeal(ctx context.Context, in mealArgs, token string) (string, error) {
 	report := models.MealReport{Title: in.Title, Kind: in.Kind, Token: token, Photo: s.photo(in.Photo)}
 	if in.Kind == wholeDay {
@@ -123,10 +147,13 @@ func (s Scope) logMeal(ctx context.Context, in mealArgs, token string) (string, 
 	}
 	rows := make([]foodRow, len(in.Items))
 	for i, it := range in.Items {
-		if rows[i], err = newRow(it); err != nil {
+		if rows[i], err = newRow(it, s.heard); err != nil {
 			return "", err
 		}
 		report.Items = append(report.Items, rows[i].item)
+	}
+	if err := s.sourced(ctx, in.Items); err != nil {
+		return "", err
 	}
 	draft, err := s.draft(ctx, &report)
 	if err != nil {

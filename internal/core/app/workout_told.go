@@ -213,6 +213,40 @@ func toldTitle(in models.WorkoutTold, plan workoutPlan, groups []tasksclient.Don
 	return strings.ToUpper(string(title[:1])) + string(title[1:])
 }
 
+func addsTo(kept tasksclient.Workout, in models.WorkoutTold) bool {
+	named := slices.Clone(in.Remove)
+	for _, g := range in.Groups {
+		named = append(named, g.Name)
+	}
+	return !in.Whole && len(in.Groups) > 0 && slices.ContainsFunc(kept.Groups, func(done tasksclient.DoneGroup) bool {
+		return !done.Skipped && !slices.ContainsFunc(named, func(name string) bool { return sameName(name, done.Name) })
+	})
+}
+
+func toldHours(in models.WorkoutTold, loc *time.Location) string {
+	clock := func(at *time.Time) string { return at.In(loc).Format("15:04") }
+	switch {
+	case in.StartedAt != nil && in.EndedAt != nil:
+		return clock(in.StartedAt) + "–" + clock(in.EndedAt)
+	case in.StartedAt != nil:
+		return "с " + clock(in.StartedAt)
+	case in.EndedAt != nil:
+		return "до " + clock(in.EndedAt)
+	}
+	return ""
+}
+
+func partOf(in models.WorkoutTold, loc *time.Location) models.WorkoutTold {
+	if hours := toldHours(in, loc); hours != "" {
+		in.Groups = slices.Clone(in.Groups)
+		for i, g := range in.Groups {
+			in.Groups[i].Note = strings.TrimPrefix(strings.TrimSpace(g.Note)+", "+hours, ", ")
+		}
+	}
+	in.Title, in.StartedAt, in.EndedAt = "", nil, nil
+	return in
+}
+
 func (a *App) SaveWorkout(ctx context.Context, chatID int64, in models.WorkoutTold) (models.WorkoutSaved, error) {
 	ctx, cancel := detached(ctx)
 	defer cancel()
@@ -240,6 +274,9 @@ func (a *App) SaveWorkout(ctx context.Context, chatID int64, in models.WorkoutTo
 		return models.WorkoutSaved{}, err
 	}
 	in.Groups = a.properNames(ctx, summary, in.Groups)
+	if addsTo(kept.data, in) {
+		in = partOf(in, loc)
+	}
 	groups := toldGroups(kept.data.Groups, in)
 	kind := firstOf(in.Type, kept.data.Type, typeStrength)
 	change := map[string]any{"status": tasksclient.WorkoutConfirmed, "type": kind}

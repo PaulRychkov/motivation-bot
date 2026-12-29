@@ -52,9 +52,12 @@ func (s *Service) search(ctx context.Context, run *trace.Run, at hours, query st
 }
 
 func (s *Service) web(run *trace.Run, at hours) *tools.Static {
-	web := tools.Web{Search: func(ctx context.Context, query string) (string, error) { return s.search(ctx, run, at, query) }}
+	return tools.Web{Page: s.page(), Search: func(ctx context.Context, query string) (string, error) { return s.search(ctx, run, at, query) }}.Tools()
+}
+
+func (s *Service) page() tools.PageReader {
 	if pages, ok := s.Brands.(pageReader); ok {
-		web.Page = pages.Page
+		return pages.Page
 	}
-	return web.Tools()
+	return nil
 }

@@ -419,12 +419,33 @@ func TestWeightsAreKeptOnlyWhenThePagePrintsThem(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("ok=%v err=%v", ok, err)
 	}
-	if food.PackGrams != 40 || food.Pieces != 4 || food.PieceGrams != 0 {
+	if food.PackGrams != 40 || food.Pieces != 4 || food.PieceGrams != 10 {
 		t.Fatalf("pack=%v piece=%v pieces=%d", food.PackGrams, food.PieceGrams, food.Pieces)
 	}
 }
 
-func TestWeightsOfAgreeingPagesAreMedians(t *testing.T) {
+func TestABoxAndItsPiecesComeFromOnePage(t *testing.T) {
+	weighed := func(site string, pack float64, pieces int, quote string) pageClaim {
+		c := goodClaim("http://"+site+"/p").with("pack_g", pack).with("quote", "На 100 г: белки 12,5 г, жиры 20 г, углеводы 55 г, 452 ккал. "+quote)
+		if pieces > 0 {
+			c = c.with("pieces", pieces)
+		}
+		return c
+	}
+	w := newWorld(t, answering(replyWith([]pageClaim{weighed(siteA, 125, 0, "Коробка 125 г"), weighed(siteB, 200, 16, "Коробка 200 г, 16 шт")})))
+	for _, site := range []string{siteA, siteB} {
+		w.site.serveHTML(site+"/p", pageWithoutNumbers)
+	}
+	food, ok, err := w.finder.Find(context.Background(), zorvexQuery())
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if food.PackGrams != 125 || food.Pieces != 0 || food.PieceGrams != 12.5 {
+		t.Fatalf("pack=%v piece=%v pieces=%d", food.PackGrams, food.PieceGrams, food.Pieces)
+	}
+}
+
+func TestTheWeightOfAPieceIsTheMiddleOfThePages(t *testing.T) {
 	weighed := func(site string, pack, piece float64, pieces int) pageClaim {
 		return goodClaim("http://"+site+"/p").with("pack_g", pack).with("piece_g", piece).with("pieces", pieces).
 			with("quote", "На 100 г: белки 12,5 г, жиры 20 г, углеводы 55 г, 452 ккал. Упаковка "+trimFloat(pack)+" г, "+trimFloat(piece)+" г, "+trimFloat(float64(pieces))+" шт")
@@ -437,7 +458,7 @@ func TestWeightsOfAgreeingPagesAreMedians(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("ok=%v err=%v", ok, err)
 	}
-	if food.PackGrams != 45 || food.PieceGrams != 11 || food.Pieces != 4 {
+	if food.PackGrams != 40 || food.PieceGrams != 11 || food.Pieces != 4 {
 		t.Fatalf("pack=%v piece=%v pieces=%d", food.PackGrams, food.PieceGrams, food.Pieces)
 	}
 }

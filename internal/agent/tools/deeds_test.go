@@ -124,3 +124,30 @@ func TestALongPageIsShownAroundTheWords(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+func TestFoundNumbersAreComparedWithTheirPages(t *testing.T) {
+	web := Web{
+		Search: func(context.Context, string) (string, error) {
+			return "- карта — 527 470 ₸ — https://a.example/card\n- карта — 580 217 ₸ — https://b.example/card\n- карта — 600 000 ₸ — https://c.example/card\n- вышла в марте — https://d.example/news", nil
+		},
+		Page: func(_ context.Context, address string) (string, string, error) {
+			if strings.Contains(address, "c.example") {
+				return "", "", errors.New("503")
+			}
+			return "Видеокарта", "Цена 580 217 ₸, в корзину", nil
+		},
+	}
+	out, _, err := web.Tools().Execute(context.Background(), "web_search", json.RawMessage(`{"query":"цена карты"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(out, "\n")
+	for i, want := range []string{"НЕТ 527 470 ₸, а есть: «Видеокарта Цена 580 217 ₸", "числа на ней есть", "не открылась"} {
+		if !strings.Contains(strings.Join(lines, "\n"), want) {
+			t.Errorf("%d: %q is not in\n%s", i, want, out)
+		}
+	}
+	if !strings.HasSuffix(out, "https://d.example/news") {
+		t.Errorf("a line without numbers got a verdict:\n%s", out)
+	}
+}

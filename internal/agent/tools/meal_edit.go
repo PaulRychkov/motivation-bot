@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/appraise"
@@ -16,6 +17,9 @@ import (
 const (
 	less = "less"
 	more = "more"
+
+	recipeLeast = 0.6
+	recipeMost  = 1.6
 )
 
 type rowChange struct {
@@ -40,6 +44,14 @@ type mealEdit struct {
 
 func (in mealEdit) empty() bool {
 	return in.Title == "" && in.Date == "" && in.Time == "" && in.TotalKcal == 0 && !in.Recheck && in.Direction == "" && len(in.Changes) == 0 && len(in.Add) == 0
+}
+
+func (in mealEdit) foods() []foodArgs {
+	out := slices.Clone(in.Add)
+	for _, c := range in.Changes {
+		out = append(out, c.foodArgs)
+	}
+	return out
 }
 
 func directionOf(said string) (appraise.Direction, error) {
@@ -101,8 +113,11 @@ func (s Scope) editMeal(ctx context.Context, in mealEdit, token string) (string,
 	if err != nil {
 		return "", err
 	}
-	rows, err := changedRows(open.Lines, in)
+	rows, err := changedRows(open.Lines, in, s.heard)
 	if err != nil {
+		return "", err
+	}
+	if err := s.sourced(ctx, in.foods()); err != nil {
 		return "", err
 	}
 	if len(rows) == 0 {
@@ -171,7 +186,7 @@ func rowNumber(lines []models.MealLine, c rowChange) (int, error) {
 	return 0, fmt.Errorf("строки %d в записи нет, в ней:\n%s", c.Row, LinesText(lines))
 }
 
-func changedRows(lines []models.MealLine, in mealEdit) ([]foodRow, error) {
+func changedRows(lines []models.MealLine, in mealEdit, heard func(float64) bool) ([]foodRow, error) {
 	changes := map[int]rowChange{}
 	for _, c := range in.Changes {
 		at, err := rowNumber(lines, c)
@@ -195,6 +210,7 @@ func changedRows(lines []models.MealLine, in mealEdit) ([]foodRow, error) {
 		}
 		switch {
 		case changed:
+			row.derived = c.Grams > 0 && !heard(c.Grams)
 			if err := row.change(l, c); err != nil {
 				return nil, err
 			}
@@ -204,7 +220,7 @@ func changedRows(lines []models.MealLine, in mealEdit) ([]foodRow, error) {
 		rows = append(rows, row)
 	}
 	for _, a := range in.Add {
-		row, err := newRow(a)
+		row, err := newRow(a, heard)
 		if err != nil {
 			return nil, err
 		}
@@ -275,10 +291,10 @@ func renumbered(was models.Appraisal, recipe *models.Appraisal, c rowChange) mod
 		out.Why = from
 	}
 	if c.Kcal > 0 {
-		if out.Weighed {
+		k := c.Kcal / (out.Grams * out.Kcal / 100)
+		if out.Weighed || out.Source == "" && recipe == nil && k > recipeLeast && k < recipeMost {
 			return energised(out, c.Kcal*100/out.Grams)
 		}
-		k := c.Kcal / (out.Grams * out.Kcal / 100)
 		out.Grams, out.Low, out.High = out.Grams*k, out.Low*k, out.High*k
 	}
 	return out

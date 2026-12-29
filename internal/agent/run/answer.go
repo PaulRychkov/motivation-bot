@@ -147,7 +147,7 @@ func (t *turn) scope(history []models.DialogMessage, known knowledge) tools.Scop
 		Now: known.hours.now, Told: known.told, Today: known.day, Place: a.profile.Timezone, Log: s.Log,
 		Said: saidBy(history, asked), Asked: asked, Earlier: transcript.Text(saidShortlyBefore(history, a.order, known.told), known.at.Location(), saidInAppraisal),
 		Attached: photosIn(history, a.order.Attachments), Recognized: func() string { return seenOnPhotos(a.order.Calls) },
-		Brands: s.Brands, Appraise: t.appraise, MayAsk: t.mayAsk,
+		Brands: s.Brands, Page: s.page(), Appraise: t.appraise, MayAsk: t.mayAsk,
 	}
 }
 
@@ -182,7 +182,7 @@ func (t *turn) ask(ctx context.Context, purpose string, req openrouter.ChatReque
 }
 
 func (t *turn) appraise(ctx context.Context, sheet appraise.Sheet) ([]appraise.Portion, error) {
-	appraiser := appraise.Appraiser{Ask: t.ask, Model: t.model, Prompt: t.service.Prompts.Get("appraise"), Place: t.attempt.profile.Timezone, Log: t.service.Log}
+	appraiser := appraise.Appraiser{Ask: t.ask, Model: t.model, Prompt: t.service.Prompts.Get("appraise"), Place: t.attempt.profile.Timezone, Page: t.service.page(), Log: t.service.Log}
 	return appraiser.Appraise(ctx, sheet)
 }
 

@@ -126,6 +126,20 @@ func (t *Tables) FindDish(query []string, group Group, fits func(DishRow) bool) 
 	return best, bestScore
 }
 
+func (t *Tables) Reference(name string) (DishRow, bool) {
+	query := contentWords(servedAt.ReplaceAllString(name, " "))
+	var best DishRow
+	sure := 0.0
+	for _, r := range t.Dishes {
+		for _, phrase := range r.phrases {
+			if score := min(coverage(query, phrase), coverage(phrase, query)); score > sure {
+				best, sure = r, score
+			}
+		}
+	}
+	return best, sure >= dishMatchSure && best.Per100[Kcal] > 0
+}
+
 func (t *Tables) Generic(word string) bool {
 	found := words(word)
 	if len(found) == 0 {

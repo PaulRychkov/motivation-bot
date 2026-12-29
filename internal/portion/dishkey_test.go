@@ -19,3 +19,28 @@ func TestTheKeyOfADishForgetsWhereItWasServed(t *testing.T) {
 		}
 	}
 }
+
+func TestAReferenceIsTheSameDishAndNothingBroader(t *testing.T) {
+	tables, err := DefaultTables()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"борщ в столовой":         "борщ с капустой и картофелем",
+		"компот":                  "компот из сухофруктов",
+		"рис отварной":            "рис отварной",
+		"котлета с макаронами":    "",
+		"торт из сухофруктов":     "",
+		"греча с котлетой":        "",
+		"боул с тунцом и авокадо": "",
+	} {
+		if got, _ := tables.Reference(name); found(tables, name) != (want != "") || want != "" && got.NameRU != want {
+			t.Errorf("%s: %q, want %q", name, got.NameRU, want)
+		}
+	}
+}
+
+func found(t *Tables, name string) bool {
+	_, ok := t.Reference(name)
+	return ok
+}

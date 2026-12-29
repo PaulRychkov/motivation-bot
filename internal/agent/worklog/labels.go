@@ -59,6 +59,8 @@ var argLabels = map[string]string{
 	"fiber":                  "Клетчатка",
 	"focus_minutes":          "Фокус, мин",
 	"free_ping_daily_budget": "Пингов в день",
+	"turn_off":               "Не присылать",
+	"turn_on":                "Снова присылать",
 	"from":                   "С",
 	"goal":                   "Цель",
 	"grams":                  "Граммы",
@@ -179,7 +181,7 @@ var toolLabels = map[string]map[string]string{
 }
 
 var enumArgs = map[string]bool{
-	"action": true, "activity_kind": true, "area": true, "default_tone": true, "kind": true, "kinds": true, "mode": true,
+	"action": true, "activity_kind": true, "area": true, "default_tone": true, "kind": true, "kinds": true, "mode": true, "turn_off": true, "turn_on": true,
 	"order": true, "outcome": true, "repeat": true, "sex": true, "status": true, "type": true, "direction": true,
 }
 
@@ -202,6 +204,9 @@ func hasLabel(tool, key string) bool {
 }
 
 var globalWords = map[string]string{
+	"morning_plan": "утренний план", "evening_review": "вечерний итог", "day_report": "отчёт о дне", "praise": "похвала", "deadline": "сроки задач", "meeting": "встречи",
+	"event_question": "«начал собираться?»", "workout_survey": "форма о тренировке", "phone_app": "связь с телефоном", "phone_distraction": "отвлечения в телефоне",
+	"idle_nudge": "отдых вместо дела", "ping": "сообщения по своей инициативе",
 	"gentle": "мягкий", "neutral": "нейтральный", "energetic": "энергичный", "strict": "строгий", "humorous": "с юмором",
 	"activated": "начал работу", "partial": "частично", "ignored": "не отреагировал", "refused": "отказался", "rescheduled": "перенёс",
 	"free_ping": "лёгкий пинг", "question": "вопрос",

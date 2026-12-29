@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"flag"
@@ -54,9 +55,14 @@ func (t *judgeTape) close() {
 	}
 }
 
-func (t *judgeTape) keep(id string, request, answer []byte) {
+func (t *judgeTape) asked(request []byte) bool {
+	_, ours := t.matterOf(request)
+	return ours
+}
+
+func (t *judgeTape) matterOf(request []byte) (string, bool) {
 	if t == nil {
-		return
+		return "", false
 	}
 	var asked struct {
 		Messages []struct {
@@ -64,10 +70,14 @@ func (t *judgeTape) keep(id string, request, answer []byte) {
 		} `json:"messages"`
 	}
 	if json.Unmarshal(request, &asked) != nil || len(asked.Messages) < 2 {
-		return
+		return "", false
 	}
-	system, matter := plainContent(asked.Messages[0].Content), plainContent(asked.Messages[1].Content)
-	if strings.TrimSpace(system) != t.mark {
+	return plainContent(asked.Messages[1].Content), strings.TrimSpace(plainContent(asked.Messages[0].Content)) == t.mark
+}
+
+func (t *judgeTape) keep(id string, request, answer []byte) {
+	matter, ours := t.matterOf(request)
+	if !ours {
 		return
 	}
 	var got struct {
@@ -129,6 +139,8 @@ func weighDrafts(args []string) error {
 	in := flags.String("in", "", "drafts with the expected verdict, one JSON object a line")
 	parallel := flags.Int("parallel", 4, "drafts weighed at once")
 	times := flags.Int("times", 1, "times every draft is weighed")
+	prompted := flags.String("prompt", "", "file with the judge's prompt to try instead of the built-in one")
+	effort := flags.String("effort", "", "reasoning effort to try instead of the configured one")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -138,23 +150,37 @@ func weighDrafts(args []string) error {
 	}
 	cfg := config.Load()
 	llm := openrouter.New(cfg.OpenRouterAPIKey, cfg.OpenRouterBaseURL)
-	llm.ReasoningEffort, llm.Interchangeable = cfg.LLMReasoningEffort, cfg.DialogModels()
+	llm.ReasoningEffort, llm.Interchangeable = cmp.Or(*effort, cfg.LLMReasoningEffort), cfg.DialogModels()
+	var mu sync.Mutex
+	var spent openrouter.Usage
 	ask := func(ctx context.Context, _ string, req openrouter.ChatRequest) (openrouter.Message, error) {
 		ctx, cancel := context.WithTimeout(ctx, judgeAnswerTime)
 		defer cancel()
-		return llm.Chat(ctx, req)
+		reply, err := llm.Chat(ctx, req)
+		mu.Lock()
+		defer mu.Unlock()
+		spent = spent.Plus(reply.Usage)
+		return reply, err
 	}
 	prompt := judgePrompt()
-	var mu sync.Mutex
+	if *prompted != "" {
+		raw, err := os.ReadFile(*prompted)
+		if err != nil {
+			return err
+		}
+		prompt = string(raw)
+	}
 	var wait sync.WaitGroup
 	slots := make(chan struct{}, max(1, *parallel))
+	started := time.Now()
 	var goodHeld, badPassed, good, bad, failed int
 	for _, d := range drafts {
 		for range max(1, *times) {
 			slots <- struct{}{}
 			wait.Go(func() {
 				defer func() { <-slots }()
-				missing, err := gate.Weigh(context.Background(), ask, cfg.LLMCheckModel, prompt, d.Matter)
+				got, err := gate.Weigh(context.Background(), ask, cmp.Or(cfg.LLMCheckModel, cfg.LLMModel), prompt, d.Matter)
+				missing := strings.Join(got.Reasons(), " | ")
 				mu.Lock()
 				defer mu.Unlock()
 				switch {
@@ -181,5 +207,6 @@ func weighDrafts(args []string) error {
 	}
 	wait.Wait()
 	fmt.Printf("верных %d, из них задержано зря %d; негодных %d, из них пропущено %d; сбоев %d\n", good, goodHeld, bad, badPassed, failed)
+	fmt.Printf("рассуждение %s: запросов %d, токенов на входе %d, на выходе %d, из них рассуждений %d, $%.4f, %.0f с\n", llm.ReasoningEffort, len(drafts)*max(1, *times), spent.PromptTokens, spent.CompletionTokens, spent.ReasoningTokens, spent.CostUSD, time.Since(started).Seconds())
 	return nil
 }

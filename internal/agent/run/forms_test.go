@@ -72,7 +72,7 @@ func TestAQuestionWithButtonsIsShownOnlyWhenItIsNeeded(t *testing.T) {
 		status  string
 	}{
 		"needed":   {approved, "ГОТОВО", 1, "", models.OrderOpen},
-		"needless": {`{"done":false,"missing":"в плане на завтра зал, спрашивать не нужно"}`, "Завтра зал.", 0, "Завтра зал.", models.OrderAnswered},
+		"needless": {undone("в плане на завтра зал, спрашивать не нужно"), "Завтра зал.", 0, "Завтра зал.", models.OrderAnswered},
 	} {
 		core := &fakeCore{}
 		svc, llm, _ := stand(t, core, question, openrouter.Message{Content: tc.says})

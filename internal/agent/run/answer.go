@@ -30,6 +30,7 @@ const (
 	ordersRecalled  = 25
 	saidInAppraisal = 12
 	saidBefore      = 40 * time.Hour
+	repliesCompared = 6
 	sameTalk        = 30 * time.Minute
 
 	stillUnanswered = "[ответа на эти слова ещё не было]\n"
@@ -49,6 +50,8 @@ type turn struct {
 	model   string
 	reply   reply
 	shown   bool
+	spare   string
+	missing []string
 }
 
 func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
@@ -65,7 +68,7 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 	t := &turn{service: s, attempt: a, model: engine.Model}
 	t.keeper = &gate.Keeper{
 		Ask: t.ask, Model: s.Cfg.LLMCheckModel, Prompt: s.Prompts.Get("judge"),
-		Order: a.order, Dialog: transcript.Text(history, loc, dialogInGate), State: known.text, Before: calledBefore(recent),
+		Order: a.order, Dialog: transcript.Text(history, loc, dialogInGate), State: known.text, Before: calledBefore(recent), Replied: repliedIn(history),
 	}
 	src := s.dialogTools(t.scope(history, known), known.hours, engine.Model != s.Cfg.LLMHelperModel, a)
 	_, err := engine.RunHooked(ctx, src, s.conversation(ctx, a, history, recent, known), react.Hooks{
@@ -75,7 +78,7 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 	})
 	var unfulfilled *react.Unfulfilled
 	if errors.As(err, &unfulfilled) && ctx.Err() == nil {
-		return t.cutShort(unfulfilled.Reasons), nil
+		return t.cutShort(), nil
 	}
 	return t.reply, err
 }
@@ -90,6 +93,16 @@ func (s *Service) dialogBefore(ctx context.Context, a *attempt) []models.DialogM
 		history = []models.DialogMessage{{Role: models.RoleUser, Content: &asked, CreatedAt: a.order.CreatedAt}}
 	}
 	return history
+}
+
+func repliedIn(history []models.DialogMessage) []string {
+	var out []string
+	for _, m := range history {
+		if m.Role == models.RoleAssistant && m.DeletedAt == nil && m.Text() != "" {
+			out = append(out, m.Text())
+		}
+	}
+	return out[max(0, len(out)-repliesCompared):]
 }
 
 func saidIn(order models.Order) string { return strings.TrimSpace(strings.Join(order.Said, "\n")) }
@@ -249,6 +262,7 @@ func (t *turn) rule(ctx context.Context, draft string) (react.Ruling, error) {
 		t.reply.text, t.reply.permit = ruling.Text, ruling.Permit
 		return react.Ruling{Pass: true, Text: ruling.Text}, nil
 	}
+	t.spare, t.missing = ruling.Spare, ruling.Missing
 	if text != "" && !slices.Contains(t.attempt.order.Rejected, text) {
 		t.attempt.order.Rejected = append(t.attempt.order.Rejected, clipped(text, draftKept))
 	}
@@ -259,8 +273,12 @@ func saysDone(text string) bool {
 	return strings.Trim(strings.ToLower(text), " .!…*\n") == doneWord
 }
 
-func (t *turn) cutShort(reasons []string) reply {
-	why := strings.TrimSpace(strings.Join(reasons, " "))
+func (t *turn) cutShort() reply {
+	if t.spare != "" {
+		passed := gate.Pass(t.attempt.order, t.spare, heldNeed)
+		return reply{text: passed.Text, permit: passed.Permit, waiting: t.reply.waiting}
+	}
+	why := strings.Join(t.missing, "; ")
 	if why == "" {
 		why = timeRanOut
 	}

@@ -21,7 +21,7 @@ func noteJudge(matter string) string {
 	if strings.Contains(matter, "save_note") {
 		return approved
 	}
-	return `{"done":false,"missing":"Не сделано: заметка не сохранена инструментом."}`
+	return undone("заметка не сохранена инструментом")
 }
 
 func retry(t *testing.T, svc *Service, id uuid.UUID) {
@@ -49,7 +49,7 @@ func TestAnAnswerThatDoesNotDoTheTaskIsNeverSent(t *testing.T) {
 	if len(core.sent) != 1 || strings.Contains(core.sent[0].Text, promised) || order.Status != models.OrderAnswered || len(llm.asked) != 5 {
 		t.Fatalf("sent %+v, asked %d, order %+v", core.sent, len(llm.asked), order)
 	}
-	if text := core.sent[0].Text; text != "Довести это до конца не получилось. Не сделано: заметка не сохранена инструментом." || !core.sent[0].Permit.Covers(text) {
+	if text := core.sent[0].Text; text != "Довести это до конца не получилось. Заметка не сохранена инструментом." || !core.sent[0].Permit.Covers(text) {
 		t.Errorf("sent %q", text)
 	}
 }
@@ -57,7 +57,7 @@ func TestAnAnswerThatDoesNotDoTheTaskIsNeverSent(t *testing.T) {
 func TestWhatWasDoneIsNamedWhenTheRestIsNot(t *testing.T) {
 	core := &fakeCore{}
 	svc, llm, _ := stand(t, core, append([]openrouter.Message{toolCall("save_note", `{"key":"food.coffee","note":"не пьёт кофе"}`)}, promises()...)...)
-	llm.judge = func(string) string { return `{"done":false,"missing":"напоминание не создано"}` }
+	llm.judge = func(string) string { return undone("напоминание не создано") }
 	tell(t, svc, "запомни: я не пью кофе, и напомни завтра про чай")
 	settle(t, svc)
 	if len(core.sent) != 1 || core.sent[0].Text != "Довести это до конца не получилось. Напоминание не создано. Сделано: запомнил." {
@@ -155,7 +155,7 @@ func TestTheJudgeHoldsTheAnswerBack(t *testing.T) {
 	svc, llm, _ := stand(t, core, openrouter.Message{Content: "Хорошего дня!"}, toolCall("get_journal", `{}`), openrouter.Message{Content: "Данных о сне за сегодня нет: телефон их не прислал."})
 	llm.judge = func(matter string) string {
 		if strings.Contains(matter, "Хорошего дня!") && !strings.Contains(matter, "Данных о сне за сегодня нет") {
-			return `{"done":false,"missing":"нет времени сна"}`
+			return undone("нет времени сна")
 		}
 		return approved
 	}

@@ -316,9 +316,14 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if g.dry {
+		reply := canned(cannedReply)
+		if g.tape.asked(body) {
+			reply = canned(cannedVerdict)
+		}
 		g.count(id, Usage{ModelCalls: 1, Models: map[string]int{"без модели": 1}})
+		g.tape.keep(id, body, reply)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(canned(body))
+		_, _ = w.Write(reply)
 		return
 	}
 	resp, raw, failures, err := g.do(r.Context(), r.Method, path, body)
@@ -346,17 +351,12 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-const cannedReply = "Стенд без модели: это ответ-заглушка."
+const (
+	cannedReply   = "Стенд без модели: это ответ-заглушка."
+	cannedVerdict = `{"asks":[{"what":"любая","done":true}]}`
+)
 
-func canned(request []byte) []byte {
-	var asked struct {
-		Format json.RawMessage `json:"response_format"`
-	}
-	_ = json.Unmarshal(request, &asked)
-	content := cannedReply
-	if len(asked.Format) > 0 {
-		content = `{"done":true,"asks_back":false,"missing":""}`
-	}
+func canned(content string) []byte {
 	raw, _ := json.Marshal(map[string]any{
 		"model":   "dry",
 		"choices": []any{map[string]any{"index": 0, "finish_reason": "stop", "message": map[string]any{"role": "assistant", "content": content}}},

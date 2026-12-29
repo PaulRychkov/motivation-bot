@@ -3,7 +3,6 @@ package gate
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
@@ -13,15 +12,14 @@ const (
 	PurposeJudge = "Проверяю, выполнена ли просьба"
 
 	inputShown  = 1200
-	outputShown = 6000
-	shownInAll  = 30000
-	beforeInAll = 9000
-	beforeShown = 1500
+	outputShown = 12000
+	shownInAll  = 60000
+	beforeInAll = 20000
+	beforeShown = 4000
 	quoteShown  = 500
 	saidShown   = 6
 
 	emptyReply  = "Ответа нет."
-	notDone     = "Просьба не выполнена."
 	fulfilled   = "просьба Павла выполнена"
 	nothingDone = "Инструменты не вызывались.\n"
 	failedMark  = " — НЕ ВЫПОЛНЕНО"
@@ -29,29 +27,25 @@ const (
 )
 
 type Keeper struct {
-	Ask    Ask
-	Model  string
-	Prompt string
-	Order  models.Order
-	Dialog string
-	State  string
-	Before []models.ToolCall
+	Ask     Ask
+	Model   string
+	Prompt  string
+	Order   models.Order
+	Dialog  string
+	State   string
+	Before  []models.ToolCall
+	Replied []string
 }
 
 type Ruling struct {
 	Permit  *models.Permit
 	Text    string
 	Reasons []string
+	Spare   string
+	Missing []string
 }
 
 func (r Ruling) Passed() bool { return r.Permit != nil }
-
-type verdict struct {
-	Asks    string `json:"asks"`
-	False   string `json:"false"`
-	Done    bool   `json:"done"`
-	Missing string `json:"missing"`
-}
 
 func Pass(order models.Order, text, need string) Ruling {
 	text = strings.TrimSpace(text)
@@ -67,41 +61,29 @@ func (k *Keeper) Rule(ctx context.Context, calls []models.ToolCall, draft string
 	if invented := inventedScore(draft, k.matter(calls, ""), strings.Join(k.Order.Said, "\n")); invented != "" {
 		return Ruling{Reasons: []string{invented}}, nil
 	}
-	missing, err := Weigh(ctx, k.Ask, k.Model, k.Prompt, k.matter(calls, draft))
+	got, err := Weigh(ctx, k.Ask, k.Model, k.Prompt, k.matter(calls, draft))
 	if err != nil {
 		return Ruling{}, fmt.Errorf("проверка ответа: %w", err)
 	}
-	if missing == "" {
-		return Pass(k.Order, draft, fulfilled), nil
-	}
-	return Ruling{Reasons: []string{missing}}, nil
+	return k.ruled(draft, got), nil
 }
 
-func Weigh(ctx context.Context, ask Ask, model, prompt, matter string) (missing string, err error) {
-	got, err := askObject[verdict](ctx, ask, model, PurposeJudge, prompt, matter)
-	if err != nil {
-		return "", err
+func (k *Keeper) ruled(draft string, got Weighed) Ruling {
+	reasons := got.Reasons()
+	if len(reasons) == 0 {
+		return Pass(k.Order, draft, fulfilled)
 	}
-	untrue := told(got.False)
-	if got.Done {
-		return untrue, nil
+	if len(got.Undone)+len(got.Unasked) > 0 {
+		return Ruling{Reasons: reasons, Missing: got.missing}
 	}
-	for _, reason := range []string{told(got.Missing), untrue} {
-		if reason != "" {
-			return reason, nil
-		}
+	spare, whole, cut := without(draft, append(got.Extra, got.doubtful...))
+	switch {
+	case !cut:
+		return Ruling{Reasons: reasons}
+	case whole && len(got.Baseless) == 0:
+		return Pass(k.Order, spare, fulfilled)
 	}
-	return notDone, nil
-}
-
-var nothingTold = []string{"", "-", "—", "нет", "пусто", "none", "null", "false"}
-
-func told(remark string) string {
-	remark = strings.TrimSpace(remark)
-	if slices.Contains(nothingTold, strings.ToLower(strings.TrimRight(remark, "."))) {
-		return ""
-	}
-	return remark
+	return Ruling{Reasons: reasons, Spare: spare}
 }
 
 func (k *Keeper) matter(calls []models.ToolCall, draft string) string {
@@ -118,6 +100,9 @@ func (k *Keeper) matter(calls []models.ToolCall, draft string) string {
 	}
 	b.WriteString(strings.TrimSpace(strings.Join(said, "\n")) + "\n")
 	b.WriteString("\n## Что сделали инструменты после этих слов\n" + callsText(calls, shownInAll, outputShown))
+	if said := echoOf(draft, k.Replied); said != "" {
+		fmt.Fprintf(&b, echoNoted, clip(said, quoteShown))
+	}
 	b.WriteString("\n## Черновик ответа\n" + draft + "\n")
 	return b.String()
 }
@@ -148,6 +133,6 @@ func callsText(calls []models.ToolCall, inAll, each int) string {
 }
 
 func Note(r Ruling) string {
-	return "Черновик не отправлен. " + strings.Join(r.Reasons, " ") +
-		"\nИсправь именно это: не сделано дело — сделай его инструментом, неверны слова — исправь слова. Данные, о которых Павел сейчас не просил, не трогай. Напиши новый ответ целиком, о проверке Павлу не пиши."
+	return "Черновик не отправлен:\n- " + strings.Join(r.Reasons, "\n- ") +
+		"\nИсправь именно это: не сделано дело — сделай его инструментом; нет основания — найди его инструментом или убери утверждение; сделано лишнее — верни, как было. Данные, о которых Павел сейчас не просил, не трогай. Напиши новый ответ целиком, о проверке Павлу не пиши."
 }

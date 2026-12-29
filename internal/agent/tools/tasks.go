@@ -276,7 +276,7 @@ func taskProps(update bool) map[string]any {
 		"start_time":        prop("string", "время начала HH:MM; «нет» — убрать время"),
 		"end_time":          prop("string", "время конца HH:MM"),
 		"duration_minutes":  prop("integer", "длительность события в минутах"),
-		"effort_minutes":    prop("integer", "объём работы в минутах для задачи без времени"),
+		"effort_minutes":    prop("integer", "объём работы в минутах для задачи без времени; 0 — убрать объём"),
 		"repeat":            enumProp(repeatKinds, "повторение; once — разовая"),
 		"days":              map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "для days_of_week: 1 — понедельник … 7 — воскресенье"},
 		"every_n":           prop("integer", "для every_n_days и every_n_weeks"),
@@ -500,6 +500,9 @@ func (t *tasksAPI) input(ctx context.Context, in taskArgs, current map[string]an
 		set("due", d)
 	}
 
+	if err := timeKeepsEffort(in, body); err != nil {
+		return nil, err
+	}
 	start, hasStart := currentInt(body["start_time_minutes"])
 	lasts, _ := currentInt(body["estimated_duration_minutes"])
 	endedAt := start + lasts
@@ -545,15 +548,14 @@ func (t *tasksAPI) input(ctx context.Context, in taskArgs, current map[string]an
 		set("estimated_duration_minutes", *in.DurationMinutes)
 	}
 	if in.EffortMinutes != nil {
-		if *in.EffortMinutes <= 0 {
-			return nil, fmt.Errorf("effort_minutes должно быть больше нуля")
+		switch {
+		case *in.EffortMinutes < 0:
+			return nil, fmt.Errorf("effort_minutes — минуты объёма, 0 убирает цель")
+		case *in.EffortMinutes == 0:
+			set("effort_minutes", nil)
+		default:
+			set("effort_minutes", *in.EffortMinutes)
 		}
-		set("effort_minutes", *in.EffortMinutes)
-		set("start_time_minutes", nil)
-		set("estimated_duration_minutes", nil)
-		set("confirm_start", false)
-		set("measured_by", "")
-		hasStart = false
 	}
 
 	if in.RequiresPomodoro != nil {
@@ -604,6 +606,24 @@ func (t *tasksAPI) input(ctx context.Context, in taskArgs, current map[string]an
 		delete(body, "start_time_minutes")
 	}
 	return body, nil
+}
+
+func timeKeepsEffort(in taskArgs, body map[string]any) error {
+	effort, _ := currentInt(body["effort_minutes"])
+	start, timed := currentInt(body["start_time_minutes"])
+	lasts, _ := currentInt(body["estimated_duration_minutes"])
+	adds := in.EffortMinutes != nil && *in.EffortMinutes > 0
+	moves := in.StartTime != "" && !isNone(in.StartTime)
+	switch {
+	case moves && adds:
+		return fmt.Errorf("у задачи бывает либо время начала, либо объём effort_minutes, не оба сразу: выбери одно; нужно и то и другое — это две задачи")
+	case moves && effort > 0 && in.EffortMinutes == nil:
+		return fmt.Errorf("«%v» — задача на объём %d мин, а у задачи со временем начала объёма нет: цель по минутам пропала бы, поэтому ничего не изменено. Нужно напоминание к этой работе — создай отдельную задачу со start_time, эту не трогай. Павел сам меняет работу на событие по времени — повтори с effort_minutes=0", body["title"], effort)
+	case adds && timed && !isNone(in.StartTime):
+		at := timeRange(&start, &lasts)
+		return fmt.Errorf("«%v» стоит по времени %s, у такой задачи объёма нет, поэтому ничего не изменено. Сделать её работой на объём вместо события — передай вместе с effort_minutes start_time=«нет»", body["title"], at)
+	}
+	return nil
 }
 
 func currentInt(v any) (int, bool) {

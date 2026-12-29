@@ -24,13 +24,18 @@ const pastBack = `[
 
 func sportDesk(t *testing.T, records string) (*gym, *Static) {
 	t.Helper()
+	return sportDeskSaid(t, records, "", "")
+}
+
+func sportDeskSaid(t *testing.T, records, before, asked string) (*gym, *Static) {
+	t.Helper()
 	g := &gym{}
 	core := httptest.NewServer(g)
 	t.Cleanup(core.Close)
 	tasks := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(records)) }))
 	t.Cleanup(tasks.Close)
 	now := time.Date(2026, 12, 14, 21, 0, 0, 0, time.FixedZone("UTC+5", 5*3600))
-	return g, NewWorkoutTools(Scope{Core: coreclient.New(core.URL), Tasks: tasks.URL, ChatID: 7, Now: func() time.Time { return now }, Told: now, Today: "2026-12-14"})
+	return g, NewWorkoutTools(Scope{JustBefore: before, Asked: asked, Core: coreclient.New(core.URL), Tasks: tasks.URL, ChatID: 7, Now: func() time.Time { return now }, Told: now, Today: "2026-12-14"})
 }
 
 func TestAsLastTimeCopiesTheRecordedWorkoutAndOnlyIt(t *testing.T) {

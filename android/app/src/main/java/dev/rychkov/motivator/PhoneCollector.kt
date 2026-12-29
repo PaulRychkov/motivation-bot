@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.util.Log
 import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.HealthConnectFeatures
 import dev.rychkov.collect.HealthReader
 import dev.rychkov.collect.SentRecords
 import dev.rychkov.collect.UsageReader
@@ -34,6 +35,17 @@ object PhoneCollector {
     fun healthAvailable(context: Context) =
         HealthConnectClient.getSdkStatus(context) == HealthConnectClient.SDK_AVAILABLE
 
+    private fun readsInBackground(context: Context) = healthAvailable(context) && runCatching {
+        HealthConnectClient.getOrCreate(context).features
+            .getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND) == HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
+    }.getOrDefault(false)
+
+    private fun background(context: Context) = if (readsInBackground(context)) setOf(HealthReader.background) else emptySet()
+
+    fun needed(context: Context) = healthNeeded + background(context)
+
+    fun wanted(context: Context) = healthWanted + background(context)
+
     fun granted(context: Context): Set<String> {
         if (!healthAvailable(context)) return emptySet()
         return runCatching {
@@ -44,14 +56,14 @@ object PhoneCollector {
     fun state(context: Context): String {
         val prefs = prefs(context)
         return JSONObject()
-            .put("health", healthState(context, granted(context), prefs.getBoolean(HEALTH_FAILED, false)))
+            .put("health", healthState(context, granted(context), needed(context), prefs.getBoolean(HEALTH_FAILED, false)))
             .put("usage", usageState(UsageReader.hasAccess(context), prefs.getBoolean(SEND_FAILED, false)))
             .put("error", prefs.getString(PROBLEM, ""))
             .put("sent_at", prefs.getLong(SENT_AT, 0L))
             .toString()
     }
 
-    fun collect(context: Context, force: Boolean, done: () -> Unit) {
+    fun collect(context: Context, force: Boolean, background: Boolean = false, done: () -> Unit) {
         val app = context.applicationContext
         worker.execute {
             val now = System.currentTimeMillis()
@@ -59,7 +71,7 @@ object PhoneCollector {
             if (force || access != ranWith || now - ranAt >= EVERY_MS) {
                 ranAt = now
                 ranWith = access
-                runCatching { run(app, now) }.onFailure {
+                runCatching { run(app, now, background) }.onFailure {
                     Log.w("PhoneCollector", "данные телефона не собраны", it)
                     prefs(app).edit().putBoolean(SEND_FAILED, true).putString(PROBLEM, describe(it)).apply()
                 }
@@ -70,9 +82,9 @@ object PhoneCollector {
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    private fun healthState(context: Context, granted: Set<String>, failed: Boolean) = when {
+    private fun healthState(context: Context, granted: Set<String>, required: Set<String>, failed: Boolean) = when {
         !healthAvailable(context) -> "unavailable"
-        !granted.containsAll(healthNeeded) -> "ask"
+        !granted.containsAll(required) -> "ask"
         failed -> "failed"
         else -> "ok"
     }
@@ -85,7 +97,7 @@ object PhoneCollector {
 
     private fun describe(problem: Throwable) = "${problem.javaClass.simpleName}: ${problem.message ?: ""}".take(300)
 
-    private fun run(context: Context, now: Long) {
+    private fun run(context: Context, now: Long, background: Boolean) {
         val zone = TimeZone.getDefault()
         Focus.setTimeZone(zone.id, zone.getOffset(now) / 1000L)
         Focus.configure(
@@ -97,15 +109,20 @@ object PhoneCollector {
         )
         val problems = ArrayList<String>()
         val granted = granted(context)
-        val health = runCatching { recordHealth(context, granted, now) }
-            .onSuccess { problems += it }
-            .onFailure { problems += describe(it) }
+        val health = if (!background || HealthReader.background in granted) {
+            runCatching { recordHealth(context, granted, now) }
+                .onSuccess { problems += it }
+                .onFailure { problems += describe(it) }
+        } else {
+            null
+        }
+        val healthFailed = health?.isFailure ?: prefs(context).getBoolean(HEALTH_FAILED, false)
         val usage = UsageReader.hasAccess(context)
         val sending = runCatching { send(context, usage, zone, now) }.onFailure { problems += describe(it) }
         val report = runCatching {
             Focus.chatSync(
                 BuildConfig.VERSION_NAME,
-                healthState(context, granted, health.isFailure || sending.isFailure),
+                healthState(context, granted, healthNeeded, healthFailed || sending.isFailure),
                 usageState(usage, sending.isFailure),
                 problems.joinToString("; ").take(300),
                 now,
@@ -113,7 +130,7 @@ object PhoneCollector {
         }.onFailure { problems += describe(it) }
         val sendFailed = sending.isFailure || report.isFailure
         val edit = prefs(context).edit()
-            .putBoolean(HEALTH_FAILED, health.isFailure)
+            .putBoolean(HEALTH_FAILED, healthFailed)
             .putBoolean(SEND_FAILED, sendFailed)
             .putString(PROBLEM, problems.joinToString("; ").take(300))
         if (!sendFailed) edit.putLong(SENT_AT, now)

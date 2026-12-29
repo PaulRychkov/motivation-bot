@@ -73,6 +73,7 @@ class MainActivity : Activity() {
         web.onResume()
         FocusCollector.ensure(applicationContext)
         PhoneCollector.collect(this, false) { tellPage() }
+        PhoneJob.schedule(applicationContext)
         if (broken) open()
     }
 
@@ -137,11 +138,11 @@ class MainActivity : Activity() {
 
     private fun askPhoneAccess() {
         val granted = PhoneCollector.granted(this)
-        val needsHealth = PhoneCollector.healthAvailable(this) && !granted.containsAll(PhoneCollector.healthNeeded)
+        val needsHealth = PhoneCollector.healthAvailable(this) && !granted.containsAll(PhoneCollector.needed(this))
         val needsUsage = !UsageReader.hasAccess(this)
         when {
             needsHealth && (!needsUsage || granted.none { it in PhoneCollector.healthNeeded }) ->
-                askHealth(PhoneCollector.healthWanted - granted)
+                askHealth(PhoneCollector.wanted(this) - granted)
             needsUsage -> openUsageAccess()
         }
     }
@@ -159,7 +160,7 @@ class MainActivity : Activity() {
     }
 
     private fun healthAnswered() {
-        if (!PhoneCollector.granted(this).containsAll(PhoneCollector.healthNeeded)) openHealthSettings()
+        if (!PhoneCollector.granted(this).containsAll(PhoneCollector.needed(this))) openHealthSettings()
         PhoneCollector.collect(this, true) { tellPage() }
     }
 

@@ -9,12 +9,14 @@ const (
 	Carbs   = "carbs"
 	Fiber   = "fiber"
 	Sugar   = "sugar"
+	Alcohol = "alcohol"
 
 	AddedSugar = "added_sugar"
 
 	kcalPerProtein = 4.0
 	kcalPerFat     = 9.0
 	kcalPerCarbs   = 4.0
+	kcalPerAlcohol = 7.0
 	atwaterShare   = 0.2
 	atwaterLeast   = 20.0
 	roundTo        = 1000.0
@@ -47,7 +49,7 @@ func (n Nutrients) Add(other Nutrients) {
 func (n Nutrients) Known() bool { return n[Kcal] > 0 }
 
 func (n Nutrients) AtwaterKcal() float64 {
-	return kcalPerProtein*n[Protein] + kcalPerFat*n[Fat] + kcalPerCarbs*n[Carbs]
+	return kcalPerProtein*n[Protein] + kcalPerFat*n[Fat] + kcalPerCarbs*n[Carbs] + kcalPerAlcohol*n[Alcohol]
 }
 
 func (n Nutrients) EnergyConsistent() bool {

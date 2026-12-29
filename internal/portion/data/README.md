@@ -14,7 +14,7 @@ Tab-separated tables embedded into the `portion` package. Every row of every tab
 
 `canteen.tsv`: dishes of public canteens with a usual portion and the composition of 100 g. Every number is a median over published menus: first per document, then over documents, so one school with a long menu does not outweigh the others. The source column says how many menu lines and documents stand behind a row and lists them.
 
-`cafe.tsv`: drinks, pastry, snacks and fast food as cafes sell them, from nutrition sheets printed by chains, menus with printed composition, FNDDS foods and, for a part of the rows, product pages of Open Food Facts. The unit column says what the weight belongs to: a portion, a cup, a piece, a slice, a spoon or a pack. Brand names are not kept: a named brand is looked up on the web by `internal/agent/brand`.
+`cafe.tsv`: drinks, pastry, snacks and fast food as cafes sell them, from nutrition sheets printed by chains, menus with printed composition, FNDDS foods and, for a part of the rows, product pages of Open Food Facts. The unit column says what the weight belongs to: a portion, a cup, a piece, a slice, a spoon or a pack. The alcohol column is grams of pure ethanol per 100 g and is filled only for alcoholic drinks. Brand names are not kept: a named brand is looked up on the web by `internal/agent/brand`.
 
 `ordinary.txt`: words of ordinary food and of talk about food. It carries no numbers. A word that is neither here nor in a name of any table may be a brand; a name made only of these words is never looked up on the web.
 

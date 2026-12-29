@@ -16,7 +16,7 @@ dairy	Молочные продукты	Dairy	11,12,13	0.40	3.62	no
 cheese	Сыр	Cheese	14	0.82	3.93	no
 oils	Масла и жиры	Oils and fats	81,82	3.46	8.85	yes
 sweets	Сладости и десерты	Sweets and desserts	53,91,13	1.24	5.26	yes
-drinks	Напитки	Drinks	92,93,94,64,11	0.01	3.02	no
+drinks	Напитки	Drinks	92,93,94,64,11	0.01	3.71	no
 sauces	Соусы	Sauces	83,744	0.26	4.77	yes
 ready_dishes	Готовые блюда	Ready dishes	27,28,58,59,77,75	0.35	2.97	no
 other	Прочее	Other		0.00	9.00	no

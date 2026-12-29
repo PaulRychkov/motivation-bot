@@ -60,6 +60,7 @@ var argLabels = map[string]string{
 	"extra_water":            "Лишняя вода, кг",
 	"fat":                    "Жиры",
 	"fiber":                  "Клетчатка",
+	"alcohol":                "Спирт",
 	"focus_minutes":          "Фокус, мин",
 	"free_ping_daily_budget": "Пингов в день",
 	"turn_off":               "Не присылать",

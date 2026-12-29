@@ -16,6 +16,7 @@ type BrandFood struct {
 	Fat        float64                     `gorm:"not null" json:"fat"`
 	Carbs      float64                     `gorm:"not null" json:"carbs"`
 	Fiber      float64                     `gorm:"not null" json:"fiber"`
+	Alcohol    float64                     `gorm:"not null" json:"alcohol"`
 	PackGrams  float64                     `gorm:"not null" json:"pack_grams"`
 	PieceGrams float64                     `gorm:"not null" json:"piece_grams"`
 	Pieces     int                         `gorm:"not null" json:"pieces"`

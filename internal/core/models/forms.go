@@ -74,6 +74,7 @@ type Appraisal struct {
 	Fat     float64  `json:"fat"`
 	Carbs   float64  `json:"carbs"`
 	Fiber   float64  `json:"fiber,omitempty"`
+	Alcohol float64  `json:"alcohol,omitempty"`
 	Why     string   `json:"why,omitempty"`
 	Source  string   `json:"source,omitempty"`
 	Weighed bool     `json:"weighed,omitempty"`

@@ -150,11 +150,14 @@ func (s *Service) dialogSources(chatID int64, at hours, heard ...string) []tools
 	}
 	var resolve tools.TaskRef
 	if s.TasksBase != "" {
-		var spoken []tools.TaskOption
+		var options []tools.TaskOption
 		if len(heard) > 0 {
-			spoken = append(spoken, tools.Heard(heard...))
+			options = append(options, tools.Heard(heard...))
 		}
-		sources = append(sources, tools.NewTasksTools(s.TasksBase, at.today, spoken...), tools.NewWellness(s.TasksBase, at.now, at.today).Tools())
+		if s.PomodoroBase != "" {
+			options = append(options, tools.Pomodoros(s.PomodoroBase))
+		}
+		sources = append(sources, tools.NewTasksTools(s.TasksBase, at.today, options...), tools.NewWellness(s.TasksBase, at.now, at.today).Tools())
 		resolve = tools.TaskResolver(s.TasksBase, at.today)
 	}
 	if s.Knowledge != nil {

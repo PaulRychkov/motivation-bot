@@ -71,7 +71,7 @@ func NewTasksTools(base string, now Clock, options ...TaskOption) *Static {
 		})
 
 	s.Add("tasks_find",
-		"Найти задачи-правила по части названия (пусто — все активные): id, время или объём, повторение, тема, приоритет.",
+		"Найти задачи-правила по части названия (пусто — все активные): id, время или объём, повторение, тема, приоритет. С query ещё last_worked — когда этим делом занимались в последний раз и сколько дней назад (помидоры и прогресс за всю историю): на «когда последний раз» и «сколько дней не двигается», и чтобы перепроверить такое число, хватает этого вызова.",
 		obj(map[string]any{
 			"query":            prop("string", "часть названия"),
 			"include_inactive": prop("boolean", "показать и выключенные"),
@@ -94,6 +94,7 @@ func NewTasksTools(base string, now Clock, options ...TaskOption) *Static {
 			if err != nil {
 				return "", err
 			}
+			var found []rule
 			for _, task := range originals(all) {
 				if !task.IsActive && !in.IncludeInactive {
 					continue
@@ -101,12 +102,19 @@ func NewTasksTools(base string, now Clock, options ...TaskOption) *Static {
 				if q != "" && !strings.Contains(strings.ToLower(task.Title), q) {
 					continue
 				}
+				found = append(found, task)
+			}
+			worked := map[string]string{}
+			if q != "" {
+				if worked, err = t.lastWorked(ctx, all, found); err != nil {
+					return "", err
+				}
+			}
+			for _, task := range found[:min(len(found), 40)] {
 				v := task.view()
 				v.DayChanges = dayChangesSince(all, task.ID, today)
+				v.LastWorked = worked[task.ID]
 				out = append(out, v)
-			}
-			if len(out) > 40 {
-				out = out[:40]
 			}
 			return MustJSON(out), nil
 		})
@@ -296,9 +304,10 @@ type taskArgs struct {
 }
 
 type tasksAPI struct {
-	c    *restClient
-	now  Clock
-	said *string
+	c        *restClient
+	pomodoro *restClient
+	now      Clock
+	said     *string
 }
 
 func (t *tasksAPI) today() time.Time {
@@ -704,6 +713,7 @@ type ruleView struct {
 	Topic         string   `json:"topic,omitempty"`
 	Active        bool     `json:"active"`
 	DayChanges    []string `json:"day_changes,omitempty"`
+	LastWorked    string   `json:"last_worked,omitempty"`
 }
 
 func timeRange(start, duration *int) string {

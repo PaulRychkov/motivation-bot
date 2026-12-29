@@ -66,17 +66,18 @@ type ProductLabel struct {
 }
 
 type Appraisal struct {
-	Grams   float64 `json:"grams"`
-	Low     float64 `json:"low,omitempty"`
-	High    float64 `json:"high,omitempty"`
-	Kcal    float64 `json:"kcal"`
-	Protein float64 `json:"protein"`
-	Fat     float64 `json:"fat"`
-	Carbs   float64 `json:"carbs"`
-	Fiber   float64 `json:"fiber,omitempty"`
-	Why     string  `json:"why,omitempty"`
-	Source  string  `json:"source,omitempty"`
-	Weighed bool    `json:"weighed,omitempty"`
+	Grams   float64  `json:"grams"`
+	Low     float64  `json:"low,omitempty"`
+	High    float64  `json:"high,omitempty"`
+	Kcal    float64  `json:"kcal"`
+	Protein float64  `json:"protein"`
+	Fat     float64  `json:"fat"`
+	Carbs   float64  `json:"carbs"`
+	Fiber   float64  `json:"fiber,omitempty"`
+	Why     string   `json:"why,omitempty"`
+	Source  string   `json:"source,omitempty"`
+	Weighed bool     `json:"weighed,omitempty"`
+	Named   []string `json:"named,omitempty"`
 }
 
 type MealItem struct {

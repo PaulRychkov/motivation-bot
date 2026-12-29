@@ -210,14 +210,18 @@ func (s Scope) changedRows(lines []models.MealLine, in mealEdit) ([]foodRow, err
 		}
 		switch {
 		case changed:
+			row.exact = s.named(c.foodArgs)
 			if c.Name != "" && !sameText(c.Name, l.Name) {
 				c.Name = portion.WithoutUnsaid(c.Name, s.saidWith(lines))
 			}
 			if err := row.change(l, s.weighedChange(l, c)); err != nil {
 				return nil, err
 			}
-		case in.Recheck || in.Direction != "":
+		case in.Direction != "":
 			row.review(l, "")
+		case in.Recheck:
+			row.review(l, "")
+			row.carry(l)
 		}
 		rows = append(rows, row)
 	}
@@ -275,12 +279,17 @@ func (r *foodRow) change(l models.MealLine, c rowChange) error {
 		return err
 	}
 	was := r.item.Appraisal
+	samePortion := !other && c.Grams == 0 && c.Amount == "" && r.recipe == nil && want == ""
+	if samePortion {
+		r.carry(l)
+	}
 	switch {
-	case c.Recheck || want != "" || c.Protein > 0 || was == nil || other && r.recipe == nil:
+	case c.Recheck || want != "" || was == nil || other && r.recipe == nil:
 		r.review(l, want)
+		weight := r.told.Grams
 		r.told = c.stated()
-		if c.Protein > 0 {
-			r.told.Nutrient = portion.StatedNutrient{Key: portion.Protein, Grams: c.Protein, Word: proteinWord}
+		if samePortion {
+			r.told.Grams = weight
 		}
 		if another && want == "" {
 			r.was = nil
@@ -294,6 +303,7 @@ func (r *foodRow) change(l models.MealLine, c rowChange) error {
 		r.review(l, "")
 		r.told = appraise.Told{}
 	}
+	r.told.Named = nutrientsOf(r.exact)
 	return nil
 }
 
@@ -308,7 +318,7 @@ func renumbered(was models.Appraisal, recipe *models.Appraisal, c rowChange) mod
 	if from := strings.TrimSpace(c.From); from != "" {
 		out.Why = from
 	}
-	if c.Kcal > 0 {
+	if c.Kcal > 0 && c.Protein == 0 && c.Fat == 0 && c.Carbs == 0 {
 		k := c.Kcal / (out.Grams * out.Kcal / 100)
 		if out.Weighed || out.Source == "" && recipe == nil && k > recipeLeast && k < recipeMost {
 			return energised(out, c.Kcal*100/out.Grams)
@@ -330,7 +340,7 @@ func reach(rows []foodRow, total float64) error {
 	fixed, free := 0.0, 0.0
 	for _, r := range rows {
 		kcal := r.item.Appraisal.Grams * r.item.Appraisal.Kcal / 100
-		if r.item.Appraisal.Weighed {
+		if r.fixedKcal() {
 			fixed += kcal
 		} else {
 			free += kcal
@@ -341,7 +351,7 @@ func reach(rows []foodRow, total float64) error {
 	}
 	k := (total - fixed) / free
 	for i, r := range rows {
-		if r.item.Appraisal.Weighed {
+		if r.fixedKcal() {
 			continue
 		}
 		out := *r.item.Appraisal

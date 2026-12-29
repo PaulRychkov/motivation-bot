@@ -38,6 +38,8 @@ type foodArgs struct {
 	Grams   float64   `json:"grams"`
 	Kcal    float64   `json:"kcal"`
 	Protein float64   `json:"protein"`
+	Fat     float64   `json:"fat"`
+	Carbs   float64   `json:"carbs"`
 	Per100  nutrition `json:"per_100"`
 	From    string    `json:"from"`
 	Brand   string    `json:"brand"`
@@ -62,7 +64,9 @@ func foodProps() map[string]any {
 		"amount":  prop("string", "его слова о количестве этой еды, дословно: «2 маленьких», «половина пачки»; не говорил — пусто"),
 		"grams":   prop("number", "вес порции в граммах (у напитка мл), только если он известен: Павел назвал его, он напечатан на съеденной упаковке или прямо считается из его слов и упаковки («1/6 от 380 г» — 63). Прикидка на глаз сюда не идёт, оставь пустым: порцию оценит инструмент"),
 		"kcal":    prop("number", "калории всей этой порции, только если Павел сам их назвал"),
-		"protein": prop("number", "граммы белка в порции, только если Павел сам их назвал"),
+		"protein": prop("number", "граммы белка в порции, только если Павел сам их назвал: так и запишутся"),
+		"fat":     prop("number", "то же для жиров"),
+		"carbs":   prop("number", "то же для углеводов"),
 		"per_100": obj(map[string]any{
 			"kcal": prop("number", ""), "protein": prop("number", ""), "fat": prop("number", ""), "carbs": prop("number", ""), "fiber": prop("number", ""),
 		}),

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"reflect"
 	"testing"
 	"time"
 
@@ -80,7 +81,7 @@ func TestADraftKnowsHowADishWasMeasuredBefore(t *testing.T) {
 		t.Errorf("the line only repeats what was told: %+v", porridge)
 	}
 	recorded := *appraisedItem("Гречка", "тарелка", 230).Appraisal
-	if got := porridge.Known; got == nil || got.Date != lunch.Date || got.Said != "тарелка" || got.Grams != 230 || got.Kcal != 230 || got.Weighed || got.Judged || got.Appraisal == nil || *got.Appraisal != recorded {
+	if got := porridge.Known; got == nil || got.Date != lunch.Date || got.Said != "тарелка" || got.Grams != 230 || got.Kcal != 230 || got.Weighed || got.Judged || got.Appraisal == nil || !reflect.DeepEqual(*got.Appraisal, recorded) {
 		t.Errorf("the appraised porridge is known as %+v", got)
 	}
 	if got := draft.Lines[1].Known; got != nil {

@@ -99,8 +99,10 @@ func (t Told) faults(p Portion) []string {
 	if t.Kcal > 0 && (p.total() < t.Kcal*statedKcalLow || p.total() > t.Kcal*statedKcalHigh) {
 		add("он сам назвал %.0f ккал, а в строке %.0f", t.Kcal, p.total())
 	}
-	if got := p.of(t.Nutrient.Key) * p.Grams / 100; t.Nutrient.Grams > 0 && apart(got, t.Nutrient.Grams, nutrientApart) {
-		add("он сам назвал %.0f г %s, а в строке %.0f", t.Nutrient.Grams, t.Nutrient.Word, got)
+	for _, n := range t.Named {
+		if got := p.of(n.Key) * p.Grams / 100; n.Grams <= p.Grams && apart(got, n.Grams, nutrientApart) {
+			add("он сам назвал %.0f г %s, а в строке %.0f", n.Grams, n.Word, got)
+		}
 	}
 	return out
 }
@@ -158,7 +160,7 @@ func (a answered) settled(r Row) Portion {
 	if r.Recipe != nil {
 		p = p.cooked(*r.Recipe)
 	}
-	p = r.Told.kept(p)
+	p = r.Told.kept(p, r.weighedByNutrient())
 	if r.Low > 0 && r.High > 0 && !p.Weighed {
 		p.Grams = min(r.High, max(r.Low, p.Grams))
 		p.Low, p.High = r.Low, r.High
@@ -176,18 +178,19 @@ func shifted(want Direction) float64 {
 	return 1 + movedByCode
 }
 
-func (t Told) kept(p Portion) Portion {
+func (t Told) kept(p Portion, byNutrient bool) Portion {
 	if t.Kcal100 > 0 && apart(p.Kcal, t.Kcal100, productApart) {
 		p = p.energised(t.Kcal100)
 	}
-	inside := p.of(t.Nutrient.Key)
 	switch {
 	case t.Grams > 0:
 		p.Grams, p.Weighed = t.Grams, true
 	case t.ML > 0:
 		p.Grams, p.Weighed = t.Poured, true
-	case t.Nutrient.Grams > 0 && inside > 0:
-		p = p.weighing(t.Nutrient.Grams / inside * 100)
+	case byNutrient && len(t.Named) > 0:
+		if inside := p.of(t.Named[0].Key); inside > 0 {
+			p = p.weighing(t.Named[0].Grams / inside * 100)
+		}
 	}
 	if t.Kcal > 0 && (p.total() < t.Kcal*statedKcalLow || p.total() > t.Kcal*statedKcalHigh) {
 		p = p.reaching(t.Kcal)

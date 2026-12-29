@@ -20,7 +20,6 @@ import (
 
 const (
 	brandLookupTimeout = 90 * time.Second
-	proteinWord        = "белка"
 	thousand           = 1000
 	derivedSpread      = 0.15
 	sameRecipe         = "состав как в записи %s"
@@ -39,6 +38,7 @@ type foodRow struct {
 	want    appraise.Direction
 	settled bool
 	derived bool
+	exact   map[string]float64
 }
 
 func sourcePage(from string) string {
@@ -70,12 +70,16 @@ func (a foodArgs) stated() appraise.Told {
 }
 
 func (s Scope) heard(figure float64) bool {
-	said := strings.Join([]string{s.Asked, s.Earlier, s.Said}, "\n")
+	said := s.hisWords()
 	if s.Recognized != nil {
 		said += "\n" + s.Recognized()
 	}
-	named := printed.Of(said)
-	return named.Has(figure) || named.Has(figure/thousand)
+	written := printed.Of(said)
+	if written.Has(figure) || written.Has(figure/thousand) {
+		return true
+	}
+	tables, err := portion.DefaultTables()
+	return err == nil && slices.Contains(tables.Numbers(said), figure)
 }
 
 func (s Scope) hisWords() string {
@@ -111,7 +115,7 @@ func (s Scope) newRow(a foodArgs) (foodRow, error) {
 	if name == "" {
 		return foodRow{}, errors.New("у каждой еды нужен name")
 	}
-	if a.Grams < 0 || a.Kcal < 0 || a.Protein < 0 {
+	if a.Grams < 0 || a.Kcal < 0 || a.Protein < 0 || a.Fat < 0 || a.Carbs < 0 {
 		return foodRow{}, fmt.Errorf("%s: числа не бывают отрицательными", name)
 	}
 	row := foodRow{
@@ -121,9 +125,8 @@ func (s Scope) newRow(a foodArgs) (foodRow, error) {
 	if told, found := s.measured(name, row.item.Amount); found && a.Grams == 0 {
 		row.told.Grams, row.told.ML, row.told.Poured = told.Grams, told.ML, told.Poured
 	}
-	if a.Protein > 0 {
-		row.told.Nutrient = portion.StatedNutrient{Key: portion.Protein, Grams: a.Protein, Word: proteinWord}
-	}
+	row.exact = s.named(a)
+	row.told.Named = nutrientsOf(row.exact)
 	var err error
 	if row.recipe, err = a.composition(); err != nil {
 		return row, err
@@ -152,6 +155,7 @@ func (r *foodRow) sheetRow() appraise.Row {
 		Facts: facts(labelFact(r.item.Label, r.item.Per100), knownFact(r.known), r.referenceFact()),
 	}
 	out.Web = r.recipe == nil && r.item.Label.Source == "" && r.known == nil && r.item.Brand != ""
+	out.Packed = r.item.Label.Pack > 0 || r.item.Label.Piece > 0
 	return out
 }
 
@@ -172,7 +176,7 @@ func (r *foodRow) referenceFact() string {
 
 func (r *foodRow) recall() bool {
 	known := r.known
-	if r.was != nil || r.recipe != nil || known == nil || known.Appraisal == nil || !sameNotes(r.item.Flags, known.Flags) ||
+	if r.was != nil || r.recipe != nil || known == nil || known.Appraisal == nil || !sameNotes(r.item.Flags, known.Flags) || outsidePhysics(*known.Appraisal) ||
 		r.item.Label.Source != "" && !samePage(r.item.Label, known.Label) {
 		return false
 	}
@@ -202,20 +206,19 @@ func (s Scope) measure(ctx context.Context, rows []foodRow, want appraise.Direct
 		asked = append(asked, i)
 		sheet.Rows = append(sheet.Rows, rows[i].sheetRow())
 	}
-	if len(asked) == 0 {
-		return notes, nil
-	}
-	portions, err := s.Appraise(ctx, sheet)
-	if err != nil {
-		return nil, fmt.Errorf(notMeasured, err)
-	}
-	for k, i := range asked {
-		if portions[k].Plain != "" && rows[i].item.Label.Source == "" {
-			rows[i].item.Generic = portions[k].Plain
+	if len(asked) > 0 {
+		portions, err := s.Appraise(ctx, sheet)
+		if err != nil {
+			return nil, fmt.Errorf(notMeasured, err)
 		}
-		rows[i].settle(portions[k].Appraisal)
+		for k, i := range asked {
+			if portions[k].Plain != "" && rows[i].item.Label.Source == "" {
+				rows[i].item.Generic = portions[k].Plain
+			}
+			rows[i].settle(portions[k].Appraisal)
+		}
 	}
-	return notes, nil
+	return append(notes, keepNamed(rows)...), nil
 }
 
 func (s Scope) findPages(ctx context.Context, rows []foodRow) []string {

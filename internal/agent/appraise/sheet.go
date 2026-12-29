@@ -18,18 +18,17 @@ const (
 var directionWords = map[Direction]string{Lower: "должно стать меньше", Higher: "должно стать больше"}
 
 type Told struct {
-	Grams    float64
-	ML       float64
-	Poured   float64
-	Kcal     float64
-	Kcal100  float64
-	Nutrient portion.StatedNutrient
-	From     string
+	Grams   float64
+	ML      float64
+	Poured  float64
+	Kcal    float64
+	Kcal100 float64
+	Named   []portion.StatedNutrient
+	From    string
 }
 
-func ToldIn(tables *portion.Tables, line portion.Line) Told {
-	a, poured := tables.AmountOf(line)
-	return Told{Grams: a.Grams, ML: a.ML, Poured: poured, Kcal: a.Kcal, Kcal100: a.Kcal100, Nutrient: a.Nutrient}
+func (t Told) silent() bool {
+	return t.Grams == 0 && t.ML == 0 && t.Poured == 0 && t.Kcal == 0 && t.Kcal100 == 0 && len(t.Named) == 0 && t.From == ""
 }
 
 func (t Told) Weight() float64 {
@@ -46,17 +45,18 @@ type Before struct {
 }
 
 type Row struct {
-	Name  string
-	Said  string
-	Brand string
-	Flags []string
-	Facts []string
-	Told  Told
-	Low   float64
-	High  float64
-	Web   bool
-	Was   *Before
-	Want  Direction
+	Name   string
+	Said   string
+	Brand  string
+	Flags  []string
+	Facts  []string
+	Told   Told
+	Packed bool
+	Low    float64
+	High   float64
+	Web    bool
+	Was    *Before
+	Want   Direction
 
 	Recipe *models.Appraisal
 }
@@ -65,12 +65,14 @@ func (r Row) Recalled(known models.Appraisal, sameWords bool) (models.Appraisal,
 	if r.Low > 0 || r.Told.Kcal > 0 || r.Told.Kcal100 > 0 {
 		return known, false
 	}
-	if r.Told == (Told{}) {
+	if r.Told.silent() {
 		return known, sameWords
 	}
-	p := r.Told.kept(Portion{Appraisal: known})
-	return p.Appraisal, p.Weighed || p.of(r.Told.Nutrient.Key) > 0
+	p := r.Told.kept(Portion{Appraisal: known}, r.weighedByNutrient())
+	return p.Appraisal, p.Weighed || r.weighedByNutrient() && len(r.Told.Named) > 0 && p.of(r.Told.Named[0].Key) > 0
 }
+
+func (r Row) weighedByNutrient() bool { return r.Was == nil && !r.Packed }
 
 type Sheet struct {
 	Earlier string
@@ -150,8 +152,8 @@ func (t Told) text() []string {
 	case t.ML > 0:
 		out = append(out, fmt.Sprintf("он назвал объём: %.0f мл, это %.0f г", t.ML, t.Poured))
 	}
-	if t.Nutrient.Grams > 0 {
-		out = append(out, fmt.Sprintf("он назвал %.0f г %s", t.Nutrient.Grams, t.Nutrient.Word))
+	for _, n := range t.Named {
+		out = append(out, fmt.Sprintf("он назвал %.0f г %s", n.Grams, n.Word))
 	}
 	return out
 }

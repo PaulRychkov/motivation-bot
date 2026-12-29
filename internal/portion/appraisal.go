@@ -22,17 +22,18 @@ var (
 )
 
 type Appraisal struct {
-	Grams   float64 `json:"grams"`
-	Low     float64 `json:"low,omitempty"`
-	High    float64 `json:"high,omitempty"`
-	Kcal    float64 `json:"kcal"`
-	Protein float64 `json:"protein"`
-	Fat     float64 `json:"fat"`
-	Carbs   float64 `json:"carbs"`
-	Fiber   float64 `json:"fiber,omitempty"`
-	Why     string  `json:"why,omitempty"`
-	Source  string  `json:"source,omitempty"`
-	Weighed bool    `json:"weighed,omitempty"`
+	Grams   float64  `json:"grams"`
+	Low     float64  `json:"low,omitempty"`
+	High    float64  `json:"high,omitempty"`
+	Kcal    float64  `json:"kcal"`
+	Protein float64  `json:"protein"`
+	Fat     float64  `json:"fat"`
+	Carbs   float64  `json:"carbs"`
+	Fiber   float64  `json:"fiber,omitempty"`
+	Why     string   `json:"why,omitempty"`
+	Source  string   `json:"source,omitempty"`
+	Weighed bool     `json:"weighed,omitempty"`
+	Named   []string `json:"named,omitempty"`
 }
 
 func (a *Appraisal) usable() bool { return a != nil && a.Grams > 0 }
@@ -109,5 +110,7 @@ func (i *Item) appraise(a Appraisal) {
 		i.Origin = originAppraised + source
 	}
 }
+
+func (i Item) namedByHim() bool { return i.Appraised() && len(i.Told.Appraisal.Named) > 0 }
 
 func (i Item) Appraised() bool { return i.Told != nil && i.Told.Appraisal.usable() }

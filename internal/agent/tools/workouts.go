@@ -219,7 +219,14 @@ func (s Scope) saveWorkout(ctx context.Context, in workoutArgs) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	return copied + savedWorkoutText(saved, told), nil
+	return copied + savedWorkoutText(saved, told) + s.sportStanding(ctx), nil
+}
+
+func (s Scope) sportStanding(ctx context.Context) string {
+	if s.Tasks == "" {
+		return ""
+	}
+	return NewWellness(s.Tasks, s.Now, s.today).standing(ctx)
 }
 
 func setsOrigin(after models.WorkoutState, told models.WorkoutTold) string {
@@ -356,22 +363,28 @@ func setText(s tasksclient.Set) string {
 	return text + setKindWords[s.Kind]
 }
 
+func setRuns(sets []tasksclient.Set) []string {
+	var out []string
+	for i := 0; i < len(sets); {
+		same := i
+		for same < len(sets) && sets[same] == sets[i] {
+			same++
+		}
+		text := setText(sets[i])
+		if same-i > 1 {
+			text = texts.Count(same-i, "раз", "раза", "раз") + " по " + text
+		}
+		out, i = append(out, text), same
+	}
+	return out
+}
+
 func exerciseText(e tasksclient.DoneExercise) string {
 	var parts []string
 	if e.Sets > 0 {
 		parts = append(parts, setsWord(e.Sets))
 	}
-	for i := 0; i < len(e.BySet); {
-		same := i
-		for same < len(e.BySet) && e.BySet[same] == e.BySet[i] {
-			same++
-		}
-		text := setText(e.BySet[i])
-		if same-i > 1 {
-			text = texts.Count(same-i, "раз", "раза", "раз") + " по " + text
-		}
-		parts, i = append(parts, text), same
-	}
+	parts = append(parts, setRuns(e.BySet)...)
 	if len(e.BySet) == 0 && (e.Weight > 0 || e.Reps > 0) {
 		parts = append(parts, setText(tasksclient.Set{Weight: e.Weight, Reps: e.Reps}))
 	}
@@ -427,7 +440,7 @@ func (s Scope) addMoveWorkout(to *Static) {
 			if moved.Left != nil {
 				out += "На прежнем дне осталось измеренное браслетом: " + WorkoutText(*moved.Left)
 			}
-			return out, nil
+			return out + s.sportStanding(ctx), nil
 		})
 }
 

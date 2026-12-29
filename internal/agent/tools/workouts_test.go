@@ -103,3 +103,26 @@ func TestUnnamedSetsAreNotShownAsZero(t *testing.T) {
 		t.Errorf("unknown is shown as none:\n%s", out)
 	}
 }
+
+func TestEveryChangeOfAWorkoutNamesTheLastAndTheNextOne(t *testing.T) {
+	_, tasks := newFake(t, map[string]string{
+		"GET /api/v1/sport/summary": sportAnswer,
+		"GET /api/v1/records/workout": `[{"id":"1a2b3c4d-0000-4000-8000-000000000000","date":"2026-12-12","data":{"title":"Грудь","status":"confirmed","groups":[{"name":"Грудь","sets":6,"exercises":[{"name":"Жим лёжа","sets":2,"by_set":[{"weight":80,"reps":5},{"weight":90,"reps":2}]}]}]}},
+			{"id":"9a8b7c6d-0000-4000-8000-000000000000","date":"2026-12-13","data":{"title":"Отдых","status":"skipped","groups":[]}}]`,
+		"DELETE /api/v1/records/workout/1a2b3c4d-0000-4000-8000-000000000000": ``,
+	})
+	core := httptest.NewServer(&gym{})
+	t.Cleanup(core.Close)
+	now := time.Date(2026, 12, 14, 21, 0, 0, 0, time.FixedZone("UTC+5", 5*3600))
+	clock := func() time.Time { return now }
+	s := NewWorkoutTools(Scope{Core: coreclient.New(core.URL), Tasks: tasks.URL, ChatID: 7, Now: clock, Told: now, Today: "2026-12-14"})
+	want := []string{"последняя тренировка — #1a2b3c4d 12.12 (сб) Грудь [записано]: Грудь 6; Жим лёжа 2 подх. (80 кг × 5, 90 кг × 2)", "Следующая по программе — 15.12 (вт) — Грудь."}
+	for name, args := range map[string]string{"save_workout": `{"date":"вчера","groups":[{"name":"Грудь"}]}`, "move_workout": `{"from":"2026-12-13","to":"2026-12-12"}`} {
+		out, err := do(t, s, name, args)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		contains(t, out, want...)
+	}
+	contains(t, used(t, NewWellness(tasks.URL, clock, clock).Tools(), "delete_record", `{"kind":"workout","record":"#1a2b3c4d"}`), append(want, "Удалено: #1a2b3c4d")...)
+}

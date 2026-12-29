@@ -459,73 +459,127 @@ func (w *Wellness) sportText(ctx context.Context) (string, error) {
 
 var workoutStatuses = map[string]string{"measured": "с браслета, что делал — не записано", "confirmed": "записано", "skipped": "не был"}
 
-func (w *Wellness) workoutLines(ctx context.Context) (string, error) {
+func (w *Wellness) workoutRows(ctx context.Context) ([]tasksclient.Record, error) {
 	var rows []tasksclient.Record
-	if err := w.read(ctx, "/records/workout", url.Values{"limit": {strconv.Itoa(historyWorkouts)}}, &rows); err != nil {
+	err := w.read(ctx, "/records/workout", url.Values{"limit": {strconv.Itoa(historyWorkouts)}}, &rows)
+	return rows, err
+}
+
+func (w *Wellness) workoutLines(ctx context.Context) (string, error) {
+	rows, err := w.workoutRows(ctx)
+	if err != nil {
 		return "", err
 	}
 	if len(rows) == 0 {
 		return "тренировок ещё нет\n", nil
 	}
-	loc := w.now().Location()
 	var b strings.Builder
 	for _, r := range rows {
-		var done struct {
-			tasksclient.Workout
-			Calories     int    `json:"calories"`
-			AvgHeartRate int    `json:"avg_heart_rate"`
-			Note         string `json:"note"`
+		if line := workoutLine(r, w.now().Location()); line != "" {
+			b.WriteString("- " + line + "\n")
 		}
-		if json.Unmarshal(r.Data, &done) != nil {
-			continue
-		}
-		fmt.Fprintf(&b, "- %s %s", shortID(r.ID), dayWords(r.Date))
-		if done.StartedAt != nil {
-			b.WriteString(" " + done.StartedAt.In(loc).Format("15:04"))
-			if done.EndedAt != nil {
-				b.WriteString("–" + done.EndedAt.In(loc).Format("15:04"))
-			}
-		}
-		fmt.Fprintf(&b, " %s [%s]", done.Title, workoutStatuses[done.Status])
-		parts, missed := []string{}, []string{}
-		for _, g := range done.Groups {
-			if g.Skipped {
-				missed = append(missed, g.Name)
-				continue
-			}
-			text := g.Name
-			if g.Sets > 0 {
-				text += " " + strconv.Itoa(g.Sets)
-			}
-			for _, e := range g.Exercises {
-				text += "; " + e.Name
-				if e.Sets > 0 {
-					text += fmt.Sprintf(" %d подх.", e.Sets)
-				}
-				if e.Weight > 0 {
-					text += " " + forms.Figures(e.Weight, e.Reps)
-				}
-			}
-			parts = append(parts, text)
-		}
-		if len(parts) > 0 {
-			b.WriteString(": " + strings.Join(parts, " | "))
-		}
-		if len(missed) > 0 {
-			b.WriteString(". Не делал: " + strings.Join(missed, ", "))
-		}
-		if done.Calories > 0 {
-			fmt.Fprintf(&b, ". %d ккал", done.Calories)
-		}
-		if done.AvgHeartRate > 0 {
-			fmt.Fprintf(&b, ", средний пульс %d", done.AvgHeartRate)
-		}
-		if done.Note != "" {
-			b.WriteString(". " + done.Note)
-		}
-		b.WriteString("\n")
 	}
 	return b.String(), nil
+}
+
+type recordedTraining struct {
+	tasksclient.Workout
+	Calories     int    `json:"calories"`
+	AvgHeartRate int    `json:"avg_heart_rate"`
+	Note         string `json:"note"`
+}
+
+func workoutLine(r tasksclient.Record, loc *time.Location) string {
+	var done recordedTraining
+	if json.Unmarshal(r.Data, &done) != nil {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s %s", shortID(r.ID), dayWords(r.Date))
+	if done.StartedAt != nil {
+		b.WriteString(" " + done.StartedAt.In(loc).Format("15:04"))
+		if done.EndedAt != nil {
+			b.WriteString("–" + done.EndedAt.In(loc).Format("15:04"))
+		}
+	}
+	fmt.Fprintf(&b, " %s [%s]", done.Title, workoutStatuses[done.Status])
+	parts, missed := []string{}, []string{}
+	for _, g := range done.Groups {
+		if g.Skipped {
+			missed = append(missed, g.Name)
+			continue
+		}
+		parts = append(parts, briefGroup(g))
+	}
+	if len(parts) > 0 {
+		b.WriteString(": " + strings.Join(parts, " | "))
+	}
+	if len(missed) > 0 {
+		b.WriteString(". Не делал: " + strings.Join(missed, ", "))
+	}
+	if done.Calories > 0 {
+		fmt.Fprintf(&b, ". %d ккал", done.Calories)
+	}
+	if done.AvgHeartRate > 0 {
+		fmt.Fprintf(&b, ", средний пульс %d", done.AvgHeartRate)
+	}
+	if done.Note != "" {
+		b.WriteString(". " + done.Note)
+	}
+	return b.String()
+}
+
+func briefGroup(g tasksclient.DoneGroup) string {
+	text := g.Name
+	if g.Sets > 0 {
+		text += " " + strconv.Itoa(g.Sets)
+	}
+	for _, e := range g.Exercises {
+		text += "; " + e.Name
+		if e.Sets > 0 {
+			text += fmt.Sprintf(" %d подх.", e.Sets)
+		}
+		switch {
+		case len(e.BySet) > 0:
+			text += " (" + strings.Join(setRuns(e.BySet), ", ") + ")"
+		case e.Weight > 0:
+			text += " " + forms.Figures(e.Weight, e.Reps)
+		}
+	}
+	return text
+}
+
+func (w *Wellness) standing(ctx context.Context) string {
+	var sport sportSummary
+	err := w.read(ctx, "/sport/summary", nil, &sport)
+	var rows []tasksclient.Record
+	if err == nil {
+		rows, err = w.workoutRows(ctx)
+	}
+	if err != nil {
+		return "\nПоследнюю и следующую тренировку пересчитать не вышло: узнай их через sport_overview."
+	}
+	last, next := "записанных нет", "по программе не назначена"
+	if r, ok := lastDone(rows); ok {
+		last = workoutLine(r, w.now().Location())
+	}
+	if sport.Next != nil {
+		next = dayWords(sport.Next.Date) + " — " + sport.Next.Title
+	}
+	return "\nПосле этой правки (прочитанное раньше устарело): последняя тренировка — " + last + "\nСледующая по программе — " + next + "."
+}
+
+func lastDone(rows []tasksclient.Record) (last tasksclient.Record, ok bool) {
+	for _, r := range rows {
+		var w tasksclient.Workout
+		if json.Unmarshal(r.Data, &w) != nil || w.Status == tasksclient.WorkoutSkipped {
+			continue
+		}
+		if !ok || r.Date > last.Date {
+			last, ok = r, true
+		}
+	}
+	return last, ok
 }
 
 var dishOrders = []string{"frequent", "calories", "density", "worst", "best", "protein", "fiber", "salt", "saturated", "sugar"}
@@ -914,7 +968,10 @@ func (w *Wellness) addCommon(s *Static) {
 			if err := w.tasks.DeleteRecord(ctx, in.Kind, r.ID); err != nil {
 				return "", err
 			}
-			return "Удалено: " + shortID(r.ID), nil
+			if in.Kind != tasksclient.RecordWorkout {
+				return "Удалено: " + shortID(r.ID), nil
+			}
+			return "Удалено: " + shortID(r.ID) + w.standing(ctx), nil
 		})
 
 	s.Add("switch_section",

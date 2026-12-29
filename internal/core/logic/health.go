@@ -3,6 +3,7 @@ package logic
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -62,7 +63,11 @@ type HealthSession struct {
 	Source   string        `json:"source"`
 	Exercise string        `json:"exercise,omitempty"`
 	Stages   []HealthStage `json:"stages,omitempty"`
+	Kcal     int           `json:"kcal,omitempty"`
+	AvgBPM   int           `json:"avg_bpm,omitempty"`
+	MaxBPM   int           `json:"max_bpm,omitempty"`
 	Modified int64         `json:"-"`
+	Seen     time.Time     `json:"-"`
 }
 
 type SleepLine struct {
@@ -91,10 +96,14 @@ func IsHealthKind(kind string) bool {
 var HealthKinds = []string{PhoneSleep, PhoneWorkout, PhoneBody}
 
 type healthDetail struct {
-	End        string `json:"end"`
-	RecordID   string `json:"record_id"`
-	ModifiedMs int64  `json:"modified_ms"`
-	Exercise   string `json:"exercise"`
+	End        string  `json:"end"`
+	RecordID   string  `json:"record_id"`
+	ModifiedMs int64   `json:"modified_ms"`
+	Exercise   string  `json:"exercise"`
+	Kcal       float64 `json:"kcal"`
+	AvgBPM     float64 `json:"avg_bpm"`
+	MaxBPM     float64 `json:"max_bpm"`
+	FirstSeen  string  `json:"first_seen"`
 	Stages     []struct {
 		Start string `json:"start"`
 		End   string `json:"end"`
@@ -138,7 +147,11 @@ func HealthSessions(events []models.DeviceEvent) []HealthSession {
 			End:      end.UTC(),
 			Source:   healthSource(ev),
 			Exercise: strings.TrimSpace(d.Exercise),
+			Kcal:     int(math.Round(d.Kcal)),
+			AvgBPM:   int(math.Round(d.AvgBPM)),
+			MaxBPM:   int(math.Round(d.MaxBPM)),
 			Modified: d.ModifiedMs,
+			Seen:     FirstSeen(ev),
 		}
 		for _, st := range d.Stages {
 			from, ferr := time.Parse(time.RFC3339Nano, st.Start)
@@ -149,8 +162,17 @@ func HealthSessions(events []models.DeviceEvent) []HealthSession {
 			s.Stages = append(s.Stages, HealthStage{Start: from.UTC(), End: to.UTC(), Stage: st.Stage})
 		}
 		key := ev.Kind + "|" + id
-		if prev, ok := latest[key]; ok && prev.Modified > s.Modified {
-			continue
+		if prev, ok := latest[key]; ok {
+			if prev.Modified > s.Modified {
+				if s.Seen.Before(prev.Seen) {
+					prev.Seen = s.Seen
+					latest[key] = prev
+				}
+				continue
+			}
+			if prev.Seen.Before(s.Seen) {
+				s.Seen = prev.Seen
+			}
 		}
 		latest[key] = s
 	}
@@ -164,6 +186,41 @@ func HealthSessions(events []models.DeviceEvent) []HealthSession {
 		}
 		return out[i].RecordID < out[j].RecordID
 	})
+	return out
+}
+
+func FirstSeen(ev models.DeviceEvent) time.Time {
+	var d healthDetail
+	if err := json.Unmarshal(ev.Detail, &d); err == nil {
+		if at, err := time.Parse(time.RFC3339Nano, d.FirstSeen); err == nil {
+			return at.UTC()
+		}
+	}
+	return ev.CreatedAt.UTC()
+}
+
+func KeepFirstSeen(ev models.DeviceEvent, at time.Time) models.DeviceEvent {
+	fields := map[string]any{}
+	if at.IsZero() || json.Unmarshal(ev.Detail, &fields) != nil {
+		return ev
+	}
+	fields["first_seen"] = at.UTC().Format(time.RFC3339Nano)
+	if detail, err := json.Marshal(fields); err == nil {
+		ev.Detail = detail
+	}
+	return ev
+}
+
+func ArrivedSince(sessions []HealthSession, since time.Time) []HealthSession {
+	var out []HealthSession
+	for _, s := range sessions {
+		if s.Kind != PhoneSleep && s.Kind != PhoneWorkout {
+			continue
+		}
+		if s.Seen.After(since) || s.End.After(since.Add(phoneClockSkew)) {
+			out = append(out, s)
+		}
+	}
 	return out
 }
 

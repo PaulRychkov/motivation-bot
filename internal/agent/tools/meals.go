@@ -45,6 +45,7 @@ type foodArgs struct {
 	From    string    `json:"from"`
 	Brand   string    `json:"brand"`
 	Cafe    bool      `json:"cafe"`
+	Search  bool      `json:"search"`
 }
 
 type mealArgs struct {
@@ -75,6 +76,7 @@ func foodProps() map[string]any {
 		"from":  prop("string", "откуда grams, kcal и per_100: «сказал сам», «этикетка на фото», адрес страницы. Без чисел — пусто"),
 		"brand": prop("string", "марка, сеть или производитель только этой еды, если он её назвал или она видна на фото: тем же словом, что у него («Хардис», «фереро»). К соседним строкам её не относи. Страница продукта найдётся в интернете"),
 		"cafe":  prop("boolean", "еда из кафе, столовой, пекарни, фастфуда"),
+		"search": prop("boolean", "он сам просит найти этот продукт в интернете: искать заново, даже если уже искали"),
 	}
 }
 

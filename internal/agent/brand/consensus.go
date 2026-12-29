@@ -178,6 +178,7 @@ func foodOf(key string, q Query, g group, at time.Time) models.BrandFood {
 		Key:        key,
 		Brand:      q.Brand,
 		Product:    q.Product,
+		Serving:    q.serving(),
 		Title:      titleOf(q, source),
 		Kcal:       values.Kcal,
 		Protein:    values.Protein,

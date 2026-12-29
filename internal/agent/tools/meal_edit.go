@@ -309,6 +309,7 @@ func (r *foodRow) change(l models.MealLine, c rowChange) error {
 		r.item.Amount = strings.TrimSpace(c.Amount)
 	}
 	r.item.Cafe = r.item.Cafe || c.Cafe
+	r.search = c.Search
 	c.foodArgs.Name = r.item.Name
 	if r.recipe, err = c.composition(); err != nil {
 		return err
@@ -321,7 +322,7 @@ func (r *foodRow) change(l models.MealLine, c rowChange) error {
 		r.carry(l)
 	}
 	switch {
-	case c.Recheck || want != "" || was == nil || other && r.recipe == nil || partial:
+	case c.Recheck || c.Search || want != "" || was == nil || other && r.recipe == nil || partial:
 		r.review(l, want)
 		weight := r.told.Grams
 		r.told = c.stated()

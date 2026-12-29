@@ -29,6 +29,8 @@ const (
 	phraseNoMatch      = -1
 	sizeScaleLeast     = 0.1
 	sizeScaleMost      = 4.0
+	servingSmallest    = 0.5
+	servingLargest     = 2.0
 	contextDelivery    = "diet_delivery"
 	contextHome        = "home"
 	contextCanteen     = "canteen"

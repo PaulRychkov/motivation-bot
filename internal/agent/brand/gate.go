@@ -20,6 +20,9 @@ type Query struct {
 	Place     string
 	Counted   bool
 	Unweighed bool
+	Sizes     []string
+	Resizing  []string
+	Fresh     bool
 }
 
 const (

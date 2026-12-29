@@ -40,6 +40,7 @@ type foodRow struct {
 	was     *appraise.Before
 	want    appraise.Direction
 	settled bool
+	search  bool
 	derived bool
 	exact   map[string]float64
 	part    *appraise.Part
@@ -124,7 +125,7 @@ func (s Scope) newRow(a foodArgs) (foodRow, error) {
 	}
 	row := foodRow{
 		item: models.MealItem{Name: name, English: a.English, Brand: strings.TrimSpace(a.Brand), Amount: strings.TrimSpace(a.Amount), Cafe: a.Cafe},
-		told: a.stated(), derived: a.Grams > 0 && !s.heard(a.Grams),
+		told: a.stated(), derived: a.Grams > 0 && !s.heard(a.Grams), search: a.Search,
 	}
 	if told, found := s.measured(name, row.item.Amount); found && a.Grams == 0 {
 		row.told.Grams, row.told.ML, row.told.Poured = told.Grams, told.ML, told.Poured
@@ -330,10 +331,11 @@ func (s Scope) findPages(ctx context.Context, rows []foodRow) []string {
 	var at []int
 	for i := range rows {
 		r := &rows[i]
-		if r.settled || r.recipe != nil || r.item.Brand == "" || r.item.Label.Source != "" {
+		if r.settled || r.recipe != nil || r.item.Brand == "" || r.item.Label.Source != "" && !r.search {
 			continue
 		}
 		query, sized := s.brandQuery(tables, r.item.Name, r.item.Amount, r.item.Brand)
+		query.Fresh = r.search
 		r.item.Label.Sized = sized
 		queries, at = append(queries, query), append(at, i)
 	}
@@ -383,8 +385,10 @@ func (s Scope) brandQuery(tables *portion.Tables, name, amount, mark string) (br
 	if said == "" {
 		said = mark
 	}
+	sizes, resizing := tables.ServingSizes(name + " " + amount)
 	return brand.Query{
 		Brand: mark, Said: said, Product: strings.Join(append([]string{name}, size...), " "), Message: heard, Place: s.Place,
+		Sizes: sizes, Resizing: resizing,
 		Counted:   countedByPiece(counted),
 		Unweighed: counted.Unweighed(),
 	}, len(size) > 0 || len(tables.SizeNames(name)) > 0

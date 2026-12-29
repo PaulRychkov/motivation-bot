@@ -13,6 +13,7 @@ var argLabels = map[string]string{
 	"row":                    "Строка",
 	"remove":                 "Убрать",
 	"recheck":                "Оценить заново",
+	"search":                 "Искать заново",
 	"per_100":                "Состав на 100 г",
 	"partial":                "Названо не всё",
 	"find":                   "Что найти на странице",

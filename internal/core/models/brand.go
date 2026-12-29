@@ -20,6 +20,8 @@ type BrandFood struct {
 	PackGrams  float64                     `gorm:"not null" json:"pack_grams"`
 	PieceGrams float64                     `gorm:"not null" json:"piece_grams"`
 	Pieces     int                         `gorm:"not null" json:"pieces"`
+	Serving    string                      `gorm:"not null" json:"serving"`
+	Sought     bool                        `gorm:"not null" json:"sought"`
 	Source     string                      `gorm:"not null" json:"source"`
 	Sources    datatypes.JSONSlice[string] `gorm:"not null" json:"sources"`
 	Missing    bool                        `gorm:"not null" json:"missing"`

@@ -80,7 +80,7 @@ func TestFoundRowExpiresAfterHalfAYear(t *testing.T) {
 	}
 }
 
-func TestNothingFoundIsRememberedForADay(t *testing.T) {
+func TestNothingFoundIsRememberedForAWeek(t *testing.T) {
 	w := newWorld(t, answering(replyWith(nil)))
 	q := zorvexQuery()
 	food, ok, err := w.finder.Find(context.Background(), q)
@@ -90,13 +90,13 @@ func TestNothingFoundIsRememberedForADay(t *testing.T) {
 	if row, kept := w.store.row(q.Key()); !kept || !row.Missing {
 		t.Fatalf("the empty result was not remembered: %+v", row)
 	}
-	w.clock.advance(23 * time.Hour)
+	w.clock.advance(6 * 24 * time.Hour)
 	if _, ok, err := w.finder.Find(context.Background(), q); ok || err != nil || w.llm.calls() != 2 {
-		t.Fatalf("within a day: ok=%v err=%v calls=%d", ok, err, w.llm.calls())
+		t.Fatalf("within a week: ok=%v err=%v calls=%d", ok, err, w.llm.calls())
 	}
-	w.clock.advance(2 * time.Hour)
+	w.clock.advance(2 * 24 * time.Hour)
 	if _, ok, err := w.finder.Find(context.Background(), q); ok || err != nil || w.llm.calls() != 4 {
-		t.Fatalf("after a day: ok=%v err=%v calls=%d", ok, err, w.llm.calls())
+		t.Fatalf("after a week: ok=%v err=%v calls=%d", ok, err, w.llm.calls())
 	}
 }
 

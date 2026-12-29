@@ -209,6 +209,24 @@ func (t *Tables) SizeNames(text string) []string {
 	return out
 }
 
+func (t *Tables) ServingSizes(text string) (all, resizing []string) {
+	found := t.ReadSizes(words(text))
+	for i, row := range found.Rows {
+		if row.Kind != sizeScaleKind || row.Factor <= servingSmallest || row.Factor >= servingLargest {
+			continue
+		}
+		for _, word := range strings.Fields(found.Found[i]) {
+			switch {
+			case row.Factor == whole:
+				all = append(all, word)
+			case adjective(word):
+				all, resizing = append(all, word), append(resizing, word)
+			}
+		}
+	}
+	return all, resizing
+}
+
 func mentions(name, ignored string) bool {
 	skip := words(ignored)
 	return slices.ContainsFunc(words(name), func(token string) bool {

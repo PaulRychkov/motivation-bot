@@ -11,7 +11,7 @@ import (
 const pairReachRunes = 30
 
 var (
-	countedPattern = regexp.MustCompile(`(?i)(\d{1,3})[\s\p{Z}]*(шт\p{L}*|pcs|pieces?|mints?|конфет\p{L}*|пластин\p{L}*|дол(?:ек|ьк\p{L}*))(?:[^\p{L}]|$)`)
+	countedPattern = regexp.MustCompile(`(?i)(\d{1,3})[\s\p{Z}]*(шт\p{L}*|pcs|pieces?|mints?|конфет\p{L}*|шоколадк\p{L}*|пластин\p{L}*|дол(?:ек|ьк\p{L}*))(?:[^\p{L}]|$)`)
 	timesPattern   = regexp.MustCompile(`(?i)(?:^|[^\p{L}])[x×х*][\s\p{Z}]*(\d{1,3})(?:[^\d\p{L}.,]|$)`)
 	bracketPattern = regexp.MustCompile(`\([\s\p{Z}]*(\d{1,3})[\s\p{Z}]*\)`)
 	apiecePattern  = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:[x×х*]|по)(?:[^\p{L}]|$)`)
@@ -22,6 +22,8 @@ var (
 	equatedBetween = regexp.MustCompile(`^\.?[\s\p{Z}]*[=/][\s\p{Z}]*$`)
 	openingBefore  = regexp.MustCompile(`\([\s\p{Z}]*$`)
 	closingAfter   = regexp.MustCompile(`^\.?[\s\p{Z}]*\)`)
+	servingBefore  = regexp.MustCompile(`(?i)(?:порци|serving)[^.\d]{0,15}$`)
+	markedBetween  = regexp.MustCompile(`^\.?[\s\p{Z}]*[)\]]?[\s\p{Z}]*[=/:,\-–—]?[\s\p{Z}]*[(\[]?[\s\p{Z}]*$`)
 )
 
 type mention struct {
@@ -89,6 +91,8 @@ func (p pairing) apiece() bool {
 
 func (p pairing) equated(text string) bool {
 	switch {
+	case servingBefore.MatchString(text[:p.first.from]) && markedBetween.MatchString(p.gap):
+		return true
 	case openedBetween.MatchString(p.gap):
 		return closingAfter.MatchString(text[p.second.to:])
 	case closedBetween.MatchString(p.gap):

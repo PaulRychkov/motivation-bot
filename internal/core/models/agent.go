@@ -299,6 +299,16 @@ type JournalEntry struct {
 	Title    string     `json:"title"`
 	Detail   string     `json:"detail,omitempty"`
 	Source   string     `json:"source,omitempty"`
+
+	Sleep *SleepFigures `json:"sleep,omitempty"`
+}
+
+type SleepFigures struct {
+	Asleep int `json:"asleep"`
+	Deep   int `json:"deep"`
+	Light  int `json:"light"`
+	Rem    int `json:"rem"`
+	Awake  int `json:"awake"`
 }
 
 type Journal struct {

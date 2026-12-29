@@ -523,6 +523,10 @@ var specs = map[string]spec{
 			return "данные получены"
 		},
 	},
+	"sleep_overview": {
+		title:   fixed("Смотрю сон по ночам"),
+		summary: func(c call) string { return firstLine(c.out) },
+	},
 	"set_program": {
 		title: about("Сохраняю программу тренировок", "title"),
 		summary: func(c call) string {

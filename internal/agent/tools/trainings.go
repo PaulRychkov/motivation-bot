@@ -97,9 +97,19 @@ func (w *Wellness) trainings(ctx context.Context, from, to time.Time) (trainingL
 }
 
 func (w *Wellness) addBand(ctx context.Context, log trainingLog, from, to time.Time) error {
-	if w.journal == nil {
-		return errors.New("браслет не подключён")
+	entries, err := w.bandEntries(ctx, []string{logic.JournalSleep, logic.JournalWorkout}, from, to)
+	for _, e := range entries {
+		log.addSeen(e, w.now().Location())
 	}
+	return err
+}
+
+func (w *Wellness) bandEntries(ctx context.Context, kinds []string, from, to time.Time) ([]models.JournalEntry, error) {
+	if w.journal == nil {
+		return nil, errors.New("данные браслета не подключены")
+	}
+	var out []models.JournalEntry
+	seen := map[string]bool{}
 	loc := w.now().Location()
 	start := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, loc)
 	end := time.Date(to.Year(), to.Month(), to.Day()+1, 0, 0, 0, 0, loc)
@@ -111,24 +121,25 @@ func (w *Wellness) addBand(ctx context.Context, log trainingLog, from, to time.T
 		if until.After(end) {
 			until = end
 		}
-		journal, err := w.journal(ctx, models.JournalQuery{Kinds: []string{logic.JournalSleep, logic.JournalWorkout}, From: start, To: until})
+		journal, err := w.journal(ctx, models.JournalQuery{Kinds: kinds, From: start, To: until})
 		if err != nil {
-			return err
+			return out, err
 		}
 		if len(journal.Missing) > 0 {
-			return errors.New(strings.Join(journal.Missing, "; "))
+			return out, errors.New(strings.Join(journal.Missing, "; "))
 		}
 		for _, e := range journal.Entries {
-			log.addSeen(e, loc)
+			key := e.Kind + e.Source + e.At.String()
+			if strings.HasPrefix(e.Source, bandSource) && e.End != nil && !seen[key] {
+				seen[key] = true
+				out = append(out, e)
+			}
 		}
 	}
-	return nil
+	return out, nil
 }
 
 func (l trainingLog) addSeen(e models.JournalEntry, loc *time.Location) {
-	if !strings.HasPrefix(e.Source, bandSource) || e.End == nil {
-		return
-	}
 	if e.Kind == logic.JournalSleep {
 		l.day(e.End.In(loc).Format(isoDay)).worn = true
 		return
@@ -250,7 +261,7 @@ func (w *Wellness) livedDay() time.Time {
 	return day
 }
 
-func (w *Wellness) period(from, to string) (time.Time, time.Time, error) {
+func (w *Wellness) period(from, to string, days int) (time.Time, time.Time, error) {
 	end := w.livedDay()
 	if strings.TrimSpace(to) != "" {
 		date, err := parsePastDay(to, w.today())
@@ -259,7 +270,7 @@ func (w *Wellness) period(from, to string) (time.Time, time.Time, error) {
 		}
 		end, _ = time.Parse(isoDay, date)
 	}
-	start := end.AddDate(0, 0, 1-trainingPeriod)
+	start := end.AddDate(0, 0, 1-days)
 	if strings.TrimSpace(from) != "" {
 		date, err := parsePastDay(from, w.today())
 		if err != nil {

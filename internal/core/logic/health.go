@@ -3,6 +3,7 @@ package logic
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -242,7 +243,79 @@ func HealthSessions(events []models.DeviceEvent) []HealthSession {
 		}
 		return out[i].RecordID < out[j].RecordID
 	})
+	return oneSleepPerSpan(out)
+}
+
+func oneSleepPerSpan(sessions []HealthSession) []HealthSession {
+	out := sessions[:0]
+	sleep := -1
+	for _, s := range sessions {
+		switch {
+		case s.Kind != PhoneSleep:
+		case sleep >= 0 && !s.Start.After(out[sleep].End):
+			out[sleep] = joinSleep(out[sleep], s)
+			continue
+		default:
+			sleep = len(out)
+		}
+		out = append(out, s)
+	}
 	return out
+}
+
+func joinSleep(a, b HealthSession) HealthSession {
+	main, other := a, b
+	if phased(b) > phased(a) || phased(b) == phased(a) && b.End.Sub(b.Start) > a.End.Sub(a.Start) {
+		main, other = b, a
+	}
+	main.Stages = append(slices.Clone(main.Stages), uncovered(other.Stages, main.Stages)...)
+	slices.SortFunc(main.Stages, func(x, y HealthStage) int { return x.Start.Compare(y.Start) })
+	if a.Start.Before(b.Start) {
+		main.Start = a.Start
+	} else {
+		main.Start = b.Start
+	}
+	if a.End.After(b.End) {
+		main.End = a.End
+	} else {
+		main.End = b.End
+	}
+	if other.Seen.Before(main.Seen) {
+		main.Seen = other.Seen
+	}
+	main.Modified = max(a.Modified, b.Modified)
+	return main
+}
+
+func phased(s HealthSession) time.Duration {
+	var total time.Duration
+	for _, st := range s.Stages {
+		if st.Stage == "deep" || st.Stage == "rem" || st.Stage == "light" {
+			total += st.End.Sub(st.Start)
+		}
+	}
+	return total
+}
+
+func uncovered(stages, covered []HealthStage) []HealthStage {
+	left := slices.Clone(stages)
+	for _, c := range covered {
+		var next []HealthStage
+		for _, s := range left {
+			if !s.Start.Before(c.End) || !c.Start.Before(s.End) {
+				next = append(next, s)
+				continue
+			}
+			if s.Start.Before(c.Start) {
+				next = append(next, HealthStage{Start: s.Start, End: c.Start, Stage: s.Stage})
+			}
+			if c.End.Before(s.End) {
+				next = append(next, HealthStage{Start: c.End, End: s.End, Stage: s.Stage})
+			}
+		}
+		left = next
+	}
+	return left
 }
 
 func FirstSeen(ev models.DeviceEvent) time.Time {

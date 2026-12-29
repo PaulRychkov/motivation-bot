@@ -33,7 +33,7 @@ var readable = []string{
 	"body_overview", "food_search", "get_day_report", "get_effectiveness_stats", "get_journal", "get_phone_activity",
 	"get_profile", "health_knowledge", "list_goals", "list_pending_interventions", "list_recent_interventions", "meals_of_day",
 	"nutrition_overview", "pomodoro_activity", "pomodoro_get_settings", "pomodoro_sessions", "pomodoro_status",
-	"read_chat", "sport_overview", "study_overview", "tasks_find", "tasks_list_day",
+	"read_chat", "sport_overview", "sleep_overview", "study_overview", "tasks_find", "tasks_list_day",
 }
 
 type Config struct {

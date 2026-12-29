@@ -127,6 +127,7 @@ func healthEntry(s HealthSession) models.JournalEntry {
 	}
 	line := sleepLine(s, time.UTC)
 	e.Kind, e.Title = JournalSleep, "Сон"
+	e.Sleep = &models.SleepFigures{Asleep: line.Minutes, Deep: line.DeepMinutes, Light: line.LightMinutes, Rem: line.RemMinutes, Awake: line.AwakeMinutes}
 	e.Detail = "спал " + MinutesWords(line.Minutes)
 	if len(s.Stages) > 0 {
 		e.Detail += fmt.Sprintf(": глубокий %d мин, лёгкий %d мин, быстрый %d мин, без сна %d мин",

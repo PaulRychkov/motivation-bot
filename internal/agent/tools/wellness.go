@@ -326,6 +326,7 @@ func macros(total map[string]float64) string {
 func (w *Wellness) Tools() *Static {
 	s := NewStatic()
 	w.addSport(s)
+	w.addSleep(s)
 	w.addNutrition(s)
 	w.addMealsOfDay(s)
 	w.addBody(s)
@@ -346,7 +347,7 @@ func (w *Wellness) addSport(s *Static) {
 			if err := decodeArgs(args, &in); err != nil {
 				return "", err
 			}
-			from, to, err := w.period(in.From, in.To)
+			from, to, err := w.period(in.From, in.To, trainingPeriod)
 			if err != nil {
 				return "", err
 			}
@@ -402,7 +403,7 @@ func (w *Wellness) addSport(s *Static) {
 			}}); err != nil {
 				return "", err
 			}
-			from, to, err := w.period("", "")
+			from, to, err := w.period("", "", trainingPeriod)
 			if err != nil {
 				return "", err
 			}
@@ -811,6 +812,7 @@ func (w *Wellness) addBody(s *Static) {
 			if len(lacks) > 0 {
 				b.WriteString("Неизвестно: " + strings.Join(lacks, ", ") + ".\n")
 			}
+			b.WriteString(w.sleepBrief(ctx))
 			return b.String(), nil
 		})
 

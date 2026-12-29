@@ -74,3 +74,8 @@ func sharedStart(words, known []string) bool {
 		return len(head) >= rootLeast && slices.ContainsFunc(known, func(other string) bool { return strings.HasPrefix(other, string(head[:rootLeast])) })
 	})
 }
+
+func (t *Tables) PieceWeight(name, brand string, unit Unit) (float64, bool) {
+	row, score := t.pieceOf(t.wordings(name, brand), unit)
+	return row.Grams, score > 0
+}

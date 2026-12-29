@@ -54,6 +54,7 @@ type Row struct {
 	Facts  []string
 	Told   Told
 	Packed bool
+	Most   float64
 	Low    float64
 	High   float64
 	Web    bool

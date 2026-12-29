@@ -188,13 +188,44 @@ func (r *foodRow) settle(as models.Appraisal) {
 }
 
 func (r *foodRow) sheetRow() appraise.Row {
+	pieceFact, most := r.unprintedPiece()
 	out := appraise.Row{
 		Name: r.item.Name, Said: r.item.Amount, Brand: r.item.Brand, Flags: r.item.Flags, Told: r.told, Recipe: r.recipe, Was: r.was, Want: r.want, Part: r.part,
-		Facts: facts(labelFact(r.item.Label, r.item.Per100), knownFact(r.known), r.referenceFact()),
+		Facts: facts(labelFact(r.item.Label, r.item.Per100), knownFact(r.known), r.referenceFact(), pieceFact), Most: most,
 	}
 	out.Web = r.recipe == nil && r.item.Label.Source == "" && r.known == nil && r.item.Brand != ""
 	out.Packed = r.item.Label.Pack > 0 || r.item.Label.Piece > 0
 	return out
+}
+
+const (
+	noPieceWeight = "веса одной штуки нигде не напечатано: оцени одну обычную штуку такого вида, вес упаковки и порцию из нескольких штук за штуку не принимай"
+	pieceSpread   = 3
+)
+
+func countedByPiece(a portion.Amount) bool {
+	return a.Count > 0 && !a.Bare && a.Unweighed() && a.Unit != portion.UnitPack
+}
+
+func (r *foodRow) unprintedPiece() (string, float64) {
+	label := r.item.Label
+	if r.item.Brand == "" && label.Source == "" || label.Piece > 0 || label.Pieces > 1 || r.told.Weight() > 0 || r.told.Kcal > 0 {
+		return "", 0
+	}
+	tables, err := portion.DefaultTables()
+	if err != nil {
+		return "", 0
+	}
+	counted := tables.ParseAmount(r.item.Amount)
+	if !countedByPiece(counted) {
+		return "", 0
+	}
+	for _, named := range []string{r.item.Name, label.Title} {
+		if piece, ok := tables.PieceWeight(named, r.item.Brand, counted.Unit); ok {
+			return noPieceWeight, counted.Count * piece * pieceSpread
+		}
+	}
+	return noPieceWeight, counted.Count * label.Pack
 }
 
 func (r *foodRow) referenceFact() string {
@@ -346,7 +377,7 @@ func (s Scope) brandQuery(tables *portion.Tables, name, amount, mark string) (br
 	}
 	return brand.Query{
 		Brand: mark, Said: said, Product: strings.Join(append([]string{name}, size...), " "), Message: heard, Place: s.Place,
-		Counted:   counted.Count > 0 && !counted.Bare && counted.Unweighed() && counted.Unit != portion.UnitPack,
+		Counted:   countedByPiece(counted),
 		Unweighed: counted.Unweighed(),
 	}, len(size) > 0 || len(tables.SizeNames(name)) > 0
 }

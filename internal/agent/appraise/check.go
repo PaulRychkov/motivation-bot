@@ -64,6 +64,9 @@ func (a answered) faults(r Row) []string {
 	}
 	out = append(out, Impossible(p.Appraisal)...)
 	out = append(out, r.Told.faults(p)...)
+	if r.tooHeavy(p) {
+		add("веса одной штуки нигде не напечатано, а в строке %.0f г: столько такие штуки не весят, это вес упаковки или порции из нескольких", p.Grams)
+	}
 	if r.Low > 0 && r.High > 0 && (p.Grams < r.Low || p.Grams > r.High) {
 		add("вес %.0f г, а по фото от %.0f до %.0f г", p.Grams, r.Low, r.High)
 	}
@@ -72,6 +75,8 @@ func (a answered) faults(r Row) []string {
 	}
 	return out
 }
+
+func (r Row) tooHeavy(p Portion) bool { return r.Most > 0 && !p.Weighed && p.Grams > r.Most }
 
 func Impossible(a models.Appraisal) []string {
 	var out []string
@@ -168,6 +173,9 @@ func (a answered) settled(r Row) Portion {
 		p = p.cooked(*r.Recipe)
 	}
 	p = r.Told.kept(p, r.weighedByNutrient())
+	if r.tooHeavy(p) {
+		p = p.weighing(r.Most)
+	}
 	if r.Low > 0 && r.High > 0 && !p.Weighed {
 		p.Grams = min(r.High, max(r.Low, p.Grams))
 		p.Low, p.High = r.Low, r.High

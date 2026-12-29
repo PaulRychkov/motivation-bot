@@ -10,6 +10,7 @@ const nameTrim = " ,;:—–-("
 
 var (
 	measurePattern  = regexp.MustCompile(`(` + decimalText + `)\s*(?:кг|килограм\p{L}*|кило|г|гр|грамм\p{L}*|мл|миллилитр\p{L}*|л|литр\p{L}*|g|kg|ml|l)($|[^\p{L}])`)
+	lackingPattern  = regexp.MustCompile(`(?i)\s+без\s+\p{L}+(?:\s+и\s+(?:без\s+)?\p{L}+)?`)
 	additionPattern = regexp.MustCompile(`(?i)\s+(?:с|со|без|на|в|под)\s+`)
 )
 

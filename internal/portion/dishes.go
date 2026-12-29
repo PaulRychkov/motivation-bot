@@ -127,10 +127,25 @@ func (t *Tables) FindDish(query []string, group Group, fits func(DishRow) bool) 
 }
 
 func (t *Tables) Reference(name string) (DishRow, bool) {
+	dish, found := t.sameDish(name, nil)
+	if plain := lackingPattern.ReplaceAllString(name, " "); !found && plain != name {
+		return t.sameDish(plain, nil)
+	}
+	return dish, found
+}
+
+func Lacking(name string) string { return strings.TrimSpace(lackingPattern.FindString(name)) }
+
+func (t *Tables) Single(name string) (DishRow, bool) { return t.sameDish(name, DishRow.Single) }
+
+func (t *Tables) sameDish(name string, fits func(DishRow) bool) (DishRow, bool) {
 	query := contentWords(servedAt.ReplaceAllString(name, " "))
 	var best DishRow
 	sure := 0.0
 	for _, r := range t.Dishes {
+		if fits != nil && !fits(r) {
+			continue
+		}
 		for _, phrase := range r.phrases {
 			if score := min(coverage(query, phrase), coverage(phrase, query)); score > sure {
 				best, sure = r, score

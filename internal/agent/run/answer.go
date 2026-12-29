@@ -254,6 +254,8 @@ func (t *turn) take(ctx context.Context, step react.Step) {
 		call.Output = step.Error
 	} else {
 		s.recordWrite(t.attempt.chatID, step)
+		t.keeper.Carded = t.keeper.Carded || tools.ShowsCard(step.Output)
+		call.Output = tools.CardSeen(step.Output)
 		t.shown = t.shown || showing[step.Name]
 		t.reply.waiting = t.reply.waiting || step.Name == tools.ChoiceTool
 	}
@@ -272,6 +274,9 @@ func (t *turn) rule(ctx context.Context, draft string) (react.Ruling, error) {
 	ruling, err := t.keeper.Rule(ctx, t.attempt.order.Calls, text)
 	if err != nil {
 		return react.Ruling{}, err
+	}
+	if ruling.Passed() && ruling.Text == "" {
+		return react.Ruling{Pass: true}, nil
 	}
 	if ruling.Passed() {
 		t.reply.text, t.reply.permit = ruling.Text, ruling.Permit

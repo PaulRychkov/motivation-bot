@@ -20,7 +20,8 @@ import (
 const (
 	wholeDay      = "day"
 	sameFoodShare = 0.7
-	cardShown     = "Карточку со всеми строками, граммами, БЖУ и итогом дня Павел уже видит в чате: не перечисляй их снова. В ответе — только то, чего в карточке нет: ответ на его вопрос, что ты решил за него (порция, день, приём пищи), что стало другим или что с числом не так. Добавить нечего — одна короткая фраза без чисел."
+	cardShown     = "Карточку со всеми строками, граммами, БЖУ и итогом дня Павел уже видит в чате: не перечисляй их снова. В ответе — только то, чего в карточке нет: ответ на его вопрос, что ты решил за него (непонятное слово, порция, день), что с числом не так. Добавить нечего — ответь одним словом «готово»: карточки достаточно, и это слово ему не уйдёт."
+	cardSeen      = "Карточка с этими строками и итогом дня показана Павлу."
 )
 
 type nutrition struct {
@@ -292,6 +293,15 @@ func (s Scope) mealSaved(ctx context.Context, record, what string, was []models.
 	}
 	b.WriteString(cardShown)
 	return b.String(), nil
+}
+
+func ShowsCard(output string) bool { return strings.HasSuffix(output, cardShown) }
+
+func CardSeen(output string) string {
+	if !ShowsCard(output) {
+		return output
+	}
+	return strings.TrimSuffix(output, cardShown) + cardSeen
 }
 
 func (s Scope) leftOf(ctx context.Context, open models.OpenEstimate) string {

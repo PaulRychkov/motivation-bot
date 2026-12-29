@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -258,7 +259,7 @@ func (s Scope) changedRows(lines []models.MealLine, in mealEdit) ([]foodRow, err
 		case changed:
 			row.exact = s.named(c.foodArgs)
 			if c.Name != "" && !sameText(c.Name, l.Name) {
-				c.Name = portion.WithoutUnsaid(c.Name, s.saidWith(lines))
+				c.Name = s.asHeCalls(portion.WithoutUnsaid(c.Name, s.saidWith(lines)), cmp.Or(c.Brand, row.item.Brand))
 			}
 			if c.Part != "" && row.item.Appraisal != nil {
 				if err := row.changePart(l, c, s.partWeight(l, c)); err != nil {
@@ -277,6 +278,7 @@ func (s Scope) changedRows(lines []models.MealLine, in mealEdit) ([]foodRow, err
 		case in.Recheck:
 			row.review(l, "")
 			row.carry(l)
+			row.again = true
 		}
 		rows = append(rows, row)
 	}
@@ -349,6 +351,7 @@ func (r *foodRow) change(l models.MealLine, c rowChange) error {
 	switch {
 	case c.Recheck || c.Search || want != "" || was == nil || other && r.recipe == nil || partial:
 		r.review(l, want)
+		r.again = samePortion && !c.Search
 		weight := r.told.Grams
 		r.told = c.stated()
 		if samePortion {

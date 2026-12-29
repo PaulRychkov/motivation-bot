@@ -171,3 +171,24 @@ func TestAnAnswerThatIsNotJSONIsAskedAgain(t *testing.T) {
 		t.Fatalf("ruling %+v, %v, asked %d", r, err, len(o.asked))
 	}
 }
+
+func TestACardMayStandWithoutWords(t *testing.T) {
+	for name, c := range map[string]struct {
+		draft, answer string
+		passed        bool
+	}{
+		"the record is right":        {"", `{"asks":[{"what":"записать обед","by":"call","done":true}],"extra":["(словами ответа нет: Павел видит карточку записи)"]}`, true},
+		"a food is missing":          {"", `{"asks":[{"what":"записать обед","by":"call","done":false,"why":"нет компота"}]}`, false},
+		"everything said is extra":   {"Записал обед. Убрать работу из субботы?", `{"asks":[{"what":"записать обед","by":"call","done":true}],"extra":["Записал обед.","Убрать работу из субботы?"]}`, true},
+		"something was changed more": {"", `{"asks":[{"what":"записать обед","done":true}],"changes":[{"did":"удалён завтрак","ok":false}]}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			k := keeper(&oracle{answers: []string{c.answer}}, "запиши обед")
+			k.Carded = true
+			r, err := k.Rule(context.Background(), nil, c.draft)
+			if err != nil || r.Passed() != c.passed || r.Text != "" || r.Spare != "" {
+				t.Fatalf("ruling %+v, %v", r, err)
+			}
+		})
+	}
+}

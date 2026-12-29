@@ -40,6 +40,7 @@ type foodRow struct {
 	was     *appraise.Before
 	want    appraise.Direction
 	settled bool
+	again   bool
 	search  bool
 	derived bool
 	exact   map[string]float64
@@ -130,6 +131,7 @@ func (s Scope) newRow(a foodArgs) (foodRow, error) {
 	if told, found := s.measured(name, row.item.Amount); found && a.Grams == 0 {
 		row.told.Grams, row.told.ML, row.told.Poured = told.Grams, told.ML, told.Poured
 	}
+	row.item.Name = s.asHeCalls(row.item.Name, row.item.Brand)
 	row.exact = s.named(a)
 	row.told.Named = nutrientsOf(row.exact)
 	only := onlyMeasure(row.item.Amount)
@@ -192,7 +194,7 @@ func (r *foodRow) sheetRow() appraise.Row {
 	pieceFact, most := r.unprintedPiece()
 	out := appraise.Row{
 		Name: r.item.Name, Said: r.item.Amount, Brand: r.item.Brand, Flags: r.item.Flags, Told: r.told, Recipe: r.recipe, Was: r.was, Want: r.want, Part: r.part,
-		Facts: facts(labelFact(r.item.Label, r.item.Per100), knownFact(r.known), r.referenceFact(), pieceFact), Most: most,
+		Facts: facts(labelFact(r.item.Label, r.item.Per100), knownFact(r.known), r.referenceFact(), r.singleFact(), pieceFact), Most: most,
 	}
 	out.Web = r.recipe == nil && r.item.Label.Source == "" && r.known == nil && r.item.Brand != ""
 	out.Packed = r.item.Label.Pack > 0 || r.item.Label.Piece > 0
@@ -201,6 +203,8 @@ func (r *foodRow) sheetRow() appraise.Row {
 
 const (
 	noPieceWeight = "веса одной штуки нигде не напечатано: оцени одну обычную штуку такого вида, вес упаковки и порцию из нескольких штук за штуку не принимай"
+	oneWeighs     = "справочник: одна штука, «%s», весит %.0f–%.0f г"
+	notAbout      = "; про «%s» в нём не сказано"
 	pieceSpread   = 3
 )
 
@@ -241,7 +245,26 @@ func (r *foodRow) referenceFact() string {
 	if !found {
 		return ""
 	}
-	return fmt.Sprintf("справочник, «%s»: на 100 г %s", dish.NameRU, compositionWords(dish.Per100))
+	fact := fmt.Sprintf("справочник, «%s»: на 100 г %s", dish.NameRU, compositionWords(dish.Per100))
+	if without := portion.Lacking(r.item.Name); without != "" && portion.Lacking(dish.NameRU) == "" {
+		fact += fmt.Sprintf(notAbout, without)
+	}
+	return fact
+}
+
+func (r *foodRow) singleFact() string {
+	if r.item.Label.Piece > 0 || r.told.Weight() > 0 || r.told.Kcal > 0 {
+		return ""
+	}
+	tables, err := portion.DefaultTables()
+	if err != nil || !countedByPiece(tables.ParseAmount(r.item.Amount)) {
+		return ""
+	}
+	dish, found := tables.Single(r.item.Name)
+	if !found {
+		return ""
+	}
+	return fmt.Sprintf(oneWeighs, dish.NameRU, dish.Low, dish.High)
 }
 
 func compositionWords(per100 map[string]float64) string {
@@ -313,6 +336,7 @@ func (s Scope) measure(ctx context.Context, rows []foodRow, want appraise.Direct
 			rows[i].settle(portions[k].Appraisal)
 		}
 	}
+	notes = append(notes, keepAgreed(rows)...)
 	notes = append(notes, keepNamed(rows)...)
 	s.attribute(rows)
 	return notes, nil

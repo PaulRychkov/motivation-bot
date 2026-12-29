@@ -44,7 +44,7 @@ func without(draft string, pieces []string) (text string, whole, cut bool) {
 		}
 	}
 	text = strings.TrimSpace(emptyLines.ReplaceAllString(strings.Join(kept, ""), "\n\n"))
-	return text, whole, text != ""
+	return text, whole, true
 }
 
 func plain(text string) string {

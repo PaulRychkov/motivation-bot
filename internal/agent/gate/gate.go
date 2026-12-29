@@ -28,6 +28,7 @@ const (
 	hiddenCalls = "(ещё вызовов раньше: %d)\n"
 
 	noticedTitle = "\n## Замечено программой\n"
+	cardAlone    = "(словами ответа нет: Павел видит карточку записи)"
 )
 
 type Keeper struct {
@@ -39,6 +40,7 @@ type Keeper struct {
 	State   string
 	Before  []models.ToolCall
 	Replied []string
+	Carded  bool
 }
 
 type Ruling struct {
@@ -62,13 +64,33 @@ func Pass(order models.Order, text, need string) Ruling {
 func (k *Keeper) Rule(ctx context.Context, calls []models.ToolCall, draft string) (Ruling, error) {
 	draft = strings.TrimSpace(draft)
 	if draft == "" {
-		return Ruling{Reasons: []string{emptyReply}}, nil
+		if !k.Carded {
+			return Ruling{Reasons: []string{emptyReply}}, nil
+		}
+		return k.ruleCard(ctx, calls)
 	}
 	got, err := Weigh(ctx, k.Ask, k.Model, k.Prompt, k.matter(calls, draft))
 	if err != nil {
 		return Ruling{}, fmt.Errorf("проверка ответа: %w", err)
 	}
 	return k.ruled(draft, got), nil
+}
+
+func (k *Keeper) ruleCard(ctx context.Context, calls []models.ToolCall) (Ruling, error) {
+	got, err := Weigh(ctx, k.Ask, k.Model, k.Prompt, k.matter(calls, cardAlone))
+	if err != nil {
+		return Ruling{}, fmt.Errorf("проверка записи: %w", err)
+	}
+	got.Extra, got.Baseless, got.doubtful = nil, nil, nil
+	if len(got.Reasons()) == 0 {
+		return Pass(k.Order, "", fulfilled), nil
+	}
+	return k.ruled(cardAlone, got).silent(), nil
+}
+
+func (r Ruling) silent() Ruling {
+	r.Spare, r.Kept = "", 0
+	return r
 }
 
 func (k *Keeper) ruled(draft string, got Weighed) Ruling {
@@ -78,7 +100,7 @@ func (k *Keeper) ruled(draft string, got Weighed) Ruling {
 	}
 	spare, whole, cut := without(draft, slices.Concat(got.Extra, got.doubtful))
 	if len(got.Undone)+len(got.Unasked)+len(got.Baseless) == 0 {
-		if cut && whole {
+		if cut && whole && (spare != "" || k.Carded) {
 			return Pass(k.Order, spare, fulfilled)
 		}
 		return Pass(k.Order, draft, fulfilled)

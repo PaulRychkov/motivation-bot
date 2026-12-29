@@ -17,6 +17,7 @@ import (
 
 const (
 	workoutsSynced = 3 * 24 * time.Hour
+	workoutsReach  = 30 * 24 * time.Hour
 	surveyWithin   = 12 * time.Hour
 	surveySettles  = 3 * time.Minute
 )
@@ -48,12 +49,12 @@ func measuredID(chatID int64, recordID string) uuid.UUID {
 }
 
 func (a *App) syncWorkouts(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time) {
-	sessions, err := a.healthSessions(ctx, p.ChatID, now.Add(-workoutsSynced), now)
+	sessions, err := a.healthSessions(ctx, p.ChatID, now.Add(-workoutsReach), now)
 	if err != nil {
 		a.Log.Warn("тренировки браслета", zap.Error(err))
 		return
 	}
-	workouts := logic.Workouts(sessions, now.Add(-workoutsSynced), now)
+	workouts := freshWorkouts(logic.Workouts(sessions, now.Add(-workoutsReach), now), now.Add(-workoutsSynced))
 	if len(workouts) == 0 {
 		return
 	}
@@ -83,6 +84,10 @@ func (a *App) syncWorkouts(ctx context.Context, p models.ChatProfile, loc *time.
 		}
 		a.surveyWorkout(ctx, p, loc, record)
 	}
+}
+
+func freshWorkouts(workouts []logic.HealthSession, since time.Time) []logic.HealthSession {
+	return slices.DeleteFunc(slices.Clone(workouts), func(s logic.HealthSession) bool { return s.Start.Before(since) && s.Seen.Before(since) })
 }
 
 func (a *App) measure(ctx context.Context, id uuid.UUID, s logic.HealthSession, date string) (tasksclient.Record, bool, error) {

@@ -113,18 +113,19 @@ func toolCall(name, args string) openrouter.Message {
 }
 
 type fakeCore struct {
-	mu      sync.Mutex
-	history []models.DialogMessage
-	journal models.Journal
-	runs    []models.AgentRun
-	steps   []models.AgentStep
-	ends    []models.RunFinish
-	sent    []models.OutgoingMessage
-	edits   map[string]string
-	forms   []models.FormOpening
-	orders  []models.Order
-	meal    *models.OpenEstimate
-	deaf    bool
+	mu       sync.Mutex
+	history  []models.DialogMessage
+	appended []models.DialogAppend
+	journal  models.Journal
+	runs     []models.AgentRun
+	steps    []models.AgentStep
+	ends     []models.RunFinish
+	sent     []models.OutgoingMessage
+	edits    map[string]string
+	forms    []models.FormOpening
+	orders   []models.Order
+	meal     *models.OpenEstimate
+	deaf     bool
 }
 
 func (f *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -205,6 +206,11 @@ func (f *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(card)
 	case strings.Contains(path, "/journal/"):
 		reply(f.journal)
+	case strings.Contains(path, "/dialog/") && r.Method == http.MethodPost:
+		var in models.DialogAppend
+		read(&in)
+		f.appended = append(f.appended, in)
+		reply(map[string]any{})
 	default:
 		reply(map[string]any{})
 	}

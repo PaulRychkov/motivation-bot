@@ -93,16 +93,6 @@ var stateTitles = map[State]string{
 
 func (s State) Title() string { return stateTitles[s] }
 
-func States() []State {
-	out := make([]State, 0, len(allStates))
-	for _, s := range allStates {
-		if s != StateUnknown {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
 var stateFamilies = map[State]string{
 	StateBoiled: "wet", StateSteamed: "wet", StateStewed: "wet",
 	StateBaked: "dry_heat", StateGrilled: "dry_heat",
@@ -117,8 +107,6 @@ func (s State) Cooked() bool {
 	}
 	return false
 }
-
-func (s State) AddsFat() bool { return s == StateFried || s == StateDeepFried }
 
 var foodNameStates = map[string]State{
 	"raw": StateRaw, "dried": StateDry, "dehydrated": StateDry, "canned": StateCanned,
@@ -196,15 +184,12 @@ var (
 	densitiesData string
 	//go:embed data/units.tsv
 	unitsData string
-	//go:embed data/references.tsv
-	referencesData string
 )
 
 type Tables struct {
 	Groups     []GroupInfo
 	Densities  []DensityRow
 	Units      []UnitRow
-	References []ReferenceRow
 	Dishes     []DishRow
 	Powders    []PowderRow
 	byGroup    map[Group]GroupInfo
@@ -226,9 +211,6 @@ func readTables() (*Tables, error) {
 	}
 	if err := t.readUnits(unitsData); err != nil {
 		return nil, fmt.Errorf("units.tsv: %w", err)
-	}
-	if err := t.readReferences(referencesData); err != nil {
-		return nil, fmt.Errorf("references.tsv: %w", err)
 	}
 	if err := t.readWords(); err != nil {
 		return nil, err
@@ -276,14 +258,6 @@ func (t *Tables) readGroups(text string) error {
 func (t *Tables) Group(id Group) (GroupInfo, bool) {
 	g, ok := t.byGroup[id]
 	return g, ok
-}
-
-func (t *Tables) GroupIDs() []Group {
-	out := make([]Group, len(t.Groups))
-	for i, g := range t.Groups {
-		out[i] = g.ID
-	}
-	return out
 }
 
 var groupAliases = map[string]Group{

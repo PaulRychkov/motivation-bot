@@ -146,7 +146,8 @@ func TestTablesLoad(t *testing.T) {
 	if len(tables.words.Portions) < 100 || len(tables.words.Pieces) < 50 || len(tables.words.Sizes) < 10 || len(tables.words.Modifiers) < 4 {
 		t.Fatalf("tables are too small: %d %d %d %d", len(tables.words.Portions), len(tables.words.Pieces), len(tables.words.Sizes), len(tables.words.Modifiers))
 	}
-	for _, g := range tables.GroupIDs() {
+	for _, info := range tables.Groups {
+		g := info.ID
 		if _, ok := tables.GroupPortion(g); !ok {
 			t.Errorf("group %s has no portion row", g)
 		}
@@ -669,3 +670,5 @@ func TestOilTheFoodRowAlreadyHasIsNotAddedAgain(t *testing.T) {
 		t.Errorf("a row silent about fat kept fat %v for eggs fried in oil", got)
 	}
 }
+
+func near(got, want, tolerance float64) bool { return math.Abs(got-want) <= tolerance }

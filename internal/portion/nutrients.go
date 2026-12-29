@@ -20,8 +20,6 @@ const (
 	roundTo        = 1000.0
 )
 
-var macros = []string{Kcal, Protein, Fat, Carbs, Fiber}
-
 type Nutrients map[string]float64
 
 func (n Nutrients) Clone() Nutrients {

@@ -15,6 +15,8 @@ var statusText = map[string]string{
 	"rescheduled": "перенесено",
 }
 
+const onlyPomodoros = "Это счёт одних помидоров: сколько он всего работал и отвлекался за день — get_day_report."
+
 var recurrenceText = map[string]string{
 	"daily":             "ежедневная",
 	"weekdays":          "по будням",
@@ -72,7 +74,7 @@ func renderDay(day models.DaySnapshot, ok bool) string {
 		if p.Phase != "" && p.Phase != "idle" {
 			b.WriteString(", таймер сейчас идёт")
 		}
-		b.WriteString(".\n")
+		b.WriteString(". " + onlyPomodoros + "\n")
 		if len(p.ByTask) > 0 {
 			parts := make([]string, 0, len(p.ByTask))
 			for _, s := range p.ByTask {

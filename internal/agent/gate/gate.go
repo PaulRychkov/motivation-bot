@@ -121,6 +121,9 @@ func (k *Keeper) noticed(draft, evidence string) []string {
 	if score := unknownScore(draft, evidence); score != "" {
 		out = append(out, fmt.Sprintf(scoreNoted, score))
 	}
+	if word := alienWord(draft, evidence); word != "" {
+		out = append(out, fmt.Sprintf(alienNoted, word))
+	}
 	return out
 }
 

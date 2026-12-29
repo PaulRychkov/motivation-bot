@@ -309,6 +309,7 @@ func (r *foodRow) change(l models.MealLine, c rowChange) error {
 		r.item.Amount = strings.TrimSpace(c.Amount)
 	}
 	r.item.Cafe = r.item.Cafe || c.Cafe
+	r.search = c.Search
 	c.foodArgs.Name = r.item.Name
 	if r.recipe, err = c.composition(); err != nil {
 		return err
@@ -321,7 +322,7 @@ func (r *foodRow) change(l models.MealLine, c rowChange) error {
 		r.carry(l)
 	}
 	switch {
-	case c.Recheck || want != "" || was == nil || other && r.recipe == nil || partial:
+	case c.Recheck || c.Search || want != "" || was == nil || other && r.recipe == nil || partial:
 		r.review(l, want)
 		weight := r.told.Grams
 		r.told = c.stated()
@@ -350,7 +351,7 @@ func (r *foodRow) change(l models.MealLine, c rowChange) error {
 func renumbered(was models.Appraisal, recipe *models.Appraisal, c rowChange) models.Appraisal {
 	out := was
 	if recipe != nil {
-		out.Kcal, out.Protein, out.Fat, out.Carbs, out.Fiber, out.Source = recipe.Kcal, recipe.Protein, recipe.Fat, recipe.Carbs, recipe.Fiber, recipe.Source
+		out.Kcal, out.Protein, out.Fat, out.Carbs, out.Fiber, out.Alcohol, out.Source = recipe.Kcal, recipe.Protein, recipe.Fat, recipe.Carbs, recipe.Fiber, recipe.Alcohol, recipe.Source
 	}
 	if c.Grams > 0 {
 		out = weighed(out, c.Grams)
@@ -371,7 +372,7 @@ func renumbered(was models.Appraisal, recipe *models.Appraisal, c rowChange) mod
 func energised(a models.Appraisal, kcal float64) models.Appraisal {
 	if a.Kcal > 0 {
 		k := kcal / a.Kcal
-		a.Kcal, a.Protein, a.Fat, a.Carbs, a.Fiber = kcal, a.Protein*k, a.Fat*k, a.Carbs*k, a.Fiber*k
+		a.Kcal, a.Protein, a.Fat, a.Carbs, a.Fiber, a.Alcohol = kcal, a.Protein*k, a.Fat*k, a.Carbs*k, a.Fiber*k, a.Alcohol*k
 	}
 	return a
 }

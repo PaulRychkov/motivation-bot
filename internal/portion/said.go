@@ -105,7 +105,7 @@ func Impossible(t *Tables, items []Item) []string {
 		if it.Appraised() {
 			continue
 		}
-		if atwater := n.AtwaterKcal() + kcalPerFiber*n[Fiber]; n[alcoholKey] == 0 && atwater > 0 && it.Origin != originSaid && math.Abs(n[Kcal]-atwater) > max(energyApartMin, energyApart*max(n[Kcal], atwater)) {
+		if atwater := n.AtwaterKcal() + kcalPerFiber*n[Fiber]; n[Alcohol] == 0 && atwater > 0 && it.Origin != originSaid && math.Abs(n[Kcal]-atwater) > max(energyApartMin, energyApart*max(n[Kcal], atwater)) {
 			add("%s: калории (%.0f) не сходятся с БЖУ (%.0f) на 100 г", it.Name, n[Kcal], atwater)
 		}
 		if it.Evidence.Stated() {

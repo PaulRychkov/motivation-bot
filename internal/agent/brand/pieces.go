@@ -53,7 +53,7 @@ func (q Query) needsWeight(food models.BrandFood) bool {
 func (f *Finder) addPieces(ctx context.Context, queries []Query, out []Found) {
 	byKey := map[string][]int{}
 	for i := range out {
-		if out[i].OK && (queries[i].needsPiece(out[i].Food) || queries[i].needsWeight(out[i].Food)) {
+		if out[i].OK && !out[i].Food.Sought && (queries[i].needsPiece(out[i].Food) || queries[i].needsWeight(out[i].Food)) {
 			byKey[out[i].Food.Key] = append(byKey[out[i].Food.Key], i)
 		}
 	}
@@ -61,10 +61,11 @@ func (f *Finder) addPieces(ctx context.Context, queries []Query, out []Found) {
 	var wg sync.WaitGroup
 	for _, same := range byKey {
 		wg.Go(func() {
-			food, ok := f.piecesOf(ctx, queries[same[0]], out[same[0]].Food)
-			if !ok {
+			food, searched := f.piecesOf(ctx, queries[same[0]], out[same[0]].Food)
+			if !searched {
 				return
 			}
+			food.Sought = true
 			f.remember(ctx, food)
 			mu.Lock()
 			defer mu.Unlock()
@@ -127,7 +128,7 @@ func (f *Finder) piecesOf(ctx context.Context, q Query, food models.BrandFood) (
 	}
 	if grams == 0 {
 		f.logger().Info("вес штуки не найден", zap.String("key", food.Key), zap.Int("pages", len(claims)))
-		return food, false
+		return food, true
 	}
 	if packed {
 		food.PackGrams = grams

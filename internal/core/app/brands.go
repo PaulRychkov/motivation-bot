@@ -56,7 +56,7 @@ func checkBrandFood(in models.BrandFood) error {
 	if in.Key == "" || len([]rune(in.Key)) > brandKeyAtMost {
 		return fmt.Errorf("%w: ключ продукта бренда пуст или слишком длинный", models.ErrInvalid)
 	}
-	figures := []float64{in.Kcal, in.Protein, in.Fat, in.Carbs, in.Fiber, in.PackGrams, in.PieceGrams, float64(in.Pieces)}
+	figures := []float64{in.Kcal, in.Protein, in.Fat, in.Carbs, in.Fiber, in.Alcohol, in.PackGrams, in.PieceGrams, float64(in.Pieces)}
 	for _, v := range figures {
 		if v < 0 {
 			return fmt.Errorf("%w: отрицательное число у продукта бренда", models.ErrInvalid)

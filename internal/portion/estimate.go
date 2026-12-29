@@ -21,7 +21,6 @@ const (
 	searchParallel   = 16
 	defaultSugarPart = 0.5
 	waterKey         = "water"
-	alcoholKey       = "alcohol"
 	alcoholTrace     = 0.5
 	englishSizes     = "small medium large big little mini standard portion piece serving"
 	englishCuts      = "slice slices pieces chunk chunks cube cubes wedge wedges stick sticks strip strips fillet fillets filet half halves ring rings floret florets segment segments bite bites leaf leaves"
@@ -204,7 +203,7 @@ func (e *Estimator) search(ctx context.Context, line Line) ([]Food, error) {
 				return found, errs[i]
 			}
 			for _, f := range results[i] {
-				if f.Per100[alcoholKey] > alcoholTrace && f.Match < foodSure || form.exact && f.Match < sameStem || e.Tables.dressing(f, group) || dish.partOnly(f) && !e.Tables.belongs(f, group) {
+				if f.Per100[Alcohol] > alcoholTrace && f.Match < foodSure || form.exact && f.Match < sameStem || e.Tables.dressing(f, group) || dish.partOnly(f) && !e.Tables.belongs(f, group) {
 					continue
 				}
 				f.Match = form.score(f.Match)

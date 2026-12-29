@@ -178,12 +178,14 @@ func foodOf(key string, q Query, g group, at time.Time) models.BrandFood {
 		Key:        key,
 		Brand:      q.Brand,
 		Product:    q.Product,
+		Serving:    q.serving(),
 		Title:      titleOf(q, source),
 		Kcal:       values.Kcal,
 		Protein:    values.Protein,
 		Fat:        values.Fat,
 		Carbs:      values.Carbs,
 		Fiber:      values.Fiber,
+		Alcohol:    values.Alcohol,
 		PackGrams:  pack,
 		PieceGrams: g.piece(),
 		Pieces:     int(pieces),
@@ -259,7 +261,21 @@ func medianNutrition(g group) nutrition {
 		Fat:     pick(func(n nutrition) float64 { return n.Fat }),
 		Carbs:   pick(func(n nutrition) float64 { return n.Carbs }),
 		Fiber:   pick(func(n nutrition) float64 { return n.Fiber }),
+		Alcohol: g.spirit(),
 	}
+}
+
+func (g group) spirit() float64 {
+	var printed []float64
+	for _, c := range g {
+		if c.Per100.Alcohol > 0 {
+			printed = append(printed, c.Per100.Alcohol)
+		}
+	}
+	if len(printed) == 0 {
+		return 0
+	}
+	return median(printed)
 }
 
 func (g group) pack() (grams, pieces float64) {

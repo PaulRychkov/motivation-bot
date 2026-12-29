@@ -29,6 +29,7 @@ type nutrition struct {
 	Fat     float64 `json:"fat"`
 	Carbs   float64 `json:"carbs"`
 	Fiber   float64 `json:"fiber"`
+	Alcohol float64 `json:"alcohol"`
 }
 
 type foodArgs struct {
@@ -44,6 +45,7 @@ type foodArgs struct {
 	From    string    `json:"from"`
 	Brand   string    `json:"brand"`
 	Cafe    bool      `json:"cafe"`
+	Search  bool      `json:"search"`
 }
 
 type mealArgs struct {
@@ -69,10 +71,12 @@ func foodProps() map[string]any {
 		"carbs":   prop("number", "то же для углеводов"),
 		"per_100": obj(map[string]any{
 			"kcal": prop("number", ""), "protein": prop("number", ""), "fat": prop("number", ""), "carbs": prop("number", ""), "fiber": prop("number", ""),
+			"alcohol": prop("number", "спирт на 100 г: крепость × 0,79; только у спиртного"),
 		}),
-		"from":  prop("string", "откуда grams, kcal и per_100: «сказал сам», «этикетка на фото», адрес страницы. Без чисел — пусто"),
-		"brand": prop("string", "марка, сеть или производитель только этой еды, если он её назвал или она видна на фото: тем же словом, что у него («Хардис», «фереро»). К соседним строкам её не относи. Страница продукта найдётся в интернете"),
-		"cafe":  prop("boolean", "еда из кафе, столовой, пекарни, фастфуда"),
+		"from":   prop("string", "откуда grams, kcal и per_100: «сказал сам», «этикетка на фото», адрес страницы. Без чисел — пусто"),
+		"brand":  prop("string", "марка, сеть или производитель только этой еды, если он её назвал или она видна на фото: тем же словом, что у него («Хардис», «фереро»). К соседним строкам её не относи. Страница продукта найдётся в интернете"),
+		"cafe":   prop("boolean", "еда из кафе, столовой, пекарни, фастфуда"),
+		"search": prop("boolean", "он сам просит найти этот продукт в интернете: искать заново, даже если уже искали"),
 	}
 }
 

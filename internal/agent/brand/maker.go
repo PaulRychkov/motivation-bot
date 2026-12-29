@@ -38,8 +38,8 @@ const (
 3. Продукта на странице нет или его нельзя узнать уверенно — верни пустой список pages: это правильный ответ.
 4. Подписи столбцов таблицы стоят в её начале: по ним разбери, где вес порции, белки, жиры, углеводы и калории.
 5. Отвечай только JSON, без пояснений и текста вокруг.`
-	answerFormatForExcerpt = `{"pages":[{"url":"","title":"","same_product":true,"variant":false,"kcal":null,"protein":null,"fat":null,"carbs":null,"fiber":null,"per_g":null,"pack_g":null,"piece_g":null,"pieces":null,"quote":""}]}`
-	fieldsForExcerpt       = `Поля: url — адрес этой страницы; title — название продукта на ней; same_product — true, если это именно он; variant — true, если на странице только другой вкус той же линейки; kcal, protein, fat, carbs, fiber — энергия в ккал и граммы, числа как напечатаны; per_g — на сколько граммов или миллилитров они даны, а если на порцию — вес порции; pack_g — вес порции или упаковки; piece_g — вес одной штуки, pieces — сколько штук в порции или упаковке; quote — дословная строка страницы с этими числами. Чего нет на странице, то null.`
+	answerFormatForExcerpt = `{"pages":[{"url":"","title":"","same_product":true,"variant":false,"kcal":null,"protein":null,"fat":null,"carbs":null,"fiber":null,"strength":null,"per_g":null,"pack_g":null,"piece_g":null,"pieces":null,"quote":""}]}`
+	fieldsForExcerpt       = `Поля: url — адрес этой страницы; title — название продукта на ней; same_product — true, если это именно он; variant — true, если на странице только другой вкус той же линейки; kcal, protein, fat, carbs, fiber — энергия в ккал и граммы, числа как напечатаны; strength — крепость в процентах объёма, только у спиртного; per_g — на сколько граммов или миллилитров они даны, а если на порцию — вес порции; pack_g — вес порции или упаковки; piece_g — вес одной штуки, pieces — сколько штук в порции или упаковке; quote — дословная строка страницы с этими числами. Чего нет на странице, то null.`
 )
 
 type makerPage struct {

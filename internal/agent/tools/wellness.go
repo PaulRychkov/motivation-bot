@@ -676,7 +676,7 @@ func (w *Wellness) addNutrition(s *Static) {
 				fmt.Fprintf(&b, "- id %s «%s», совпадение %s: %s\n", f.ID, f.Name, figure(f.Match), macros(f.Per100))
 				if i == 0 {
 					micro := []string{}
-					for _, key := range []string{"salt", "added_sugar", "saturated", "omega3", "potassium", "calcium", "magnesium", "iron", "zinc", "vitamin_a", "vitamin_c", "vitamin_d", "vitamin_b12", "vitamin_b9", "flavonoids", "carotenoids"} {
+					for _, key := range []string{"alcohol", "salt", "added_sugar", "saturated", "omega3", "potassium", "calcium", "magnesium", "iron", "zinc", "vitamin_a", "vitamin_c", "vitamin_d", "vitamin_b12", "vitamin_b9", "flavonoids", "carotenoids"} {
 						if v, ok := f.Per100[key]; ok {
 							micro = append(micro, key+" "+figure(v))
 						}

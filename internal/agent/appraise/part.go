@@ -26,6 +26,7 @@ type partAnswered struct {
 	Fat     float64 `json:"fat100"`
 	Carbs   float64 `json:"carbs100"`
 	Fiber   float64 `json:"fiber100"`
+	Alcohol float64 `json:"alcohol100"`
 }
 
 func (p Part) text() string {
@@ -60,7 +61,7 @@ func (p Part) faults(a partAnswered, want Direction) []string {
 }
 
 func (a partAnswered) composition() models.Appraisal {
-	return models.Appraisal{Kcal: a.Kcal, Protein: a.Protein, Fat: a.Fat, Carbs: a.Carbs, Fiber: a.Fiber}
+	return models.Appraisal{Kcal: a.Kcal, Protein: a.Protein, Fat: a.Fat, Carbs: a.Carbs, Fiber: a.Fiber, Alcohol: a.Alcohol}
 }
 
 func (p Part) applied(a partAnswered) Portion {
@@ -85,6 +86,7 @@ func (p Part) applied(a partAnswered) Portion {
 	}
 	out.Kcal, out.Protein, out.Fat = mixed(dish.Kcal, part.Kcal), mixed(dish.Protein, part.Protein), mixed(dish.Fat, part.Fat)
 	out.Carbs, out.Fiber = mixed(dish.Carbs, part.Carbs), mixed(dish.Fiber, part.Fiber)
+	out.Alcohol = mixed(dish.Alcohol, part.Alcohol)
 	out.Why, out.Named = fmt.Sprintf(partNote, p.Name, was, now), nil
 	return Portion{Appraisal: out}
 }

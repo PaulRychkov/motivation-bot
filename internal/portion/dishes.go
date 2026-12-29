@@ -71,7 +71,7 @@ func (t *Tables) readDishes(text string, canteen bool) error {
 		if !(row.Low > 0 && row.Low <= row.Mid && row.Mid <= row.High) {
 			return fmt.Errorf("%s: порции %v %v %v", row.NameRU, row.Low, row.Mid, row.High)
 		}
-		for _, key := range []string{Kcal, Protein, Fat, Carbs, Fiber, AddedSugar} {
+		for _, key := range []string{Kcal, Protein, Fat, Carbs, Fiber, AddedSugar, Alcohol} {
 			if strings.TrimSpace(r[key]) == "" {
 				continue
 			}

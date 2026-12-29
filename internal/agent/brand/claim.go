@@ -98,6 +98,7 @@ type claim struct {
 	Fat         number    `json:"fat"`
 	Carbs       number    `json:"carbs"`
 	Fiber       number    `json:"fiber"`
+	Strength    number    `json:"strength"`
 	PerGrams    number    `json:"per_g"`
 	PackGrams   number    `json:"pack_g"`
 	PieceGrams  number    `json:"piece_g"`
@@ -106,11 +107,11 @@ type claim struct {
 }
 
 type nutrition struct {
-	Kcal, Protein, Fat, Carbs, Fiber float64
+	Kcal, Protein, Fat, Carbs, Fiber, Alcohol float64
 }
 
 type printedFigures struct {
-	Kcal, Protein, Fat, Carbs, Base float64
+	Kcal, Protein, Fat, Carbs, Base, Alcohol float64
 }
 
 type candidate struct {
@@ -146,6 +147,8 @@ const (
 	pieceGramsAtMost    = 2000
 	piecesAtMost        = 500
 	roundingScale       = 10
+	alcoholPerStrength  = 0.789
+	kcalPerAlcohol      = 7
 )
 
 func screenAll(claims []claim) []candidate {
@@ -192,7 +195,7 @@ func screen(c claim) (candidate, bool) {
 		Maker:   bool(c.Maker),
 		Local:   bool(c.Local),
 		Quote:   string(c.Quote),
-		Printed: printedFigures{Kcal: c.Kcal.Value, Protein: c.Protein.Value, Fat: c.Fat.Value, Carbs: c.Carbs.Value, Base: base},
+		Printed: printedFigures{Kcal: c.Kcal.Value, Protein: c.Protein.Value, Fat: c.Fat.Value, Carbs: c.Carbs.Value, Base: base, Alcohol: per100(c, base).Alcohol},
 		Per100:  per100(c, base),
 	}
 	if !plausible(kept.Per100) || !quoteSupports(kept) {
@@ -224,6 +227,7 @@ func per100(c claim, base float64) nutrition {
 		Fat:     rounded(c.Fat.Value * scale),
 		Carbs:   rounded(c.Carbs.Value * scale),
 		Fiber:   rounded(c.Fiber.Value * scale),
+		Alcohol: rounded(c.Strength.Value * alcoholPerStrength),
 	}
 }
 
@@ -232,19 +236,19 @@ func rounded(value float64) float64 {
 }
 
 func plausible(n nutrition) bool {
-	for _, grams := range []float64{n.Protein, n.Fat, n.Carbs, n.Fiber} {
+	for _, grams := range []float64{n.Protein, n.Fat, n.Carbs, n.Fiber, n.Alcohol} {
 		if grams < 0 || grams > gramsPer100AtMost {
 			return false
 		}
 	}
-	if n.Kcal < 0 || n.Kcal > kcalPer100AtMost || n.Protein+n.Fat+n.Carbs > macroSumPer100 {
+	if n.Kcal < 0 || n.Kcal > kcalPer100AtMost || n.Protein+n.Fat+n.Carbs+n.Alcohol > macroSumPer100 {
 		return false
 	}
 	return energyAgrees(n)
 }
 
 func energyAgrees(n nutrition) bool {
-	fromMacros := 4*n.Protein + 9*n.Fat + 4*n.Carbs
+	fromMacros := 4*n.Protein + 9*n.Fat + 4*n.Carbs + kcalPerAlcohol*n.Alcohol
 	allowance := max(energyDisagreement*n.Kcal, energyAllowanceKcal)
 	return math.Abs(n.Kcal-fromMacros) <= allowance || math.Abs(n.Kcal-(fromMacros+2*n.Fiber)) <= allowance
 }

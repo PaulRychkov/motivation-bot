@@ -69,6 +69,7 @@ type answered struct {
 	Fat     float64 `json:"fat100"`
 	Carbs   float64 `json:"carbs100"`
 	Fiber   float64 `json:"fiber100"`
+	Alcohol float64 `json:"alcohol100"`
 	Kcal    float64 `json:"kcal"`
 	Plain   string  `json:"plain"`
 	Why     string  `json:"why"`
@@ -82,7 +83,7 @@ type answered struct {
 func (a answered) portion() Portion {
 	return Portion{
 		Appraisal: models.Appraisal{
-			Grams: a.Grams, Low: a.Low, High: a.High, Kcal: a.Kcal100, Protein: a.Protein, Fat: a.Fat, Carbs: a.Carbs, Fiber: a.Fiber,
+			Grams: a.Grams, Low: a.Low, High: a.High, Kcal: a.Kcal100, Protein: a.Protein, Fat: a.Fat, Carbs: a.Carbs, Fiber: a.Fiber, Alcohol: a.Alcohol,
 			Why: a.reason(), Source: page(a.Source),
 		},
 		Plain: strings.TrimSpace(a.Plain),

@@ -115,7 +115,7 @@ func knownDish(past []pastMeal, dish string) *models.KnownDish {
 func recordedAs(it portion.Item) *models.Appraisal {
 	return &models.Appraisal{
 		Grams: it.Grams.Mid, Low: it.Grams.Low, High: it.Grams.High,
-		Kcal: it.Per100[portion.Kcal], Protein: it.Per100[portion.Protein], Fat: it.Per100[portion.Fat], Carbs: it.Per100[portion.Carbs], Fiber: it.Per100[portion.Fiber],
+		Kcal: it.Per100[portion.Kcal], Protein: it.Per100[portion.Protein], Fat: it.Per100[portion.Fat], Carbs: it.Per100[portion.Carbs], Fiber: it.Per100[portion.Fiber], Alcohol: it.Per100[portion.Alcohol],
 		Why: it.Told.Appraisal.Why, Source: it.Told.Appraisal.Source, Weighed: it.Evidence.Stated(), Named: it.Told.Appraisal.Named,
 		WeightFrom: it.Told.Appraisal.WeightFrom, FoodFrom: it.Told.Appraisal.FoodFrom,
 	}
@@ -133,7 +133,7 @@ func asRecorded(it portion.Item) *models.MealItem {
 	}
 	out.Appraisal = &models.Appraisal{
 		Grams: it.Grams.Mid, Low: it.Grams.Low, High: it.Grams.High,
-		Kcal: it.Per100[portion.Kcal], Protein: it.Per100[portion.Protein], Fat: it.Per100[portion.Fat], Carbs: it.Per100[portion.Carbs], Fiber: it.Per100[portion.Fiber],
+		Kcal: it.Per100[portion.Kcal], Protein: it.Per100[portion.Protein], Fat: it.Per100[portion.Fat], Carbs: it.Per100[portion.Carbs], Fiber: it.Per100[portion.Fiber], Alcohol: it.Per100[portion.Alcohol],
 		Why: it.Basis, Weighed: it.Evidence.Stated(),
 	}
 	return out

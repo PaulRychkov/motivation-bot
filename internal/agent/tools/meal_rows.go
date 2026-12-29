@@ -40,6 +40,7 @@ type foodRow struct {
 	was     *appraise.Before
 	want    appraise.Direction
 	settled bool
+	search  bool
 	derived bool
 	exact   map[string]float64
 	part    *appraise.Part
@@ -63,7 +64,7 @@ func (a foodArgs) composition() (*models.Appraisal, error) {
 	if a.Per100.Kcal <= 0 {
 		return nil, nil
 	}
-	out := models.Appraisal{Kcal: a.Per100.Kcal, Protein: a.Per100.Protein, Fat: a.Per100.Fat, Carbs: a.Per100.Carbs, Fiber: a.Per100.Fiber, Why: strings.TrimSpace(a.From), Source: sourcePage(a.From)}
+	out := models.Appraisal{Kcal: a.Per100.Kcal, Protein: a.Per100.Protein, Fat: a.Per100.Fat, Carbs: a.Per100.Carbs, Fiber: a.Per100.Fiber, Alcohol: a.Per100.Alcohol, Why: strings.TrimSpace(a.From), Source: sourcePage(a.From)}
 	if faults := appraise.Impossible(out); len(faults) > 0 {
 		return nil, fmt.Errorf("%s: per_100 так не бывает: %s. Проверь, на сколько граммов даны эти числа", a.Name, strings.Join(faults, "; "))
 	}
@@ -124,7 +125,7 @@ func (s Scope) newRow(a foodArgs) (foodRow, error) {
 	}
 	row := foodRow{
 		item: models.MealItem{Name: name, English: a.English, Brand: strings.TrimSpace(a.Brand), Amount: strings.TrimSpace(a.Amount), Cafe: a.Cafe},
-		told: a.stated(), derived: a.Grams > 0 && !s.heard(a.Grams),
+		told: a.stated(), derived: a.Grams > 0 && !s.heard(a.Grams), search: a.Search,
 	}
 	if told, found := s.measured(name, row.item.Amount); found && a.Grams == 0 {
 		row.told.Grams, row.told.ML, row.told.Poured = told.Grams, told.ML, told.Poured
@@ -172,7 +173,7 @@ func (s Scope) phraseWith(told appraise.Told) string {
 }
 
 func compositionOf(a models.Appraisal) *models.Appraisal {
-	return &models.Appraisal{Kcal: a.Kcal, Protein: a.Protein, Fat: a.Fat, Carbs: a.Carbs, Fiber: a.Fiber, Why: a.Why, Source: a.Source}
+	return &models.Appraisal{Kcal: a.Kcal, Protein: a.Protein, Fat: a.Fat, Carbs: a.Carbs, Fiber: a.Fiber, Alcohol: a.Alcohol, Why: a.Why, Source: a.Source}
 }
 
 func weighed(recipe models.Appraisal, grams float64) models.Appraisal {
@@ -240,7 +241,15 @@ func (r *foodRow) referenceFact() string {
 	if !found {
 		return ""
 	}
-	return fmt.Sprintf("справочник, «%s»: на 100 г %.0f ккал, Б %.1f, Ж %.1f, У %.1f", dish.NameRU, dish.Per100[portion.Kcal], dish.Per100[portion.Protein], dish.Per100[portion.Fat], dish.Per100[portion.Carbs])
+	return fmt.Sprintf("справочник, «%s»: на 100 г %s", dish.NameRU, compositionWords(dish.Per100))
+}
+
+func compositionWords(per100 map[string]float64) string {
+	words := fmt.Sprintf("%.0f ккал, Б %.1f, Ж %.1f, У %.1f", per100[portion.Kcal], per100[portion.Protein], per100[portion.Fat], per100[portion.Carbs])
+	if spirit := per100[portion.Alcohol]; spirit > 0 {
+		words += fmt.Sprintf(", спирт %.1f", spirit)
+	}
+	return words
 }
 
 func (r *foodRow) recall(photos string) bool {
@@ -322,10 +331,11 @@ func (s Scope) findPages(ctx context.Context, rows []foodRow) []string {
 	var at []int
 	for i := range rows {
 		r := &rows[i]
-		if r.settled || r.recipe != nil || r.item.Brand == "" || r.item.Label.Source != "" {
+		if r.settled || r.recipe != nil || r.item.Brand == "" || r.item.Label.Source != "" && !r.search {
 			continue
 		}
 		query, sized := s.brandQuery(tables, r.item.Name, r.item.Amount, r.item.Brand)
+		query.Fresh = r.search
 		r.item.Label.Sized = sized
 		queries, at = append(queries, query), append(at, i)
 	}
@@ -375,8 +385,10 @@ func (s Scope) brandQuery(tables *portion.Tables, name, amount, mark string) (br
 	if said == "" {
 		said = mark
 	}
+	sizes, resizing := tables.ServingSizes(name + " " + amount)
 	return brand.Query{
 		Brand: mark, Said: said, Product: strings.Join(append([]string{name}, size...), " "), Message: heard, Place: s.Place,
+		Sizes: sizes, Resizing: resizing,
 		Counted:   countedByPiece(counted),
 		Unweighed: counted.Unweighed(),
 	}, len(size) > 0 || len(tables.SizeNames(name)) > 0
@@ -387,6 +399,9 @@ func labelOf(food models.BrandFood, sized bool) (models.ProductLabel, map[string
 	if food.Fiber > 0 {
 		per100[portion.Fiber] = food.Fiber
 	}
+	if food.Alcohol > 0 {
+		per100[portion.Alcohol] = food.Alcohol
+	}
 	return models.ProductLabel{
 		Title: food.Title, Pack: math.Max(0, food.PackGrams), Piece: math.Max(0, food.PieceGrams), Pieces: math.Max(0, float64(food.Pieces)), Source: food.Source, Sized: sized,
 	}, per100
@@ -396,7 +411,7 @@ func labelFact(label models.ProductLabel, per100 map[string]float64) string {
 	if label.Source == "" {
 		return ""
 	}
-	fact := fmt.Sprintf("страница продукта «%s»: на 100 г %.0f ккал, Б %.1f, Ж %.1f, У %.1f", label.Title, per100[portion.Kcal], per100[portion.Protein], per100[portion.Fat], per100[portion.Carbs])
+	fact := fmt.Sprintf("страница продукта «%s»: на 100 г %s", label.Title, compositionWords(per100))
 	if label.Pack > 0 {
 		fact += fmt.Sprintf(", порция или упаковка %.0f г", label.Pack)
 	}

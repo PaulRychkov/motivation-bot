@@ -61,7 +61,7 @@ const (
 	defaultSearchTimeout = 45 * time.Second
 	defaultPageTimeout   = 12 * time.Second
 	defaultHeadStart     = 2 * time.Second
-	defaultMissingTTL    = 24 * time.Hour
+	defaultMissingTTL    = 7 * 24 * time.Hour
 	defaultFoundTTL      = 180 * 24 * time.Hour
 	searchesInParallel   = 6
 	pagesInParallel      = 4
@@ -87,6 +87,7 @@ type job struct {
 	maker  []claim
 	seen   []candidate
 	heard  bool
+	kept   *models.BrandFood
 }
 
 func (f *Finder) searchTimeout() time.Duration {
@@ -144,6 +145,12 @@ func (f *Finder) FindAll(ctx context.Context, queries []Query) []Found {
 	waits := make([]*flight, len(queries))
 	shared := map[string]*flight{}
 	var owned []job
+	fresh := map[string]bool{}
+	for _, q := range queries {
+		if q.Fresh {
+			fresh[q.Key()] = true
+		}
+	}
 	for i, q := range queries {
 		if err := f.Allowed(q); err != nil {
 			out[i].Err = err
@@ -156,6 +163,7 @@ func (f *Finder) FindAll(ctx context.Context, queries []Query) []Found {
 			current, mine = f.enter(key)
 			shared[key] = current
 			if mine {
+				q.Fresh = fresh[key]
 				owned = append(owned, job{key: key, query: q, flight: current})
 			}
 		}
@@ -167,6 +175,9 @@ func (f *Finder) FindAll(ctx context.Context, queries []Query) []Found {
 	for i, current := range waits {
 		if current != nil {
 			out[i] = current.wait(ctx)
+			if out[i].OK {
+				out[i].Food = servedAs(out[i].Food, queries[i])
+			}
 		}
 	}
 	f.addPieces(ctx, queries, out)
@@ -197,6 +208,9 @@ func (fl *flight) wait(ctx context.Context) Found {
 }
 
 func (f *Finder) finish(j job, food models.BrandFood, ok bool, err error) {
+	if !ok && j.kept != nil {
+		food, ok, err = *j.kept, true, nil
+	}
 	j.flight.once.Do(func() {
 		j.flight.result = Found{Food: food, OK: ok, Err: err}
 		f.mu.Lock()
@@ -237,9 +251,12 @@ func (f *Finder) answerFromCache(ctx context.Context, jobs []job) []job {
 		switch {
 		case err != nil:
 			f.finish(j, models.BrandFood{}, false, err)
-		case stored && f.fresh(row):
+		case stored && !j.query.Fresh && f.fresh(row):
 			f.finish(j, row, !row.Missing, nil)
 		default:
+			if stored && !row.Missing {
+				j.kept = &row
+			}
 			misses = append(misses, j)
 		}
 	}
@@ -310,7 +327,7 @@ func (f *Finder) conclude(ctx context.Context, j *job, claims []claim, last bool
 	if !ok && !last {
 		return false
 	}
-	if !ok && unreachable {
+	if !ok && (unreachable || j.kept != nil) {
 		f.finish(*j, models.BrandFood{}, false, errPagesUnreachable)
 		return true
 	}

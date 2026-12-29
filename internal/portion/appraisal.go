@@ -31,6 +31,7 @@ type Appraisal struct {
 	Fat     float64  `json:"fat"`
 	Carbs   float64  `json:"carbs"`
 	Fiber   float64  `json:"fiber,omitempty"`
+	Alcohol float64  `json:"alcohol,omitempty"`
 	Why     string   `json:"why,omitempty"`
 	Source  string   `json:"source,omitempty"`
 	Weighed bool     `json:"weighed,omitempty"`
@@ -43,7 +44,11 @@ type Appraisal struct {
 func (a *Appraisal) usable() bool { return a != nil && a.Grams > 0 }
 
 func (a Appraisal) macros() Nutrients {
-	return Nutrients{Kcal: a.Kcal, Protein: a.Protein, Fat: a.Fat, Carbs: a.Carbs, Fiber: a.Fiber}
+	out := Nutrients{Kcal: a.Kcal, Protein: a.Protein, Fat: a.Fat, Carbs: a.Carbs, Fiber: a.Fiber}
+	if a.Alcohol > 0 {
+		out[Alcohol] = a.Alcohol
+	}
+	return out
 }
 
 func (a Appraisal) interval() Interval {
@@ -99,7 +104,10 @@ func borrowedMicros(table, macros Nutrients) Nutrients {
 		out[saturatedKey] = min(v, macros[Fat])
 	}
 	if v, ok := table[waterKey]; ok {
-		out[waterKey] = min(v, max(0, gramsPerHundred-macros[Protein]-macros[Fat]-macros[Carbs]))
+		out[waterKey] = min(v, max(0, gramsPerHundred-macros[Protein]-macros[Fat]-macros[Carbs]-macros[Alcohol]))
+	}
+	if v, ok := out[Alcohol]; ok {
+		out[Alcohol] = min(v, max(0, macros[Kcal]-macros.AtwaterKcal())/kcalPerAlcohol)
 	}
 	maps.Copy(out, macros)
 	return out

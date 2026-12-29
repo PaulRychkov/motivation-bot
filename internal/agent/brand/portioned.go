@@ -38,7 +38,7 @@ func hundredColumn(numbers []foundNumber, p printedFigures) (printedFigures, boo
 }
 
 func columnAt(numbers []foundNumber, anchor int, p printedFigures, scale float64) (printedFigures, bool) {
-	whole := printedFigures{Kcal: numbers[anchor].value, Base: baseGramsDefault}
+	whole := printedFigures{Kcal: numbers[anchor].value, Base: baseGramsDefault, Alcohol: p.Alcohol}
 	at := numbers[anchor].at
 	portion := baseGramsDefault / scale
 	claims := macroClaims(p)
@@ -71,5 +71,5 @@ func columnAt(numbers []foundNumber, anchor int, p printedFigures, scale float64
 }
 
 func (p printedFigures) nutrition() nutrition {
-	return nutrition{Kcal: p.Kcal, Protein: p.Protein, Fat: p.Fat, Carbs: p.Carbs}
+	return nutrition{Kcal: p.Kcal, Protein: p.Protein, Fat: p.Fat, Carbs: p.Carbs, Alcohol: p.Alcohol}
 }

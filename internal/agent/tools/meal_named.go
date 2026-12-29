@@ -106,11 +106,11 @@ func keepNamed(rows []foodRow) []string {
 
 func clashes(a models.Appraisal) []string {
 	var out []string
-	grams, total := (a.Protein+a.Fat+a.Carbs)*a.Grams/100, a.Kcal*a.Grams/100
+	grams, total := (a.Protein+a.Fat+a.Carbs+a.Alcohol)*a.Grams/100, a.Kcal*a.Grams/100
 	if grams > a.Grams*massSlack {
 		out = append(out, fmt.Sprintf(moreThanFood, grams, a.Grams))
 	}
-	if macros := (4*a.Protein + 9*a.Fat + 4*a.Carbs) * a.Grams / 100; macros > total*energySlack+energyGap {
+	if macros := (4*a.Protein + 9*a.Fat + 4*a.Carbs + 7*a.Alcohol) * a.Grams / 100; macros > total*energySlack+energyGap {
 		out = append(out, fmt.Sprintf(moreThanKcal, macros, total))
 	}
 	if total > a.Grams*fatKcal {

@@ -1,9 +1,12 @@
 package brand
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
 var wordEndings = []string{
@@ -12,10 +15,19 @@ var wordEndings = []string{
 	"а", "я", "у", "ю", "е", "ы", "и", "о", "ь", "й",
 }
 
-const stemRunesLeft = 3
+const (
+	stemRunesLeft   = 3
+	fillerRunesMost = 2
+)
+
+var measuredSize = regexp.MustCompile(`(?i)\d+(?:[.,]\d+)?\s*(?:кг|гр|г|мл|л|kg|ml|g|l)(?:$|[^\p{L}\p{N}])`)
 
 func (q Query) Key() string {
-	key := squash(q.Said) + "|" + strings.Join(q.ownStems(), " ")
+	var said strings.Builder
+	for _, word := range wordsOf(q.Said) {
+		said.WriteString(squash(stemOf(fold(word))))
+	}
+	key := said.String() + "|" + strings.Join(q.keyStems(), " ")
 	if q.Place != "" {
 		key += "|" + q.Place
 	}
@@ -25,6 +37,32 @@ func (q Query) Key() string {
 func (q Query) ownStems() []string {
 	marks := append(productStems(q.Brand), productStems(q.Said)...)
 	return slices.DeleteFunc(productStems(q.Product), func(stem string) bool { return slices.Contains(marks, stem) })
+}
+
+func (q Query) keyStems() []string {
+	skip := slices.Concat(productStems(q.Brand), productStems(q.Said), productStems(strings.Join(q.Sizes, " ")))
+	return slices.DeleteFunc(productStems(measuredSize.ReplaceAllString(q.Product, " ")), func(stem string) bool {
+		return slices.Contains(skip, stem) || filler(stem)
+	})
+}
+
+func filler(stem string) bool {
+	return len([]rune(stem)) <= fillerRunesMost && !strings.ContainsFunc(stem, unicode.IsDigit)
+}
+
+func (q Query) serving() string {
+	return strings.Join(productStems(strings.Join(q.Resizing, " ")), " ")
+}
+
+func servedAs(food models.BrandFood, q Query) models.BrandFood {
+	if food.Serving == q.serving() {
+		return food
+	}
+	if food.Pieces < 2 {
+		food.PieceGrams = 0
+	}
+	food.PackGrams, food.Pieces, food.Sought = 0, 0, true
+	return food
 }
 
 func squash(text string) string {

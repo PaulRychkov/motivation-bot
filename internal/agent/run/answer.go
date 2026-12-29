@@ -125,7 +125,6 @@ func (s *Service) conversation(ctx context.Context, a *attempt, history []models
 		talk = append(talk, openrouter.Message{Role: models.RoleUser, Content: stillUnanswered + saidIn(a.order)})
 	}
 	asked := lastSaid(talk)
-	talk[asked].Content += replyNote(history, a.order.ReplyTo)
 	state := openrouter.Message{Role: "system", Content: strings.TrimSpace(known.text)}
 	system := openrouter.Message{Role: "system", Content: s.buildSystemPrompt(a.profile, notes, a.created)}
 	return slices.Concat([]openrouter.Message{system}, talk[:asked], []openrouter.Message{state}, talk[asked:])

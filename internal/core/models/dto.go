@@ -21,6 +21,7 @@ type DialogAppend struct {
 	ToolCallID               *string         `json:"tool_call_id,omitempty"`
 	InterventionID           *uuid.UUID      `json:"intervention_id,omitempty"`
 	ReplyToTelegramMessageID *int64          `json:"reply_to_telegram_message_id,omitempty"`
+	ReplyTo                  *uuid.UUID      `json:"reply_to,omitempty"`
 	TelegramMessageID        *int64          `json:"telegram_message_id,omitempty"`
 	Origin                   string          `json:"origin,omitempty"`
 	RunID                    *uuid.UUID      `json:"run_id,omitempty"`

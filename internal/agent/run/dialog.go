@@ -3,7 +3,6 @@ package run
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
@@ -57,6 +56,9 @@ func (s *Service) rememberUpdate(ctx context.Context, upd contracts.TgUpdate) er
 	in := models.DialogAppend{
 		Role: models.RoleUser, Content: &upd.Text, ReplyToTelegramMessageID: upd.ReplyToMessageID,
 		Origin: models.OriginDialog, Attachments: attachmentIDs(upd.Attachments), FromApp: upd.Channel == contracts.ChannelApp,
+	}
+	if id, err := uuid.Parse(upd.ReplyTo); err == nil {
+		in.ReplyTo = &id
 	}
 	if upd.MessageID != 0 {
 		in.TelegramMessageID = &upd.MessageID
@@ -128,18 +130,6 @@ func (s *Service) recordWrite(chatID int64, step react.Step) {
 		models.AgentRun{ChatID: chatID, Thread: models.ThreadBody, Kind: step.Name, Title: title, StartedAt: step.Started.UTC()},
 		models.RunFinish{Status: models.RunDone, Result: logged.Summary}, logged,
 	)
-}
-
-func replyNote(history []models.DialogMessage, replyTo *int64) string {
-	if replyTo == nil {
-		return ""
-	}
-	for _, m := range history {
-		if m.TelegramMessageID != nil && *m.TelegramMessageID == *replyTo && m.Role == models.RoleAssistant {
-			return fmt.Sprintf("\n[это ответ на сообщение #%s: «%s»]", m.Ref(), logic.ShortText(m.Text(), titleLength))
-		}
-	}
-	return ""
 }
 
 func saidBy(history []models.DialogMessage, asked string) string {

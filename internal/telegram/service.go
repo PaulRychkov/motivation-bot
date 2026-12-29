@@ -137,7 +137,21 @@ func (s *Service) HandleOutgoing(ctx context.Context, topic string, _, value []b
 		return fmt.Errorf("telegram: %w", err)
 	}
 	s.Log.Error("сообщение не доставлено", zap.String("correlation_id", msg.CorrelationID), zap.Error(err))
+	if errors.Is(err, tgbot.ErrorForbidden) {
+		s.confirm(contracts.TgSent{CorrelationID: msg.CorrelationID, ChatID: msg.ChatID, DialogID: msg.DialogID, Blocked: true})
+	}
 	return nil
+}
+
+func (s *Service) confirm(sent contracts.TgSent) {
+	b, err := json.Marshal(sent)
+	if err != nil {
+		s.Log.Error("marshal tg sent", zap.Error(err))
+		return
+	}
+	if err := s.Prod.Send(kafkax.TopicTgSent, fmt.Sprint(sent.ChatID), b); err != nil {
+		s.Log.Error("подтверждение отправки не опубликовано", zap.String("correlation_id", sent.CorrelationID), zap.Error(err))
+	}
 }
 
 func parseMode(msg contracts.TgOutgoing) tgmodels.ParseMode {
@@ -159,15 +173,7 @@ func (s *Service) deliver(ctx context.Context, msg contracts.TgOutgoing) error {
 	if err != nil {
 		return err
 	}
-	b, err := json.Marshal(contracts.TgSent{
-		CorrelationID: msg.CorrelationID, ChatID: msg.ChatID, MessageID: int64(sent.ID), DialogID: msg.DialogID,
-	})
-	if err != nil {
-		return fmt.Errorf("marshal tg sent: %w", err)
-	}
-	if err := s.Prod.Send(kafkax.TopicTgSent, fmt.Sprint(msg.ChatID), b); err != nil {
-		s.Log.Error("подтверждение отправки не опубликовано", zap.String("correlation_id", msg.CorrelationID), zap.Error(err))
-	}
+	s.confirm(contracts.TgSent{CorrelationID: msg.CorrelationID, ChatID: msg.ChatID, MessageID: int64(sent.ID), DialogID: msg.DialogID})
 	return nil
 }
 

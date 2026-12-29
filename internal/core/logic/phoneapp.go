@@ -82,6 +82,7 @@ func (h PhoneAppHeartbeat) LastExit() string {
 type PhoneAppState struct {
 	Heartbeat  PhoneAppHeartbeat `json:"heartbeat"`
 	ReceivedAt time.Time         `json:"received_at"`
+	Arrived    []HealthSession   `json:"-"`
 }
 
 // PhoneAppAlerts remembers what the user was already told, so a problem is reported once.

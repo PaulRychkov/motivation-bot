@@ -112,7 +112,11 @@ func (a *App) checkPhoneApps(ctx context.Context, profiles []models.ChatProfile)
 		if err != nil {
 			continue
 		}
-		notices := logic.PhoneAppNotices(st, a.phoneAppAlerts(ctx, p.ChatID), now, a.phoneAppSilent(), loc)
+		alerts := a.phoneAppAlerts(ctx, p.ChatID)
+		if alerts.SilentSince != nil {
+			st.Arrived = a.healthArrived(ctx, p.ChatID, *alerts.SilentSince)
+		}
+		notices := logic.PhoneAppNotices(st, alerts, now, a.phoneAppSilent(), loc)
 		var keep *logic.PhoneAppAlerts
 		for _, n := range notices {
 			if n.Text != "" {

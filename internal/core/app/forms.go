@@ -300,7 +300,9 @@ func (a *App) showForm(ctx context.Context, p models.ChatProfile, row models.For
 }
 
 func (a *App) answerChoice(ctx context.Context, p models.ChatProfile, row models.Form, answer, channel string) error {
-	msg, err := a.AppendDialogMessage(ctx, p.ChatID, models.DialogAppend{Role: models.RoleUser, Content: &answer, Origin: models.OriginForm, FormID: &row.ID})
+	msg, err := a.AppendDialogMessage(ctx, p.ChatID, models.DialogAppend{
+		Role: models.RoleUser, Content: &answer, Origin: models.OriginForm, FormID: &row.ID, FromApp: channel == contracts.ChannelApp,
+	})
 	if err != nil {
 		return fmt.Errorf("ответ формы в диалог: %w", err)
 	}

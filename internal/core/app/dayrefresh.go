@@ -124,7 +124,7 @@ func (a *App) rewriteDayReport(ctx context.Context, p models.ChatProfile, loc *t
 		return true
 	}
 	a.noteReportGaps(ctx, p, loc, when, report)
-	if err := a.applyEdit(ctx, p.ChatID, &sent, text, sent.TelegramMessageID != nil && now.Sub(sent.CreatedAt) <= editableFor); err != nil {
+	if err := a.applyEdit(ctx, p.ChatID, &sent, text, editableInTelegram(sent, now)); err != nil {
 		a.Log.Warn("отчёт о дне не дополнен", zap.String("date", date), zap.Error(err))
 		a.broke(ctx, p.ChatID, loc, models.ThreadPlan, kindDayReportFix, "Не смог дополнить отчёт за "+when, err.Error())
 		return false

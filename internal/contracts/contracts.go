@@ -9,6 +9,7 @@ type TgUpdate struct {
 	Text             string    `json:"text"`
 	Username         string    `json:"username,omitempty"`
 	ReplyToMessageID *int64    `json:"reply_to_message_id,omitempty"`
+	ReplyTo          string    `json:"reply_to,omitempty"`
 	CallbackID       string    `json:"callback_id,omitempty"`
 	CallbackData     string    `json:"callback_data,omitempty"`
 	Channel          string    `json:"channel,omitempty"`
@@ -59,6 +60,7 @@ type TgSent struct {
 	ChatID        int64  `json:"chat_id"`
 	MessageID     int64  `json:"message_id"`
 	DialogID      string `json:"dialog_id,omitempty"`
+	Blocked       bool   `json:"blocked,omitempty"`
 }
 
 type AgentRequest struct {

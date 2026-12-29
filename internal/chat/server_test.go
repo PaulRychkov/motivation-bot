@@ -364,3 +364,14 @@ func TestASlowViewerIsDropped(t *testing.T) {
 		t.Errorf("%d events", n)
 	}
 }
+
+func TestAReplyInTheAppNamesItsMessage(t *testing.T) {
+	s := newStand(t)
+	status, _ := s.do(t, http.MethodPost, "/api/messages", testToken, `{"text":"да","reply_to":"7274b5ab-0000-4000-8000-000000000000"}`)
+	if status != http.StatusAccepted || len(s.sent) != 1 || s.sent[0].ReplyTo != "7274b5ab-0000-4000-8000-000000000000" {
+		t.Fatalf("%d, sent %+v", status, s.sent)
+	}
+	if status, _ := s.do(t, http.MethodPost, "/api/messages", testToken, `{"text":"да","reply_to":"abc"}`); status != http.StatusBadRequest {
+		t.Errorf("a bad message id: %d", status)
+	}
+}

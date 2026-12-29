@@ -2,11 +2,13 @@ package transcript
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
+	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
@@ -27,6 +29,21 @@ type moment struct {
 	message *models.DialogMessage
 	call    *models.ToolCall
 	limit   int
+	note    string
+}
+
+const quotedKept = 90
+
+func replyNote(history []models.DialogMessage, m models.DialogMessage) string {
+	if m.ReplyToID == nil {
+		return ""
+	}
+	for _, target := range history {
+		if target.ID == *m.ReplyToID {
+			return fmt.Sprintf("\n[это ответ на сообщение #%s: «%s»]", target.Ref(), logic.ShortText(target.Text(), quotedKept))
+		}
+	}
+	return "\n[это ответ на сообщение #" + models.DialogMessage{ID: *m.ReplyToID}.Ref() + "]"
 }
 
 func windowed(history []models.DialogMessage) []models.DialogMessage {
@@ -100,7 +117,7 @@ func clip(text string, limit int) string {
 
 func (m moment) messages(loc *time.Location) []openrouter.Message {
 	if m.message != nil {
-		return []openrouter.Message{{Role: m.message.Role, Content: Label(*m.message, loc) + " " + strings.TrimSpace(m.message.Text())}}
+		return []openrouter.Message{{Role: m.message.Role, Content: Label(*m.message, loc) + " " + strings.TrimSpace(m.message.Text()) + m.note}}
 	}
 	input := m.call.Input
 	if len([]rune(input)) > inputKept && m.limit != currentKept {
@@ -126,7 +143,7 @@ func Conversation(history []models.DialogMessage, orders []models.Order, current
 	}
 	var moments []moment
 	for i := range shown {
-		moments = append(moments, moment{at: shown[i].CreatedAt, message: &shown[i]})
+		moments = append(moments, moment{at: shown[i].CreatedAt, message: &shown[i], note: replyNote(history, shown[i])})
 	}
 	moments = append(moments, calledSince(orders, current, since)...)
 	slices.SortStableFunc(moments, func(a, b moment) int { return a.at.Compare(b.at) })

@@ -172,6 +172,48 @@ func caughtUp(hb PhoneAppHeartbeat, since time.Time) bool {
 	return hb.Pending == 0 && collected.After(since.Add(phoneClockSkew)) && !delivered.Before(collected)
 }
 
+func arrivedText(sessions []HealthSession, now time.Time, loc *time.Location) string {
+	var parts []string
+	for _, s := range sessions {
+		switch s.Kind {
+		case PhoneSleep:
+			parts = append(parts, "сон "+sessionSpan(s, now, loc)+", "+DurationText(sleepLine(s, loc).Minutes))
+		case PhoneWorkout:
+			parts = append(parts, arrivedWorkout(s, now, loc))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "Пришло: " + strings.Join(parts, "; ") + "."
+}
+
+func sessionSpan(s HealthSession, now time.Time, loc *time.Location) string {
+	end := s.End.In(loc).Format("15:04")
+	if s.Start.In(loc).Format("2006-01-02") != s.End.In(loc).Format("2006-01-02") {
+		end = clockText(s.End, now, loc)
+	}
+	return clockText(s.Start, now, loc) + "–" + end
+}
+
+func arrivedWorkout(s HealthSession, now time.Time, loc *time.Location) string {
+	name := "тренировка"
+	if title := ExerciseTitle(s.Exercise); title != name {
+		name += " (" + title + ")"
+	}
+	out := name + " " + sessionSpan(s, now, loc) + ", " + DurationText(workoutLine(s, loc).Minutes)
+	if s.Kcal > 0 {
+		out += fmt.Sprintf(", %d ккал", s.Kcal)
+	}
+	if s.AvgBPM > 0 {
+		out += fmt.Sprintf(", пульс %d", s.AvgBPM)
+	}
+	if s.MaxBPM > 0 {
+		out += fmt.Sprintf(", максимальный пульс %d", s.MaxBPM)
+	}
+	return out
+}
+
 func recoveryText(st *PhoneAppState, since *time.Time, now time.Time, loc *time.Location) (string, []string) {
 	lead := "Приложение на телефоне снова на связи"
 	if since != nil {
@@ -184,6 +226,9 @@ func recoveryText(st *PhoneAppState, since *time.Time, now time.Time, loc *time.
 		}
 		if caughtUp(st.Heartbeat, *since) {
 			parts = append(parts, "Пропущенное за это время догнано.")
+		}
+		if arrived := arrivedText(st.Arrived, now, loc); arrived != "" {
+			parts = append(parts, arrived)
 		}
 	}
 	text := strings.Join(parts, " ")

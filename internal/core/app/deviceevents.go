@@ -85,13 +85,23 @@ func replaceHealthRecords(tx *gorm.DB, batch logic.ActivityBatch) error {
 		return err
 	}
 	var stale []uuid.UUID
+	firstSeen := map[string]time.Time{}
 	for _, ev := range existing {
 		if id := logic.HealthRecordID(ev); id != "" && incoming[ev.Kind+"|"+id] {
 			stale = append(stale, ev.ID)
+			key, seen := ev.Kind+"|"+id, logic.FirstSeen(ev)
+			if kept, ok := firstSeen[key]; !ok || seen.Before(kept) {
+				firstSeen[key] = seen
+			}
 		}
 	}
 	if len(stale) == 0 {
 		return nil
+	}
+	for i, ev := range batch.Events {
+		if seen, ok := firstSeen[ev.Kind+"|"+logic.HealthRecordID(ev)]; ok {
+			batch.Events[i] = logic.KeepFirstSeen(ev, seen)
+		}
 	}
 	return tx.Where("id IN ?", stale).Delete(&models.DeviceEvent{}).Error
 }
@@ -106,6 +116,15 @@ func (a *App) healthSessions(ctx context.Context, chatID int64, from, to time.Ti
 		return nil, fmt.Errorf("выборка сна и тренировок: %w", err)
 	}
 	return logic.HealthSessions(events), nil
+}
+
+func (a *App) healthArrived(ctx context.Context, chatID int64, since time.Time) []logic.HealthSession {
+	sessions, err := a.healthSessions(ctx, chatID, since.Add(-logic.HealthReplaceWindow), time.Now().UTC())
+	if err != nil {
+		a.Log.Warn("что пришло с телефона за время молчания", zap.Error(err))
+		return nil
+	}
+	return logic.ArrivedSince(sessions, since)
 }
 
 func phoneCoverageKey(chatID int64) string {

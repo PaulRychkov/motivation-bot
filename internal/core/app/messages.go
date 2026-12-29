@@ -65,10 +65,7 @@ func (a *App) post(ctx context.Context, p models.ChatProfile, in post) (models.D
 	if in.HTML != "" {
 		out.Text, out.HTML = in.HTML, true
 	}
-	if err := a.sendTelegram(out); err != nil {
-		a.markDeleted(ctx, &msg)
-		return msg, err
-	}
+	a.copyToTelegram(out)
 	return msg, nil
 }
 
@@ -105,7 +102,20 @@ func (a *App) dropButtons(ctx context.Context, p models.ChatProfile, data string
 	}
 }
 
+func (a *App) copyToTelegram(out contracts.TgOutgoing) {
+	if err := a.sendTelegram(out); err != nil {
+		a.Log.Warn("копия в Telegram не отправлена", zap.String("correlation_id", out.CorrelationID), zap.Error(err))
+	}
+}
+
+func editableInTelegram(m models.DialogMessage, now time.Time) bool {
+	return m.TelegramMessageID != nil && now.Sub(m.CreatedAt) <= editableFor
+}
+
 func (a *App) sendTelegram(out contracts.TgOutgoing) error {
+	if a.telegramBlocked(out.ChatID) {
+		return nil
+	}
 	b, err := json.Marshal(out)
 	if err != nil {
 		return fmt.Errorf("marshal tg outgoing: %w", err)
@@ -166,8 +176,6 @@ func (a *App) own(ctx context.Context, chatID int64, ref string) (models.ChatPro
 		return p, m, fmt.Errorf("%w: править можно только свои сообщения", models.ErrInvalid)
 	case m.DeletedAt != nil:
 		return p, m, fmt.Errorf("%w: сообщение уже удалено", models.ErrInvalid)
-	case m.TelegramMessageID != nil && time.Since(m.CreatedAt) > editableFor:
-		return p, m, fmt.Errorf("%w: Telegram не даёт менять сообщения старше двух суток", models.ErrInvalid)
 	}
 	return p, m, nil
 }
@@ -184,7 +192,7 @@ func (a *App) EditMessage(ctx context.Context, chatID int64, ref, text string) (
 	if m.Text() == text {
 		return m, nil
 	}
-	err = a.applyEdit(ctx, chatID, &m, text, m.TelegramMessageID != nil)
+	err = a.applyEdit(ctx, chatID, &m, text, editableInTelegram(m, time.Now().UTC()))
 	return m, err
 }
 
@@ -200,9 +208,7 @@ func (a *App) applyEdit(ctx context.Context, chatID int64, m *models.DialogMessa
 		return fmt.Errorf("правка сообщения: %w", err)
 	}
 	if inTelegram {
-		if err := a.sendTelegram(contracts.TgOutgoing{CorrelationID: correlationMessage + m.ID.String(), ChatID: chatID, Text: text, EditMessageID: *m.TelegramMessageID}); err != nil {
-			return err
-		}
+		a.copyToTelegram(contracts.TgOutgoing{CorrelationID: correlationMessage + m.ID.String(), ChatID: chatID, Text: text, EditMessageID: *m.TelegramMessageID})
 	}
 	edited := *m
 	a.publish(models.ChatEvent{Type: models.ChatEventMessage, ChatID: chatID, Message: &edited})
@@ -214,10 +220,8 @@ func (a *App) DeleteMessage(ctx context.Context, chatID int64, ref string) (mode
 	if err != nil {
 		return m, err
 	}
-	if m.TelegramMessageID != nil {
-		if err := a.sendTelegram(contracts.TgOutgoing{CorrelationID: correlationMessage + m.ID.String(), ChatID: chatID, DeleteMessageID: *m.TelegramMessageID}); err != nil {
-			return m, err
-		}
+	if editableInTelegram(m, time.Now().UTC()) {
+		a.copyToTelegram(contracts.TgOutgoing{CorrelationID: correlationMessage + m.ID.String(), ChatID: chatID, DeleteMessageID: *m.TelegramMessageID})
 	}
 	a.markDeleted(ctx, &m)
 	a.publish(models.ChatEvent{Type: models.ChatEventMessage, ChatID: chatID, Message: &m})

@@ -233,6 +233,20 @@ func (a *App) AppendDialogMessage(ctx context.Context, chatID int64, in models.D
 	if err != nil {
 		return models.DialogMessage{}, err
 	}
+	var msg models.DialogMessage
+	err = a.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		msg, err = a.writeMessage(tx, p, in)
+		return err
+	})
+	if err != nil {
+		return msg, err
+	}
+	a.announceMessage(ctx, p, msg, in)
+	return msg, nil
+}
+
+func (a *App) writeMessage(tx *gorm.DB, p models.ChatProfile, in models.DialogAppend) (models.DialogMessage, error) {
 	msg := models.DialogMessage{
 		ChatProfileID:  p.ID,
 		Role:           in.Role,
@@ -256,37 +270,72 @@ func (a *App) AppendDialogMessage(ctx context.Context, chatID int64, in models.D
 	if len(in.ToolCalls) > 0 {
 		msg.ToolCalls = datatypes.JSON(in.ToolCalls)
 	}
-	err = a.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if msg.InterventionID == nil && in.Role == models.RoleUser && in.ReplyToTelegramMessageID != nil {
+	replied := a.repliedMessage(tx, p.ID, in)
+	if replied != nil {
+		msg.ReplyToID = &replied.ID
+	}
+	if msg.InterventionID == nil && in.Role == models.RoleUser {
+		if replied != nil {
+			msg.InterventionID = replied.InterventionID
+		}
+		if msg.InterventionID == nil && in.ReplyToTelegramMessageID != nil {
 			msg.InterventionID = a.interventionIDByMessage(tx, p.ID, *in.ReplyToTelegramMessageID)
 		}
-		if err := tx.Create(&msg).Error; err != nil {
-			return fmt.Errorf("create dialog message: %w", err)
-		}
-		if in.Role == models.RoleUser {
-			if err := a.deferOnReply(tx, p, in.Content); err != nil {
-				return err
-			}
-			if in.Origin != models.OriginForm {
-				if err := a.answerQuestionByText(tx, p, in.Content, in.ReplyToTelegramMessageID); err != nil {
-					return err
-				}
-			}
-			return a.activateOnReply(tx, p.ID, in.Content)
-		}
-		return nil
-	})
-	if err != nil {
+	}
+	if err := tx.Create(&msg).Error; err != nil {
+		return msg, fmt.Errorf("create dialog message: %w", err)
+	}
+	if in.Role != models.RoleUser {
+		return msg, nil
+	}
+	if err := a.deferOnReply(tx, p, in.Content); err != nil {
 		return msg, err
 	}
-	a.publish(models.ChatEvent{Type: models.ChatEventMessage, ChatID: chatID, Message: &msg})
-	if in.Role == models.RoleUser && in.Origin != models.OriginForm {
+	if typedByHim(in) {
+		target := replyRef{message: msg.ReplyToID, telegram: in.ReplyToTelegramMessageID}
+		if err := a.answerQuestionByText(tx, p, in.Content, target); err != nil {
+			return msg, err
+		}
+	}
+	return msg, a.activateOnReply(tx, p.ID, in.Content)
+}
+
+func typedByHim(in models.DialogAppend) bool {
+	return in.Origin != models.OriginForm && in.Origin != models.OriginButton
+}
+
+func (a *App) announceMessage(ctx context.Context, p models.ChatProfile, msg models.DialogMessage, in models.DialogAppend) {
+	a.publish(models.ChatEvent{Type: models.ChatEventMessage, ChatID: p.ChatID, Message: &msg})
+	if in.Role != models.RoleUser {
+		return
+	}
+	if typedByHim(in) {
 		a.dropChoices(ctx, p)
 	}
-	if in.FromApp && in.Role == models.RoleUser {
+	if in.FromApp {
 		a.mirrorToTelegram(p.ChatID, msg.ID, msg.Text(), len(in.Attachments))
 	}
-	return msg, nil
+}
+
+func (a *App) repliedMessage(tx *gorm.DB, profileID uuid.UUID, in models.DialogAppend) *models.DialogMessage {
+	q := tx.Where("chat_profile_id = ?", profileID)
+	switch {
+	case in.ReplyTo != nil:
+		q = q.Where("id = ?", *in.ReplyTo)
+	case in.ReplyToTelegramMessageID != nil:
+		q = q.Where("telegram_message_id = ?", *in.ReplyToTelegramMessageID)
+	default:
+		return nil
+	}
+	var found []models.DialogMessage
+	if err := q.Order("created_at DESC").Limit(1).Find(&found).Error; err != nil {
+		a.Log.Warn("сообщение, на которое ответили", zap.Error(err))
+		return nil
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	return &found[0]
 }
 
 func (a *App) mirrorToTelegram(chatID int64, id uuid.UUID, text string, photos int) {

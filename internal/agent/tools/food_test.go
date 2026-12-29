@@ -338,10 +338,22 @@ func TestRowsAreAddedRemovedAndNamed(t *testing.T) {
 	}
 }
 
-func TestAMealWithEveryRowRemovedIsDeleted(t *testing.T) {
+func TestAMealWithEveryRowRemovedIsDeletedOnlyAfterItIsConfirmed(t *testing.T) {
 	k := dinner()
 	k.beside = recordedBefore()
-	out, err := do(t, mealDesk(t, k, &nutritionist{}, nil), "edit_meal", `{"changes":[{"row":1,"remove":true},{"row":2,"remove":true}]}`)
+	k.open.RecordedAt = time.Date(2026, 12, 14, 9, 30, 0, 0, time.UTC)
+	desk := mealDesk(t, k, &nutritionist{}, func(s *Scope) { s.Asked = "на выходных ужин не нужен" })
+	const gone = `"changes":[{"row":1,"remove":true},{"row":2,"remove":true}]`
+	_, held := do(t, desk, "edit_meal", `{`+gone+`}`)
+	if held == nil || k.deleted || len(k.reports) != 0 {
+		t.Fatalf("deleted at once: %v", held)
+	}
+	contains(t, held.Error(), "Пока ничего не удалено", "14:30", "«Ужин» исчезнет всё", "штрудель — 150 г, 375 ккал", "булочка — 60 г, 180 ккал", "Всего 555 ккал", "«на выходных ужин не нужен»")
+	code := strings.Split(strings.Split(held.Error(), `confirm="`)[1], `"`)[0]
+	if _, err := do(t, desk, "edit_meal", `{"confirm":"0000",`+gone+`}`); err == nil || k.deleted {
+		t.Fatal("a wrong code deletes")
+	}
+	out, err := do(t, desk, "edit_meal", `{"confirm":"`+code+`",`+gone+`}`)
 	if err != nil || !k.deleted || len(k.reports) != 0 {
 		t.Fatalf("%v, deleted %v", err, k.deleted)
 	}
@@ -355,5 +367,15 @@ func TestAnotherFoodInARowIsAppraisedAnew(t *testing.T) {
 	}
 	if len(n.sheets) != 1 || n.sheets[0].Rows[0].Name != "круассан с миндалём" || n.sheets[0].Rows[0].Was != nil || k.last().Items[1].Name != "круассан с миндалём" {
 		t.Errorf("sheets %+v", n.sheets)
+	}
+}
+
+func TestOneRowOfSeveralIsRemovedAtOnce(t *testing.T) {
+	k := dinner()
+	if _, err := do(t, mealDesk(t, k, &nutritionist{}, nil), "edit_meal", `{"changes":[{"row":2,"remove":true}]}`); err != nil {
+		t.Fatal(err)
+	}
+	if k.deleted || len(k.last().Items) != 1 {
+		t.Errorf("deleted %v, items %+v", k.deleted, k.last().Items)
 	}
 }

@@ -362,5 +362,9 @@ func (s Scope) opened(ctx context.Context, ref string) (models.OpenEstimate, err
 	if err != nil {
 		return open, err
 	}
-	return models.OpenEstimate{Record: meal.Record, Number: meal.Number, Date: kept.Date, Title: meal.Title, Lines: slices.Clone(meal.Lines)}, nil
+	out := models.OpenEstimate{Record: meal.Record, Number: meal.Number, Date: kept.Date, Title: meal.Title, Lines: slices.Clone(meal.Lines)}
+	if meal.At != nil {
+		out.RecordedAt = *meal.At
+	}
+	return out, nil
 }

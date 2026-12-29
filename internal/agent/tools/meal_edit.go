@@ -41,6 +41,7 @@ type mealEdit struct {
 	Direction string      `json:"direction"`
 	Changes   []rowChange `json:"changes"`
 	Add       []foodArgs  `json:"add"`
+	Confirm   string      `json:"confirm"`
 }
 
 func (in mealEdit) empty() bool {
@@ -71,7 +72,7 @@ func (s Scope) addEditMeal(to *Static) {
 	way := enumProp([]string{less, more}, "по смыслу его слов: less — еды или калорий должно стать меньше («завышено», «было чуть-чуть», не доел), more — больше. Уточнил только состав, напиток или марку — не передавай")
 	recheck := prop("boolean", "оценить заново: Павел считает число неверным или уточнил размер словами, а точного веса нет")
 	to.Add("edit_meal",
-		"Изменить записанную еду: поправить строку, убрать, добавить, перенести на другой день, удалить целиком (remove у всех строк). Меняются только названные строки, остальные остаются как были. Про часть внутри одной строки («курицы было мало») — part этой строки, строку не дели. Вернёт, что было и что стало.",
+		"Изменить записанную еду: поправить строку, убрать, добавить, перенести на другой день, удалить целиком (remove у всех строк). Меняются только названные строки, остальные остаются как были. Про часть внутри одной строки («курицы было мало») — part этой строки, строку не дели. «Удали» после разговора о еде — убрать эту еду (remove у её строки). Удаление всей записи или нескольких строк — в два вызова: первый только покажет, что исчезнет, и даст confirm. Вернёт, что было и что стало.",
 		obj(map[string]any{
 			"meal": prop("string", "номер записи; пусто — последняя записанная"),
 			"changes": listOf(foodSchema(map[string]any{
@@ -85,6 +86,7 @@ func (s Scope) addEditMeal(to *Static) {
 			"title":      prop("string", "новое название"),
 			"date":       prop("string", "перенести на день: YYYY-MM-DD, «сегодня», «вчера»"),
 			"time":       prop("string", "время еды, HH:MM"),
+			"confirm":    prop("string", "код из ответа первого вызова на удаление; передавай, только если исчезнуть должно именно это"),
 		}),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			var in mealEdit
@@ -117,6 +119,9 @@ func (s Scope) editMeal(ctx context.Context, in mealEdit, token string) (string,
 	}
 	rows, err := s.changedRows(open.Lines, in)
 	if err != nil {
+		return "", err
+	}
+	if err := s.confirmRemoval(open, in); err != nil {
 		return "", err
 	}
 	if err := s.sourced(ctx, in.foods()); err != nil {

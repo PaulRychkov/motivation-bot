@@ -234,7 +234,7 @@ func NewEditTools(core *coreclient.Client, chatID int64, checkEdit func(string) 
 		})
 
 	s.Add("delete_message",
-		"Удалить своё сообщение: о чём попросил Павел или что пришло дважды.",
+		"Удалить своё сообщение из чата: когда он просит убрать именно сообщение или оно пришло дважды. «Удали» после разговора о еде, задаче или записи — это та запись, а не твой ответ.",
 		obj(map[string]any{"message": prop("string", "номер сообщения из метки, например #1a2b3c4d")}, "message"),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			var in struct {

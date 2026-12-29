@@ -115,3 +115,11 @@ func TestCompletedPlanEventCountsWithEventDay(t *testing.T) {
 		t.Errorf("зал по плану, отмеченный выполненным, — спорт: %d", r.SportMinutes)
 	}
 }
+
+func TestTheJournalTellsWhatKindOfActivityTheBandSaw(t *testing.T) {
+	start := time.Date(2026, 12, 14, 5, 0, 0, 0, time.UTC)
+	entries := BuildJournal(JournalInput{From: start.Add(-time.Hour), To: start.Add(2 * time.Hour), Health: []HealthSession{{Kind: PhoneWorkout, Exercise: "walking", Start: start, End: start.Add(time.Hour)}}})
+	if len(entries) != 1 || entries[0].Exercise != "walking" {
+		t.Errorf("entries %+v", entries)
+	}
+}

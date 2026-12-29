@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/PaulRychkov/motivation-bot/internal/core/forms"
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 	"github.com/PaulRychkov/motivation-bot/internal/core/tasksclient"
 )
 
@@ -31,6 +32,8 @@ type Wellness struct {
 	tasks *tasksclient.Client
 	now   Clock
 	today Clock
+
+	journal func(context.Context, models.JournalQuery) (models.Journal, error)
 }
 
 func NewWellness(base string, now, today Clock) *Wellness {
@@ -333,8 +336,22 @@ func (w *Wellness) Tools() *Static {
 
 func (w *Wellness) addSport(s *Static) {
 	s.Add("sport_overview",
-		"Спорт целиком: программа по дням, следующая тренировка, подходы по группам за неделю против плана, последние тренировки с датой и временем и рабочие веса.", nil,
-		func(ctx context.Context, _ json.RawMessage) (string, error) { return w.sportText(ctx) })
+		"Спорт целиком: программа по дням, следующая тренировка, тренировки за период с их числом и датами (записанные и видные только по браслету), последняя, подходы по группам за неделю против плана, состав последних и рабочие веса. Вопросы «сколько раз был», «когда тренировался», «что делал в прошлый раз» — сюда.",
+		obj(map[string]any{
+			"from": prop("string", "с какого дня считать тренировки: YYYY-MM-DD; пусто — 30 дней"),
+			"to":   prop("string", "по какой день; пусто — сегодня"),
+		}),
+		func(ctx context.Context, args json.RawMessage) (string, error) {
+			var in period
+			if err := decodeArgs(args, &in); err != nil {
+				return "", err
+			}
+			from, to, err := w.period(in.From, in.To)
+			if err != nil {
+				return "", err
+			}
+			return w.sportText(ctx, from, to)
+		})
 
 	exercise := obj(map[string]any{
 		"name": prop("string", ""), "sets": prop("integer", ""), "reps": prop("string", "например 8–12"), "weight": prop("number", "кг"),
@@ -385,7 +402,11 @@ func (w *Wellness) addSport(s *Static) {
 			}}); err != nil {
 				return "", err
 			}
-			return w.sportText(ctx)
+			from, to, err := w.period("", "")
+			if err != nil {
+				return "", err
+			}
+			return w.sportText(ctx, from, to)
 		})
 }
 
@@ -405,7 +426,7 @@ func groupWords(groups []tasksclient.PlannedGroup) string {
 	return strings.Join(out, ", ")
 }
 
-func (w *Wellness) sportText(ctx context.Context) (string, error) {
+func (w *Wellness) sportText(ctx context.Context, from, to time.Time) (string, error) {
 	var sport sportSummary
 	if err := w.read(ctx, "/sport/summary", nil, &sport); err != nil {
 		return "", err
@@ -440,7 +461,18 @@ func (w *Wellness) sportText(ctx context.Context) (string, error) {
 	for _, g := range sport.Week {
 		week = append(week, fmt.Sprintf("%s %d из %d", g.Group, g.Sets, g.Planned))
 	}
-	fmt.Fprintf(&b, "За 7 дней тренировок: %d. Подходы: %s\n", sport.Workouts, strings.Join(week, ", "))
+	today := w.livedDay()
+	weekStart := today.AddDate(0, 0, 1-weekLength)
+	since := weekStart
+	if from.Before(since) {
+		since = from
+	}
+	log, err := w.trainings(ctx, since, today)
+	if err != nil {
+		return "", err
+	}
+	b.WriteString(log.report(from, to, today, w.now().Location()))
+	fmt.Fprintf(&b, "За 7 дней тренировок: %d. Подходы по записям: %s\n", len(log.trained(weekStart.Format(isoDay), today.Format(isoDay))), strings.Join(week, ", "))
 	history, err := w.workoutLines(ctx)
 	if err != nil {
 		return "", err
@@ -549,20 +581,33 @@ func briefGroup(g tasksclient.DoneGroup) string {
 	return text
 }
 
+func (w *Wellness) latest(ctx context.Context) (string, error) {
+	today := w.livedDay()
+	log, err := w.trainings(ctx, today.AddDate(0, 0, 1-trainingPeriod), today)
+	if err != nil {
+		return "", err
+	}
+	if dates := log.trained("", today.Format(isoDay)); len(dates) > 0 {
+		return log.line(dates[len(dates)-1], w.now().Location()), nil
+	}
+	rows, err := w.workoutRows(ctx)
+	if r, ok := lastDone(rows); ok {
+		return workoutLine(r, w.now().Location()), err
+	}
+	return "записанных нет", err
+}
+
 func (w *Wellness) standing(ctx context.Context) string {
 	var sport sportSummary
 	err := w.read(ctx, "/sport/summary", nil, &sport)
-	var rows []tasksclient.Record
+	var last string
 	if err == nil {
-		rows, err = w.workoutRows(ctx)
+		last, err = w.latest(ctx)
 	}
 	if err != nil {
 		return "\nПоследнюю и следующую тренировку пересчитать не вышло: узнай их через sport_overview."
 	}
-	last, next := "записанных нет", "по программе не назначена"
-	if r, ok := lastDone(rows); ok {
-		last = workoutLine(r, w.now().Location())
-	}
+	next := "по программе не назначена"
 	if sport.Next != nil {
 		next = dayWords(sport.Next.Date) + " — " + sport.Next.Title
 	}

@@ -150,7 +150,7 @@ func (s *Service) dialogSources(chatID int64, at hours) []tools.Source {
 	}
 	var resolve tools.TaskRef
 	if s.TasksBase != "" {
-		sources = append(sources, tools.NewTasksTools(s.TasksBase, at.today), tools.NewWellness(s.TasksBase, at.now, at.today).Tools())
+		sources = append(sources, tools.NewTasksTools(s.TasksBase, at.today), tools.NewWellness(s.TasksBase, at.now, at.today).WithBand(s.Core, chatID).Tools())
 		resolve = tools.TaskResolver(s.TasksBase, at.today)
 	}
 	if s.Knowledge != nil {

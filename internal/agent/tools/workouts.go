@@ -226,7 +226,7 @@ func (s Scope) sportStanding(ctx context.Context) string {
 	if s.Tasks == "" {
 		return ""
 	}
-	return NewWellness(s.Tasks, s.Now, s.today).standing(ctx)
+	return NewWellness(s.Tasks, s.Now, s.today).WithBand(s.Core, s.ChatID).standing(ctx)
 }
 
 func setsOrigin(after models.WorkoutState, told models.WorkoutTold) string {

@@ -3,7 +3,8 @@ import type { Api } from '../api'
 import { useBack } from '../back'
 import type { Run } from '../types'
 import { IconButton } from '../ui/Button'
-import Inspector, { type InspectorTarget } from './Inspector'
+import type { InspectorTarget } from './Inspector'
+import { Inspector } from './views'
 
 interface InspectorPaneProps {
   api: Api

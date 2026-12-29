@@ -1362,3 +1362,97 @@ test.describe('a start with no connection', () => {
     await expect(lostLine(page)).toHaveCount(0, { timeout: 15_000 })
   })
 })
+
+const fetchedBy = async (page: Page) => ((await (await page.request.get('/test/state')).json()) as { fetched: { name: string; from: number }[] }).fetched
+const versionOf = (page: Page) => page.evaluate(() => document.documentElement.dataset.release ?? 'first')
+const keptPage = (page: Page) =>
+  page.evaluate(async () => {
+    const held = await (await caches.open('chat-shell')).match(new URL('./', document.baseURI).href)
+    if (!held) return 'none'
+    return (await held.text()).includes('-next.js') ? 'next' : 'first'
+  })
+const greeting = (page: Page) => mineOf(page, 'Привет, что у меня на сегодня?')
+
+test('the feed and the field need neither the journal, the camera nor the details', async ({ page }) => {
+  await enter(page)
+  const names = (await fetchedBy(page)).map((file) => file.name)
+  expect(names.filter((name) => /(Journal|Inspector|CameraPage|Viewer|UsagePanel)-/.test(name))).toEqual([])
+  expect(names.some((name) => name.startsWith('assets/react-'))).toBe(true)
+})
+
+test.describe('a new version over a poor connection', () => {
+  test.use({ serviceWorkers: 'allow' })
+
+  test('the kept version stays until every file of the new one has arrived', async ({ page }) => {
+    await enter(page)
+    await expect.poll(() => keptPage(page)).toBe('first')
+    const before = (await fetchedBy(page)).length
+    await page.request.get('/test/deploy')
+    await page.request.get('/test/break?at=20480')
+    await page.reload()
+    await expect(greeting(page)).toBeVisible()
+    expect(await versionOf(page)).toBe('first')
+    await expect.poll(async () => (await fetchedBy(page)).filter((file) => file.from === 20480).length, { timeout: 20_000 }).toBeGreaterThan(1)
+    expect(await keptPage(page)).toBe('first')
+
+    await page.request.get('/test/break')
+    await page.reload()
+    await expect.poll(() => keptPage(page), { timeout: 20_000 }).toBe('next')
+    await page.reload()
+    await expect(greeting(page)).toBeVisible()
+    expect(await versionOf(page)).toBe('next')
+    const since = (await fetchedBy(page)).slice(before)
+    expect(since.filter((file) => !file.name.endsWith('-next.js'))).toEqual([])
+    expect(since.filter((file) => file.from === 0)).toHaveLength(1)
+  })
+
+  test('a file that breaks off again and again is taken piece by piece', async ({ page }) => {
+    await enter(page)
+    await expect.poll(() => keptPage(page)).toBe('first')
+    await page.request.get('/test/deploy')
+    await page.request.get('/test/break?every=20480')
+    await page.reload()
+    await expect.poll(() => keptPage(page), { timeout: 40_000 }).toBe('next')
+    const starts = (await fetchedBy(page)).filter((file) => file.name.endsWith('-next.js')).map((file) => file.from)
+    expect(starts.length).toBeGreaterThan(2)
+    expect([...new Set(starts)].sort((a, b) => a - b)).toEqual(starts)
+    await page.reload()
+    await expect(greeting(page)).toBeVisible()
+    expect(await versionOf(page)).toBe('next')
+  })
+
+  test('a page kept ahead of its files opens the version before it', async ({ page }) => {
+    await enter(page)
+    await expect.poll(() => keptPage(page)).toBe('first')
+    await page.request.get('/test/deploy')
+    await page.request.get('/test/break?at=20480')
+    await page.evaluate(async () => {
+      const home = new URL('./', document.baseURI).href
+      await (await caches.open('chat-shell')).put(home, await fetch(home, { cache: 'no-store' }))
+    })
+    await page.reload()
+    await expect(greeting(page)).toBeVisible()
+    expect(await versionOf(page)).toBe('first')
+
+    await page.request.get('/test/break')
+    const arrived = () => page.evaluate(async () => (await (await caches.open('chat-shell')).keys()).some((kept) => kept.url.endsWith('-next.js')))
+    await expect.poll(arrived, { timeout: 30_000 }).toBe(true)
+    await page.reload()
+    await expect(greeting(page)).toBeVisible()
+    expect(await versionOf(page)).toBe('next')
+  })
+
+  test('a first visit over a broken connection says it is loading and gets through by itself', async ({ page }) => {
+    await page.request.get('/test/reset')
+    await page.request.get('/test/break?at=20480')
+    await page.addInitScript(() => window.localStorage.setItem('chat_token', 'test-key'))
+    await page.goto('/')
+    const loading = page.locator('#boot')
+    await expect(loading).toBeVisible()
+    await expect(loading).toContainText('Связь плохая, пробую ещё раз…', { timeout: 30_000 })
+    await shot(page, 'screen-loading')
+    await page.request.get('/test/break')
+    await expect(greeting(page)).toBeVisible({ timeout: 45_000 })
+    await expect(loading).toBeHidden()
+  })
+})

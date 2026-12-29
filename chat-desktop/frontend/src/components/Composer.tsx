@@ -5,8 +5,8 @@ import { IconButton } from '../ui/Button'
 import Chip from '../ui/Chip'
 import AddSheet from './AddSheet'
 import Attachments from './Attachments'
-import CameraPage from './CameraPage'
 import ReplyBar from './ReplyBar'
+import { CameraPage } from './views'
 
 const tallest = 128
 const chipsReturnAfter = 300

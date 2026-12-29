@@ -12,9 +12,11 @@ type MessageRules struct {
 	DayReportMin      int
 	MeetingLeadMin    int
 	MeetingSilenceMin int
+	MeetingMaxMin     int
 	EventRepeatMin    int
 	EventMaxAsks      int
 	StallGapMin       int
+	NudgeGapMin       int
 	LaptopRestMin     int
 	RestFromMin       int
 	RestUntilMin      int
@@ -33,16 +35,16 @@ func BotMessageKinds(p models.ChatProfile, r MessageRules) []models.BotMessageKi
 		TopicDayReport:     "каждый день в " + clock(r.DayReportMin) + ", с оценкой дня",
 		TopicPraise:        "когда задача отмечена сделанной, раз в день на задачу",
 		TopicDeadline:      "когда срок задачи сегодня или завтра, один раз на срок",
-		TopicMeeting: fmt.Sprintf("за %d мин до дела со временем; у дела с помидорами ещё в начале и через %d мин, если помидор не запущен",
-			r.MeetingLeadMin, r.MeetingSilenceMin),
+		TopicMeeting: fmt.Sprintf("за %d мин до дела со временем не длиннее %d мин; у дела с помидорами ещё в начале и через %d мин, если помидор не запущен",
+			r.MeetingLeadMin, r.MeetingMaxMin, r.MeetingSilenceMin),
 		TopicEventQuestion: fmt.Sprintf("«Начал собираться?» в начале дела, где нужно подтвердить старт; без ответа повторяет каждые %d мин, всего до %d раз",
 			r.EventRepeatMin, r.EventMaxAsks),
 		TopicWorkoutSurvey: "после тренировки по браслету — форма с подходами",
 		TopicPhoneApp: fmt.Sprintf("когда приложение на телефоне %d мин не выходит на связь, когда снова выходит и когда ему не хватает разрешения",
 			r.PhoneSilentMin),
 		TopicPhoneDistraction: "когда долго сидит в играх, соцсетях или видео и когда исчерпан дневной лимит телефона" + quietRest,
-		TopicIdleNudge: fmt.Sprintf("когда дела на сегодня есть, а помидоров нет %d мин или за ноутбуком отдых %d мин%s",
-			r.StallGapMin, r.LaptopRestMin, quietRest),
+		TopicIdleNudge: fmt.Sprintf("когда дела на сегодня есть, а помидоров нет %d мин или за ноутбуком отдых %d мин, не чаще раза в %d мин%s",
+			r.StallGapMin, r.LaptopRestMin, r.NudgeGapMin, quietRest),
 		TopicPing: fmt.Sprintf("по своему поводу, не чаще %d раз в день", p.FreePingDailyBudget),
 	}
 	notSent := map[string]string{}

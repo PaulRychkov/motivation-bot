@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.webkit.JavascriptInterface
@@ -25,6 +26,9 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.window.OnBackInvokedDispatcher
+import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.PermissionController
+import dev.rychkov.collect.UsageReader
 
 class MainActivity : Activity() {
 
@@ -68,6 +72,7 @@ class MainActivity : Activity() {
         super.onResume()
         web.onResume()
         FocusCollector.ensure(applicationContext)
+        PhoneCollector.collect(this, false) { tellPage() }
         if (broken) open()
     }
 
@@ -121,6 +126,61 @@ class MainActivity : Activity() {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, url))
         } catch (_: ActivityNotFoundException) {
+        }
+    }
+
+    private fun tellPage() {
+        main.post {
+            if (!isDestroyed) web.evaluateJavascript("window.dispatchEvent(new Event('phone-state'))", null)
+        }
+    }
+
+    private fun askPhoneAccess() {
+        val granted = PhoneCollector.granted(this)
+        val needsHealth = PhoneCollector.healthAvailable(this) && !granted.containsAll(PhoneCollector.healthNeeded)
+        val needsUsage = !UsageReader.hasAccess(this)
+        when {
+            needsHealth && (!needsUsage || granted.none { it in PhoneCollector.healthNeeded }) ->
+                askHealth(PhoneCollector.healthWanted - granted)
+            needsUsage -> openUsageAccess()
+        }
+    }
+
+    private fun askHealth(missing: Set<String>) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                requestPermissions(missing.toTypedArray(), ASK_HEALTH)
+            } else {
+                startActivityForResult(PermissionController.createRequestPermissionResultContract().createIntent(this, missing), ASK_HEALTH)
+            }
+        } catch (_: ActivityNotFoundException) {
+            openHealthSettings()
+        }
+    }
+
+    private fun healthAnswered() {
+        if (!PhoneCollector.granted(this).containsAll(PhoneCollector.healthNeeded)) openHealthSettings()
+        PhoneCollector.collect(this, true) { tellPage() }
+    }
+
+    private fun openHealthSettings() {
+        val home = Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS)
+        val own = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            Intent("android.health.connect.action.MANAGE_HEALTH_PERMISSIONS").putExtra(Intent.EXTRA_PACKAGE_NAME, packageName)
+        } else {
+            home
+        }
+        openFirst(own, home)
+    }
+
+    private fun openUsageAccess() {
+        val list = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+        openFirst(Intent(list).setData(Uri.parse("package:$packageName")), list)
+    }
+
+    private fun openFirst(vararg intents: Intent) {
+        for (intent in intents) {
+            if (runCatching { startActivity(intent) }.isSuccess) return
         }
     }
 
@@ -183,6 +243,7 @@ class MainActivity : Activity() {
     private fun allow(request: PermissionRequest) = request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (requestCode == ASK_HEALTH) healthAnswered()
         if (requestCode != ASK_CAMERA) return
         val request = cameraAsked ?: return
         cameraAsked = null
@@ -191,6 +252,7 @@ class MainActivity : Activity() {
 
     @Deprecated("Activity без androidx другого способа не даёт")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == ASK_HEALTH) healthAnswered()
         if (requestCode != ASK_FILES) return
         filesAsked?.onReceiveValue(picked(resultCode, data) ?: WebChromeClient.FileChooserParams.parseResult(resultCode, data))
         filesAsked = null
@@ -208,11 +270,18 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun openLink(url: String) = runOnUiThread { openOutside(Uri.parse(url)) }
+
+        @JavascriptInterface
+        fun phoneState(): String = PhoneCollector.state(applicationContext)
+
+        @JavascriptInterface
+        fun phoneAllow() = runOnUiThread { askPhoneAccess() }
     }
 
     private companion object {
         const val RETRY_MS = 3_000L
         const val ASK_CAMERA = 1
         const val ASK_FILES = 2
+        const val ASK_HEALTH = 3
     }
 }

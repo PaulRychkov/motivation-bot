@@ -8,7 +8,12 @@ $gradle = (Get-ChildItem "$tools\gradle-*\bin\gradle.bat" | Sort-Object FullName
 foreach ($p in @($env:JAVA_HOME, $env:ANDROID_HOME, $gradle)) {
     if (-not $p -or -not (Test-Path $p)) { throw "the Android tools are missing in $tools" }
 }
-if (-not (Test-Path "$repo\android\sync.properties")) { throw 'android\sync.properties (url, token) is missing' }
+if (-not (Test-Path "$repo\android\sync.properties")) { throw 'android\sync.properties (url, token, ingest_token, chat_id) is missing' }
+foreach ($key in 'url', 'token', 'ingest_token', 'chat_id') {
+    if (-not (Select-String -Path "$repo\android\sync.properties" -Pattern "^$key=\S" -Quiet)) { throw "android\sync.properties has no $key" }
+}
+$phoneFocus = Join-Path (Split-Path -Parent $repo) 'phone-focus'
+if (-not (Test-Path "$phoneFocus\android\app\libs\focus.aar")) { throw "build focus.aar in $phoneFocus first" }
 
 $versionFile = "$repo\android\version.properties"
 $buildNumber = [int](Select-String -Path $versionFile -Pattern '^build=(\d+)').Matches.Groups[1].Value + 1

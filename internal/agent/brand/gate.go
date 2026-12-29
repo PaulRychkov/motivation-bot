@@ -7,7 +7,10 @@ import (
 	"unicode"
 )
 
-var ErrNotBrand = errors.New("это не продукт названного бренда")
+var (
+	ErrNotBrand = errors.New("это не продукт названного бренда")
+	ErrNotSaid  = fmt.Errorf("%w: марки нет в словах пользователя", ErrNotBrand)
+)
 
 type Query struct {
 	Brand     string
@@ -47,7 +50,7 @@ func (f *Finder) Allowed(q Query) error {
 	for _, word := range said {
 		found := mentioned(message, word)
 		if found == "" {
-			return refusal(fmt.Sprintf("слова «%s» нет в сообщении пользователя", word))
+			return fmt.Errorf("%w: «%s»", ErrNotSaid, word)
 		}
 		written = append(written, found)
 	}

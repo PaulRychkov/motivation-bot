@@ -30,6 +30,16 @@ func TestClaimsAreComparedWithThePageThatIsCited(t *testing.T) {
 	}
 }
 
+func TestTheSameWeightInAnotherUnitIsTheSame(t *testing.T) {
+	page := "Масса упаковки 0,38 кг, бутылка 500 мл"
+	if missing := Missing(Claims("Кремобон — 380 г, вода 0,5 л, курс с 22.12"), page); len(missing) != 0 {
+		t.Errorf("the page holds these figures in another unit: %+v", missing)
+	}
+	if missing := Missing(Claims("Кремобон — 390 г"), page); len(missing) != 1 {
+		t.Errorf("a wrong weight passed: %+v", missing)
+	}
+}
+
 func TestThePageShowsWhatItSaysInstead(t *testing.T) {
 	line := "- Inno3D — 527 470 ₸"
 	got := Beside(shop, Missing(Claims(line), shop))

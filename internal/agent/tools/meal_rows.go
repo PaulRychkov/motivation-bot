@@ -25,6 +25,7 @@ const (
 	derivedSpread      = 0.15
 	sameRecipe         = "состав как в записи %s"
 	brandAbsent        = "Страница «%s» в интернете не нашлась, строка оценена без неё."
+	brandUnsaid        = "Марки «%s» нет ни в словах Павла, ни на фото, поэтому страница не искалась и строка оценена как обычная еда. Он назвал её иначе — исправь строку через edit_meal и передай в brand его слово."
 	brandUnfinished    = "Поиск страницы «%s» не закончился, строка оценена без неё."
 	notMeasured        = "не записано: оценить порции сейчас не получилось (%w). Попробуй ещё раз тем же вызовом"
 )
@@ -221,7 +222,11 @@ func (s Scope) findPages(ctx context.Context, rows []foodRow) []string {
 		switch {
 		case found.OK:
 			it.Label, it.Per100 = labelOf(found.Food, it.Label.Sized)
-		case found.Err == nil || errors.Is(found.Err, brand.ErrNotBrand):
+		case errors.Is(found.Err, brand.ErrNotSaid):
+			notes = append(notes, fmt.Sprintf(brandUnsaid, it.Brand))
+		case errors.Is(found.Err, brand.ErrNotBrand):
+			continue
+		case found.Err == nil:
 			notes = append(notes, fmt.Sprintf(brandAbsent, markedName(*it)))
 		default:
 			s.logger().Warn("страница продукта", zap.String("brand", it.Brand), zap.String("product", it.Name), zap.Error(found.Err))
@@ -240,8 +245,16 @@ func markedName(it models.MealItem) string {
 
 func (s Scope) brandQuery(tables *portion.Tables, name, amount, mark string) (brand.Query, bool) {
 	size, counted := tables.SizeNames(amount), tables.ParseAmount(amount)
+	heard := s.Said
+	if s.Recognized != nil {
+		heard += "\n" + s.Recognized()
+	}
+	said := brand.Written(mark, heard)
+	if said == "" {
+		said = mark
+	}
 	return brand.Query{
-		Brand: mark, Said: mark, Product: strings.Join(append([]string{name}, size...), " "), Message: s.Said, Place: s.Place,
+		Brand: mark, Said: said, Product: strings.Join(append([]string{name}, size...), " "), Message: heard, Place: s.Place,
 		Counted:   counted.Count > 0 && !counted.Bare && counted.Unweighed() && counted.Unit != portion.UnitPack,
 		Unweighed: counted.Unweighed(),
 	}, len(size) > 0 || len(tables.SizeNames(name)) > 0

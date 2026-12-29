@@ -1,5 +1,5 @@
 import { ArrowDown, LoaderCircle } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useLayoutEffect, useState, type ReactNode } from 'react'
 import { plural } from '../format'
 import { useFollow } from '../hooks/useFollow'
 import Button from '../ui/Button'
@@ -7,15 +7,19 @@ import Button from '../ui/Button'
 interface ScrollFeedProps {
   signal: unknown
   count: number
+  stick?: number
   more: boolean
   onOlder: () => Promise<void>
   flush?: boolean
   children: ReactNode
 }
 
-export default function ScrollFeed({ signal, count, more, onOlder, flush, children }: ScrollFeedProps) {
+export default function ScrollFeed({ signal, count, stick, more, onOlder, flush, children }: ScrollFeedProps) {
   const { box, inner, away, far, fresh, onScroll, toEnd, keepPosition } = useFollow(signal, count)
   const [loading, setLoading] = useState(false)
+  useLayoutEffect(() => {
+    if (stick) toEnd()
+  }, [stick])
   const older = async () => {
     keepPosition()
     setLoading(true)

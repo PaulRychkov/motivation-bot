@@ -1,21 +1,30 @@
 import { useMemo } from 'react'
 import type { Api } from '../api'
 import { dayKey, dayTitle } from '../format'
+import { useJump } from '../hooks/useJump'
+import type { Outgoing } from '../model/outbox'
+import { authorOf, previewOf } from '../model/reply'
 import type { Density } from '../model/turns'
 import { itemsOf, type Feed, type Item } from '../timeline'
 import type { Message as MessageData } from '../types'
-import FormCard from './FormCard'
-import Message from './Message'
+import { DayMark, Divider } from './FeedMarks'
+import MessageRow from './MessageRow'
+import type { Quoted } from './Quote'
 import ScrollFeed from './ScrollFeed'
 import Turn from './Turn'
+import Unsent from './Unsent'
 
 interface TimelineProps {
   api: Api
   feed: Feed
-  waiting: MessageData[]
+  unsent: Outgoing[]
+  sends: number
   density: Density
   anchor: string
   onOlder: () => Promise<void>
+  onReply: (message: MessageData) => void
+  onRetry: (id: string) => void
+  onDiscard: (id: string) => void
   onPress: (form: string, act: string) => Promise<void>
   onOpenStep: (runId: string, stepId: string) => void
   onWhy: (runId: string) => void
@@ -52,46 +61,42 @@ function daysOf(items: Item[]): Day[] {
   return days
 }
 
-function Divider({ children }: { children: string }) {
-  return (
-    <div role="separator" className="mt-4 flex items-center gap-3 py-1 text-cap font-medium text-accent">
-      <span className="h-px flex-1 bg-bright/40" />
-      {children}
-      <span className="h-px flex-1 bg-bright/40" />
-    </div>
-  )
-}
-
-function DayMark({ children }: { children: string }) {
-  return (
-    <h3 className="flex justify-center pb-1 pt-3">
-      <span className="rounded-full bg-line px-3 py-1 text-cap font-medium text-soft first-letter:uppercase">{children}</span>
-    </h3>
-  )
-}
-
-export default function Timeline({ api, feed, waiting, density, anchor, onOlder, onPress, onOpenStep, onWhy }: TimelineProps) {
+export default function Timeline({ api, feed, unsent, sends, density, anchor, onOlder, onReply, onRetry, onDiscard, onPress, onOpenStep, onWhy }: TimelineProps) {
   const items = useMemo(() => itemsOf(feed), [feed])
   const days = useMemo(() => daysOf(items), [items])
   const fresh = useMemo(() => newFrom(items, anchor), [items, anchor])
+  const shown = useMemo(() => new Map(items.flatMap((item) => (item.message ? [[item.message.id, item.message] as const] : []))), [items])
+  const { lit, jump } = useJump()
+  const signal = useMemo(() => [items, unsent], [items, unsent])
+
+  const quoteOf = (id: string | null | undefined): Quoted | null => {
+    if (!id) return null
+    const original = shown.get(id)
+    if (!original) return { author: '', preview: 'Сообщение выше' }
+    return { author: authorOf(original.role), preview: previewOf(original), onJump: () => jump(id) }
+  }
+
   return (
-    <ScrollFeed signal={[items, waiting]} count={items.length + waiting.length} more={feed.more} onOlder={onOlder}>
-      {items.length === 0 && waiting.length === 0 && <p className="py-12 text-center text-sub text-muted">Здесь пока пусто. Напиши сообщение, чтобы начать.</p>}
+    <ScrollFeed signal={signal} count={items.length + unsent.length} stick={sends} more={feed.more} onOlder={onOlder}>
+      {items.length === 0 && unsent.length === 0 && <p className="py-12 text-center text-sub text-muted">Здесь пока пусто. Напиши сообщение, чтобы начать.</p>}
       {days.map((day) => (
         <section key={day.key} aria-label={dayTitle(day.at)}>
           <DayMark>{dayTitle(day.at)}</DayMark>
           {day.entries.map(({ item, index }) => {
             const joined = sameGroup(items[index - 1], item)
             const last = !sameGroup(item, items[index + 1])
+            const { message, run } = item
             return (
-              <div key={item.message?.id ?? item.run?.id}>
+              <div key={message?.id ?? run?.id}>
                 {index === fresh && <Divider>Новое</Divider>}
-                <div className={index === 0 || index === fresh ? '' : joined ? 'mt-1' : 'mt-3'}>
-                  {item.run && <Turn run={item.run} density={density} onOpenStep={onOpenStep} />}
-                  {item.message && (
-                    <Message api={api} message={item.message} onWhy={onWhy} showTime={last}>
-                      {item.message.form ? <FormCard form={item.message.form} onPress={(act) => onPress(item.message.form!.id, act)} /> : undefined}
-                    </Message>
+                <div
+                  data-message={message?.id}
+                  data-lit={(message && message.id === lit) || undefined}
+                  className={`-mx-3 px-3 transition-colors duration-300 data-[lit]:bg-pressed md:-mx-6 md:px-6 ${index === 0 || index === fresh ? '' : joined ? 'mt-1' : 'mt-3'}`}
+                >
+                  {run && <Turn run={run} density={density} onOpenStep={onOpenStep} />}
+                  {message && (
+                    <MessageRow api={api} message={message} quoted={quoteOf(message.reply_to_id)} showTime={last} onReply={onReply} onPress={onPress} onWhy={onWhy} />
                   )}
                 </div>
               </div>
@@ -99,10 +104,8 @@ export default function Timeline({ api, feed, waiting, density, anchor, onOlder,
           })}
         </section>
       ))}
-      {waiting.map((message) => (
-        <div key={message.id} className="mt-3 opacity-60">
-          <Message api={api} message={message} />
-        </div>
+      {unsent.map((copy) => (
+        <Unsent key={copy.id} api={api} copy={copy} quoted={quoteOf(copy.replyTo)} onRetry={onRetry} onDiscard={onDiscard} />
       ))}
     </ScrollFeed>
   )

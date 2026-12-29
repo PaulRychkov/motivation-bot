@@ -18,6 +18,7 @@ export default defineConfig({
     permissions: ['camera'],
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
+    serviceWorkers: 'block',
     launchOptions: { args: camera, ...(process.env.UITEST_CHROMIUM ? { executablePath: process.env.UITEST_CHROMIUM } : {}) },
   },
   projects: [

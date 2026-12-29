@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { join } from 'node:path'
 import { picture } from '../fixtures.mjs'
 
@@ -21,7 +21,7 @@ async function enter(page: Page, seen?: Record<string, string>) {
 }
 
 interface ServerState {
-  sent: { text: string; attachments: string[] }[]
+  sent: { text: string; attachments: string[]; reply_to?: string }[]
   sizes: number[]
   uploaded: number
   runFetches: number
@@ -276,15 +276,28 @@ test('a message shows the work live and then the answer', async ({ page }) => {
 
 test('a refused message stays in the field', async ({ page }) => {
   await enter(page)
-  await message(page).fill('сломайся')
+  await message(page).fill('откажись')
   await page.getByRole('button', { name: 'Отправить' }).click()
-  await expect(page.getByRole('alert')).toContainText('сообщение не передано')
-  await expect(message(page)).toHaveValue('сломайся')
-  await expect(page.getByTestId('mine').filter({ hasText: 'сломайся' })).toHaveCount(0)
-  await shot(page, 'send-failed')
+  await expect(page.getByRole('alert')).toContainText('слишком большое сообщение')
+  await expect(message(page)).toHaveValue('откажись')
+  await expect(page.getByTestId('mine').filter({ hasText: 'откажись' })).toHaveCount(0)
+  await shot(page, 'send-refused')
   await page.getByRole('button', { name: 'Скрыть ошибку' }).click()
   await expect(page.getByRole('alert')).toHaveCount(0)
-  await expect(message(page)).toHaveValue('сломайся')
+  await expect(message(page)).toHaveValue('откажись')
+})
+
+test('a message the server did not take stays in the feed with a retry', async ({ page }) => {
+  await enter(page)
+  await message(page).fill('сломайся')
+  await page.getByRole('button', { name: 'Отправить' }).click()
+  await expect(unsentOf(page)).toContainText('сломайся')
+  await expect(unsentOf(page)).toContainText('Не отправлено')
+  await expect(message(page)).toHaveValue('')
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await unsentOf(page).getByRole('button', { name: 'Повторить' }).click()
+  await expect(unsentOf(page)).toContainText('Не отправлено')
+  await expect(unsentOf(page)).toHaveCount(1)
 })
 
 test('a chat that did not open says so and opens on retry', async ({ page }) => {
@@ -807,7 +820,7 @@ test('a question of the bot is answered with the same buttons as in Telegram', a
   await expect.poll(async () => (await state(page)).pressed).toEqual(['q:q-1:yes'])
   await expect(page.getByTestId('mine').filter({ hasText: 'Да, начал' })).toBeVisible()
   await expect(page.getByText('«Сборы в зал» начат в 06:43.')).toBeVisible()
-  await expect(asked.getByRole('button')).toHaveCount(0)
+  await expect(asked.getByRole('button', { name: /начал|нет/ })).toHaveCount(0)
   await assertFits(page, 'question')
 })
 
@@ -958,4 +971,394 @@ test('the chat app offers to let the bot read the phone, and stays quiet once al
 test('without the phone bridge there is no phone bar', async ({ page }) => {
   await enter(page)
   await expect(page.getByTestId('phone-bar')).toHaveCount(0)
+})
+
+const unsentOf = (page: Page) => page.getByTestId('unsent')
+const sendingOf = (page: Page) => page.getByTestId('sending')
+const replyBar = (page: Page) => page.getByTestId('reply-bar')
+const actionsOf = (page: Page) => page.getByRole('menu', { name: 'Действия с сообщением' })
+const mineOf = (page: Page, text: string) => page.getByTestId('mine').filter({ hasText: text })
+const botOf = (page: Page, text: string) => page.getByTestId('bot').filter({ hasText: text })
+const lostLine = (page: Page) => page.getByText('Нет связи, подключаюсь заново')
+const scrollTopOf = (page: Page) => page.getByTestId('timeline').evaluate((box) => box.scrollTop)
+
+interface Point {
+  x: number
+  y: number
+}
+
+async function middle(target: Locator): Promise<Point> {
+  await target.scrollIntoViewIfNeeded()
+  const box = (await target.boundingBox())!
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+}
+
+async function finger(page: Page, from: Point, to: Point, hold = 0) {
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [from] })
+  const steps = from.x === to.x && from.y === to.y ? 0 : 10
+  for (let i = 1; i <= steps; i += 1) {
+    const at = { x: from.x + ((to.x - from.x) * i) / steps, y: from.y + ((to.y - from.y) * i) / steps }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [at] })
+    await page.waitForTimeout(16)
+  }
+  await page.waitForTimeout(hold)
+  return { lift: () => cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }) }
+}
+
+async function swipe(page: Page, from: Point, dx: number, dy = 0) {
+  await (await finger(page, from, { x: from.x + dx, y: from.y + dy })).lift()
+}
+
+async function openActions(page: Page, target: Locator) {
+  if (isPhone()) {
+    const at = await middle(target)
+    await (await finger(page, at, at, 700)).lift()
+  } else await target.click({ button: 'right' })
+  await expect(actionsOf(page)).toBeVisible()
+}
+
+async function answerTo(page: Page, target: Locator) {
+  await openActions(page, target)
+  await actionsOf(page).getByRole('menuitem', { name: 'Ответить' }).click()
+  await expect(replyBar(page)).toBeVisible()
+}
+
+const press = (target: Locator) => (isPhone() ? target.tap() : target.click())
+const sendButton = (page: Page) => page.getByRole('button', { name: 'Отправить' })
+
+async function sendText(page: Page, text: string) {
+  await message(page).fill(text)
+  await sendButton(page).click()
+}
+
+async function say(page: Page, text: string, shown = text) {
+  await page.request.get(`/test/say?text=${encodeURIComponent(text)}`)
+  await expect(botOf(page, shown)).toBeVisible()
+  return botOf(page, shown).getByText(shown)
+}
+
+test('a swipe to the left answers a message and the bubble follows the finger', async ({ page }) => {
+  test.skip(!isPhone(), 'сдвиг пальцем только на телефоне')
+  await enter(page)
+  const text = await say(page, 'Ответь вот на это')
+  const target = botOf(page, 'Ответь вот на это')
+  const left = async () => (await target.boundingBox())!.x
+  const before = await left()
+  await swipe(page, await middle(text), -30)
+  await expect(replyBar(page)).toHaveCount(0)
+  await expect.poll(left).toBe(before)
+
+  const at = await middle(text)
+  const held = await finger(page, at, { x: at.x - 90, y: at.y })
+  await expect(page.getByTestId('reply-arrow')).toBeVisible()
+  expect(await left()).toBeLessThan(before - 40)
+  await shot(page, 'swipe')
+  await held.lift()
+  await expect(replyBar(page)).toContainText('Бот')
+  await expect(replyBar(page)).toContainText('Ответь вот на это')
+  await expect(message(page)).toBeFocused()
+  await expect(page.getByTestId('reply-arrow')).toHaveCount(0)
+  await expect.poll(left).toBe(before)
+  expect(await back(page)).toBe(false)
+  await expect(replyBar(page)).toHaveCount(0)
+})
+
+test('a vertical drag over messages scrolls the feed and answers nothing', async ({ page }) => {
+  test.skip(!isPhone(), 'жесты пальцем только на телефоне')
+  await enter(page)
+  const text = await say(page, 'Листай мимо меня')
+  await expect.poll(() => scrollTopOf(page)).toBeGreaterThan(200)
+  const before = await scrollTopOf(page)
+  await swipe(page, await middle(text), -20, 220)
+  await expect.poll(() => scrollTopOf(page)).toBeLessThan(before - 80)
+  await expect(replyBar(page)).toHaveCount(0)
+  await expect(actionsOf(page)).toHaveCount(0)
+})
+
+test('a long press offers to answer and to copy, buttons inside a bubble keep working', async ({ page }) => {
+  test.skip(!isPhone(), 'долгое нажатие только на телефоне')
+  await page.context().grantPermissions(['camera', 'clipboard-read', 'clipboard-write'])
+  await enter(page)
+  const text = await say(page, 'Скопируй **эту** строку', 'Скопируй эту строку')
+  await openActions(page, text)
+  for (const name of ['Ответить', 'Скопировать']) expect((await actionsOf(page).getByRole('menuitem', { name }).boundingBox())!.height).toBeGreaterThanOrEqual(48)
+  await assertFits(page, 'меню сообщения')
+  await actionsOf(page).getByRole('menuitem', { name: 'Скопировать' }).click()
+  await expect(actionsOf(page)).toHaveCount(0)
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('Скопируй эту строку')
+
+  await openActions(page, text)
+  expect(await back(page)).toBe(false)
+  await expect(actionsOf(page)).toHaveCount(0)
+
+  await page.request.get('/test/ask')
+  const yes = botOf(page, 'Начал собираться?').getByRole('button', { name: 'Да, начал' })
+  await swipe(page, await middle(yes), -100)
+  await expect(replyBar(page)).toContainText('Начал собираться?')
+  expect((await state(page)).pressed).toEqual([])
+  await yes.tap()
+  await expect.poll(async () => (await state(page)).pressed).toEqual(['q:q-1:yes'])
+})
+
+test('the menu of a message marks it, stands clear of the press and leaves the field focused', async ({ page }) => {
+  await enter(page)
+  const text = await say(page, 'Отметь меня')
+  await message(page).focus()
+  await openActions(page, text)
+  const marked = page.locator('[data-lit]')
+  await expect(marked).toHaveCount(1)
+  await expect(marked).toContainText('Отметь меня')
+  const at = await middle(text)
+  const menu = (await actionsOf(page).boundingBox())!
+  expect(menu.y > at.y || menu.y + menu.height < at.y).toBe(true)
+  await page.waitForTimeout(400)
+  await expect(message(page)).toBeFocused()
+  await expect(page.getByRole('group', { name: 'Быстрые действия' })).toHaveCount(0)
+  await press(actionsOf(page).getByRole('menuitem', { name: 'Скопировать' }))
+  await expect(actionsOf(page)).toHaveCount(0)
+  await expect(marked).toHaveCount(0)
+  await expect(message(page)).toBeFocused()
+})
+
+test('the time stays inside the own bubble however long the text is', async ({ page }) => {
+  await enter(page)
+  await sendText(page, 'Обед: гречка с курицей и салат без соуса')
+  await expect(page.getByTestId('timeline').getByText('Принял: Обед: гречка с курицей и салат без соуса')).toBeVisible()
+  const stamps = page.getByTestId('mine').getByTestId('stamp')
+  await expect(stamps.first()).toBeAttached()
+  const spilled = await stamps.evaluateAll((all) => all.filter((stamp) => stamp.getBoundingClientRect().bottom > stamp.parentElement!.getBoundingClientRect().bottom + 0.5).length)
+  expect(spilled).toBe(0)
+})
+
+test('a tap on the feed lands even while the empty field loses focus', async ({ page }) => {
+  await enter(page)
+  await page.request.get('/test/ask')
+  const yes = botOf(page, 'Начал собираться?').getByRole('button', { name: 'Да, начал' })
+  await message(page).focus()
+  const box = (await yes.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.waitForTimeout(150)
+  await page.mouse.up()
+  await expect.poll(async () => (await state(page)).pressed).toEqual(['q:q-1:yes'])
+  await expect(page.getByRole('group', { name: 'Быстрые действия' })).toBeVisible()
+})
+
+test('an answer carries the message it replies to and its quote leads back', async ({ page }) => {
+  await enter(page)
+  const asked = mineOf(page, 'Привет, что у меня на сегодня?').first()
+  await answerTo(page, asked.getByText('Привет, что у меня на сегодня?'))
+  await expect(replyBar(page)).toContainText('Ты')
+  await expect(replyBar(page)).toContainText('Привет, что у меня на сегодня?')
+  await expect(message(page)).toBeFocused()
+  await sendText(page, 'что из этого главное')
+  await expect(replyBar(page)).toHaveCount(0)
+  await expect.poll(async () => (await state(page)).sent[0]?.reply_to).toMatch(/^[0-9a-f-]{36}$/)
+  const quote = mineOf(page, 'что из этого главное').getByTestId('quote')
+  await expect(quote).toContainText('Ты')
+  await expect(quote).toContainText('Привет, что у меня на сегодня?')
+  if (isPhone()) expect((await quote.boundingBox())!.height).toBeGreaterThanOrEqual(48)
+  await expect(page.getByTestId('timeline').getByText('Принял: что из этого главное')).toBeVisible()
+  await expect(mineOf(page, 'что из этого главное')).toHaveCount(1)
+  await expect(sendingOf(page)).toHaveCount(0)
+  await assertFits(page, 'цитата')
+  await press(quote)
+  await expect(page.locator('[data-lit]')).toContainText('Привет, что у меня на сегодня?')
+  await expect(asked).toBeInViewport()
+  await expect(page.locator('[data-lit]')).toHaveCount(0)
+})
+
+test('quotes of the bot, of cards and of photos read well and a lost original says so', async ({ page }) => {
+  await enter(page)
+  await page.request.get('/test/quote')
+  await page.request.get('/test/quote?missing=1')
+  const known = botOf(page, 'Отвечаю на твой вопрос').getByTestId('quote')
+  await expect(known).toContainText('Ты')
+  await expect(known).toContainText('Привет, что у меня на сегодня?')
+  const lost = botOf(page, 'Отвечаю на старое').getByTestId('quote')
+  await expect(lost).toHaveText('Сообщение выше')
+  expect(await lost.evaluate((el) => el.tagName)).toBe('DIV')
+
+  await addAction(page, 'Частые блюда')
+  await answerTo(page, page.getByTestId('form').getByRole('heading'))
+  await expect(replyBar(page)).toContainText('Обед: что из этого ты съел?')
+  await replyBar(page).getByRole('button', { name: 'Не отвечать' }).click()
+  await expect(replyBar(page)).toHaveCount(0)
+
+  await answerTo(page, mineOf(page, 'Обед: гречка с курицей и салат').getByText('Обед: гречка с курицей и салат'))
+  await sendText(page, 'это было вчера')
+  await expect(mineOf(page, 'это было вчера').getByTestId('quote')).toContainText('Обед: гречка с курицей и салат')
+})
+
+test('a removed message cannot be answered', async ({ page }) => {
+  await enter(page)
+  const gone = botOf(page, 'Ты отвлёкся на 20 минут.').getByText('Ты отвлёкся на 20 минут.')
+  if (isPhone()) {
+    const at = await middle(gone)
+    await (await finger(page, at, at, 700)).lift()
+    await swipe(page, at, -100)
+  } else {
+    await gone.click({ button: 'right' })
+    await expect(page.locator('[data-message]').filter({ has: gone }).getByRole('button', { name: 'Ответить' })).toHaveCount(0)
+  }
+  await expect(actionsOf(page)).toHaveCount(0)
+  await expect(replyBar(page)).toHaveCount(0)
+})
+
+test('on a laptop the reply button waits beside the bubble and works from the keyboard', async ({ page }) => {
+  test.skip(isPhone(), 'кнопка при наведении только на ноутбуке')
+  await enter(page)
+  const bubble = botOf(page, 'Тренировка записана').getByText('Тренировка записана: 36 минут.')
+  const reply = page.locator('[data-message]').filter({ hasText: 'Тренировка записана' }).getByRole('button', { name: 'Ответить' })
+  await expect(reply).toHaveCSS('opacity', '0')
+  await bubble.hover()
+  await expect(reply).toHaveCSS('opacity', '1')
+  const at = (await reply.boundingBox())!
+  const text = (await bubble.boundingBox())!
+  expect(at.x).toBeGreaterThan(text.x + text.width)
+  expect(at.x - (text.x + text.width)).toBeLessThan(200)
+  await shot(page, 'hover-reply')
+  await reply.click()
+  await expect(replyBar(page)).toContainText('Тренировка записана: 36 минут.')
+  await expect(message(page)).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(replyBar(page)).toHaveCount(0)
+  await reply.focus()
+  await expect(reply).toHaveCSS('opacity', '1')
+  await page.keyboard.press('Enter')
+  await expect(replyBar(page)).toBeVisible()
+})
+
+test('the typed text and the chosen reply survive a reload and go after sending', async ({ page }) => {
+  await enter(page)
+  await answerTo(page, mineOf(page, 'Привет, что у меня').getByText('Привет, что у меня на сегодня?'))
+  await message(page).fill('недописанное')
+  await page.locator('input[type=file]').setInputFiles([png('a.png', 50)])
+  await expect(page.getByTestId('photo')).toHaveCount(1)
+  await page.reload()
+  await expect(message(page)).toHaveValue('недописанное')
+  await expect(replyBar(page)).toContainText('Привет, что у меня на сегодня?')
+  await expect(page.getByTestId('photo')).toHaveCount(0)
+  await sendButton(page).click()
+  await expect(page.getByTestId('timeline').getByText('Принял: недописанное')).toBeVisible()
+  await page.reload()
+  await expect(mineOf(page, 'недописанное')).toHaveCount(1)
+  await expect(message(page)).toHaveValue('')
+  await expect(replyBar(page)).toHaveCount(0)
+})
+
+test('a sent copy leaves as soon as the reloaded feed holds the message', async ({ page }) => {
+  await enter(page)
+  await page.request.get('/test/mute?on=1')
+  await sendText(page, 'событие потерялось')
+  await expect(sendingOf(page)).toContainText('событие потерялось')
+  await page.request.get('/test/mute?on=0')
+  await page.request.get('/test/cut?hold=200')
+  await expect(sendingOf(page)).toHaveCount(0, { timeout: 15_000 })
+  await expect(mineOf(page, 'событие потерялось')).toHaveCount(1)
+})
+
+test('equal messages in a row are not taken for one another', async ({ page }) => {
+  await enter(page)
+  await page.request.get('/test/hold?on=1')
+  await sendText(page, 'Привет, что у меня на сегодня?')
+  await expect(sendingOf(page)).toHaveCount(1)
+  await page.request.get('/test/release')
+  await expect(sendingOf(page)).toHaveCount(0)
+
+  await sendText(page, 'ещё раз')
+  await sendText(page, 'ещё раз')
+  await expect(sendingOf(page)).toHaveCount(2)
+  await page.request.get('/test/release')
+  await expect(sendingOf(page)).toHaveCount(1)
+  await expect(mineOf(page, 'ещё раз')).toHaveCount(2)
+  await page.request.get('/test/release')
+  await expect(sendingOf(page)).toHaveCount(0)
+  await expect(mineOf(page, 'ещё раз')).toHaveCount(2)
+})
+
+test('without a connection the last page of the dialog stays and nothing typed is lost', async ({ page }) => {
+  await enter(page)
+  for (let i = 1; i <= 45; i += 1) await page.request.get(`/test/say?text=Запись ${i}`)
+  await expect(botOf(page, 'Запись 45')).toBeVisible()
+  const kept = () => page.evaluate(() => (JSON.parse(window.localStorage.getItem('chat_dialog') ?? '[]') as unknown[]).length)
+  await expect.poll(kept).toBe(40)
+
+  await page.route('**/api/**', (route) => route.abort('internetdisconnected'))
+  await page.reload()
+  await expect(lostLine(page)).toBeVisible()
+  await expect(botOf(page, 'Запись 45')).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await sendText(page, 'напиши без связи')
+  await expect(unsentOf(page)).toContainText('напиши без связи')
+  await expect(unsentOf(page)).toContainText('Не отправлено')
+  await expect(message(page)).toHaveValue('')
+  const again = unsentOf(page).getByRole('button', { name: 'Повторить' })
+  if (isPhone()) expect((await again.boundingBox())!.height).toBeGreaterThanOrEqual(48)
+  await expect(again).toBeInViewport()
+  await assertFits(page, 'не отправлено')
+
+  await page.reload()
+  await expect(unsentOf(page)).toContainText('напиши без связи')
+  await page.unroute('**/api/**')
+  await expect(lostLine(page)).toHaveCount(0, { timeout: 15_000 })
+  await unsentOf(page).getByRole('button', { name: 'Повторить' }).click()
+  await expect(unsentOf(page)).toHaveCount(0)
+  await expect(page.getByTestId('timeline').getByText('Принял: напиши без связи')).toBeVisible()
+  await expect(mineOf(page, 'напиши без связи')).toHaveCount(1)
+  expect((await state(page)).sent).toHaveLength(1)
+})
+
+test('an unsent message can be removed', async ({ page }) => {
+  await enter(page)
+  await sendText(page, 'сломайся')
+  await openActions(page, unsentOf(page).getByText('сломайся'))
+  await expect(actionsOf(page).getByRole('menuitem')).toHaveText(['Повторить', 'Скопировать', 'Удалить'])
+  await actionsOf(page).getByRole('menuitem', { name: 'Удалить' }).click()
+  await expect(unsentOf(page)).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByTestId('mine').first()).toBeVisible()
+  await expect(unsentOf(page)).toHaveCount(0)
+})
+
+test('screens of the quote, the reply line, the menu and the unsent message', async ({ page }) => {
+  if (isPhone() && test.info().project.name === 'mobile') await page.setViewportSize({ width: 390, height: 844 })
+  await enter(page)
+  await page.request.get('/test/quote')
+  await answerTo(page, botOf(page, 'Отвечаю на твой вопрос').getByText('Отвечаю на твой вопрос'))
+  await sendText(page, 'перенеси тренировку на 19:00')
+  await expect(page.getByTestId('timeline').getByText('Принял: перенеси тренировку на 19:00')).toBeVisible()
+  await shot(page, 'screen-quote')
+  const target = botOf(page, 'Принял: перенеси').getByText('Принял: перенеси тренировку на 19:00')
+  await answerTo(page, target)
+  await message(page).fill('и напомни за час')
+  await shot(page, 'screen-reply-line')
+  await message(page).fill('')
+  await replyBar(page).getByRole('button', { name: 'Не отвечать' }).click()
+  await openActions(page, target)
+  await shot(page, 'screen-menu')
+  await page.keyboard.press('Escape')
+  await answerTo(page, target)
+  await sendText(page, 'сломайся')
+  await expect(unsentOf(page)).toContainText('Не отправлено')
+  await shot(page, 'screen-unsent')
+})
+
+test.describe('a start with no connection', () => {
+  test.use({ serviceWorkers: 'allow' })
+
+  test('the page opens by itself and shows the kept dialog', async ({ page }) => {
+    if (isPhone() && test.info().project.name === 'mobile') await page.setViewportSize({ width: 390, height: 844 })
+    await enter(page)
+    const stored = () => page.evaluate(async () => (await (await caches.open('chat-shell')).keys()).map((r) => new URL(r.url).pathname))
+    await expect.poll(async () => (await stored()).filter((path) => path === '/' || /\.(js|css)$/.test(path)).length).toBeGreaterThanOrEqual(3)
+    await page.request.get('/test/down?on=1')
+    await page.reload()
+    await expect(mineOf(page, 'Привет, что у меня на сегодня?')).toBeVisible()
+    await expect(lostLine(page)).toBeVisible()
+    await shot(page, 'screen-offline')
+    await page.request.get('/test/down?on=0')
+    await expect(lostLine(page)).toHaveCount(0, { timeout: 15_000 })
+  })
 })

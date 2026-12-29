@@ -1,19 +1,27 @@
 import { X } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import type { Api } from '../api'
+import { unreachable, type Api } from '../api'
 import { useBack } from '../back'
 import { IconButton } from '../ui/Button'
+
+const retryAfter = 5_000
 
 function useSource(api: Api, id: string, thumb: boolean): string {
   const [src, setSrc] = useState('')
   useEffect(() => {
     let alive = true
-    api.picture(id, thumb).then(
-      (url) => alive && setSrc(url),
-      () => undefined,
-    )
+    let timer = 0
+    const load = () =>
+      api.picture(id, thumb).then(
+        (url) => alive && setSrc(url),
+        (e) => {
+          if (alive && unreachable(e)) timer = window.setTimeout(load, retryAfter)
+        },
+      )
+    void load()
     return () => {
       alive = false
+      window.clearTimeout(timer)
     }
   }, [api, id, thumb])
   return src

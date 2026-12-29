@@ -105,82 +105,25 @@ func named(list []volume, name string) int {
 	return slices.IndexFunc(list, func(v volume) bool { return tasksclient.SameName(v.name, name) })
 }
 
-func doneVolumes(groups []tasksclient.DoneGroup) []volume {
+func volumes(groups []logic.GroupSets) []volume {
 	var out []volume
 	for _, g := range groups {
-		if g.Skipped {
-			continue
-		}
-		at := named(out, g.Name)
-		if at < 0 {
-			at, out = len(out), append(out, volume{name: g.Name})
-		}
-		out[at].sets += g.Sets
-		out[at].unnamed = out[at].unnamed || g.Sets == 0
+		out = append(out, volume{name: g.Name, sets: g.Sets, unnamed: g.Unnamed})
 	}
 	return out
 }
 
-func (p cycleProgram) dayOf(d trainingDay) int {
-	if d.programDay != nil && d.programID == p.id && *d.programDay >= 0 && *d.programDay < len(p.Days) {
-		return *d.programDay
-	}
-	best, most := -1, 0
-	done := doneVolumes(d.groups)
-	for i, day := range p.Days {
-		fits := 0
-		for _, g := range day.Groups {
-			if named(done, g.Name) >= 0 {
-				fits++
-			}
-		}
-		if fits > most {
-			best, most = i, fits
-		}
-	}
-	return best
-}
-
-func (p cycleProgram) training(date string, d trainingDay) cycleTraining {
-	t := cycleTraining{date: date, known: d.detailed}
+func (p cycleProgram) training(date string, d logic.TrainingDay) cycleTraining {
+	t := cycleTraining{date: date, known: d.Detailed}
 	if !t.known {
 		return t
 	}
-	done := doneVolumes(d.groups)
-	if index := p.dayOf(d); index >= 0 {
-		t.title = p.Days[index].Title
-		for _, g := range p.Days[index].Groups {
-			want := g.Sets
-			for _, recorded := range d.groups {
-				if tasksclient.SameName(recorded.Name, g.Name) && recorded.PlannedSets > 0 {
-					want = recorded.PlannedSets
-				}
-			}
-			at := named(done, g.Name)
-			if at < 0 {
-				t.plan = append(t.plan, volume{name: g.Name, sets: want})
-				t.planned += max(want, 1)
-				t.missing = append(t.missing, shortfall{name: g.Name, sets: want})
-				continue
-			}
-			got := done[at]
-			done = slices.Delete(done, at, at+1)
-			if got.unnamed {
-				t.unnamed = append(t.unnamed, g.Name)
-				continue
-			}
-			t.plan = append(t.plan, volume{name: g.Name, sets: want})
-			t.planned += max(want, 1)
-			t.owned += min(got.sets, max(want, 1))
-			switch {
-			case got.sets < want:
-				t.missing = append(t.missing, shortfall{name: g.Name, sets: want - got.sets})
-			case got.sets > want && want > 0:
-				t.extra = append(t.extra, volume{name: g.Name, sets: got.sets - want})
-			}
-		}
+	match := logic.CompareWithProgram(p.Program, logic.ProgramDayFor(p.Program, p.id, d), d.Groups)
+	t.title, t.planned, t.owned, t.unnamed = match.Title, match.Planned, match.Done, match.Unnamed
+	t.plan, t.extra = volumes(match.Plan), volumes(match.Extra)
+	for _, g := range match.Missing {
+		t.missing = append(t.missing, shortfall{name: g.Name, sets: g.Sets})
 	}
-	t.extra = append(t.extra, done...)
 	return t
 }
 
@@ -235,7 +178,7 @@ func within(all []cycleTraining, from, to string) []cycleTraining {
 
 func (l trainingLog) trainedOn(date time.Time) bool {
 	day := l.days[date.Format(isoDay)]
-	return day != nil && day.trained()
+	return day != nil && day.Trained()
 }
 
 func cycleVolume(trainings []cycleTraining) string {
@@ -367,7 +310,7 @@ func dataDays(log trainingLog, from, to time.Time) []time.Time {
 	silent := map[string]bool{}
 	for _, date := range slices.Sorted(maps.Keys(log.days)) {
 		day := log.days[date]
-		silent[date] = !day.worn && !day.skipped && day.record == nil && day.measured == nil
+		silent[date] = !day.Worn && !day.Skipped && day.Record == nil && day.Measured == nil
 	}
 	var out []time.Time
 	for d := from; !d.After(to); d = d.AddDate(0, 0, 1) {

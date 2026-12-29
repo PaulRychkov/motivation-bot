@@ -2,7 +2,6 @@ package tools
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -34,31 +33,14 @@ func (w *Wellness) WithBand(core *coreclient.Client, chatID int64) *Wellness {
 	return w
 }
 
-type trainingDay struct {
-	record, measured  *tasksclient.Record
-	detailed, skipped bool
-	worn, walked      bool
-	band              []string
-	groups            []tasksclient.DoneGroup
-	programID         string
-	programDay        *int
-}
-
-func (d trainingDay) trained() bool {
-	if d.record != nil {
-		return true
-	}
-	return !d.skipped && (len(d.band) > 0 || d.measured != nil && !d.walked)
-}
-
 type trainingLog struct {
-	days  map[string]*trainingDay
+	days  map[string]*logic.TrainingDay
 	blind bool
 }
 
-func (l trainingLog) day(date string) *trainingDay {
+func (l trainingLog) day(date string) *logic.TrainingDay {
 	if l.days[date] == nil {
-		l.days[date] = &trainingDay{}
+		l.days[date] = &logic.TrainingDay{}
 	}
 	return l.days[date]
 }
@@ -66,7 +48,7 @@ func (l trainingLog) day(date string) *trainingDay {
 func (l trainingLog) trained(from, to string) []string {
 	var out []string
 	for _, date := range slices.Sorted(maps.Keys(l.days)) {
-		if date >= from && date <= to && l.days[date].trained() {
+		if date >= from && date <= to && l.days[date].Trained() {
 			out = append(out, date)
 		}
 	}
@@ -74,30 +56,13 @@ func (l trainingLog) trained(from, to string) []string {
 }
 
 func (w *Wellness) trainings(ctx context.Context, from, to time.Time) (trainingLog, error) {
-	log := trainingLog{days: map[string]*trainingDay{}}
+	log := trainingLog{days: map[string]*logic.TrainingDay{}}
 	records, err := w.tasks.Records(ctx, tasksclient.RecordWorkout, from.Format(isoDay), to.Format(isoDay))
 	if err != nil {
 		return log, err
 	}
 	for _, r := range records {
-		var done tasksclient.Workout
-		if json.Unmarshal(r.Data, &done) != nil {
-			continue
-		}
-		day := log.day(r.Date)
-		switch {
-		case done.Status == tasksclient.WorkoutSkipped:
-			day.skipped = true
-		case done.Status == tasksclient.WorkoutMeasured && len(done.Groups) == 0:
-			day.measured = &r
-		default:
-			day.record = &r
-			day.groups = append(day.groups, done.Groups...)
-			if done.ProgramDay != nil {
-				day.programID, day.programDay = done.ProgramID, done.ProgramDay
-			}
-			day.detailed = day.detailed || slices.ContainsFunc(done.Groups, func(g tasksclient.DoneGroup) bool { return !g.Skipped })
-		}
+		log.day(r.Date).AddRecord(r)
 	}
 	log.blind = w.addBand(ctx, log, from, to) != nil
 	return log, nil
@@ -148,27 +113,19 @@ func (w *Wellness) bandEntries(ctx context.Context, kinds []string, from, to tim
 
 func (l trainingLog) addSeen(e models.JournalEntry, loc *time.Location) {
 	if e.Kind == logic.JournalSleep {
-		l.day(e.End.In(loc).Format(isoDay)).worn = true
-		return
-	}
-	day := l.day(e.At.In(loc).Format(isoDay))
-	day.worn = true
-	if !logic.TrainingSession(logic.HealthSession{Kind: logic.PhoneWorkout, Exercise: e.Exercise}) {
-		day.walked = true
+		l.day(e.End.In(loc).Format(isoDay)).Worn = true
 		return
 	}
 	seen := e.At.In(loc).Format("15:04") + "–" + e.End.In(loc).Format("15:04") + " " + strings.TrimPrefix(e.Title, "Тренировка: ")
-	if !slices.Contains(day.band, seen) {
-		day.band = append(day.band, seen)
-	}
+	l.day(e.At.In(loc).Format(isoDay)).AddBandWorkout(e.Exercise, seen)
 }
 
 func (l trainingLog) line(date string, loc *time.Location) string {
 	day := l.days[date]
-	if day.record != nil {
-		return workoutLine(*day.record, loc)
+	if day.Record != nil {
+		return workoutLine(*day.Record, loc)
 	}
-	seen := strings.Join(day.band, ", ")
+	seen := strings.Join(day.Band, ", ")
 	if seen == "" {
 		seen = workoutStatuses[tasksclient.WorkoutMeasured]
 		return dayWords(date) + " " + seen
@@ -199,7 +156,7 @@ func (l trainingLog) silent(from, to time.Time) []string {
 	}
 	for d := from; !d.After(to); d = d.AddDate(0, 0, 1) {
 		day := l.days[d.Format(isoDay)]
-		if day != nil && (day.worn || day.skipped || day.record != nil || day.measured != nil) {
+		if day != nil && (day.Worn || day.Skipped || day.Record != nil || day.Measured != nil) {
 			flush()
 			continue
 		}
@@ -218,18 +175,18 @@ func (l trainingLog) report(from, to, today time.Time, loc *time.Location) strin
 	var detailed, unknown, skipped []string
 	for _, date := range dates {
 		switch day := l.days[date]; {
-		case day.detailed:
+		case day.Detailed:
 			detailed = append(detailed, shortDay(date))
-		case day.record != nil:
+		case day.Record != nil:
 			unknown = append(unknown, shortDay(date)+" (с его слов, что делал — не назвал)")
-		case len(day.band) > 0:
-			unknown = append(unknown, shortDay(date)+" (только браслет: "+strings.Join(day.band, ", ")+")")
+		case len(day.Band) > 0:
+			unknown = append(unknown, shortDay(date)+" (только браслет: "+strings.Join(day.Band, ", ")+")")
 		default:
 			unknown = append(unknown, shortDay(date)+" (только браслет)")
 		}
 	}
 	for _, date := range slices.Sorted(maps.Keys(l.days)) {
-		if day := l.days[date]; date >= first && date <= final && day.skipped && !day.trained() {
+		if day := l.days[date]; date >= first && date <= final && day.Skipped && !day.Trained() {
 			skipped = append(skipped, shortDay(date))
 		}
 	}

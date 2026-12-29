@@ -8,7 +8,7 @@ fi
 file=$1
 shift
 read -r -a vm_opts <<<"${EVAL_SSH_OPTS:-}"
-ssh_bin=/c/Windows/System32/OpenSSH/ssh.exe
+ssh_bin=${EVAL_SSH:-/c/Windows/System32/OpenSSH/ssh.exe}
 [ -x "$ssh_bin" ] || ssh_bin=ssh
 on_vm() { "$ssh_bin" -C -o ConnectTimeout=25 -o ServerAliveInterval=15 "${vm_opts[@]}" "$EVAL_VM" "$@"; }
 

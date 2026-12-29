@@ -38,8 +38,8 @@ done
 [ -n "$base" ] && [ -n "$vm" ] || usage
 cases=${cases:-$base/cases}
 
-ssh_bin=/c/Windows/System32/OpenSSH/ssh.exe
-scp_bin=/c/Windows/System32/OpenSSH/scp.exe
+ssh_bin=${EVAL_SSH:-/c/Windows/System32/OpenSSH/ssh.exe}
+scp_bin=${EVAL_SCP:-/c/Windows/System32/OpenSSH/scp.exe}
 [ -x "$ssh_bin" ] || { ssh_bin=ssh; scp_bin=scp; }
 on_vm() { "$ssh_bin" -C -o ConnectTimeout=25 -o ServerAliveInterval=15 "${vm_opts[@]}" "$vm" "$@"; }
 on_pc() { "$ssh_bin" -C -o ConnectTimeout=25 -o ServerAliveInterval=15 "$pc" "$@"; }

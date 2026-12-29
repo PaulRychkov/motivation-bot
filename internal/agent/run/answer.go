@@ -250,7 +250,7 @@ func (t *turn) take(ctx context.Context, step react.Step) {
 }
 
 func (t *turn) rule(ctx context.Context, draft string) (react.Ruling, error) {
-	text := transcript.Once(transcript.Strip(draft))
+	text := transcript.WithoutApology(transcript.Once(transcript.Strip(draft)), saidIn(t.attempt.order))
 	if saysDone(text) {
 		text = ""
 	}

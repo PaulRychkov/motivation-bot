@@ -168,7 +168,7 @@ func reportEvents(in DayReportInput, loc *time.Location) ([]plannedEvent, []Even
 		phases[p.TaskID] = append(phases[p.TaskID], p)
 	}
 	for _, e := range d.Events {
-		if e.RequiresPomodoro || e.DurationMin <= 0 {
+		if e.RequiresPomodoro || e.DurationMin <= MomentMaxMin {
 			continue
 		}
 		sport := SportEvent(e)

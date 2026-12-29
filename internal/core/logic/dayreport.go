@@ -785,6 +785,9 @@ func plannedEvents(tasks []models.DayTask, date string, loc *time.Location, unti
 		if em <= sm {
 			em += 1440
 		}
+		if em-sm <= MomentMaxMin && !t.RequiresPomodoro {
+			continue
+		}
 		start, err := MinuteOfLocalDay(loc, date, sm)
 		if err != nil || !start.Before(until) {
 			continue

@@ -148,21 +148,6 @@ func (a *App) remindMeetingsSoon(ctx context.Context, p models.ChatProfile, loc 
 		start := int(startRaw)
 		title, _ := task["title"].(string)
 		requires := requiresPomodoro(task)
-		if !requires {
-			if localMin < start-lead || localMin >= start {
-				continue
-			}
-			if until, ok := a.snoozedUntil(ctx, p.ChatID, localDate, taskID); ok && now.Before(until) {
-				a.holdBack(ctx, p, loc, kindMeeting, meetingSubject(title), "ты просил подождать")
-				continue
-			}
-			if other, busy := eventAt(byID, occs, localMin, taskID, true); busy {
-				a.holdBack(ctx, p, loc, kindMeeting, meetingSubject(title), "в это время идёт «"+other+"»")
-				continue
-			}
-			a.createMeetingReminder(ctx, p, loc, now, taskID, title, localDate, start, start-localMin, stageSoon, false)
-			continue
-		}
 		snoozed, released := a.taskSnoozed(ctx, p, taskID, localDate, now)
 		if snoozed {
 			if localMin >= start-lead && localMin <= start+silence*4 {
@@ -171,7 +156,20 @@ func (a *App) remindMeetingsSoon(ctx context.Context, p models.ChatProfile, loc 
 			continue
 		}
 		if released {
-			a.createMeetingReminder(ctx, p, loc, now, taskID, title, localDate, start, localMin-start, stageResume, true)
+			if confirm, _ := task["confirm_start"].(bool); requires || !confirm {
+				a.createMeetingReminder(ctx, p, loc, now, taskID, title, localDate, start, localMin-start, stageResume, requires)
+			}
+			continue
+		}
+		if !requires {
+			if localMin < start-lead || localMin >= start {
+				continue
+			}
+			if other, busy := eventAt(byID, occs, localMin, taskID, true); busy {
+				a.holdBack(ctx, p, loc, kindMeeting, meetingSubject(title), "в это время идёт «"+other+"»")
+				continue
+			}
+			a.createMeetingReminder(ctx, p, loc, now, taskID, title, localDate, start, start-localMin, stageSoon, false)
 			continue
 		}
 		switch {
@@ -263,9 +261,11 @@ func (a *App) focusRunningSince(ctx context.Context, loc *time.Location, sinceMi
 
 func (a *App) createMeetingReminder(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, taskID, title, localDate string, startMin, minutesUntil int, stage string, requires bool) {
 	var cnt int64
-	a.DB.WithContext(ctx).Model(&models.Intervention{}).
-		Where("chat_profile_id = ? AND kind = ? AND task_source = ? AND task_external_id = ? AND target_date = ? AND stage IS NOT DISTINCT FROM ?",
-			p.ID, models.KindDeadlineReminder, models.SourceTasks, taskID, localDate, stage).Count(&cnt)
+	if stage != stageResume {
+		a.DB.WithContext(ctx).Model(&models.Intervention{}).
+			Where("chat_profile_id = ? AND kind = ? AND task_source = ? AND task_external_id = ? AND target_date = ? AND stage IS NOT DISTINCT FROM ?",
+				p.ID, models.KindDeadlineReminder, models.SourceTasks, taskID, localDate, stage).Count(&cnt)
+	}
 	if cnt > 0 {
 		return
 	}

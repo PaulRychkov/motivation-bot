@@ -91,3 +91,27 @@ func TestOneEventCanBePostponedByName(t *testing.T) {
 		t.Fatalf("messages %+v %v", list, err)
 	}
 }
+
+func TestAPostponedEventWithoutAStartQuestionIsRemindedAtThatTime(t *testing.T) {
+	s := eventStartingNow(t)
+	lunch := eventTask("lunch", "Обед", s.minute+120, 30, false)
+	s.f.byID["lunch"] = lunch
+	ctx := context.Background()
+	until := time.Now().UTC().Add(20 * time.Minute)
+	if err := upsertNote(s.f.a.DB, snoozeKey(testChatID, s.today, "lunch"), models.Snooze{TaskID: "lunch", Until: until}, nil); err != nil {
+		t.Fatal(err)
+	}
+	occs := []map[string]any{{"task_id": "lunch", "status": "pending"}}
+	remind := func(after time.Duration) int64 {
+		s.f.a.remindMeetingsSoon(ctx, s.f.p, s.f.loc, time.Now().UTC().Add(after), s.f.byID, occs, s.minute+int(after/time.Minute), s.today)
+		var n int64
+		s.f.a.DB.Model(&models.Intervention{}).Where("task_external_id = ?", "lunch").Count(&n)
+		return n
+	}
+	if n := remind(10 * time.Minute); n != 0 {
+		t.Fatalf("nothing before the time he gave: %d", n)
+	}
+	if n := remind(21 * time.Minute); n != 1 {
+		t.Fatalf("the reminder comes at the time he gave: %d", n)
+	}
+}

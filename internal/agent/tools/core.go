@@ -40,7 +40,7 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock, heard ...str
 		})
 
 	s.Add("update_profile",
-		"Изменить настройки бота. Передавай только то, что меняется: тихие часы «с 23 до 7» — quiet_start и quiet_end, часовой пояс не трогай. Время — HH:MM, «нет» убирает тихие часы, отчёт по своему времени или паузу. Пауза: pause_until=YYYY-MM-DD (или «завтра») — до какого дня включительно бот молчит сам; до утра или на несколько часов — mute_nudges.",
+		"Изменить настройки бота. Передавай только то, что меняется: тихие часы «с 23 до 7» — quiet_start и quiet_end, часовой пояс не трогай. Время — HH:MM, «нет» убирает тихие часы, отчёт по своему времени или паузу. turn_off — навсегда: только когда такие сообщения ему больше не нужны совсем, и все такие виды одним списком. Просьба не писать сегодня или до какого-то часа — это mute_nudges, а не turn_off. Пауза на несколько дней: pause_until=YYYY-MM-DD (или «завтра») — по этот день включительно.",
 		obj(map[string]any{
 			"timezone":               prop("string", "IANA-таймзона Area/City; только когда Павел сказал, что сменил часовой пояс"),
 			"morning_plan":           prop("string", "время утреннего плана HH:MM"),
@@ -53,7 +53,7 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock, heard ...str
 			"default_tone":           enumProp([]string{"gentle", "neutral", "energetic", "strict", "humorous"}, "тон сообщений"),
 			"persona":                prop("string", "как боту себя вести; «нет» — убрать"),
 			"pause_until":            prop("string", "YYYY-MM-DD или «нет» — снять паузу"),
-			"turn_off":               listOf(enumProp(messageKinds, ""), "какие сообщения бот больше не пишет сам, когда Павел просит их не присылать: "+messageKindsAbout),
+			"turn_off":               listOf(enumProp(messageKinds, ""), "какие виды больше не присылать никогда, списком сразу все нужные: "+messageKindsAbout),
 			"turn_on":                listOf(enumProp(messageKinds, ""), "какие сообщения снова присылать"),
 		}),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
@@ -237,11 +237,11 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock, heard ...str
 		})
 
 	s.Add("mute_nudges",
-		"Не писать самому какое-то время: он отдыхает, занят или просит не писать. С event — отложить напоминания и вопрос о начале только про это дело («через 20 минут начну»). Без аргументов — на 2 часа. off=true — снова напоминать.",
+		"Тишина на время: он отдыхает, занят или просит не писать сегодня или до какого-то часа. До этого времени сам не пишешь ничего — ни напоминаний о делах, ни вопросов о начале, ни про телефон и простой, — кроме того, о чём он сам просил напомнить. На весь сегодняшний день — until=23:59. С event — отложить только напоминания и вопрос о начале про одно дело. Без аргументов — на 2 часа. off=true — снова писать.",
 		obj(map[string]any{
 			"minutes": prop("integer", "на сколько минут"),
 			"until":   prop("string", "до какого времени, HH:MM"),
-			"off":     prop("boolean", "true — снова напоминать"),
+			"off":     prop("boolean", "true — снова писать"),
 			"event":   prop("string", "дело из «Сегодня», если отложить только про него"),
 		}),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
@@ -270,10 +270,10 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock, heard ...str
 				return MustJSON(map[string]any{"status": "про «" + snooze.Title + "» напомню не раньше " + snooze.Until.In(loc).Format("15:04") + "; остальные сообщения идут как обычно"}), nil
 			}
 			var value any
-			status := "напоминания о работе снова включены"
+			status := "снова пишу сам"
 			if until != nil {
 				value = until.Format(time.RFC3339)
-				status = "напоминания о работе отключены до " + until.Format("15:04")
+				status = "до " + until.Format("15:04") + " сам ничего не пишу — ни напоминаний, ни вопросов о начале, ни про телефон и простой; придёт только то, о чём он сам просил напомнить. Настройки не менялись"
 			}
 			if _, err := core.UpdateProfile(ctx, chatID, map[string]any{"muted_until": value}); err != nil {
 				return "", err

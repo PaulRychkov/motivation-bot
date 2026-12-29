@@ -170,9 +170,12 @@ var specs = map[string]spec{
 	"mute_nudges": {
 		title: func(c call) string {
 			if c.flag("off") {
-				return "Снова включаю напоминания о работе"
+				return "Снова пишу сам"
 			}
-			return "Отключаю напоминания о работе"
+			if event := c.str("event"); event != "" {
+				return "Откладываю напоминания про «" + event + "»"
+			}
+			return "Ставлю тишину до названного времени"
 		},
 		summary: func(c call) string { return c.field("status") },
 	},

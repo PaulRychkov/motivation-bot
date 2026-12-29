@@ -33,6 +33,17 @@ func (a *App) writeHold(ctx context.Context, p models.ChatProfile, loc *time.Loc
 	return a.presence(ctx, p.ChatID, loc, now).Night(now, localMin, topic)
 }
 
+func heedingHisRequest(p models.ChatProfile, askedFor bool) models.ChatProfile {
+	if askedFor {
+		p.MutedUntil = nil
+	}
+	return p
+}
+
+func resumes(stage *string) bool {
+	return stage != nil && *stage == stageResume
+}
+
 func (a *App) presence(ctx context.Context, chatID int64, loc *time.Location, now time.Time) logic.Presence {
 	date := logic.LocalDate(now, loc)
 	midnight, err := time.ParseInLocation("2006-01-02", date, loc)

@@ -53,7 +53,7 @@ func (a *App) createIntervention(ctx context.Context, p models.ChatProfile, loc 
 		localDate = params.LocalDate
 	}
 	topic := params.topic()
-	if reason := a.writeHold(ctx, p, loc, now, topic); reason != "" {
+	if reason := a.writeHold(ctx, heedingHisRequest(p, resumes(params.Stage)), loc, now, topic); reason != "" {
 		a.heldBack(ctx, p, loc, params, reason)
 		return nil, nil
 	}
@@ -247,7 +247,7 @@ func (a *App) sendIntervention(ctx context.Context, iv models.Intervention, runI
 		return fmt.Errorf("load profile: %w", err)
 	}
 	loc := a.location(p)
-	if reason := a.writeHold(ctx, p, loc, time.Now().UTC(), interventionTopic(iv)); reason != "" {
+	if reason := a.writeHold(ctx, heedingHisRequest(p, resumes(iv.Stage)), loc, time.Now().UTC(), interventionTopic(iv)); reason != "" {
 		a.skipped(ctx, p.ChatID, loc, models.KindThread(iv.Kind), kindHeld, "Не отправил «"+texts.KindTitle(iv.Kind)+"»: "+reason)
 		return errWriteHeld
 	}

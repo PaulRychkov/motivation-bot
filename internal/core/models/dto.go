@@ -181,4 +181,5 @@ type Snooze struct {
 	TaskID string    `json:"task_id"`
 	Title  string    `json:"title"`
 	Until  time.Time `json:"until"`
+	Asked  bool      `json:"asked,omitempty"`
 }

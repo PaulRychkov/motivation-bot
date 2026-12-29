@@ -114,18 +114,18 @@ func (a *App) snoozes(ctx context.Context, chatID int64, localDate string) ([]mo
 	return out, nil
 }
 
-func (a *App) snoozedUntil(ctx context.Context, chatID int64, localDate, taskID string) (time.Time, bool) {
+func (a *App) snoozed(ctx context.Context, chatID int64, localDate, taskID string) (models.Snooze, bool) {
 	list, err := a.snoozes(ctx, chatID, localDate)
 	if err != nil {
 		a.Log.Warn("отсрочка напоминаний", zap.Error(err))
-		return time.Time{}, false
+		return models.Snooze{}, false
 	}
 	for _, s := range list {
 		if s.TaskID == taskID {
-			return s.Until, true
+			return s, true
 		}
 	}
-	return time.Time{}, false
+	return models.Snooze{}, false
 }
 
 func (a *App) Snooze(ctx context.Context, chatID int64, in models.SnoozeRequest) (models.Snooze, error) {
@@ -146,7 +146,7 @@ func (a *App) Snooze(ctx context.Context, chatID int64, in models.SnoozeRequest)
 	if err != nil {
 		return models.Snooze{}, err
 	}
-	snooze := models.Snooze{TaskID: event.TaskID, Title: event.Title, Until: in.Until.UTC()}
+	snooze := models.Snooze{TaskID: event.TaskID, Title: event.Title, Until: in.Until.UTC(), Asked: true}
 	err = a.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&models.BotQuestion{}).
 			Where("chat_id = ? AND task_id = ? AND local_date = ? AND answer IS NULL", chatID, event.TaskID, localDate).
@@ -174,19 +174,19 @@ func resumeAt(now time.Time, loc *time.Location, d logic.Deferral) time.Time {
 }
 
 func (a *App) taskSnoozed(ctx context.Context, p models.ChatProfile, taskID, localDate string, now time.Time) (snoozed bool, released bool) {
-	until, found := a.snoozedUntil(ctx, p.ChatID, localDate, taskID)
+	put, found := a.snoozed(ctx, p.ChatID, localDate, taskID)
 	var iv models.Intervention
 	err := a.DB.WithContext(ctx).
 		Where("chat_profile_id = ? AND task_external_id = ? AND target_date = ? AND snooze_until IS NOT NULL",
 			p.ID, taskID, localDate).
 		Order("snooze_until DESC").First(&iv).Error
-	if err == nil && iv.SnoozeUntil != nil && iv.SnoozeUntil.After(until) {
-		until, found = *iv.SnoozeUntil, true
+	if err == nil && iv.SnoozeUntil != nil && iv.SnoozeUntil.After(put.Until) {
+		put, found = models.Snooze{Until: *iv.SnoozeUntil}, true
 	}
 	if !found {
 		return false, false
 	}
-	if now.Before(until) {
+	if now.Before(put.Until) || (!put.Asked && logic.Muted(p.MutedUntil, now)) {
 		return true, false
 	}
 	a.releaseSnooze(ctx, p, taskID, localDate, now)

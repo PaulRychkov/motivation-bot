@@ -254,7 +254,7 @@ func TestAGoodDayIsCalledGood(t *testing.T) {
 		t.Errorf("headline %q", r.Review.Headline)
 	}
 	text := RenderDayReport(r)
-	if !strings.HasPrefix(text, "Итог дня, чт 10.12: 6 ч 40 мин полезного времени из 6 ч, оценка 9,6 из 10\n") {
+	if !strings.HasPrefix(text, "Итог дня, чт 10.12, оценка 9,6 из 10\n") || strings.Count(text, "6 ч 40 мин") != 1 || ScoreIn(text) != "9,6 из 10" {
 		t.Errorf("title:\n%s", text)
 	}
 	if strings.Contains(text, "Не видно") || !strings.Contains(text, "Фокус 2 ч без перерыва, 10:00–12:00") {

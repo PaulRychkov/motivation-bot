@@ -157,7 +157,7 @@ func (a *App) dayReportInput(ctx context.Context, p models.ChatProfile, loc *tim
 			}
 		}
 		for _, w := range logic.Workouts(health, midnight.Add(-lastWorkoutLookback), midnight) {
-			if in.LastWorkout == nil || w.End.After(*in.LastWorkout) {
+			if logic.TrainingSession(w) && (in.LastWorkout == nil || w.End.After(*in.LastWorkout)) {
 				in.LastWorkout = &w.End
 			}
 		}

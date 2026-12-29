@@ -36,7 +36,7 @@ func TestTheScoreTakesWhatIsKnown(t *testing.T) {
 		"everything has arrived": {
 			change: func(*DayReportInput) {},
 			score:  9.6, basis: 10, gaps: []string{},
-			says:  []string{"6 ч 40 мин полезного времени из 6 ч, оценка 9,6 из 10\n"},
+			says:  []string{"Итог дня, чт 10.12, оценка 9,6 из 10\n"},
 			never: []string{"неполным", "Не засчитано", "Оценк"},
 		},
 		"no phone": {

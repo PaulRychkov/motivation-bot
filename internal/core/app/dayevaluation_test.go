@@ -18,6 +18,27 @@ func chestProgram() *tasksclient.Program {
 	}}
 }
 
+func TestAWalkIsNotTheLastTraining(t *testing.T) {
+	w := newDayWorld(t, gymTasks()...)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	date := w.a.dayAt(ctx, testChatID, w.loc, now, now).Date
+	ago := func(days, h int) time.Time { return w.on(date, h, 0).AddDate(0, 0, -days) }
+	w.health(t, logic.PhoneWorkout, ago(3, 19), ago(3, 20), now)
+	detail := []byte(`{"record_id":"walk","end":"` + ago(1, 13).UTC().Format(time.RFC3339Nano) + `","exercise":"walking"}`)
+	walk := models.DeviceEvent{ChatID: testChatID, DeviceID: "PKX110", Kind: logic.PhoneWorkout, OccurredAt: ago(1, 12).UTC(), Detail: detail, CreatedAt: now}
+	if err := w.a.DB.Create(&walk).Error; err != nil {
+		t.Fatal(err)
+	}
+	in, err := w.a.dayReportInput(ctx, w.p, w.loc, date, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in.LastWorkout == nil || !in.LastWorkout.Equal(ago(3, 20)) {
+		t.Errorf("last training %v, want %v", in.LastWorkout, ago(3, 20))
+	}
+}
+
 func TestLateDataOfTodayRewritesTheSentReport(t *testing.T) {
 	w := newDayWorld(t, gymTasks()...)
 	w.atLocalNoon(t)

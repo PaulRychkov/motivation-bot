@@ -51,14 +51,29 @@ func unknownSport(events []EventLine) bool {
 
 func trainedOnReportDay(in DayReportInput, r DayReport) bool {
 	happened := slices.ContainsFunc(r.Events, func(e EventLine) bool { return e.Sport && e.Outcome == OutcomeHappened })
-	if happened || r.SportMinutes > 0 || r.toldDone {
-		return true
-	}
+	return happened || r.SportMinutes > 0 || r.toldDone || in.recordedTraining(in.Date)
+}
+
+func (in DayReportInput) recordedTraining(date string) bool {
 	if in.Training == nil {
 		return false
 	}
-	day := in.Training.Days[in.Date]
+	day := in.Training.Days[date]
 	return day != nil && day.Trained()
+}
+
+func (in DayReportInput) lastTraining(loc *time.Location) *time.Time {
+	latest := in.LastWorkout
+	if in.Training == nil {
+		return latest
+	}
+	for date := range in.Training.Days {
+		at, err := time.ParseInLocation("2006-01-02", date, loc)
+		if err == nil && date < in.Date && in.recordedTraining(date) && (latest == nil || at.After(*latest)) {
+			latest = &at
+		}
+	}
+	return latest
 }
 
 func reviewTraining(in DayReportInput, r DayReport, gap string) *TrainingReview {

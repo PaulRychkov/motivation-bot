@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/PaulRychkov/motivation-bot/internal/core/tasksclient"
 )
@@ -229,6 +230,77 @@ func TestAWorkoutKnownFromTheRecordDoesNotHideTheMissingNight(t *testing.T) {
 	text := RenderDayReport(BuildDayReport(in))
 	if !strings.Contains(text, "сон за ночь") || strings.Contains(text, "О тренировке") {
 		t.Errorf("the training is known, the night is not:\n%s", text)
+	}
+}
+
+func eveningWorkout() HealthSession {
+	return bandWorkout("evening", "strength_training", evAt(19, 0), evAt(20, 10))
+}
+
+func TestATrainingMovedToAnotherHourIsDone(t *testing.T) {
+	in := withFood(evaluationDay(true, eveningWorkout()))
+	in.Training = sampleTraining()
+	in.DayOpen, in.BandKnownUntil = false, &in.To
+	text := RenderDayReport(BuildDayReport(in))
+	if !strings.Contains(text, "Тренировка 19:00–20:10") || strings.Contains(text, "пропущен") || strings.Contains(text, "пришлась на сон") {
+		t.Errorf("the gym planned for 07:10 was done in the evening:\n%s", text)
+	}
+}
+
+func TestTheLastTrainingIsTheLatestOfAnyHourAndSource(t *testing.T) {
+	in := silentBandDay()
+	long := time.Date(2026, 11, 20, 19, 0, 0, 0, eventLoc)
+	in.DayOpen, in.BandKnownUntil, in.LastWorkout = false, &in.To, &long
+	text := RenderDayReport(BuildDayReport(in))
+	if !strings.Contains(text, "последняя тренировка 09.12") {
+		t.Errorf("the record of 09.12 is later than the band workout of 20.11:\n%s", text)
+	}
+}
+
+func lateIdleDay() DayReportInput {
+	in := lateDay()
+	woke := rv(15, 9, 55)
+	in.From, in.DayOpen = woke, true
+	in.Wake = DayWake{At: woke, Source: WakeBySleep}
+	in.Health = []HealthSession{{Kind: PhoneSleep, RecordID: "night", Start: rv(15, 3, 49), End: woke}}
+	in.Laptop = &LaptopReport{Segments: 1, Timeline: []LaptopSpan{{Start: woke, End: rv(15, 22, 0), Kind: "inactive_screen"}}}
+	for range 19 {
+		in.History = append(in.History, DayReport{wakeLate: 4 * time.Hour})
+	}
+	in.Training = sampleTraining()
+	in.Training.Days, in.Training.Planned = map[string]*TrainingDay{}, map[string]bool{}
+	for _, date := range []string{"2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14", "2026-12-15"} {
+		in.Training.Planned[date] = true
+		if date != in.Date {
+			in.Training.Days[date] = &TrainingDay{}
+			in.Training.Days[date].AddBandWorkout("strength_training", "19:00")
+		}
+	}
+	return in
+}
+
+func TestALateIdleDaySaysEachThingOnceAndNothingAboutAMissedGym(t *testing.T) {
+	text := RenderDayReport(BuildDayReport(lateIdleDay()))
+	t.Logf("\n%s", text)
+	for _, want := range []string{
+		"Подъём в 09:55, на 3 ч 55 мин позже плана (20-й день подряд)",
+		"О тренировке за сегодня ничего не известно: данные браслета есть только по 15.12 09:55",
+		"За 7 дней по вчера тренировок: 5, по плану 5",
+		"За день ни минуты полезной работы",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in:\n%s", want, text)
+		}
+	}
+	for said, fact := range map[string]string{"the sleep start": "03:49", "the idle day": "полезно"} {
+		if n := strings.Count(text, fact); n != 1 {
+			t.Errorf("%s is said %d times:\n%s", said, n, text)
+		}
+	}
+	for _, gone := range []string{"пришлась на сон", "пропущен"} {
+		if strings.Contains(text, gone) {
+			t.Errorf("лишнее %q в отчёте:\n%s", gone, text)
+		}
 	}
 }
 

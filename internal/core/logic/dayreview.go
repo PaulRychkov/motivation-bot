@@ -373,7 +373,7 @@ func (f reviewFacts) missedWorkout() (finding, bool) {
 		}
 		text := "Тренировка пропущена: " + reason
 		days := 0
-		if last := f.in.LastWorkout; last != nil {
+		if last := f.in.lastTraining(f.loc); last != nil {
 			text += ", последняя тренировка " + last.In(f.loc).Format("02.01")
 			days = int(f.in.To.Sub(*last) / (24 * time.Hour))
 		}

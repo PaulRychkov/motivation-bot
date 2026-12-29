@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -112,6 +113,7 @@ type goal struct {
 
 type goalView struct {
 	ID       string          `json:"id"`
+	Date     string          `json:"date"`
 	Data     json.RawMessage `json:"data"`
 	Goal     goal            `json:"goal"`
 	DaysLeft *int            `json:"days_left"`
@@ -817,10 +819,11 @@ func (w *Wellness) addBody(s *Static) {
 		})
 
 	s.Add("log_body",
-		"Записать вес, процент жира или пульс покоя, которые назвал Павел.",
+		"Записать вес, процент жира или пульс покоя, которые назвал Павел. Повторный вызов за тот же день исправляет записанное с его слов («перепутал», «на самом деле») — прежнее значение заменится.",
 		obj(map[string]any{
 			"weight": prop("number", "кг"), "fat": prop("number", "процент жира"), "resting_hr": prop("integer", "пульс покоя"),
 			"estimate": prop("boolean", "значение на глаз, не измерено"),
+			"again":    prop("boolean", "это второе измерение за день, прежнее тоже верно"),
 			"date":     prop("string", "день: YYYY-MM-DD, «сегодня», «вчера»"), "time": prop("string", "HH:MM; пусто — сейчас"),
 		}),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
@@ -829,6 +832,7 @@ func (w *Wellness) addBody(s *Static) {
 				Fat       float64 `json:"fat"`
 				RestingHR int     `json:"resting_hr"`
 				Estimate  bool    `json:"estimate"`
+				Again     bool    `json:"again"`
 				Date      string  `json:"date"`
 				Time      string  `json:"time"`
 			}
@@ -847,16 +851,17 @@ func (w *Wellness) addBody(s *Static) {
 				}
 				at = *moment
 			}
-			if _, err := w.write(ctx, http.MethodPost, "/records/body", map[string]any{"date": day, "at": at, "data": map[string]any{
-				"weight": in.Weight, "fat": in.Fat, "resting_hr": in.RestingHR, "estimate": in.Estimate, "source": sourceWords,
-			}}); err != nil {
+			told := toldMeasure{day: day, at: at, timed: strings.TrimSpace(in.Time) != "", again: in.Again, estimate: in.Estimate,
+				values: map[string]float64{"weight": in.Weight, "fat": in.Fat, "resting_hr": float64(in.RestingHR)}}
+			done, err := w.keepMeasure(ctx, told)
+			if err != nil {
 				return "", err
 			}
 			var body bodySummary
 			if err := w.read(ctx, "/body", nil, &body); err != nil {
 				return "", err
 			}
-			return "Записано. " + body.words(w.now().Location()), nil
+			return done + body.words(w.now().Location()), nil
 		})
 
 	profileKeys := []string{"sex", "birth_date", "height", "activity", "extra_water", "note"}
@@ -921,7 +926,7 @@ func (w *Wellness) addGoals(s *Static) {
 		})
 
 	s.Add("save_goal",
-		"Записать цель или что изменилось по ней, Павел видит записи во вкладке «Цели». Новая цель — без goal. Договорились о чём-то важном для цели, изменился подход или результат — добавь note к существующей.",
+		"Записать цель или что изменилось по ней, Павел видит записи во вкладке «Цели». Новая цель — без goal; goal — только номер цели о том же самом, чужую цель новой не переписывай. Договорились о чём-то важном для цели, изменился подход или результат — добавь note к существующей.",
 		obj(map[string]any{
 			"goal":     prop("string", "номер цели, если она уже есть"),
 			"title":    prop("string", "коротко: «Снизить жир до 10%»"),
@@ -956,21 +961,16 @@ func (w *Wellness) saveGoal(ctx context.Context, args json.RawMessage) (string, 
 	if err != nil {
 		return "", err
 	}
-	id, data := uuid.NewString(), map[string]any{"author": authorBot, "log": []any{}}
-	title, _ := patch["title"].(string)
-	for _, g := range list {
-		ref := strings.ToLower(strings.Trim(strings.TrimSpace(in.Goal), "#№"))
-		if (len(ref) >= 4 && strings.HasPrefix(g.ID, ref)) || (ref == "" && title != "" && strings.EqualFold(g.Goal.Title, title) && g.Goal.Status == "active") {
-			id, data = g.ID, map[string]any{}
-			if err := json.Unmarshal(g.Data, &data); err != nil {
-				return "", fmt.Errorf("цель: %w", err)
-			}
-			in.Goal = ""
-			break
-		}
+	existing, err := namedGoal(list, in.Goal, patch)
+	if err != nil {
+		return "", err
 	}
-	if strings.TrimSpace(in.Goal) != "" {
-		return "", fmt.Errorf("цели %s нет, номера показывает list_goals", in.Goal)
+	id, date, data := uuid.NewString(), w.today().Format(isoDay), map[string]any{"author": authorBot, "log": []any{}}
+	if existing != nil {
+		id, date, data = existing.ID, cmp.Or(existing.Date, date), map[string]any{}
+		if err := json.Unmarshal(existing.Data, &data); err != nil {
+			return "", fmt.Errorf("цель: %w", err)
+		}
 	}
 	for k, v := range patch {
 		data[k] = v
@@ -982,7 +982,7 @@ func (w *Wellness) saveGoal(ctx context.Context, args json.RawMessage) (string, 
 		entries, _ := data["log"].([]any)
 		data["log"] = append(entries, goalNote{At: w.now().UTC(), Text: note, Value: in.Value, By: authorBot})
 	}
-	saved, err := w.write(ctx, http.MethodPut, "/records/goal/"+id, map[string]any{"date": w.today().Format(isoDay), "data": data})
+	saved, err := w.write(ctx, http.MethodPut, "/records/goal/"+id, map[string]any{"date": date, "data": data})
 	if err != nil {
 		return "", err
 	}
@@ -990,7 +990,14 @@ func (w *Wellness) saveGoal(ctx context.Context, args json.RawMessage) (string, 
 	if err := json.Unmarshal(saved.Data, &now); err != nil {
 		return "", err
 	}
-	return "Записано во вкладку «Цели»: " + shortID(id) + " " + goalView{Goal: now}.words(w.now().Location()), nil
+	out := "Записано во вкладку «Цели»: " + shortID(id) + " " + goalView{Goal: now}.words(w.now().Location())
+	if existing != nil {
+		var was goal
+		if json.Unmarshal(existing.Data, &was) == nil && was.headline() != now.headline() {
+			out += "\nБыло: " + was.headline() + ". Стало: " + now.headline() + "."
+		}
+	}
+	return out + otherGoals(list, id), nil
 }
 
 func (w *Wellness) addCommon(s *Static) {

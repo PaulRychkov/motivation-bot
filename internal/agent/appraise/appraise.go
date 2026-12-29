@@ -150,7 +150,7 @@ func (a *Appraiser) Appraise(ctx context.Context, sheet Sheet) ([]Portion, error
 	if len(own) == 0 {
 		own = [][]Portion{unsourced(found)}
 	}
-	out := middle(own)
+	out := backed(middle(own), sheet.Rows)
 	if found != nil {
 		for _, i := range sheet.searched() {
 			if a.confirmed(ctx, found[i]) {
@@ -175,6 +175,15 @@ func (a *Appraiser) confirmed(ctx context.Context, p Portion) bool {
 		a.logger().Info("на странице нет такой калорийности", zap.String("source", p.Source), zap.Float64("kcal", p.Kcal))
 	}
 	return holds
+}
+
+func backed(portions []Portion, rows []Row) []Portion {
+	for i, p := range portions {
+		if p.Source != "" && !slices.ContainsFunc(rows[i].Facts, func(fact string) bool { return strings.Contains(fact, p.Source) }) {
+			portions[i].Source = ""
+		}
+	}
+	return portions
 }
 
 func unsourced(portions []Portion) []Portion {

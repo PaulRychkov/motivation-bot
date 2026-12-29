@@ -220,6 +220,9 @@ func (s Scope) changedRows(lines []models.MealLine, in mealEdit) ([]foodRow, err
 			continue
 		}
 		row := foodRow{item: recordedItem(l), settled: true, derived: changed && c.Grams > 0 && !s.heard(c.Grams)}
+		if l.Item != nil {
+			row.before = l.Item.Appraisal
+		}
 		if row.item.Appraisal == nil {
 			row.settled = false
 		}
@@ -289,6 +292,11 @@ func (r *foodRow) change(l models.MealLine, c rowChange) error {
 	}
 	other, another := c.Name != "" && !sameText(c.Name, r.item.Name), c.Name != "" && !portion.Refines(c.Name, r.item.Name)
 	if other {
+		if r.before != nil {
+			renamed := *r.before
+			renamed.FoodFrom = ""
+			r.before = &renamed
+		}
 		r.item.Name, r.item.English, r.item.Generic, r.item.Group, r.item.State, r.item.Food = strings.TrimSpace(c.Name), c.English, "", "", "", ""
 	}
 	if mark := strings.TrimSpace(c.Brand); mark != "" && !strings.EqualFold(mark, r.item.Brand) {
@@ -385,6 +393,7 @@ func reach(rows []foodRow, total float64) error {
 		}
 		out := *r.item.Appraisal
 		out.Grams, out.Low, out.High = out.Grams*k, out.Low*k, out.High*k
+		out.WeightFrom = weightTotal
 		rows[i].settle(out)
 	}
 	return nil

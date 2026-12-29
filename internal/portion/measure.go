@@ -60,6 +60,8 @@ func Within(name, whole string) bool {
 
 func Mentions(name string, words []string) bool { return anyOf(contentWords(name), words) }
 
+func ContentWords(text string) []string { return contentWords(text) }
+
 func anyOf(words, known []string) bool {
 	return slices.ContainsFunc(words, func(word string) bool {
 		return slices.ContainsFunc(known, func(other string) bool { return closeness(word, other) > 0 })

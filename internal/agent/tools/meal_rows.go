@@ -15,7 +15,6 @@ import (
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/appraise"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/brand"
-	"github.com/PaulRychkov/motivation-bot/internal/agent/printed"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 	"github.com/PaulRychkov/motivation-bot/internal/portion"
 )
@@ -44,6 +43,10 @@ type foodRow struct {
 	derived bool
 	exact   map[string]float64
 	part    *appraise.Part
+
+	before   *models.Appraisal
+	judged   bool
+	recalled string
 }
 
 func sourcePage(from string) string {
@@ -79,12 +82,7 @@ func (s Scope) heard(figure float64) bool {
 	if s.Recognized != nil {
 		said += "\n" + s.Recognized()
 	}
-	written := printed.Of(said)
-	if written.Has(figure) || written.Has(figure/thousand) {
-		return true
-	}
-	tables, err := portion.DefaultTables()
-	return err == nil && slices.Contains(tables.Numbers(said), figure)
+	return heardIn(said, figure)
 }
 
 func (s Scope) hisWords() string {
@@ -185,7 +183,7 @@ func (r *foodRow) settle(as models.Appraisal) {
 	if as.Weighed && r.derived {
 		as.Weighed, as.Low, as.High = false, as.Grams*(1-derivedSpread), as.Grams*(1+derivedSpread)
 	}
-	r.item.Appraisal, r.settled = &as, true
+	r.item.Appraisal, r.settled, r.judged = &as, true, true
 }
 
 func (r *foodRow) sheetRow() appraise.Row {
@@ -226,7 +224,7 @@ func (r *foodRow) recall() bool {
 	if math.Round(recalled.Grams) != math.Round(known.Appraisal.Grams) {
 		recalled.Why = fmt.Sprintf(sameRecipe, dayWords(known.Date))
 	}
-	r.item.Generic = known.Generic
+	r.item.Generic, r.recalled = known.Generic, known.Date
 	r.settle(recalled)
 	return true
 }
@@ -257,7 +255,9 @@ func (s Scope) measure(ctx context.Context, rows []foodRow, want appraise.Direct
 			rows[i].settle(portions[k].Appraisal)
 		}
 	}
-	return append(notes, keepNamed(rows)...), nil
+	notes = append(notes, keepNamed(rows)...)
+	s.attribute(rows)
+	return notes, nil
 }
 
 func (s Scope) findPages(ctx context.Context, rows []foodRow) []string {

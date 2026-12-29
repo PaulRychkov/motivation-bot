@@ -78,6 +78,9 @@ type Appraisal struct {
 	Source  string   `json:"source,omitempty"`
 	Weighed bool     `json:"weighed,omitempty"`
 	Named   []string `json:"named,omitempty"`
+
+	WeightFrom string `json:"weight_from,omitempty"`
+	FoodFrom   string `json:"food_from,omitempty"`
 }
 
 type MealItem struct {

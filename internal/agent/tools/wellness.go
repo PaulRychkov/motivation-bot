@@ -473,7 +473,7 @@ func (w *Wellness) sportText(ctx context.Context, from, to time.Time) (string, e
 		all := program.trainings(log, today.Format(isoDay))
 		fmt.Fprintf(&b, "За 7 дней тренировок: %d.%s\n", weekly, cycleVolume(within(all, weekStart.Format(isoDay), today.Format(isoDay))))
 		b.WriteString(cycleReport(within(all, from.Format(isoDay), to.Format(isoDay))))
-		b.WriteString(program.score(log, all, from, to, today))
+		b.WriteString(program.score(log, all, w.gymTask(ctx), from, to, today))
 	}
 	history, err := w.workoutLines(ctx)
 	if err != nil {

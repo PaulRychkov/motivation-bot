@@ -29,7 +29,13 @@ func nights() string {
 
 func cycleOverview(t *testing.T, band string, records ...string) string {
 	t.Helper()
+	return cycleOverviewWith(t, "[]", band, records...)
+}
+
+func cycleOverviewWith(t *testing.T, rules, band string, records ...string) string {
+	t.Helper()
 	_, tasks := newFake(t, map[string]string{
+		"GET /api/v1/tasks":           rules,
 		"GET /api/v1/sport/summary":   cycleAnswer,
 		"GET /api/v1/records/workout": "[" + strings.Join(records, ",") + "]",
 	})
@@ -83,6 +89,30 @@ func TestSportOverviewGivesNoScoreOnTooLittleData(t *testing.T) {
 	contains(t, out, "Балла за тренировки нет: дней с данными 2, нужно не меньше 7.")
 }
 
+func TestRegularityFollowsTheTaskMeasuredByWorkouts(t *testing.T) {
+	week := []string{
+		trained("2026-12-08", 0, `{"name":"Грудь","sets":6},{"name":"Трицепс","sets":6}`),
+		trained("2026-12-10", 1, `{"name":"Спина","sets":7},{"name":"Икры","sets":5}`),
+		trained("2026-12-12", 2, `{"name":"Бицепс","sets":6},{"name":"Кисть","sets":3}`),
+		trained("2026-12-14", 3, `{"name":"Квадрицепс","sets":6},{"name":"Бок","sets":4}`),
+	}
+	for name, c := range map[string]struct{ rules, want string }{
+		"every day asks for no more than five": {
+			`[{"title":"Чтение","recurrence_kind":"daily","is_active":true},{"title":"Качалка","recurrence_kind":"daily","measured_by":"workout","is_active":true}]`,
+			"Регулярность 32 из 40 (тренировок 4; сравнено с задачей «Качалка» (дней в неделю: 7): полный балл от 5 в неделю, за 7 дней с данными это 5)"},
+		"eighty percent of the days it stands on": {
+			`[{"title":"Качалка","recurrence_kind":"days_of_week","recurrence_params":{"days":[1,3,5]},"measured_by":"workout","is_active":true}]`,
+			"Регулярность 40 из 40 (тренировок 4; сравнено с задачей «Качалка» (дней в неделю: 3): полный балл от 2,4 в неделю"},
+		"a switched off task is no norm": {
+			`[{"title":"Качалка","recurrence_kind":"daily","measured_by":"workout","is_active":false}]`,
+			"Регулярность 40 из 40 (тренировок 4; круг из 4 дней раз в неделю за 7 дней с данными — 4)"},
+	} {
+		if out := cycleOverviewWith(t, c.rules, nights(), week...); !strings.Contains(out, c.want) {
+			t.Errorf("%s: %s", name, out)
+		}
+	}
+}
+
 func TestCycleExpectsTheScheduledWeekdaysWhenTheProgramNamesThem(t *testing.T) {
 	var p cycleProgram
 	p.Schedule.Weekdays = []int{1, 3, 5}
@@ -90,7 +120,7 @@ func TestCycleExpectsTheScheduledWeekdaysWhenTheProgramNamesThem(t *testing.T) {
 	for day := 8; day <= 14; day++ {
 		week = append(week, time.Date(2026, 12, day, 0, 0, 0, 0, time.UTC))
 	}
-	if due, rule := p.expected(week); due != 3 {
+	if due, rule := p.expected(week, gymTask{}); due != 3 {
 		t.Fatalf("expected 3 scheduled days, got %v (%s)", due, rule)
 	}
 }

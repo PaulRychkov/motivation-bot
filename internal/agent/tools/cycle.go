@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"math"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
 	"github.com/PaulRychkov/motivation-bot/internal/core/tasksclient"
 )
 
@@ -19,7 +21,52 @@ const (
 	missPenalty      = 5
 	scoredDaysLeast  = 7
 	scoredKnownLeast = 2
+	fullShare        = 0.8
+	fullDaysMost     = 5
 )
+
+type gymTask struct {
+	rule
+	MeasuredBy string `json:"measured_by"`
+}
+
+func (t gymTask) daysAWeek() float64 {
+	every, listed := 1, 0
+	if p := t.RecurrenceParams; p != nil {
+		listed = len(p.Days)
+		if p.N != nil && *p.N > 0 {
+			every = *p.N
+		}
+	}
+	switch t.RecurrenceKind {
+	case "daily":
+		return weekLength
+	case "weekdays":
+		return 5
+	case "weekends":
+		return 2
+	case "days_of_week":
+		return float64(listed)
+	case "every_n_days":
+		return weekLength / float64(every)
+	case "every_n_weeks":
+		return float64(max(1, listed)) / float64(every)
+	}
+	return 0
+}
+
+func (w *Wellness) gymTask(ctx context.Context) (found gymTask) {
+	var tasks []gymTask
+	if w.read(ctx, "/tasks", nil, &tasks) != nil {
+		return found
+	}
+	for _, t := range tasks {
+		if t.IsActive && t.MeasuredBy == logic.MeasuredByWorkout && t.daysAWeek() > found.daysAWeek() {
+			found = t
+		}
+	}
+	return found
+}
 
 type cycleProgram struct {
 	tasksclient.Program
@@ -331,10 +378,16 @@ func dataDays(log trainingLog, from, to time.Time) []time.Time {
 	return out
 }
 
-func (p cycleProgram) expected(days []time.Time) (float64, string) {
+func (p cycleProgram) expected(days []time.Time, task gymTask) (float64, string) {
+	if often := task.daysAWeek(); often > 0 {
+		full := min(fullShare*often, fullDaysMost)
+		due := full * float64(len(days)) / weekLength
+		return due, fmt.Sprintf("сравнено с задачей «%s» (дней в неделю: %s): полный балл от %s в неделю, за %d дней с данными это %s",
+			task.Title, figure(tenths(often)), figure(tenths(full)), len(days), figure(tenths(due)))
+	}
 	if len(p.Schedule.Weekdays) == 0 {
 		due := float64(len(p.Days)*len(days)) / weekLength
-		return due, fmt.Sprintf("круг из %d дней раз в неделю за %d дней с данными — %s", len(p.Days), len(days), figure(math.Round(due*10)/10))
+		return due, fmt.Sprintf("круг из %d дней раз в неделю за %d дней с данными — %s", len(p.Days), len(days), figure(tenths(due)))
 	}
 	due := 0
 	for _, d := range days {
@@ -345,7 +398,9 @@ func (p cycleProgram) expected(days []time.Time) (float64, string) {
 	return float64(due), fmt.Sprintf("по дням недели программы за %d дней с данными — %d", len(days), due)
 }
 
-func (p cycleProgram) score(log trainingLog, trainings []cycleTraining, from, to, today time.Time) string {
+func tenths(v float64) float64 { return math.Round(v*10) / 10 }
+
+func (p cycleProgram) score(log trainingLog, trainings []cycleTraining, task gymTask, from, to, today time.Time) string {
 	const none = "Балла за тренировки нет: "
 	if log.blind {
 		return none + "данные браслета не прочитались, пропуски от неизвестного не отличить.\n"
@@ -361,7 +416,7 @@ func (p cycleProgram) score(log trainingLog, trainings []cycleTraining, from, to
 	counted, known, planned, owned := 0, 0, 0, 0
 	var lost, waiting []string
 	for _, t := range within(trainings, first, final) {
-		if !t.known || t.title != "" {
+		if !t.known || t.title != "" || task.daysAWeek() > 0 {
 			counted++
 		}
 		if t.title == "" || t.planned == 0 {
@@ -378,7 +433,7 @@ func (p cycleProgram) score(log trainingLog, trainings []cycleTraining, from, to
 			}
 		}
 	}
-	due, rule := p.expected(days)
+	due, comparedWith := p.expected(days, task)
 	if known < scoredKnownLeast || due <= 0 {
 		return none + fmt.Sprintf("тренировок по программе с известным составом %d, нужно не меньше %d.\n", known, scoredKnownLeast)
 	}
@@ -391,7 +446,7 @@ func (p cycleProgram) score(log trainingLog, trainings []cycleTraining, from, to
 	}
 	parts := []scorePart{
 		{Title: "Регулярность", Max: regularityPoints, Points: math.Round(regularityPoints * min(1, float64(counted)/due)),
-			Note: fmt.Sprintf("тренировок %d; %s", counted, rule)},
+			Note: fmt.Sprintf("тренировок %d; %s", counted, comparedWith)},
 		{Title: "Полнота дней программы", Max: ownDayPoints, Points: math.Round(ownDayPoints * float64(owned) / float64(planned)),
 			Note: fmt.Sprintf("в свой день %d из %d подходов по %d тренировкам с известным составом", owned, planned, known)},
 		{Title: "Пропуски без возмещения", Max: madeUpPoints, Points: float64(max(0, madeUpPoints-missPenalty*len(lost))), Note: misses},

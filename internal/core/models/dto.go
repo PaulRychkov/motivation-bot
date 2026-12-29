@@ -169,12 +169,23 @@ type BotMessages struct {
 	Kinds     []BotMessageKind `json:"kinds"`
 	SilentNow string           `json:"silent_now,omitempty"`
 	Snoozed   []Snooze         `json:"snoozed,omitempty"`
+	Once      []OnceTimes      `json:"once,omitempty"`
 }
 
 type SnoozeRequest struct {
 	Event  string    `json:"event"`
 	TaskID string    `json:"task_id,omitempty"`
 	Until  time.Time `json:"until"`
+}
+
+type OnceRequest struct {
+	Date  string          `json:"date"`
+	Times map[string]*int `json:"times"`
+}
+
+type OnceTimes struct {
+	Date  string         `json:"date"`
+	Times map[string]int `json:"times"`
 }
 
 type Snooze struct {

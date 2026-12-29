@@ -170,6 +170,10 @@ func (f *fakeService) BotMessages(context.Context, int64) (models.BotMessages, e
 	return models.BotMessages{}, nil
 }
 
+func (f *fakeService) SetOnce(context.Context, int64, models.OnceRequest) (models.OnceTimes, error) {
+	return models.OnceTimes{}, nil
+}
+
 func (f *fakeService) Snooze(context.Context, int64, models.SnoozeRequest) (models.Snooze, error) {
 	return models.Snooze{}, nil
 }

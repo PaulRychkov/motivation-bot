@@ -140,6 +140,12 @@ func (c *Client) Snooze(ctx context.Context, chatID int64, in models.SnoozeReque
 	return res, err
 }
 
+func (c *Client) SetOnce(ctx context.Context, chatID int64, in models.OnceRequest) (models.OnceTimes, error) {
+	var res models.OnceTimes
+	err := c.do(ctx, http.MethodPost, "/internal/v1/once/"+strconv.FormatInt(chatID, 10), in, &res)
+	return res, err
+}
+
 // DayReport is the day report with its score for a local date (empty — today), as core builds it at night.
 func (c *Client) DayReport(ctx context.Context, chatID int64, date string) (json.RawMessage, error) {
 	var res json.RawMessage

@@ -58,6 +58,7 @@ func (a *App) proactiveTick(ctx context.Context) {
 		a.syncOffline(ctx, p, loc, now)
 		localDate := logic.LocalDate(now, loc)
 		localMin := logic.LocalMinutes(now, loc)
+		p = a.onDay(ctx, p, localDate)
 		quiet := silenceReason(p, localDate, localMin)
 		a.syncWorkouts(ctx, p, loc, now)
 		a.closeTrainedEvents(ctx, p, loc, now, byID)

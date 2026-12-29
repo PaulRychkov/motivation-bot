@@ -91,6 +91,13 @@ func ownMessagesView(m models.BotMessages, loc *time.Location) map[string]any {
 		kinds = append(kinds, v)
 	}
 	out := map[string]any{"kinds": kinds, "switches": messageControlsAll}
+	if len(m.Once) > 0 {
+		var once []string
+		for _, day := range m.Once {
+			once = append(once, shortDate(day.Date)+": "+onceText(day.Times))
+		}
+		out["one_day"] = once
+	}
 	if m.SilentNow != "" {
 		out["silent_now"] = m.SilentNow
 	}
@@ -99,6 +106,70 @@ func ownMessagesView(m models.BotMessages, loc *time.Location) map[string]any {
 		out["postponed"] = append(list, "«"+s.Title+"» до "+s.Until.In(loc).Format("15:04"))
 	}
 	return out
+}
+
+func shortDate(date string) string {
+	d, err := time.Parse("2006-01-02", date)
+	if err != nil {
+		return date
+	}
+	return d.Format("02.01")
+}
+
+func onceText(times map[string]int) string {
+	var parts []string
+	for _, kind := range messageKinds {
+		if minute, ok := times[kind]; ok {
+			parts = append(parts, messageNames[kind]+" в "+clockText(minute))
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+func OnceRequest(args json.RawMessage, now time.Time) (models.OnceRequest, bool, error) {
+	var in map[string]any
+	if err := decodeArgs(args, &in); err != nil {
+		return models.OnceRequest{}, false, err
+	}
+	on, _ := in["only_on"].(string)
+	if strings.TrimSpace(on) == "" || isNone(on) {
+		return models.OnceRequest{}, false, nil
+	}
+	date, err := ParseDay(on, now)
+	if err != nil {
+		return models.OnceRequest{}, false, fmt.Errorf("only_on: %w", err)
+	}
+	out := models.OnceRequest{Date: date, Times: map[string]*int{}}
+	for key, value := range in {
+		if key == "only_on" {
+			continue
+		}
+		if !slices.Contains([]string{"morning_plan", "evening_review", "day_report"}, key) {
+			return out, false, fmt.Errorf("на один день переносятся только morning_plan, evening_review и day_report; %s — отдельным вызовом без only_on", key)
+		}
+		text, _ := value.(string)
+		if value == nil || isNone(text) {
+			out.Times[key] = nil
+			continue
+		}
+		minute, err := ParseClock(text)
+		if err != nil {
+			return out, false, fmt.Errorf("%s: %w", key, err)
+		}
+		out.Times[key] = &minute
+	}
+	if len(out.Times) == 0 {
+		return out, false, fmt.Errorf("с only_on нужно время: morning_plan, evening_review или day_report")
+	}
+	return out, true, nil
+}
+
+func onceView(saved models.OnceTimes, usual models.ChatProfile) map[string]any {
+	status := "на " + shortDate(saved.Date) + " всё по обычному расписанию"
+	if len(saved.Times) > 0 {
+		status = "только на " + shortDate(saved.Date) + ": " + onceText(saved.Times) + "; в другие дни без изменений"
+	}
+	return map[string]any{"status": status, "usual": ProfileView(usual)}
 }
 
 func neverSent(m models.BotMessages, kind string) bool {

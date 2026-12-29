@@ -40,7 +40,7 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock, heard ...str
 		})
 
 	s.Add("update_profile",
-		"Изменить настройки бота. Передавай только то, что меняется: тихие часы «с 23 до 7» — quiet_start и quiet_end, часовой пояс не трогай. Время — HH:MM, «нет» убирает тихие часы, отчёт по своему времени или паузу. turn_off — навсегда: только когда такие сообщения ему больше не нужны совсем, и все такие виды одним списком. Просьба не писать сегодня или до какого-то часа — это mute_nudges, а не turn_off. Пауза на несколько дней: pause_until=YYYY-MM-DD (или «завтра») — по этот день включительно.",
+		"Изменить настройки бота. Передавай только то, что меняется: тихие часы «с 23 до 7» — quiet_start и quiet_end, часовой пояс не трогай. Время — HH:MM, «нет» убирает тихие часы, отчёт по своему времени или паузу. turn_off — навсегда: только когда такие сообщения ему больше не нужны совсем, и все такие виды одним списком. Просьба не писать сегодня или до какого-то часа — это mute_nudges, а не turn_off. Пауза на несколько дней: pause_until=YYYY-MM-DD (или «завтра») — по этот день включительно. Время утреннего плана, вечернего итога и отчёта меняется насовсем; нужно только на один день — добавь only_on.",
 		obj(map[string]any{
 			"timezone":               prop("string", "IANA-таймзона Area/City; только когда Павел сказал, что сменил часовой пояс"),
 			"morning_plan":           prop("string", "время утреннего плана HH:MM"),
@@ -55,11 +55,22 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock, heard ...str
 			"pause_until":            prop("string", "YYYY-MM-DD или «нет» — снять паузу"),
 			"turn_off":               listOf(enumProp(messageKinds, ""), "какие виды больше не присылать никогда, списком сразу все нужные: "+messageKindsAbout),
 			"turn_on":                listOf(enumProp(messageKinds, ""), "какие сообщения снова присылать"),
+			"only_on":                prop("string", "YYYY-MM-DD или «завтра»: morning_plan, evening_review, day_report только на этот день, «нет» в них — вернуть обычное время; без only_on — насовсем"),
 		}),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			current, err := core.Profile(ctx, chatID)
 			if err != nil {
 				return "", err
+			}
+			if once, ok, err := OnceRequest(args, now().In(profileLocation(current))); err != nil || ok {
+				if err != nil {
+					return "", err
+				}
+				saved, err := core.SetOnce(ctx, chatID, once)
+				if err != nil {
+					return "", err
+				}
+				return MustJSON(onceView(saved, current)), nil
 			}
 			patch, err := ProfilePatch(args, current, now())
 			if err != nil {
@@ -393,7 +404,7 @@ func tellSent(out map[string]any, sent logic.SentDayReport) {
 	out["only_in_sent"], out["only_now"] = sent.Gone, sent.Added
 }
 
-const lastingSetting = "постоянная настройка: действует каждый день, пока её не поменяют. Только на один день её не задать — вернуть прежнее значение придётся отдельно"
+const lastingSetting = "постоянная настройка: действует каждый день, пока её не поменяют"
 
 func noteSettingChanges(out, before, after map[string]any, temporary ...string) {
 	keys := slices.Sorted(maps.Keys(before))

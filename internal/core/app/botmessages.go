@@ -41,6 +41,9 @@ func (a *App) BotMessages(ctx context.Context, chatID int64) (models.BotMessages
 	default:
 		out.SilentNow = silenceReason(p, localDate, logic.LocalMinutes(now, loc))
 	}
+	if out.Once, err = a.onceTimes(ctx, chatID, localDate); err != nil {
+		return models.BotMessages{}, err
+	}
 	list, err := a.snoozes(ctx, chatID, localDate)
 	if err != nil {
 		return models.BotMessages{}, err

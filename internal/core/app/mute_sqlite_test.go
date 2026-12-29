@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -79,5 +81,18 @@ func TestAPostponedReminderOfADealWithoutAQuestionComesThroughTheSilence(t *test
 	s.f.a.DB.Model(&models.Intervention{}).Where("task_external_id = ?", "lunch").Count(&n)
 	if n != 1 {
 		t.Fatalf("the reminder he asked for is created: %d", n)
+	}
+}
+
+func TestAPostponementThatCannotFireIsRefused(t *testing.T) {
+	s := eventStartingNow(t)
+	ctx := context.Background()
+	for _, in := range []models.SnoozeRequest{
+		{Event: "Сборы в зал", Until: time.Now().UTC().Add(26 * time.Hour)},
+		{Event: "Английский", Until: time.Now().UTC().Add(10 * time.Minute)},
+	} {
+		if _, err := s.f.a.Snooze(ctx, testChatID, in); !errors.Is(err, models.ErrInvalid) || !strings.Contains(err.Error(), "tasks_create_task") {
+			t.Errorf("%s until %v: a refusal that says how to remind, got %v", in.Event, in.Until, err)
+		}
 	}
 }

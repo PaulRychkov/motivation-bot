@@ -128,6 +128,8 @@ func (a *App) snoozed(ctx context.Context, chatID int64, localDate, taskID strin
 	return models.Snooze{}, false
 }
 
+const remindByTask = "напомнить о работе без времени или в другой день — tasks_create_task с её названием и start_time"
+
 func (a *App) Snooze(ctx context.Context, chatID int64, in models.SnoozeRequest) (models.Snooze, error) {
 	p, err := a.ProfileByChatID(ctx, chatID)
 	if err != nil {
@@ -142,7 +144,13 @@ func (a *App) Snooze(ctx context.Context, chatID int64, in models.SnoozeRequest)
 		return models.Snooze{}, fmt.Errorf("%w: время уже прошло", models.ErrInvalid)
 	}
 	localDate := logic.LocalDate(now, loc)
+	if logic.LocalDate(in.Until, loc) != localDate {
+		return models.Snooze{}, fmt.Errorf("%w: отложить можно только до конца сегодняшнего дня; %s", models.ErrInvalid, remindByTask)
+	}
 	_, event, err := a.reportedEvent(ctx, p, loc, now, localDate, models.EventStartRequest{TaskID: in.TaskID, Title: in.Event})
+	if errors.Is(err, models.ErrInvalid) {
+		return models.Snooze{}, fmt.Errorf("%w. Откладывается только дело со временем на сегодня; %s", err, remindByTask)
+	}
 	if err != nil {
 		return models.Snooze{}, err
 	}

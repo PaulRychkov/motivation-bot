@@ -56,7 +56,7 @@ func TestAReplyIsHeldForEveryUnconfirmedPart(t *testing.T) {
 		spare  string
 	}{
 		"an undone wish":        {`{"asks":[{"what":"перенести сборы","done":false,"why":"старые сборы остались на 06:40"}]}`, []string{"Не сделано: перенести сборы — старые сборы остались на 06:40"}, ""},
-		"an unasked change":     {`{"asks":[{"what":"сборы","done":true}],"changes":[{"did":"«Работа» изменена во все будни","asked":"","ok":false}]}`, []string{"Сделано не то, о чём он просил: «Работа» изменена во все будни"}, ""},
+		"an unasked change":     {`{"asks":[{"what":"сборы","done":true}],"changes":[{"did":"«Работа» изменена во все будни","asked":"","ok":false}]}`, []string{"Сделано не то, о чём он просил: «Работа» изменена во все будни"}, draft},
 		"an untrue claim":       {`{"asks":[{"what":"сборы","done":true}],"claims":[{"says":"Норма глубокого сна два часа","from":"world","proof":"обычно 13–23 % ночи","ok":false}]}`, []string{"Неверно или без основания: «Норма глубокого сна два часа» — обычно 13–23 % ночи"}, "Перенёс сборы на 07:02. Завтра зал. Выпей воды."},
 		"a claim from nowhere":  {`{"claims":[{"says":"Завтра зал","from":"none","ok":true}]}`, []string{"Неверно или без основания: «Завтра зал»"}, "Перенёс сборы на 07:02. Норма глубокого сна два часа. Выпей воды."},
 		"extra and an untruth":  {`{"claims":[{"says":"«Завтра зал»","from":"data","ok":false}],"extra":["Выпей воды."]}`, []string{"Неверно или без основания: «Завтра зал»", "Он об этом не спрашивал, убери: «Выпей воды.»"}, "Перенёс сборы на 07:02. Норма глубокого сна два часа."},
@@ -85,19 +85,12 @@ func TestOnlyExtraWordsAreCutWithoutAnotherDraft(t *testing.T) {
 	}
 }
 
-func TestExtraWordsInsideANeededSentenceGoBackForAnotherDraft(t *testing.T) {
-	o := &oracle{answers: []string{`{"asks":[{"what":"запиши ножку","done":true}],"extra":["(62 г, 239 ккал)"]}`}}
-	r, err := keeper(o, "запиши ножку").Rule(context.Background(), nil, "Записал ножку за вчера (62 г, 239 ккал). Порция обычная.")
-	if err != nil || r.Passed() || len(r.Reasons) != 1 {
-		t.Fatalf("ruling %+v, %v", r, err)
-	}
-}
-
-func TestWordsThatAreNotInTheDraftAreNotCut(t *testing.T) {
-	for _, extra := range []string{"совет про воду", "Завтра, в 07:10"} {
-		o := &oracle{answers: []string{`{"asks":[{"what":"трицепс когда","done":true}],"extra":["` + extra + `"]}`}}
-		r, err := keeper(o, "трицепс когда").Rule(context.Background(), nil, "Завтра, в 07:10.")
-		if err != nil || r.Passed() || len(r.Reasons) != 1 || r.Spare != "" {
+func TestExtraWordsThatCannotBeCutCleanlyStay(t *testing.T) {
+	const draft = "Записал ножку за вчера (62 г, 239 ккал)."
+	for _, extra := range []string{"(62 г, 239 ккал)", "совет про воду", draft} {
+		o := &oracle{answers: []string{`{"asks":[{"what":"запиши ножку","done":true}],"extra":["` + extra + `"]}`}}
+		r, err := keeper(o, "запиши ножку").Rule(context.Background(), nil, draft)
+		if err != nil || !r.Passed() || r.Text != draft {
 			t.Errorf("%s: ruling %+v, %v", extra, r, err)
 		}
 	}

@@ -263,3 +263,27 @@ func TestAContinuedTaskTakesTheOldWordsAndWork(t *testing.T) {
 		t.Fatalf("orders %+v, sent %+v", core.orders, core.sent)
 	}
 }
+
+func TestTheConfirmedRestIsSentInsteadOfEndlessRewriting(t *testing.T) {
+	const draft = "Дефицит держится: 1981 из 2030 ккал, белка 102 из 152 г. Квадрицепс закрыт полностью."
+	for name, c := range map[string]struct {
+		answer string
+		want   string
+		asked  int
+	}{
+		"an untrue sentence": {`{"asks":[{"what":"оценка","by":"words","done":true}],"claims":[{"says":"Квадрицепс закрыт полностью","from":"data","ok":false}]}`, "Дефицит держится: 1981 из 2030 ккал, белка 102 из 152 г.", 2},
+		"an unmet wish":      {`{"asks":[{"what":"балл","by":"words","done":false}]}`, draft, 3},
+		"an unasked change":  {`{"asks":[{"what":"список","by":"words","done":true}],"changes":[{"did":"время записи","asked":"","ok":false}]}`, draft, 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			core := &fakeCore{}
+			svc, llm, _ := stand(t, core, slices.Repeat([]openrouter.Message{{Content: draft}}, stepsPerAttempt)...)
+			llm.judge = func(string) string { return c.answer }
+			tell(t, svc, "оцени неделю")
+			settle(t, svc)
+			if len(core.sent) != 1 || core.sent[0].Text != c.want || !core.sent[0].Permit.Covers(c.want) || len(llm.asked) != c.asked {
+				t.Fatalf("sent %+v, asked %d", core.sent, len(llm.asked))
+			}
+		})
+	}
+}

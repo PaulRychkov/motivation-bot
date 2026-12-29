@@ -3,7 +3,9 @@ package gate
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
@@ -44,6 +46,8 @@ type Ruling struct {
 	Text    string
 	Reasons []string
 	Spare   string
+	Kept    float64
+	Untrue  bool
 	Missing []string
 }
 
@@ -72,14 +76,20 @@ func (k *Keeper) ruled(draft string, got Weighed) Ruling {
 	if len(reasons) == 0 {
 		return Pass(k.Order, draft, fulfilled)
 	}
-	spare, whole, cut := without(draft, append(got.Extra, got.doubtful...))
-	if cut && whole && len(got.Undone)+len(got.Unasked)+len(got.Baseless) == 0 {
-		return Pass(k.Order, spare, fulfilled)
+	spare, whole, cut := without(draft, slices.Concat(got.Extra, got.doubtful))
+	if len(got.Undone)+len(got.Unasked)+len(got.Baseless) == 0 {
+		if cut && whole {
+			return Pass(k.Order, spare, fulfilled)
+		}
+		return Pass(k.Order, draft, fulfilled)
 	}
-	if got.idle || len(got.Unasked) > 0 {
+	if got.idle {
 		spare = ""
 	}
-	return Ruling{Reasons: reasons, Spare: spare, Missing: got.missing}
+	return Ruling{
+		Reasons: reasons, Spare: spare, Missing: got.missing, Untrue: len(got.Undone)+len(got.Unasked) == 0,
+		Kept: float64(utf8.RuneCountInString(spare)) / float64(utf8.RuneCountInString(draft)),
+	}
 }
 
 func (k *Keeper) matter(calls []models.ToolCall, draft string) string {

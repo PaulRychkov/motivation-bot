@@ -31,6 +31,9 @@ const (
 	saidBefore      = 40 * time.Hour
 	repliesCompared = 6
 	sameTalk        = 30 * time.Minute
+	keptEnough      = 0.6
+	draftsRewritten = 1
+	draftsArgued    = 2
 
 	stillUnanswered = "[ответа на эти слова ещё не было]\n"
 	questionDraft   = "(вопрос кнопками) "
@@ -51,6 +54,7 @@ type turn struct {
 	reply   reply
 	shown   bool
 	best    *gate.Ruling
+	held    int
 }
 
 func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
@@ -261,13 +265,34 @@ func (t *turn) rule(ctx context.Context, draft string) (react.Ruling, error) {
 		t.reply.text, t.reply.permit = ruling.Text, ruling.Permit
 		return react.Ruling{Pass: true, Text: ruling.Text}, nil
 	}
-	if t.best == nil || t.best.Spare == "" || (ruling.Spare != "" && len(ruling.Missing) <= len(t.best.Missing)) {
+	if t.best == nil || better(ruling, *t.best) {
 		t.best = &ruling
+	}
+	if t.held++; t.settled(ruling) {
+		t.reply = t.cutShort()
+		return react.Ruling{Pass: true, Text: t.reply.text}, nil
 	}
 	if text != "" && !slices.Contains(t.attempt.order.Rejected, text) {
 		t.attempt.order.Rejected = append(t.attempt.order.Rejected, clipped(text, draftKept))
 	}
 	return react.Ruling{Note: gate.Note(ruling), Reasons: ruling.Reasons}, nil
+}
+
+func better(now, best gate.Ruling) bool {
+	if (now.Spare == "") != (best.Spare == "") {
+		return now.Spare != ""
+	}
+	if len(now.Missing) != len(best.Missing) {
+		return len(now.Missing) < len(best.Missing)
+	}
+	return now.Kept >= best.Kept
+}
+
+func (t *turn) settled(now gate.Ruling) bool {
+	if now.Untrue && now.Kept >= keptEnough && t.held > draftsRewritten {
+		return true
+	}
+	return t.best.Spare != "" && t.held > draftsArgued
 }
 
 func saysDone(text string) bool {
@@ -279,21 +304,26 @@ func (t *turn) cutShort() reply {
 	if t.best != nil {
 		best = *t.best
 	}
-	parts := []string{best.Spare}
-	if len(best.Missing) > 0 {
-		parts = append(parts, fmt.Sprintf(notDoneText, strings.Join(best.Missing, "; ")))
-	}
-	if best.Spare == "" {
-		if done := changes(t.attempt.order.Calls); len(done) > 0 {
-			parts = append(parts, fmt.Sprintf(doneList, strings.Join(done, ", ")))
-		}
-	}
-	text := strings.TrimSpace(strings.Join(parts, "\n\n"))
+	text := best.Spare
 	if text == "" {
-		text = nothingReady
+		text = t.undone(best.Missing)
 	}
 	passed := gate.Pass(t.attempt.order, text, heldNeed)
 	return reply{text: passed.Text, permit: passed.Permit, waiting: t.reply.waiting}
+}
+
+func (t *turn) undone(missing []string) string {
+	var parts []string
+	if len(missing) > 0 {
+		parts = append(parts, fmt.Sprintf(notDoneText, strings.Join(missing, "; ")))
+	}
+	if done := changes(t.attempt.order.Calls); len(done) > 0 {
+		parts = append(parts, fmt.Sprintf(doneList, strings.Join(done, ", ")))
+	}
+	if len(parts) == 0 {
+		return nothingReady
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 func changes(calls []models.ToolCall) []string {

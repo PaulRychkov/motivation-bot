@@ -39,6 +39,9 @@ type trainingDay struct {
 	detailed, skipped bool
 	worn, walked      bool
 	band              []string
+	groups            []tasksclient.DoneGroup
+	programID         string
+	programDay        *int
 }
 
 func (d trainingDay) trained() bool {
@@ -89,6 +92,10 @@ func (w *Wellness) trainings(ctx context.Context, from, to time.Time) (trainingL
 			day.measured = &r
 		default:
 			day.record = &r
+			day.groups = append(day.groups, done.Groups...)
+			if done.ProgramDay != nil {
+				day.programID, day.programDay = done.ProgramID, done.ProgramDay
+			}
 			day.detailed = day.detailed || slices.ContainsFunc(done.Groups, func(g tasksclient.DoneGroup) bool { return !g.Skipped })
 		}
 	}

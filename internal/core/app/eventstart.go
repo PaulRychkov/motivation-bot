@@ -257,10 +257,24 @@ func (a *App) askEventStart(ctx context.Context, p models.ChatProfile, now time.
 		{Text: "Ещё нет", Data: logic.QuestionCallback(q.ID.String(), models.AnswerNo)},
 	}
 	runID := uuid.New()
-	a.sendBotMessage(ctx, p, correlationQuestion+q.ID.String(), q.Body, nil, buttons, nil, &runID)
+	a.askQuestion(ctx, p, q, buttons, &runID)
 	a.recordRun(ctx, models.AgentRun{ID: runID, ChatID: p.ChatID, Thread: models.ThreadWatch, Kind: kindEventStart, Title: "Спросил, начал ли ты собираться на «" + e.Title + "»"},
 		models.RunFinish{Status: models.RunDone, Result: q.Body})
 	a.Log.Info("вопрос о старте события", zap.String("task", e.Title), zap.Int("повтор", asked))
+}
+
+func (a *App) askQuestion(ctx context.Context, p models.ChatProfile, q models.BotQuestion, buttons []contracts.TgButton, runID *uuid.UUID) {
+	if a.Prod == nil {
+		return
+	}
+	msg, err := a.post(ctx, p, post{Correlation: correlationQuestion + q.ID.String(), Text: q.Body, Buttons: buttons, RunID: runID})
+	if err != nil {
+		a.Log.Error("отправка вопроса", zap.Error(err))
+		return
+	}
+	if err := a.DB.WithContext(ctx).Model(&models.BotQuestion{}).Where("id = ?", q.ID).Update("dialog_message_id", msg.ID).Error; err != nil {
+		a.Log.Error("сообщение вопроса", zap.Error(err))
+	}
 }
 
 // sendBotMessage sends a message that core writes itself (no agent text) and keeps it in the dialog.
@@ -319,6 +333,7 @@ func (a *App) HandleTgUpdate(ctx context.Context, value []byte) error {
 	}
 	var reply string
 	var pressed models.DialogMessage
+	var said models.DialogAppend
 	err = a.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var q models.BotQuestion
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -332,12 +347,12 @@ func (a *App) HandleTgUpdate(ctx context.Context, value []byte) error {
 		if answer == models.AnswerYes {
 			label = "Да, начал"
 		}
-		pressed = models.DialogMessage{ChatProfileID: p.ID, Role: models.RoleUser, Content: &label, Origin: models.OriginButton}
-		if err := tx.Create(&pressed).Error; err != nil {
-			return fmt.Errorf("answer to dialog: %w", err)
-		}
 		var err error
-		reply, err = a.answerQuestion(tx, p, q, answer, at, models.EventRunSourceButton)
+		if reply, err = a.answerQuestion(tx, p, q, answer, at, models.EventRunSourceButton); err != nil {
+			return err
+		}
+		said = models.DialogAppend{Role: models.RoleUser, Content: &label, Origin: models.OriginButton, FromApp: upd.Channel == contracts.ChannelApp}
+		pressed, err = a.writeMessage(tx, p, said)
 		return err
 	})
 	fromApp := upd.Channel == contracts.ChannelApp
@@ -348,7 +363,7 @@ func (a *App) HandleTgUpdate(ctx context.Context, value []byte) error {
 	if err != nil {
 		return err
 	}
-	a.publish(models.ChatEvent{Type: models.ChatEventMessage, ChatID: p.ChatID, Message: &pressed})
+	a.announceMessage(ctx, p, pressed, said)
 	a.dropButtons(ctx, p, rawID, fromApp)
 	if reply != "" {
 		msgID := upd.MessageID
@@ -428,14 +443,26 @@ func quotedTitle(body string) string {
 	return title
 }
 
-func (a *App) refuseEvent(tx *gorm.DB, p models.ChatProfile, replyTo *int64) error {
-	now := time.Now().UTC()
-	q := tx.Where("chat_id = ? AND kind = ?", p.ChatID, models.QuestionEventStart)
-	if replyTo != nil {
-		q = q.Where("telegram_message_id = ?", *replyTo)
-	} else {
-		q = q.Where("asked_at > ?", now.Add(-textAnswerWindow))
+type replyRef struct {
+	message  *uuid.UUID
+	telegram *int64
+}
+
+func (r replyRef) question(q *gorm.DB, now time.Time) *gorm.DB {
+	switch {
+	case r.message != nil && r.telegram != nil:
+		return q.Where("(dialog_message_id = ? OR telegram_message_id = ?)", *r.message, *r.telegram)
+	case r.message != nil:
+		return q.Where("dialog_message_id = ?", *r.message)
+	case r.telegram != nil:
+		return q.Where("telegram_message_id = ?", *r.telegram)
 	}
+	return q.Where("asked_at > ?", now.Add(-textAnswerWindow))
+}
+
+func (a *App) refuseEvent(tx *gorm.DB, p models.ChatProfile, target replyRef) error {
+	now := time.Now().UTC()
+	q := target.question(tx.Where("chat_id = ? AND kind = ?", p.ChatID, models.QuestionEventStart), now)
 	var question models.BotQuestion
 	if err := q.Order("asked_at DESC").First(&question).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -458,25 +485,20 @@ func (a *App) refuseEvent(tx *gorm.DB, p models.ChatProfile, replyTo *int64) err
 	return nil
 }
 
-func (a *App) answerQuestionByText(tx *gorm.DB, p models.ChatProfile, content *string, replyTo *int64) error {
+func (a *App) answerQuestionByText(tx *gorm.DB, p models.ChatProfile, content *string, target replyRef) error {
 	if content == nil {
 		return nil
 	}
 	if logic.ParseRefusal(*content) {
-		return a.refuseEvent(tx, p, replyTo)
+		return a.refuseEvent(tx, p, target)
 	}
 	answer, ok := logic.ParseYesNo(*content)
 	if !ok {
 		return nil
 	}
 	now := time.Now().UTC()
-	q := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("chat_id = ? AND kind = ? AND answer IS NULL", p.ChatID, models.QuestionEventStart)
-	if replyTo != nil {
-		q = q.Where("telegram_message_id = ?", *replyTo)
-	} else {
-		q = q.Where("asked_at > ?", now.Add(-textAnswerWindow))
-	}
+	q := target.question(tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("chat_id = ? AND kind = ? AND answer IS NULL", p.ChatID, models.QuestionEventStart), now)
 	var question models.BotQuestion
 	if err := q.Order("asked_at DESC").First(&question).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {

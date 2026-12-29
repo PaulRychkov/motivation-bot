@@ -124,6 +124,7 @@ type DialogMessage struct {
 	Attachments       datatypes.JSON `json:"attachments,omitempty"`
 	Buttons           datatypes.JSON `json:"buttons,omitempty"`
 	TelegramMessageID *int64         `json:"telegram_message_id"`
+	ReplyToID         *uuid.UUID     `gorm:"type:uuid" json:"reply_to_id,omitempty"`
 	OriginalContent   *string        `json:"original_content,omitempty"`
 	EditedAt          *time.Time     `json:"edited_at,omitempty"`
 	DeletedAt         *time.Time     `json:"deleted_at,omitempty"`
@@ -270,6 +271,7 @@ type BotQuestion struct {
 	LocalDate         string     `gorm:"not null" json:"local_date"`
 	Body              string     `gorm:"not null" json:"body"`
 	TelegramMessageID *int64     `json:"telegram_message_id,omitempty"`
+	DialogMessageID   *uuid.UUID `gorm:"type:uuid" json:"dialog_message_id,omitempty"`
 	AskedAt           time.Time  `gorm:"not null" json:"asked_at"`
 	Answer            *string    `json:"answer,omitempty"`
 	AnsweredAt        *time.Time `json:"answered_at,omitempty"`

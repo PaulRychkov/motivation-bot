@@ -146,7 +146,7 @@ func TestARefusalStopsTheStartQuestions(t *testing.T) {
 		if err := f.a.HandleKafka(ctx, kafkax.TopicTgSent, nil, sent); err != nil {
 			t.Fatal(err)
 		}
-		if err := f.a.answerQuestionByText(f.a.DB, f.p, &said, &messageID); err != nil {
+		if err := f.a.answerQuestionByText(f.a.DB, f.p, &said, replyRef{telegram: &messageID}); err != nil {
 			t.Fatal(err)
 		}
 		d := f.tick(411)

@@ -9,6 +9,7 @@ type TgUpdate struct {
 	Text             string    `json:"text"`
 	Username         string    `json:"username,omitempty"`
 	ReplyToMessageID *int64    `json:"reply_to_message_id,omitempty"`
+	ReplyTo          string    `json:"reply_to,omitempty"`
 	CallbackID       string    `json:"callback_id,omitempty"`
 	CallbackData     string    `json:"callback_data,omitempty"`
 	Channel          string    `json:"channel,omitempty"`

@@ -462,6 +462,7 @@ func (s *Server) send(c *gin.Context) {
 	var in struct {
 		Text        string      `json:"text"`
 		Attachments []uuid.UUID `json:"attachments"`
+		ReplyTo     *uuid.UUID  `json:"reply_to"`
 	}
 	if err := c.ShouldBindJSON(&in); err != nil {
 		fail(c, http.StatusBadRequest, err.Error())
@@ -480,6 +481,9 @@ func (s *Server) send(c *gin.Context) {
 	upd := contracts.TgUpdate{UpdateID: now.UnixNano(), ChatID: s.ChatID, Text: in.Text, Channel: contracts.ChannelApp, Date: now}
 	for _, id := range in.Attachments {
 		upd.Attachments = append(upd.Attachments, id.String())
+	}
+	if in.ReplyTo != nil {
+		upd.ReplyTo = in.ReplyTo.String()
 	}
 	if err := s.Send(upd); err != nil {
 		s.Log.Warn("сообщение из чата не передано", zap.Error(err))

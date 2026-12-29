@@ -87,7 +87,11 @@ var specs = map[string]spec{
 			if o == nil || o["updated_at"] == nil {
 				return "данных с телефона нет"
 			}
-			return joinFacts("экран сегодня "+minutesOf(o["today_minutes"]), "отвлечения "+minutesOf(o["today_distracting_minutes"]))
+			silent := ""
+			if since := scalarText(c.nested("link", "last_contact")); c.nested("link", "open_now") != nil {
+				silent = "молчит с " + since
+			}
+			return joinFacts("экран сегодня "+minutesOf(o["today_minutes"]), "отвлечения "+minutesOf(o["today_distracting_minutes"]), silent)
 		},
 		response: func(c call) []models.Field {
 			o := c.object()
@@ -176,6 +180,9 @@ var specs = map[string]spec{
 		title: func(c call) string { return "Смотрю отчёт о дне: " + c.day("date") },
 		summary: func(c call) string {
 			o := c.object()
+			if now := c.field("score_now"); now != "" {
+				return "оценка в отправленном отчёте " + c.field("score") + ", по нынешним данным " + now
+			}
 			if score, ok := o["score"].(float64); ok {
 				text := "оценка " + number(math.Round(score*10)/10) + " из 10"
 				if namesBy(o["score_gaps"], "title") != "" {
@@ -463,15 +470,25 @@ var specs = map[string]spec{
 		},
 	},
 	"tasks_update_task": {
-		title:   about("Меняю задачу", "task"),
-		summary: func(c call) string { return "изменена " + quoted(c.fieldOf("task", "title")) },
+		title: about("Меняю задачу", "task"),
+		summary: func(c call) string {
+			if now := c.field("now"); now != "" {
+				return joinFacts(c.field("status"), now)
+			}
+			return "изменена " + quoted(c.fieldOf("task", "title"))
+		},
 		response: func(c call) []models.Field {
 			return taskFacts(c)
 		},
 	},
 	"tasks_delete_task": {
-		title:   about("Удаляю задачу", "task"),
-		summary: func(c call) string { return "удалена " + quoted(c.field("title")) },
+		title: about("Удаляю задачу", "task"),
+		summary: func(c call) string {
+			if c.field("removed") != "" {
+				return c.field("status")
+			}
+			return "удалена " + quoted(c.field("title"))
+		},
 	},
 	"tasks_mark": {
 		title: func(c call) string {

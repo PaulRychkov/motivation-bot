@@ -4,14 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/coreclient"
+	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
-func NewCoreTools(core *coreclient.Client, chatID int64, now Clock) *Static {
+func NewCoreTools(core *coreclient.Client, chatID int64, now Clock, heard ...string) *Static {
 	s := NewStatic()
 
 	s.Add("get_profile",
@@ -55,7 +60,9 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock) *Static {
 			if err != nil {
 				return "", err
 			}
-			return MustJSON(map[string]any{"status": "сохранено", "profile": ProfileView(p)}), nil
+			out := map[string]any{"status": "сохранено", "profile": ProfileView(p)}
+			noteSettingChanges(out, ProfileView(current), ProfileView(p), "pause_until")
+			return MustJSON(out), nil
 		})
 
 	s.Add("list_pending_interventions",
@@ -156,23 +163,44 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock) *Static {
 		})
 
 	s.Add("get_phone_activity",
-		"Активность в телефоне по данным приложения Focus: экранное время и отвлечения за сегодня (минуты), разбивка по категориям (games/social/video/…), топ приложений, отвлечения за последний час и прямо сейчас, приложение на переднем плане. Пусто, если данных ещё нет.",
-		nil,
-		func(ctx context.Context, _ json.RawMessage) (string, error) {
+		"Телефон по данным приложения Focus: экранное время и отвлечения за сегодня, топ приложений, что открыто сейчас. В link — связь с телефоном: посчитанные эпизоды молчания с since (начало, конец, длительность, сумма, незакрытый отдельно), время последней связи и проверки приложения на тот момент. «Сколько раз отваливался» и «почему молчит» отвечай только по link: чего там нет, то неизвестно.",
+		obj(map[string]any{"since": prop("string", "с какого дня считать молчания, YYYY-MM-DD; по умолчанию 7 дней")}),
+		func(ctx context.Context, args json.RawMessage) (string, error) {
+			var in struct {
+				Since string `json:"since"`
+			}
+			if err := decodeArgs(args, &in); err != nil {
+				return "", err
+			}
+			if strings.TrimSpace(in.Since) != "" {
+				day, err := ParseDay(in.Since, now())
+				if err != nil {
+					return "", err
+				}
+				in.Since = day
+			}
 			activity, err := core.PhoneActivity(ctx, chatID)
 			if err != nil {
 				return "", err
 			}
-			return MustJSON(activity), nil
+			link, err := core.PhoneLink(ctx, chatID, in.Since)
+			if err != nil {
+				return "", err
+			}
+			return MustJSON(struct {
+				models.PhoneActivity
+				Link models.PhoneLink `json:"link"`
+			}{activity, link}), nil
 		})
 
 	s.Add("report_event",
-		"Записать, что уже было на самом деле с событием по времени (сборы в зал, зал, дорога, обед, встреча): когда началось, когда закончилось или что его не было. Вызывай, когда пользователь сам это говорит («пошёл в зал в 6:00», «уже собираюсь», «закончил тренировку в 8:10», «в зал сегодня не ходил») или поправляет неверное время. Названное время заменяет записанное раньше. Без времени начало = сейчас. Событие называй как в разделе «Сегодня». Не для планов: «сделай обед на полчаса», «перенеси зал» меняют расписание через навык tasks.",
+		"Записать, что уже было на самом деле с событием по времени (сборы в зал, зал, дорога, обед, встреча): когда началось, когда закончилось или что его не было. Вызывай, когда пользователь сам это говорит («пошёл в зал в 6:00», «уже собираюсь», «закончил тренировку в 8:10», «в зал сегодня не ходил») или поправляет неверное время. started_at и ended_at — только время из его слов; не называл — не передавай, время возьмётся по плану и так и будет названо. Названное время заменяет записанное раньше. Событие называй как в разделе «Сегодня». Не для планов: «сделай обед на полчаса», «перенеси зал» меняют расписание через навык tasks.",
 		obj(map[string]any{
 			"event":      prop("string", "название события, например «Зал» или «Сборы в зал»"),
 			"started_at": prop("string", "во сколько началось, HH:MM"),
 			"ended_at":   prop("string", "во сколько закончилось, HH:MM"),
 			"cancelled":  prop("boolean", "true — события сегодня не было"),
+			"just_now":   prop("boolean", "true — он делает это прямо сейчас или только что: «пошёл», «уже собираюсь», «только закончил»"),
 		}, "event"),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			p, err := core.Profile(ctx, chatID)
@@ -187,11 +215,19 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock) *Static {
 			if err != nil {
 				return "", err
 			}
+			var dropped []string
+			if len(heard) > 0 {
+				dropped = keepOnlyNamed(&in, strings.Join(heard, "\n"))
+			}
 			run, err := core.MarkEventStarted(ctx, chatID, in)
 			if err != nil {
 				return "", err
 			}
-			return MustJSON(EventReportView(in.Title, run, loc)), nil
+			out := EventReportView(in.Title, run, loc)
+			if len(dropped) > 0 {
+				out["not_taken"] = "времени " + strings.Join(dropped, " и ") + " он не называл, поэтому оно не записано как его"
+			}
+			return MustJSON(out), nil
 		})
 
 	s.Add("mute_nudges",
@@ -227,7 +263,7 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock) *Static {
 		})
 
 	s.Add("get_day_report",
-		"Отчёт о дне с оценкой продуктивности (тот же, что бот присылает вечером): оценка и её части, продуктивные минуты, спорт, отвлечения, покрытие данными, выполнение плана и готовый текст. По умолчанию — сегодня (предварительный).",
+		"Отчёт о дне с оценкой продуктивности (тот же, что бот присылает вечером): оценка и её части, продуктивные минуты, спорт, отвлечения, покрытие данными, выполнение плана и готовый текст. По умолчанию — сегодня (предварительный). Если отчёт за этот день уже отправлен, score и message — из отправленного; когда по нынешним данным выходит другая оценка, придут обе (score и score_now) и что изменилось — назови обе и объясни разницу.",
 		map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -305,8 +341,9 @@ var dayReportView = []string{
 // CompactDayReport keeps the figures and the text of a day report and drops its timelines.
 func CompactDayReport(raw json.RawMessage) string {
 	var view struct {
-		Report  map[string]any `json:"report"`
-		Message string         `json:"message"`
+		Report  map[string]any       `json:"report"`
+		Message string               `json:"message"`
+		Sent    *logic.SentDayReport `json:"sent"`
 	}
 	if err := json.Unmarshal(raw, &view); err != nil || view.Report == nil {
 		return string(raw)
@@ -318,5 +355,52 @@ func CompactDayReport(raw json.RawMessage) string {
 		}
 	}
 	out["message"] = view.Message
+	if view.Sent != nil {
+		tellSent(out, *view.Sent)
+	}
 	return MustJSON(out)
+}
+
+func tellSent(out map[string]any, sent logic.SentDayReport) {
+	out["sent_at"], out["message"] = sent.At, sent.Text
+	if sent.ScoreNow == "" {
+		out["sent"] = "отчёт за этот день уже отправлен, оценка в нём та же"
+		return
+	}
+	out["score_parts_now"] = out["score_parts"]
+	delete(out, "score_parts")
+	out["score"], out["score_now"] = sent.Score, sent.ScoreNow
+	out["sent"] = "отчёт за этот день уже отправлен с оценкой score, а по нынешним данным выходит score_now: данные дополнились или изменились после отправки"
+	out["only_in_sent"], out["only_now"] = sent.Gone, sent.Added
+}
+
+const lastingSetting = "постоянная настройка: действует каждый день, пока её не поменяют. Только на один день её не задать — вернуть прежнее значение придётся отдельно"
+
+func noteSettingChanges(out, before, after map[string]any, temporary ...string) {
+	keys := slices.Sorted(maps.Keys(before))
+	for k := range after {
+		if _, ok := before[k]; !ok {
+			keys = append(keys, k)
+		}
+	}
+	changed, lasting := []string{}, false
+	for _, k := range keys {
+		was, now := settingText(before[k]), settingText(after[k])
+		if was == now {
+			continue
+		}
+		changed = append(changed, k+": "+was+" → "+now)
+		lasting = lasting || !slices.Contains(temporary, k)
+	}
+	out["changed"] = changed
+	if lasting {
+		out["lasting"] = lastingSetting
+	}
+}
+
+func settingText(v any) string {
+	if v == nil {
+		return "нет"
+	}
+	return fmt.Sprint(v)
 }

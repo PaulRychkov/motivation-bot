@@ -35,6 +35,7 @@ type Service interface {
 	EffectivenessStats(ctx context.Context, chatID int64) ([]models.KindStat, error)
 	IngestPhoneUsage(ctx context.Context, raw []byte) (models.IngestResult, error)
 	PhoneActivity(ctx context.Context, chatID int64) (models.PhoneActivity, error)
+	PhoneLink(ctx context.Context, chatID int64, since string) (models.PhoneLink, error)
 	PhoneTimeline(ctx context.Context, chatID int64, date string) (logic.PhoneTimeline, error)
 	PhoneAppStatus(ctx context.Context, chatID int64) *logic.PhoneAppState
 	DaySnapshot(ctx context.Context, chatID int64) (models.DaySnapshot, error)
@@ -90,6 +91,7 @@ func New(svc Service, log *zap.Logger, ingestToken string) *gin.Engine {
 	in.PUT("/notes/:key", h.putNote)
 	in.GET("/stats/effectiveness", h.stats)
 	in.GET("/phone/activity/:chat_id", h.phoneActivity)
+	in.GET("/phone/link/:chat_id", h.phoneLink)
 	in.GET("/phone/app/:chat_id", h.phoneAppStatus)
 	in.GET("/day/:chat_id", h.daySnapshot)
 	in.GET("/activity/:chat_id/phone", h.phoneTimeline)
@@ -395,6 +397,19 @@ func (h *Handler) phoneActivity(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, activity)
+}
+
+func (h *Handler) phoneLink(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	link, err := h.svc.PhoneLink(c.Request.Context(), chatID, c.Query("since"))
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, link)
 }
 
 func (h *Handler) phoneAppStatus(c *gin.Context) {

@@ -192,7 +192,7 @@ func TestTasksUpdateKeepsOtherFields(t *testing.T) {
 		"PUT /api/v1/tasks/" + taskID: stored,
 	})
 	s := NewTasksTools(srv.URL, time.Now)
-	run(t, s, "tasks_update_task", `{"task":"зал","start_time":"07:30"}`)
+	run(t, s, "tasks_update_task", `{"task":"зал","start_time":"07:30","apply_to":"all"}`)
 	b := f.last("PUT").Body
 	if b["start_time_minutes"] != 450.0 || b["estimated_duration_minutes"] != 90.0 || b["description"] != "ноги" || b["priority"] != 2.0 {
 		t.Fatalf("PUT должен сохранить остальные поля: %+v", b)
@@ -200,11 +200,11 @@ func TestTasksUpdateKeepsOtherFields(t *testing.T) {
 	if _, ok := b["id"]; ok {
 		t.Fatalf("служебные поля не уходят в PUT: %+v", b)
 	}
-	run(t, s, "tasks_update_task", `{"task":"зал","start_time":"09:00","end_time":"08:30"}`)
+	run(t, s, "tasks_update_task", `{"task":"зал","start_time":"09:00","end_time":"08:30","apply_to":"all"}`)
 	if b := f.last("PUT").Body; b["start_time_minutes"] != 540.0 || b["estimated_duration_minutes"] != 90.0 {
 		t.Fatalf("прежний конец при переносе начала не мешает перенести событие целиком: %+v", b)
 	}
-	if _, _, err := s.Execute(context.Background(), "tasks_update_task", json.RawMessage(`{"task":"зал","start_time":"09:00","end_time":"08:45"}`)); err == nil {
+	if _, _, err := s.Execute(context.Background(), "tasks_update_task", json.RawMessage(`{"task":"зал","start_time":"09:00","end_time":"08:45","apply_to":"all"}`)); err == nil {
 		t.Fatal("конец раньше начала должен быть ошибкой")
 	}
 }
@@ -322,21 +322,43 @@ func TestPomodorosOfADayAreCountedByCodeInHisTime(t *testing.T) {
 	want := "Помидоров 2 (засчитан — 1, прерван — 1), работы 34 мин. По делам: Работа — 1, Чтение — 1. Перерывов 1.\n" +
 		"1. с 15:03 до 15:28, работа 25 мин, Работа, засчитан, session_id a, task_id t1\n" +
 		"2. с 22:57 до 23:06, работа 9 мин, Чтение, прерван, session_id c"
-	if got := sessionsText(raw, time.FixedZone("+05", 5*3600)); got != want {
+	if got := sessionsText(raw, decemberEleventh().In(time.FixedZone("+05", 5*3600))); got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
-	if got := sessionsText(json.RawMessage(`{"sessions":[]}`), time.UTC); got != "Помидоров нет, перерывов 0." {
+	if got := sessionsText(json.RawMessage(`{"sessions":[]}`), decemberEleventh()); got != "Помидоров нет, перерывов 0." {
 		t.Errorf("an empty day: %s", got)
 	}
 }
 
 func TestTheDayAtTheLaptopIsSummedByCode(t *testing.T) {
-	raw := json.RawMessage(`{"date":"2026-12-25","totals":{"useful_seconds":6600,"remote_seconds":12720,"unplanned_seconds":2880,"unknown_seconds":60},
-		"activities":[{"activity":"Работа","kind":"remote","seconds":12720},{"activity":"Чтение","kind":"useful","seconds":3840},{"activity":"система","kind":"unknown","seconds":20}],
+	laptop := json.RawMessage(`{"date":"2026-12-25","totals":{"useful_seconds":3840,"remote_seconds":12720,"unplanned_seconds":600,"rest_seconds":1200},
+		"activities":[{"activity":"Работа","kind":"remote","seconds":12720},{"activity":"Чтение","kind":"useful","seconds":3840},{"activity":"Счета","kind":"unplanned","seconds":600},{"activity":"Видео","kind":"rest","seconds":1200}],
 		"apps":[{"app":"msrdc","kind":"remote","seconds":12660}]}`)
-	want := "Активность за 2026-12-25, минуты. Полезное по плану 322 (из них удалённая работа 212), полезное вне плана 48, отдых 0, экран без движения 0, не определено 1.\n" +
-		"Занятия: Работа 212 (удалённая работа), Чтение 64 (по плану).\nПрограммы: msrdc 211 (удалённая работа).\n"
-	if got := activityText(raw); got != want {
+	full := json.RawMessage(`{"date":"2026-12-25","totals":{"useful_seconds":6720,"remote_seconds":12720,"unplanned_seconds":2400,"rest_seconds":1200,"unknown_seconds":60},
+		"activities":[{"activity":"Работа","kind":"remote","seconds":12720},{"activity":"Чтение","kind":"useful","seconds":3840},{"activity":"Зал","kind":"useful","seconds":2880},{"activity":"Дорога","kind":"unplanned","seconds":1800},{"activity":"Счета","kind":"unplanned","seconds":600},{"activity":"Видео","kind":"rest","seconds":1200}]}`)
+	want := "Активность за 2026-12-25, минуты.\n" +
+		"Работа за ноутбуком по плану 276 (из них удалённая 212): Работа 212, Чтение 64.\n" +
+		"Полезное вне плана за ноутбуком 10: Счета 10.\n" +
+		"Отдых за ноутбуком 20: Видео 20.\n" +
+		"Не за ноутбуком, по данным бота, это не работа: по плану 48, вне плана 30, отдых 0: Зал 48 (по плану), Дорога 30 (полезное вне плана).\n" +
+		"Экран без движения 0, не определено 1.\n" +
+		"Программы: msrdc 211 (удалённая работа).\n"
+	if got := activityText(full, laptop); got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	if got := activityText(full, nil); !strings.Contains(got, "Отделить ноутбук от остального не вышло") || !strings.Contains(got, "по плану 324") {
+		t.Errorf("без разделения это сказано прямо: %s", got)
+	}
+}
+
+func TestAPausedPomodoroCountsTowardsTheWorkOfTheDay(t *testing.T) {
+	raw := json.RawMessage(`{"sessions":[
+		{"id":"a","kind":"focus","started_at":"2026-12-11T10:00:00Z","ended_at":"2026-12-11T10:25:00Z","focus_seconds":1500,"outcome":"completed","label":"Чтение"},
+		{"id":"b","kind":"focus","started_at":"2026-12-11T10:30:00Z","planned_duration_seconds":1500,"paused_at":"2026-12-11T10:47:00Z","paused_total_seconds":120,"label":"Чтение"}]}`)
+	got := sessionsText(raw, decemberEleventh())
+	for _, want := range []string{"работы 40 мин (из них 15 мин в незаконченном помидоре, на паузе с 10:47)", "работа 15 мин, Чтение, на паузе с 10:47"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("нет %q: %s", want, got)
+		}
 	}
 }

@@ -30,7 +30,8 @@ func (c *Client) Occurrences(ctx context.Context, from, to, status string) ([]ma
 	if status != "" {
 		q.Set("status", status)
 	}
-	return c.getList(ctx, c.base+"/api/v1/occurrences?"+q.Encode(), "occurrences")
+	occs, err := c.getList(ctx, c.base+"/api/v1/occurrences?"+q.Encode(), "occurrences")
+	return withoutReplaced(occs), err
 }
 
 func (c *Client) Complete(ctx context.Context, occurrenceID string) error {

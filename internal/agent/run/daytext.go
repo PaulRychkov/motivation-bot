@@ -51,13 +51,13 @@ func renderDay(day models.DaySnapshot, ok bool) string {
 			if t.Kind == models.DayTaskWindow {
 				kind = "рабочее окно: часть помидоров внутри отдана этой задаче"
 			}
-			b.WriteString(fmt.Sprintf("- %s %s — %s%s\n", span, t.Title, kind, statusSuffix(t.Status)))
+			b.WriteString(fmt.Sprintf("- %s %s — %s%s%s\n", span, t.Title, kind, dayOnly(t), statusSuffix(t.Status)))
 		}
 	}
 	if len(effort) > 0 {
 		b.WriteString("\nЗадачи на объём:\n")
 		for _, t := range effort {
-			b.WriteString(fmt.Sprintf("- %s — %s; %s; %s%s\n", t.Title, effortText(t), recurrenceLabel(t.Recurrence), moveText(t), statusSuffix(t.Status)))
+			b.WriteString(fmt.Sprintf("- %s — %s; %s; %s%s%s\n", t.Title, effortText(t), recurrenceLabel(t.Recurrence), moveText(t), dayOnly(t), statusSuffix(t.Status)))
 		}
 	}
 	if p := day.Pomodoro; p != nil && p.PlanLost {
@@ -95,6 +95,13 @@ func renderDay(day models.DaySnapshot, ok bool) string {
 		b.WriteString("\nНапоминания о работе отключены до " + day.MutedUntil + " по просьбе пользователя.\n")
 	}
 	return b.String()
+}
+
+func dayOnly(t models.DayTask) string {
+	if t.Replaces == "" {
+		return ""
+	}
+	return "; изменено только на этот день, по обычному правилу в другие дни"
 }
 
 func writeList(b *strings.Builder, header string, lines []string) {

@@ -21,6 +21,11 @@ type Event struct {
 	Payload    map[string]any
 }
 
+const (
+	EventOccurrenceSkipped = "occurrence.skipped"
+	EventOccurrenceMoved   = "occurrence.moved"
+)
+
 func (e Event) TaskRef() (TaskRef, bool) {
 	switch e.Source {
 	case models.SourceTasks:
@@ -110,7 +115,18 @@ func Match(evt Event, pending []Pending, mctx MatchContext) MatchResult {
 				res.Changes = append(res.Changes, Change{p.ID, models.OutcomeActivated})
 			}
 		}
-	case "tasks/occurrence.skipped":
+	case "tasks/" + EventOccurrenceMoved:
+		ref, ok := evt.TaskRef()
+		if !ok {
+			return res
+		}
+		date := evt.Date()
+		for _, p := range pending {
+			if taskMatches(p, ref) && dateMatches(p, date) {
+				res.Changes = append(res.Changes, Change{p.ID, models.OutcomeRescheduled})
+			}
+		}
+	case "tasks/" + EventOccurrenceSkipped:
 		ref, ok := evt.TaskRef()
 		if !ok {
 			return res
@@ -151,7 +167,7 @@ func ResolveOutcome(current, proposed string) (string, bool) {
 	switch current {
 	case models.OutcomePending:
 		switch proposed {
-		case models.OutcomeActivated, models.OutcomePartial, models.OutcomeRefused:
+		case models.OutcomeActivated, models.OutcomePartial, models.OutcomeRefused, models.OutcomeRescheduled:
 			return proposed, true
 		}
 		return current, false

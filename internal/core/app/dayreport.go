@@ -48,7 +48,12 @@ func (a *App) DayReport(ctx context.Context, chatID int64, date string) (logic.D
 	if err != nil {
 		return logic.DayReportView{}, err
 	}
-	return logic.DayReportView{Report: report, Message: logic.RenderDayReport(report)}, nil
+	view := logic.DayReportView{Report: report, Message: logic.RenderDayReport(report)}
+	if sent, ok := a.sentDayReport(ctx, p, date); ok {
+		compared := logic.CompareSent(sent.CreatedAt.In(loc).Format("02.01 в 15:04"), sent.Text(), view.Message)
+		view.Sent = &compared
+	}
+	return view, nil
 }
 
 func (a *App) createDayReport(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, localDate string) error {

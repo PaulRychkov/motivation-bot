@@ -110,7 +110,7 @@ func (a *App) eventFacts(ctx context.Context, chatID int64, localDate string) ([
 			cancelled[r.TaskID] = true
 			continue
 		}
-		out = append(out, logic.EventFact{TaskID: r.TaskID, Start: r.StartedAt, End: r.EndedAt})
+		out = append(out, logic.EventFact{TaskID: r.TaskID, Start: r.StartedAt, End: r.EndedAt, StartByPlan: r.StartByPlan, EndByPlan: r.EndByPlan})
 	}
 	return out, cancelled, nil
 }
@@ -412,6 +412,7 @@ func (a *App) recordEventStart(tx *gorm.DB, chatID int64, taskID, localDate stri
 		return run.StartedAt, nil
 	}
 	run.StartedAt, run.EndedAt, run.Cancelled, run.Source = at.UTC(), nil, false, source
+	run.StartByPlan, run.EndByPlan = false, false
 	if err := tx.Save(&run).Error; err != nil {
 		return time.Time{}, fmt.Errorf("save event run: %w", err)
 	}
@@ -479,6 +480,7 @@ func (a *App) refuseEvent(tx *gorm.DB, p models.ChatProfile, target replyRef) er
 		return err
 	}
 	run.StartedAt, run.EndedAt, run.Cancelled, run.Source = now, nil, true, models.EventRunSourceChat
+	run.StartByPlan, run.EndByPlan = false, false
 	if err := tx.Save(&run).Error; err != nil {
 		return fmt.Errorf("save cancelled event run: %w", err)
 	}
@@ -551,6 +553,9 @@ func (a *App) MarkEventStarted(ctx context.Context, chatID int64, in models.Even
 		}
 		run = current
 		applyReport(&run, found, in, at, day, event)
+		if planned := !found || current.Cancelled; planned && !in.Cancelled && !in.JustNow && in.StartedAt == nil && in.EndedAt == nil {
+			takePlannedSpan(&run, day, event, now)
+		}
 		if err := tx.Save(&run).Error; err != nil {
 			return fmt.Errorf("save event run: %w", err)
 		}
@@ -571,23 +576,34 @@ func applyReport(run *models.EventRun, found bool, in models.EventStartRequest, 
 	run.Cancelled = in.Cancelled
 	if in.Cancelled {
 		run.StartedAt, run.EndedAt = at, nil
+		run.StartByPlan, run.EndByPlan = false, false
 		return
 	}
 	switch {
 	case in.StartedAt != nil:
-		run.StartedAt = in.StartedAt.UTC()
+		run.StartedAt, run.StartByPlan = in.StartedAt.UTC(), false
 	case in.EndedAt != nil && (!known || !run.StartedAt.Before(*in.EndedAt)):
-		run.StartedAt = day.StartBefore(event, in.EndedAt.UTC())
+		start, measured := day.StartBefore(event, in.EndedAt.UTC())
+		run.StartedAt, run.StartByPlan = start, !measured
 	case !known:
-		run.StartedAt = at
+		run.StartedAt, run.StartByPlan = at, false
 	}
 	switch {
 	case in.EndedAt != nil:
 		end := in.EndedAt.UTC()
-		run.EndedAt = &end
+		run.EndedAt, run.EndByPlan = &end, false
 	case !known || (run.EndedAt != nil && !run.EndedAt.After(run.StartedAt)):
-		run.EndedAt = nil
+		run.EndedAt, run.EndByPlan = nil, false
 	}
+}
+
+func takePlannedSpan(run *models.EventRun, day logic.EventDay, event logic.PlanEvent, now time.Time) {
+	start, end, ok := day.PlannedSpan(event)
+	if !ok || end.After(now) {
+		return
+	}
+	run.StartedAt, run.EndedAt = start, &end
+	run.StartByPlan, run.EndByPlan = true, true
 }
 
 func (a *App) reportedEvent(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, localDate string, in models.EventStartRequest) (logic.EventDay, logic.PlanEvent, error) {

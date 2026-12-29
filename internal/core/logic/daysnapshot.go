@@ -5,6 +5,7 @@ import (
 	"sort"
 
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
+	"github.com/PaulRychkov/motivation-bot/internal/core/tasksclient"
 )
 
 func BuildDayTasks(occs []map[string]any) []models.DayTask {
@@ -23,6 +24,9 @@ func BuildDayTasks(occs []map[string]any) []models.DayTask {
 			RequiresPomodoro: boolOr(task["requires_pomodoro"], true),
 			Reschedulable:    boolOr(task["reschedulable"], false),
 			Recurrence:       stringOf(task["recurrence_kind"]),
+		}
+		if ruleID, _, ok := tasksclient.Replaces(o); ok {
+			dt.Replaces = ruleID
 		}
 		if start, ok := task["start_time_minutes"].(float64); ok {
 			s := int(start)

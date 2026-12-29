@@ -18,8 +18,9 @@ const (
 )
 
 type DayReportView struct {
-	Report  DayReport `json:"report"`
-	Message string    `json:"message"`
+	Report  DayReport      `json:"report"`
+	Message string         `json:"message"`
+	Sent    *SentDayReport `json:"sent,omitempty"`
 }
 
 func DurationText(minutes int) string {

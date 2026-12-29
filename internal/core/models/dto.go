@@ -98,6 +98,7 @@ type DayTask struct {
 	RequiresPomodoro bool   `json:"requires_pomodoro"`
 	Reschedulable    bool   `json:"reschedulable"`
 	Recurrence       string `json:"recurrence"`
+	Replaces         string `json:"replaces,omitempty"`
 }
 
 type TaskSlots struct {
@@ -154,4 +155,5 @@ type EventStartRequest struct {
 	StartedAt *time.Time `json:"started_at,omitempty"`
 	EndedAt   *time.Time `json:"ended_at,omitempty"`
 	Cancelled bool       `json:"cancelled,omitempty"`
+	JustNow   bool       `json:"just_now,omitempty"`
 }

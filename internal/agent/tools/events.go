@@ -3,6 +3,8 @@ package tools
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,11 +27,12 @@ func EventReport(args json.RawMessage, now time.Time) (models.EventStartRequest,
 		StartedAt string `json:"started_at"`
 		EndedAt   string `json:"ended_at"`
 		Cancelled bool   `json:"cancelled"`
+		JustNow   bool   `json:"just_now"`
 	}
 	if err := decodeArgs(args, &in); err != nil {
 		return models.EventStartRequest{}, err
 	}
-	out := models.EventStartRequest{TaskID: strings.TrimSpace(in.TaskID), Title: strings.TrimSpace(in.Event), Cancelled: in.Cancelled}
+	out := models.EventStartRequest{TaskID: strings.TrimSpace(in.TaskID), Title: strings.TrimSpace(in.Event), Cancelled: in.Cancelled, JustNow: in.JustNow}
 	if out.Title == "" {
 		out.Title = strings.TrimSpace(in.Title)
 	}
@@ -84,11 +87,60 @@ func EventReportView(title string, run models.EventRun, loc *time.Location) map[
 		v["status"] = "записано: события не было"
 		return v
 	}
-	v["started"] = run.StartedAt.In(loc).Format("15:04")
+	v["started"] = timeSaid(run.StartedAt, run.StartByPlan, loc)
 	if run.EndedAt != nil {
-		v["ended"] = run.EndedAt.In(loc).Format("15:04")
+		v["ended"] = timeSaid(*run.EndedAt, run.EndByPlan, loc)
 	}
 	return v
+}
+
+func timeSaid(at time.Time, byPlan bool, loc *time.Location) string {
+	clock := at.In(loc).Format("15:04")
+	if byPlan {
+		return clock + " (по плану, он это время не называл)"
+	}
+	return clock
+}
+
+var (
+	countedFromNow = regexp.MustCompile(`(?:^|[^\p{L}])(?:назад|только что|сейчас|щас|(?:минут\p{L}*|мин|полчаса|час\p{L}*) как)(?:[^\p{L}]|$)`)
+	partOfHour     = regexp.MustCompile(`(?:^|[^\p{L}])(?:пол|без|четверт)`)
+	clockDigits    = regexp.MustCompile(`(\d+)(?:[:.]\d{2})?`)
+)
+
+var hourWords = [...]string{
+	"час|часу|часа|один|одного|первого|первом", "два|двух|второго", "три|трёх|трех|третьего", "четыре|четырёх|четырех|четвёртого|четвертого",
+	"пять|пяти|пятого", "шесть|шести|шестого", "семь|семи|седьмого", "восемь|восьми|восьмого", "девять|девяти|девятого",
+	"десять|десяти|десятого", "одиннадцать|одиннадцати|одиннадцатого", "двенадцать|двенадцати|двенадцатого|полдень|полдня|полночь|полуночи",
+}
+
+func namedTime(said string, at time.Time) bool {
+	said = strings.ToLower(said)
+	if countedFromNow.MatchString(said) || namedHour(said, at.Hour()) {
+		return true
+	}
+	return partOfHour.MatchString(said) && namedHour(said, (at.Hour()+1)%24)
+}
+
+func namedHour(said string, hour int) bool {
+	for _, match := range clockDigits.FindAllStringSubmatch(said, -1) {
+		if n, err := strconv.Atoi(match[1]); err == nil && (n == hour || n == hour%12 || hour%12 == 0 && n == 12) {
+			return true
+		}
+	}
+	word := regexp.MustCompile(`(?:^|[^\p{L}]|пол)(?:` + hourWords[(hour+11)%12] + `)(?:[^\p{L}]|$)`)
+	return word.MatchString(said)
+}
+
+func keepOnlyNamed(in *models.EventStartRequest, said string) []string {
+	var dropped []string
+	for _, at := range []**time.Time{&in.StartedAt, &in.EndedAt} {
+		if *at != nil && !namedTime(said, **at) {
+			dropped = append(dropped, (**at).Format("15:04"))
+			*at = nil
+		}
+	}
+	return dropped
 }
 
 func MuteUntil(args json.RawMessage, now time.Time) (*time.Time, error) {

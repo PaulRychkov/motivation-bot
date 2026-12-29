@@ -271,15 +271,18 @@ func (a *App) journalTasks(ctx context.Context, from, to time.Time) []models.Jou
 		a.Log.Warn("журнал: задачи", zap.Error(err))
 		return nil
 	}
+	changes := a.changedDaysFor(ctx, events)
 	out := make([]models.JournalEntry, 0, len(events))
 	for _, ev := range events {
-		var payload struct {
-			Title string `json:"title"`
-		}
-		if json.Unmarshal(ev.Payload, &payload) != nil || payload.Title == "" {
+		var payload map[string]any
+		if json.Unmarshal(ev.Payload, &payload) != nil {
 			continue
 		}
-		out = append(out, models.JournalEntry{Kind: logic.JournalTask, At: ev.OccurredAt, Title: taskEventTitles[ev.Type] + ": " + payload.Title, Source: "задачи"})
+		title, _ := payload["title"].(string)
+		if title == "" {
+			continue
+		}
+		out = append(out, models.JournalEntry{Kind: logic.JournalTask, At: ev.OccurredAt, Title: changes.title(ev.Type, payload) + ": " + title, Source: "задачи"})
 	}
 	return out
 }

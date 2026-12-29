@@ -15,6 +15,8 @@ const (
 	PhaseSourceConfirmed = "confirmed"
 	PhaseSourceWorkout   = "workout"
 	PhaseSourceChain     = "chain"
+	PhaseSourceAssumed   = "assumed"
+	PhaseSourceEndOnly   = "end_only"
 
 	workoutStartSlack = 30 * time.Minute
 	occurrenceMissed  = "missed"
@@ -39,9 +41,21 @@ func (e PlanEvent) EndMin() int { return e.StartMin + e.DurationMin }
 func (e PlanEvent) Measured() bool { return e.MeasuredBy == MeasuredByWorkout }
 
 type EventFact struct {
-	TaskID string
-	Start  time.Time
-	End    *time.Time
+	TaskID      string
+	Start       time.Time
+	End         *time.Time
+	StartByPlan bool
+	EndByPlan   bool
+}
+
+func (f EventFact) source() string {
+	switch {
+	case f.StartByPlan && f.EndByPlan:
+		return PhaseSourceAssumed
+	case f.StartByPlan:
+		return PhaseSourceEndOnly
+	}
+	return PhaseSourceConfirmed
 }
 
 type RealizedPhase struct {
@@ -190,7 +204,7 @@ func realizeChain(in RealizeInput, chain []PlanEvent, facts map[string]EventFact
 		if !ok {
 			continue
 		}
-		spans[i] = phaseSpan{start: f.Start, startKnown: true, source: PhaseSourceConfirmed}
+		spans[i] = phaseSpan{start: f.Start, startKnown: true, source: f.source()}
 		if f.End != nil && f.End.After(f.Start) {
 			spans[i].end, spans[i].endKnown = *f.End, true
 		}

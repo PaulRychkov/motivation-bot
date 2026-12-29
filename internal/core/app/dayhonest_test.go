@@ -136,3 +136,34 @@ func TestTheSnapshotSaysHowFarTheDataReach(t *testing.T) {
 		t.Errorf("facts %v", snap.Facts)
 	}
 }
+
+func TestADayWithASentReportKeepsItsRating(t *testing.T) {
+	w := newDayWorld(t, gymTasks()...)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	date := w.a.dayAt(ctx, testChatID, w.loc, now, now).Date
+	yesterday := w.on(date, 0, 0).AddDate(0, 0, -1).Format("2006-01-02")
+	if view, err := w.a.DayReport(ctx, testChatID, yesterday); err != nil || view.Sent != nil {
+		t.Fatalf("nothing sent yet: %v %+v", err, view.Sent)
+	}
+	if err := w.a.createDayReport(ctx, w.p, w.loc, w.on(yesterday, 22, 0).UTC(), yesterday); err != nil {
+		t.Fatal(err)
+	}
+	var iv models.Intervention
+	if err := w.a.DB.Where("kind = ?", models.KindDayReport).First(&iv).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := w.a.sendIntervention(ctx, iv, nil); err != nil {
+		t.Fatal(err)
+	}
+	w.health(t, logic.PhoneWorkout, w.on(yesterday, 7, 10), w.on(yesterday, 8, 20), now)
+
+	view, err := w.a.DayReport(ctx, testChatID, yesterday)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown, _ := w.a.sentDayReport(ctx, w.p, yesterday)
+	if view.Sent == nil || view.Sent.Text != shown.Text() || strings.Contains(view.Sent.Text, "07:10–08:20") {
+		t.Fatalf("the sent text is returned beside the fresh one: %+v", view.Sent)
+	}
+}

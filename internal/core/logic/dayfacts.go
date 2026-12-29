@@ -10,6 +10,8 @@ var eventSourceTexts = map[string]string{
 	EventByConfirmed: "старт подтверждён",
 	EventByWorkout:   "по браслету",
 	EventByChain:     "сдвинуто за фактом",
+	EventByWordOnly:  "было, по его словам; время взято по плану, он его не называл",
+	EventByEndOnly:   "конец с его слов; начало по плану, он его не называл",
 }
 
 type DataStatusInput struct {

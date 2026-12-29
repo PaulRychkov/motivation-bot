@@ -11,6 +11,15 @@ func SameName(a, b string) bool {
 
 func (e DoneExercise) Count() int { return max(e.Sets, len(e.BySet)) }
 
+func (e DoneExercise) openEnded() bool { return e.Sets == 0 || e.Partial && e.Sets <= len(e.BySet) }
+
+func (g DoneGroup) OpenEnded() bool {
+	if g.Skipped {
+		return false
+	}
+	return g.Sets == 0 || g.Partial || slices.ContainsFunc(g.Exercises, DoneExercise.openEnded) && g.Sets <= exerciseSets(g.Exercises)
+}
+
 func (g DoneGroup) Without(names []string) DoneGroup {
 	out, gone := g, 0
 	out.Exercises = []DoneExercise{}

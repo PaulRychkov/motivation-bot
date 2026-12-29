@@ -22,7 +22,7 @@ var actionLabels = map[string]string{
 	"save_note":                "запомнил",
 	"set_intervention_outcome": "отметил реакцию",
 	"report_event":             "записал время события",
-	"mute_nudges":              "отключил напоминания о работе",
+	"mute_nudges":              "поставил тишину",
 	"edit_message":             "исправил своё сообщение",
 	"delete_message":           "удалил своё сообщение",
 	"ask_choice":               "показал вопрос с кнопками",

@@ -22,9 +22,11 @@ func (s *Service) buildSystemPrompt(p models.ChatProfile, notes []models.AgentNo
 	b.WriteString("\n\n## Навыки\nПодробные правила одного дела, открываются через open_skill. Сам реши, нужен ли навык для этой просьбы, и открывай только его.\n" + s.Skills.Catalog())
 	b.WriteString("\n## Профиль Павла\n")
 	fmt.Fprintf(&b, "- Часовой пояс: %s\n", p.Timezone)
-	fmt.Fprintf(&b, "- Утренний план: %s, вечерний итог: %s\n", minutesToHHMM(p.MorningPlanMin), minutesToHHMM(p.EveningReviewMin))
+	fmt.Fprintf(&b, "- Утренний план: %s\n", minutesToHHMM(p.MorningPlanMin))
 	if s.Cfg.DayReportEnabled {
 		fmt.Fprintf(&b, "- Отчёт о дне: %s\n", minutesToHHMM(logic.DayReportMinute(p.DayReportMin, s.Cfg.DayReportMin)))
+	} else {
+		fmt.Fprintf(&b, "- Вечерний итог: %s\n", minutesToHHMM(p.EveningReviewMin))
 	}
 	fmt.Fprintf(&b, "- Тон: %s\n", p.DefaultTone)
 	if p.QuietStartMin != nil && p.QuietEndMin != nil {

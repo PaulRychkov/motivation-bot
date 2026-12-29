@@ -166,6 +166,18 @@ func (f *fakeService) PhoneLink(context.Context, int64, string) (models.PhoneLin
 	return models.PhoneLink{}, nil
 }
 
+func (f *fakeService) BotMessages(context.Context, int64) (models.BotMessages, error) {
+	return models.BotMessages{}, nil
+}
+
+func (f *fakeService) SetOnce(context.Context, int64, models.OnceRequest) (models.OnceTimes, error) {
+	return models.OnceTimes{}, nil
+}
+
+func (f *fakeService) Snooze(context.Context, int64, models.SnoozeRequest) (models.Snooze, error) {
+	return models.Snooze{}, nil
+}
+
 func (f *fakeService) PhoneActivity(context.Context, int64) (models.PhoneActivity, error) {
 	return models.PhoneActivity{TodayMinutes: 120, TodayDistractingMinutes: 45}, nil
 }

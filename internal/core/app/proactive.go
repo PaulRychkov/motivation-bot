@@ -58,6 +58,7 @@ func (a *App) proactiveTick(ctx context.Context) {
 		a.syncOffline(ctx, p, loc, now)
 		localDate := logic.LocalDate(now, loc)
 		localMin := logic.LocalMinutes(now, loc)
+		p = a.onDay(ctx, p, localDate)
 		quiet := silenceReason(p, localDate, localMin)
 		a.syncWorkouts(ctx, p, loc, now)
 		a.closeTrainedEvents(ctx, p, loc, now, byID)
@@ -104,11 +105,12 @@ const (
 	stageStart      = "start"
 	stageNoPomodoro = "no_pomodoro"
 	stageResume     = "resume"
+	stageMoment     = "moment"
 )
 
 func reasonForStage(stage string) string {
 	switch stage {
-	case stageStart:
+	case stageStart, stageMoment:
 		return "meeting_start"
 	case stageNoPomodoro:
 		return "meeting_no_pomodoro"
@@ -148,6 +150,25 @@ func (a *App) remindMeetingsSoon(ctx context.Context, p models.ChatProfile, loc 
 		start := int(startRaw)
 		title, _ := task["title"].(string)
 		requires := requiresPomodoro(task)
+		snoozed, released := a.taskSnoozed(ctx, p, taskID, localDate, now)
+		if snoozed {
+			if localMin >= start-lead && localMin <= start+silence*4 {
+				a.holdBack(ctx, p, loc, kindMeeting, meetingSubject(title), "ты просил подождать")
+			}
+			continue
+		}
+		if released {
+			if confirm, _ := task["confirm_start"].(bool); requires || !confirm {
+				a.createMeetingReminder(ctx, p, loc, now, taskID, title, localDate, start, localMin-start, stageResume, requires)
+			}
+			continue
+		}
+		if isMoment(task) {
+			if localMin >= start && localMin <= start+silence {
+				a.createMeetingReminder(ctx, p, loc, now, taskID, title, localDate, start, 0, stageMoment, false)
+			}
+			continue
+		}
 		if !requires {
 			if localMin < start-lead || localMin >= start {
 				continue
@@ -157,17 +178,6 @@ func (a *App) remindMeetingsSoon(ctx context.Context, p models.ChatProfile, loc 
 				continue
 			}
 			a.createMeetingReminder(ctx, p, loc, now, taskID, title, localDate, start, start-localMin, stageSoon, false)
-			continue
-		}
-		snoozed, released := a.taskSnoozed(ctx, p, taskID, localDate, now)
-		if snoozed {
-			if localMin >= start-lead && localMin <= start+silence*4 {
-				a.holdBack(ctx, p, loc, kindMeeting, meetingSubject(title), "ты просил подождать")
-			}
-			continue
-		}
-		if released {
-			a.createMeetingReminder(ctx, p, loc, now, taskID, title, localDate, start, localMin-start, stageResume, true)
 			continue
 		}
 		switch {
@@ -206,6 +216,11 @@ func (a *App) nudgeBlocked(ctx context.Context, p models.ChatProfile, loc *time.
 		a.holdBack(ctx, p, loc, kind, subject, "идёт «"+busy+"»")
 	}
 	return true
+}
+
+func isMoment(task map[string]any) bool {
+	lasts, ok := task["estimated_duration_minutes"].(float64)
+	return ok && lasts > 0 && int(lasts) <= logic.MomentMaxMin && !requiresPomodoro(task)
 }
 
 func requiresPomodoro(task map[string]any) bool {
@@ -259,9 +274,11 @@ func (a *App) focusRunningSince(ctx context.Context, loc *time.Location, sinceMi
 
 func (a *App) createMeetingReminder(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, taskID, title, localDate string, startMin, minutesUntil int, stage string, requires bool) {
 	var cnt int64
-	a.DB.WithContext(ctx).Model(&models.Intervention{}).
-		Where("chat_profile_id = ? AND kind = ? AND task_source = ? AND task_external_id = ? AND target_date = ? AND stage IS NOT DISTINCT FROM ?",
-			p.ID, models.KindDeadlineReminder, models.SourceTasks, taskID, localDate, stage).Count(&cnt)
+	if stage != stageResume {
+		a.DB.WithContext(ctx).Model(&models.Intervention{}).
+			Where("chat_profile_id = ? AND kind = ? AND task_source = ? AND task_external_id = ? AND target_date = ? AND stage IS NOT DISTINCT FROM ?",
+				p.ID, models.KindDeadlineReminder, models.SourceTasks, taskID, localDate, stage).Count(&cnt)
+	}
 	if cnt > 0 {
 		return
 	}

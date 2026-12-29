@@ -413,8 +413,20 @@ func (a *App) UpsertNote(ctx context.Context, key string, value json.RawMessage,
 	if !json.Valid(value) {
 		return fmt.Errorf("note value: невалидный JSON")
 	}
+	return saveNote(a.DB.WithContext(ctx), key, value, expiresAt)
+}
+
+func upsertNote(tx *gorm.DB, key string, value any, expiresAt *time.Time) error {
+	b, err := json.Marshal(value)
+	if err != nil {
+		return fmt.Errorf("note value: %w", err)
+	}
+	return saveNote(tx, key, b, expiresAt)
+}
+
+func saveNote(tx *gorm.DB, key string, value []byte, expiresAt *time.Time) error {
 	note := models.AgentNote{Key: key, Value: datatypes.JSON(value), ExpiresAt: expiresAt}
-	err := a.DB.WithContext(ctx).Clauses(clause.OnConflict{
+	err := tx.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "key"}},
 		DoUpdates: clause.Assignments(map[string]any{"value": datatypes.JSON(value), "expires_at": expiresAt, "updated_at": time.Now().UTC()}),
 	}).Create(&note).Error

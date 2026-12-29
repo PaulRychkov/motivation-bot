@@ -42,6 +42,7 @@ func (a *App) schedulerTick(ctx context.Context) {
 		a.requestDueOrders(ctx, p, now)
 		localMin := logic.LocalMinutes(now, loc)
 		localDate := logic.LocalDate(now, loc)
+		p = a.onDay(ctx, p, localDate)
 		due := logic.DueScheduled(p.MorningPlanMin, p.EveningReviewMin, localMin, localDate)
 		if a.Cfg.DayReportEnabled {
 			due = logic.WithoutKind(due, models.KindEveningReview)

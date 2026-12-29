@@ -46,6 +46,136 @@ var messageKinds = []string{
 
 const messageKindsAbout = "morning_plan — утренний план, evening_review — вечерний итог, day_report — отчёт о дне, praise — похвала, deadline — сроки задач, meeting — встречи, event_question — «начал собираться?», workout_survey — форма о тренировке, phone_app — телефон перестал присылать данные, phone_distraction — отвлёкся в телефоне, idle_nudge — отдых вместо дела за ноутбуком, ping — остальные сообщения бота по своей инициативе"
 
+var messageControls = map[string]string{
+	"morning_plan":      "перенести — update_profile morning_plan",
+	"evening_review":    "перенести — update_profile evening_review",
+	"day_report":        "перенести — update_profile day_report",
+	"meeting":           "отложить про одно дело — mute_nudges event, время дела — tasks_update_task",
+	"event_question":    "отложить про одно дело — mute_nudges event",
+	"phone_distraction": "лимит — update_profile phone_limit_minutes",
+	"ping":              "сколько в день — update_profile free_ping_daily_budget",
+}
+
+const messageControlsAll = "любой вид выключается update_profile turn_off и возвращается turn_on; всё на время — mute_nudges, на дни — update_profile pause_until, по часам — quiet_start и quiet_end. Ночью, пока он спит, не пишет. Сигнал конца помидора — не сообщение бота: на ноутбуке выключается pomodoro_update_settings sound_enabled, на телефоне этим не выключается"
+
+var messageNames = map[string]string{
+	"morning_plan": "утренний план", "evening_review": "вечерний итог", "day_report": "отчёт о дне", "praise": "похвала",
+	"deadline": "сроки задач", "meeting": "напоминания о делах со временем", "event_question": "«начал собираться?»",
+	"workout_survey": "форма о тренировке", "phone_app": "телефон перестал присылать данные",
+	"phone_distraction": "отвлёкся в телефоне", "idle_nudge": "отдых вместо дела", "ping": "остальные свои сообщения",
+}
+
+func profileLocation(p models.ChatProfile) *time.Location {
+	loc, err := time.LoadLocation(p.Timezone)
+	if err != nil {
+		return time.Local
+	}
+	return loc
+}
+
+func ownMessagesView(m models.BotMessages, loc *time.Location) map[string]any {
+	kinds := make([]map[string]any, 0, len(m.Kinds))
+	for _, k := range m.Kinds {
+		v := map[string]any{"kind": k.Kind, "what": messageNames[k.Kind]}
+		switch {
+		case k.NotSent != "":
+			v["not_sent"] = k.NotSent
+		case k.Off:
+			v["off"], v["when_on"] = true, k.When
+		default:
+			v["when"] = k.When
+		}
+		if control := messageControls[k.Kind]; control != "" && k.NotSent == "" {
+			v["change"] = control
+		}
+		kinds = append(kinds, v)
+	}
+	out := map[string]any{"kinds": kinds, "switches": messageControlsAll}
+	if len(m.Once) > 0 {
+		var once []string
+		for _, day := range m.Once {
+			once = append(once, shortDate(day.Date)+": "+onceText(day.Times))
+		}
+		out["one_day"] = once
+	}
+	if m.SilentNow != "" {
+		out["silent_now"] = m.SilentNow
+	}
+	for _, s := range m.Snoozed {
+		list, _ := out["postponed"].([]string)
+		out["postponed"] = append(list, "«"+s.Title+"» до "+s.Until.In(loc).Format("15:04"))
+	}
+	return out
+}
+
+func shortDate(date string) string {
+	d, err := time.Parse("2006-01-02", date)
+	if err != nil {
+		return date
+	}
+	return d.Format("02.01")
+}
+
+func onceText(times map[string]int) string {
+	var parts []string
+	for _, kind := range messageKinds {
+		if minute, ok := times[kind]; ok {
+			parts = append(parts, messageNames[kind]+" в "+clockText(minute))
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+func OnceRequest(args json.RawMessage, now time.Time) (models.OnceRequest, bool, error) {
+	var in map[string]any
+	if err := decodeArgs(args, &in); err != nil {
+		return models.OnceRequest{}, false, err
+	}
+	on, _ := in["only_on"].(string)
+	if strings.TrimSpace(on) == "" || isNone(on) {
+		return models.OnceRequest{}, false, nil
+	}
+	date, err := ParseDay(on, now)
+	if err != nil {
+		return models.OnceRequest{}, false, fmt.Errorf("only_on: %w", err)
+	}
+	out := models.OnceRequest{Date: date, Times: map[string]*int{}}
+	for key, value := range in {
+		if key == "only_on" {
+			continue
+		}
+		if !slices.Contains([]string{"morning_plan", "evening_review", "day_report"}, key) {
+			return out, false, fmt.Errorf("на один день переносятся только morning_plan, evening_review и day_report; %s — отдельным вызовом без only_on", key)
+		}
+		text, _ := value.(string)
+		if value == nil || isNone(text) {
+			out.Times[key] = nil
+			continue
+		}
+		minute, err := ParseClock(text)
+		if err != nil {
+			return out, false, fmt.Errorf("%s: %w", key, err)
+		}
+		out.Times[key] = &minute
+	}
+	if len(out.Times) == 0 {
+		return out, false, fmt.Errorf("с only_on нужно время: morning_plan, evening_review или day_report")
+	}
+	return out, true, nil
+}
+
+func onceView(saved models.OnceTimes, usual models.ChatProfile) map[string]any {
+	status := "на " + shortDate(saved.Date) + " всё по обычному расписанию"
+	if len(saved.Times) > 0 {
+		status = "только на " + shortDate(saved.Date) + ": " + onceText(saved.Times) + "; в другие дни без изменений"
+	}
+	return map[string]any{"status": status, "usual": ProfileView(usual)}
+}
+
+func neverSent(m models.BotMessages, kind string) bool {
+	return slices.ContainsFunc(m.Kinds, func(k models.BotMessageKind) bool { return k.Kind == kind && k.NotSent != "" })
+}
+
 func messageSwitches(off, on []string) (map[string]bool, error) {
 	out := map[string]bool{}
 	for enabled, kinds := range map[bool][]string{false: off, true: on} {

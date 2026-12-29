@@ -134,6 +134,7 @@ func (a *App) dayReportInput(ctx context.Context, p models.ChatProfile, loc *tim
 	if now.Before(to) {
 		to = now
 	}
+	p = a.onDay(ctx, p, date)
 	in := logic.DayReportInput{
 		Date:          date,
 		Location:      loc,

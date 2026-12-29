@@ -128,6 +128,24 @@ func (c *Client) MarkEventStarted(ctx context.Context, chatID int64, in models.E
 	return run, err
 }
 
+func (c *Client) BotMessages(ctx context.Context, chatID int64) (models.BotMessages, error) {
+	var res models.BotMessages
+	err := c.do(ctx, http.MethodGet, "/internal/v1/own-messages/"+strconv.FormatInt(chatID, 10), nil, &res)
+	return res, err
+}
+
+func (c *Client) Snooze(ctx context.Context, chatID int64, in models.SnoozeRequest) (models.Snooze, error) {
+	var res models.Snooze
+	err := c.do(ctx, http.MethodPost, "/internal/v1/snooze/"+strconv.FormatInt(chatID, 10), in, &res)
+	return res, err
+}
+
+func (c *Client) SetOnce(ctx context.Context, chatID int64, in models.OnceRequest) (models.OnceTimes, error) {
+	var res models.OnceTimes
+	err := c.do(ctx, http.MethodPost, "/internal/v1/once/"+strconv.FormatInt(chatID, 10), in, &res)
+	return res, err
+}
+
 // DayReport is the day report with its score for a local date (empty — today), as core builds it at night.
 func (c *Client) DayReport(ctx context.Context, chatID int64, date string) (json.RawMessage, error) {
 	var res json.RawMessage

@@ -77,3 +77,44 @@ func TestOnlyTheStartOfABlockIsAnnounced(t *testing.T) {
 		}
 	}
 }
+
+func TestAShortReminderComesAtItsTimeDuringWorkAndSilence(t *testing.T) {
+	a := sqliteApp(t, "")
+	a.Prod = &recordingSender{}
+	ctx := context.Background()
+	p, _, err := a.EnsureProfile(ctx, testChatID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loc, _ := time.LoadLocation("Asia/Qyzylorda")
+	day := time.Date(2026, 12, 12, 0, 0, 0, 0, loc)
+	until := day.Add(14 * time.Hour).UTC()
+	p.MutedUntil = &until
+	byID := map[string]map[string]any{
+		"work": timedTask("work", "Работа", 600, 540, true),
+		"ping": timedTask("ping", "Напоминание: Английский", 720, 5, false),
+	}
+	occs := []map[string]any{{"task_id": "work"}, {"task_id": "ping"}}
+	sentBy := func(minute int) []models.Intervention {
+		now := day.Add(time.Duration(minute) * time.Minute).UTC()
+		a.remindMeetingsSoon(ctx, p, loc, now, byID, occs, logic.LocalMinutes(now, loc), "2026-12-12")
+		var sent []models.Intervention
+		if err := a.DB.Where("kind = ?", models.KindDeadlineReminder).Find(&sent).Error; err != nil {
+			t.Fatal(err)
+		}
+		return sent
+	}
+
+	for minute := 700; minute < 720; minute++ {
+		if n := len(sentBy(minute)); n != 0 {
+			t.Fatalf("раньше названного часа не напоминает: %d в %d", n, minute)
+		}
+	}
+	for minute := 720; minute < 740; minute++ {
+		sentBy(minute)
+	}
+	sent := sentBy(740)
+	if len(sent) != 1 || *sent[0].TaskExternalID != "ping" || !strings.Contains(sent[0].Body, "Английский") {
+		t.Fatalf("одно напоминание в свой час, несмотря на работу и тишину: %+v", sent)
+	}
+}

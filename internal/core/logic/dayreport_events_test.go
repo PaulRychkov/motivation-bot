@@ -3,6 +3,8 @@ package logic
 import (
 	"testing"
 	"time"
+
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
 func reportGymDay() []PlanEvent {
@@ -177,5 +179,19 @@ func TestDayReportRoadAfterAnUnsyncedGymIsUnknown(t *testing.T) {
 	road := eventLineByTitle(t, r.Events, "Дорога из зала")
 	if road.Source != EventByPending || road.Minutes != 0 {
 		t.Fatalf("the road time is unknown until the gym end is known: %+v", road)
+	}
+}
+
+func TestAReminderIsNotAnEventOfTheDayReport(t *testing.T) {
+	events := []PlanEvent{{TaskID: "ping", Title: "Напоминание: Английский", StartMin: 720, DurationMin: MomentMaxMin}}
+	day := EventDay{Day: evAt(0, 0), Events: events}
+	planned := eventReportInput(day, nil)
+	fallback := planned
+	fallback.Events = nil
+	fallback.Tasks = []models.DayTask{{Title: "Напоминание: Английский", Kind: models.DayTaskEvent, Start: "12:00", End: "12:05"}}
+	for _, in := range []DayReportInput{planned, fallback} {
+		if _, lines := reportEvents(in, eventLoc); len(lines) != 0 {
+			t.Fatalf("a reminder neither happens nor gets missed: %+v", lines)
+		}
 	}
 }

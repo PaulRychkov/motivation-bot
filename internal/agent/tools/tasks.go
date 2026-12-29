@@ -71,7 +71,7 @@ func NewTasksTools(base string, now Clock, options ...TaskOption) *Static {
 		})
 
 	s.Add("tasks_find",
-		"Найти задачи-правила по части названия (пусто — все активные): id, время или объём, повторение, тема, приоритет.",
+		"Найти задачи-правила по части названия (пусто — все активные): id, время или объём, повторение, тема, приоритет. С query ещё last_worked — когда этим делом занимались в последний раз и сколько дней назад (помидоры и прогресс за всю историю): на «когда последний раз» и «сколько дней не двигается», и чтобы перепроверить такое число, хватает этого вызова.",
 		obj(map[string]any{
 			"query":            prop("string", "часть названия"),
 			"include_inactive": prop("boolean", "показать и выключенные"),
@@ -94,6 +94,7 @@ func NewTasksTools(base string, now Clock, options ...TaskOption) *Static {
 			if err != nil {
 				return "", err
 			}
+			var found []rule
 			for _, task := range originals(all) {
 				if !task.IsActive && !in.IncludeInactive {
 					continue
@@ -101,18 +102,25 @@ func NewTasksTools(base string, now Clock, options ...TaskOption) *Static {
 				if q != "" && !strings.Contains(strings.ToLower(task.Title), q) {
 					continue
 				}
+				found = append(found, task)
+			}
+			worked := map[string]string{}
+			if q != "" {
+				if worked, err = t.lastWorked(ctx, all, found); err != nil {
+					return "", err
+				}
+			}
+			for _, task := range found[:min(len(found), 40)] {
 				v := task.view()
 				v.DayChanges = dayChangesSince(all, task.ID, today)
+				v.LastWorked = worked[task.ID]
 				out = append(out, v)
-			}
-			if len(out) > 40 {
-				out = out[:40]
 			}
 			return MustJSON(out), nil
 		})
 
 	s.Add("tasks_create_task",
-		"Создать задачу. Событие в конкретное время (зал, встреча, дорога) — start_time и end_time или duration_minutes; помидоры на нём не нужны. Работа, которую делают помидорами (английский, поиск работы), — effort_minutes без времени. По умолчанию разовая на сегодня.",
+		"Создать задачу. Событие в конкретное время (зал, встреча, дорога) — start_time и end_time или duration_minutes; помидоры на нём не нужны. Работа, которую делают помидорами (английский, поиск работы), — effort_minutes без времени. Напомнить в час о такой работе — то же название и start_time: получится напоминание на 5 мин, сама работа не меняется. По умолчанию разовая на сегодня.",
 		obj(taskProps(false), "title"),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			var in taskArgs
@@ -126,21 +134,22 @@ func NewTasksTools(base string, now Clock, options ...TaskOption) *Static {
 			if err != nil {
 				return "", err
 			}
-			if err := t.notTwice(ctx, body); err != nil {
+			note, err := t.notTwice(ctx, body)
+			if err != nil {
 				return "", err
 			}
 			raw, err := t.c.do(ctx, http.MethodPost, "/api/v1/tasks", body)
 			if err != nil {
 				return "", err
 			}
-			return t.saved(raw, "создана")
+			return t.saved(raw, "создана", note)
 		})
 
 	updateProps := taskProps(true)
 	updateProps["task"] = prop("string", "название задачи или её id")
 	updateProps["apply_to"] = prop("string", "для повторяющейся задачи при смене времени, длительности, объёма, названия или даты обязательно: «сегодня», «завтра» или YYYY-MM-DD — только этот день, остальные не меняются; all — само правило, все дни")
 	s.Add("tasks_update_task",
-		"Изменить задачу: время, длительность, объём, дату, повторение, название, тему, приоритет, выключить (is_active=false). Передавай только то, что меняется. Перенести разовую задачу на другой день — date. Перенести событие на другое время — start_time. Изменить повторяющуюся в один день («сегодня начну в 11», «завтра на два часа позже») — apply_to с этим днём, а не правка правила и не новая задача.",
+		"Изменить задачу: время, длительность, объём, дату, повторение, название, тему, приоритет, выключить (is_active=false). Передавай только то, что меняется. Перенести разовую задачу на другой день — date. Перенести событие на другое время — start_time: событие без помидоров сдвигается целиком. У рабочего окна с помидорами один start_time меняет только начало, конец остаётся; перенести окно целиком — start_time и end_time. Изменить повторяющуюся в один день («сегодня начну в 11», «завтра на два часа позже») — apply_to с этим днём, а не правка правила и не новая задача.",
 		obj(updateProps, "task"),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			var in taskArgs
@@ -295,9 +304,10 @@ type taskArgs struct {
 }
 
 type tasksAPI struct {
-	c    *restClient
-	now  Clock
-	said *string
+	c        *restClient
+	pomodoro *restClient
+	now      Clock
+	said     *string
 }
 
 func (t *tasksAPI) today() time.Time {
@@ -500,6 +510,12 @@ func (t *tasksAPI) input(ctx context.Context, in taskArgs, current map[string]an
 		start, hasStart = m, true
 		set("start_time_minutes", m)
 		set("effort_minutes", nil)
+		if in.onlyStart() && isWorkWindow(body) && lasts > 0 {
+			if m >= endedAt {
+				return nil, fmt.Errorf("начало %s не раньше конца окна %s: передай и end_time", clockText(m), clockText(endedAt))
+			}
+			set("estimated_duration_minutes", endedAt-m)
+		}
 	}
 	if in.EndTime != "" {
 		if !hasStart {
@@ -587,6 +603,13 @@ func (t *tasksAPI) input(ctx context.Context, in taskArgs, current map[string]an
 	return body, nil
 }
 
+func (in taskArgs) onlyStart() bool { return in.EndTime == "" && in.DurationMinutes == nil }
+
+func isWorkWindow(body map[string]any) bool {
+	pomodoro, _ := body["requires_pomodoro"].(bool)
+	return pomodoro
+}
+
 func timeKeepsEffort(in taskArgs, body map[string]any) error {
 	effort, _ := currentInt(body["effort_minutes"])
 	start, timed := currentInt(body["start_time_minutes"])
@@ -597,7 +620,7 @@ func timeKeepsEffort(in taskArgs, body map[string]any) error {
 	case moves && adds:
 		return fmt.Errorf("у задачи бывает либо время начала, либо объём effort_minutes, не оба сразу: выбери одно; нужно и то и другое — это две задачи")
 	case moves && effort > 0 && in.EffortMinutes == nil:
-		return fmt.Errorf("«%v» — задача на объём %d мин, а у задачи со временем начала объёма нет: цель по минутам пропала бы, поэтому ничего не изменено. Нужно напоминание к этой работе — создай отдельную задачу со start_time, эту не трогай. Павел сам меняет работу на событие по времени — повтори с effort_minutes=0", body["title"], effort)
+		return fmt.Errorf("«%v» — задача на объём %d мин, а у задачи со временем начала объёма нет: цель по минутам пропала бы, поэтому ничего не изменено. Нужно напоминание к этой работе — tasks_create_task с тем же названием и start_time, эту не трогай. Павел сам меняет работу на событие по времени — повтори с effort_minutes=0", body["title"], effort)
 	case adds && timed && !isNone(in.StartTime):
 		at := timeRange(&start, &lasts)
 		return fmt.Errorf("«%v» стоит по времени %s, у такой задачи объёма нет, поэтому ничего не изменено. Сделать её работой на объём вместо события — передай вместе с effort_minutes start_time=«нет»", body["title"], at)
@@ -644,13 +667,16 @@ func recurrenceParams(kind string, in taskArgs) (any, error) {
 	return nil, fmt.Errorf("неизвестное повторение %q: %s", kind, strings.Join(repeatKinds, ", "))
 }
 
-func (t *tasksAPI) saved(raw json.RawMessage, status string) (string, error) {
+func (t *tasksAPI) saved(raw json.RawMessage, status string, notes ...string) (string, error) {
 	var task rule
 	if err := json.Unmarshal(raw, &task); err != nil || task.ID == "" {
 		return string(raw), nil
 	}
-	v := task.view()
-	return MustJSON(map[string]any{"status": status, "task": v}), nil
+	out := map[string]any{"status": status, "task": task.view()}
+	if note := strings.Join(notes, " "); note != "" {
+		out["note"] = note
+	}
+	return MustJSON(out), nil
 }
 
 type topic struct {
@@ -700,6 +726,7 @@ type ruleView struct {
 	Topic         string   `json:"topic,omitempty"`
 	Active        bool     `json:"active"`
 	DayChanges    []string `json:"day_changes,omitempty"`
+	LastWorked    string   `json:"last_worked,omitempty"`
 }
 
 func timeRange(start, duration *int) string {

@@ -41,6 +41,9 @@ type Service interface {
 	DaySnapshot(ctx context.Context, chatID int64) (models.DaySnapshot, error)
 	DayReport(ctx context.Context, chatID int64, date string) (logic.DayReportView, error)
 	MarkEventStarted(ctx context.Context, chatID int64, in models.EventStartRequest) (models.EventRun, error)
+	BotMessages(ctx context.Context, chatID int64) (models.BotMessages, error)
+	Snooze(ctx context.Context, chatID int64, in models.SnoozeRequest) (models.Snooze, error)
+	SetOnce(ctx context.Context, chatID int64, in models.OnceRequest) (models.OnceTimes, error)
 
 	AgentStore
 }
@@ -97,6 +100,9 @@ func New(svc Service, log *zap.Logger, ingestToken string) *gin.Engine {
 	in.GET("/activity/:chat_id/phone", h.phoneTimeline)
 	in.GET("/day-report/:chat_id", h.dayReport)
 	in.POST("/events/:chat_id/start", h.markEventStarted)
+	in.GET("/own-messages/:chat_id", h.botMessages)
+	in.POST("/snooze/:chat_id", h.snooze)
+	in.POST("/once/:chat_id", h.setOnce)
 	h.agentRoutes(in)
 
 	ingest := r.Group("/ingest/v1")
@@ -423,6 +429,63 @@ func (h *Handler) phoneAppStatus(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, st)
+}
+
+func (h *Handler) botMessages(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	list, err := h.svc.BotMessages(c.Request.Context(), chatID)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, list)
+}
+
+func (h *Handler) snooze(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	var in models.SnoozeRequest
+	if err := c.ShouldBindJSON(&in); err != nil {
+		errResp(c, http.StatusBadRequest, "bad_json", err.Error())
+		return
+	}
+	snooze, err := h.svc.Snooze(c.Request.Context(), chatID, in)
+	if err != nil {
+		if errors.Is(err, models.ErrInvalid) {
+			errResp(c, http.StatusBadRequest, "bad_snooze", err.Error())
+			return
+		}
+		h.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, snooze)
+}
+
+func (h *Handler) setOnce(c *gin.Context) {
+	chatID, ok := chatIDParam(c)
+	if !ok {
+		return
+	}
+	var in models.OnceRequest
+	if err := c.ShouldBindJSON(&in); err != nil {
+		errResp(c, http.StatusBadRequest, "bad_json", err.Error())
+		return
+	}
+	times, err := h.svc.SetOnce(c.Request.Context(), chatID, in)
+	if err != nil {
+		if errors.Is(err, models.ErrInvalid) {
+			errResp(c, http.StatusBadRequest, "bad_once", err.Error())
+			return
+		}
+		h.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, times)
 }
 
 func dateQuery(c *gin.Context) (string, bool) {

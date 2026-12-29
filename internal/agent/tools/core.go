@@ -20,18 +20,27 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock, heard ...str
 	s := NewStatic()
 
 	s.Add("get_profile",
-		"Настройки бота для пользователя: таймзона, время утреннего плана, вечернего итога и отчёта о дне, тихие часы, бюджет свободных пингов, тон, персона, пауза проактивных сообщений.",
+		"Настройки бота и все сообщения, которые он пишет сам: когда уходит каждый вид, выключен ли и чем его выключить или отложить. Бери отсюда на «когда ты пишешь», «не пиши…», «как отключить».",
 		nil,
 		func(ctx context.Context, _ json.RawMessage) (string, error) {
 			p, err := core.Profile(ctx, chatID)
 			if err != nil {
 				return "", err
 			}
-			return MustJSON(ProfileView(p)), nil
+			messages, err := core.BotMessages(ctx, chatID)
+			if err != nil {
+				return "", err
+			}
+			view := ProfileView(p)
+			if neverSent(messages, "evening_review") {
+				delete(view, "evening_review")
+			}
+			view["own_messages"] = ownMessagesView(messages, profileLocation(p))
+			return MustJSON(view), nil
 		})
 
 	s.Add("update_profile",
-		"Изменить настройки бота. Передавай только то, что меняется: тихие часы «с 23 до 7» — quiet_start и quiet_end, часовой пояс не трогай. Время — HH:MM, «нет» убирает тихие часы, отчёт по своему времени или паузу. Пауза: pause_until=YYYY-MM-DD (или «завтра») — до какого дня включительно бот молчит сам; до утра или на несколько часов — mute_nudges.",
+		"Изменить настройки бота. Передавай только то, что меняется: тихие часы «с 23 до 7» — quiet_start и quiet_end, часовой пояс не трогай. Время — HH:MM, «нет» убирает тихие часы, отчёт по своему времени или паузу. turn_off — навсегда: только когда такие сообщения ему больше не нужны совсем, и все такие виды одним списком. Просьба не писать сегодня или до какого-то часа — это mute_nudges, а не turn_off. Пауза на несколько дней: pause_until=YYYY-MM-DD (или «завтра») — по этот день включительно. Время утреннего плана, вечернего итога и отчёта меняется насовсем; нужно только на один день — добавь only_on.",
 		obj(map[string]any{
 			"timezone":               prop("string", "IANA-таймзона Area/City; только когда Павел сказал, что сменил часовой пояс"),
 			"morning_plan":           prop("string", "время утреннего плана HH:MM"),
@@ -44,13 +53,24 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock, heard ...str
 			"default_tone":           enumProp([]string{"gentle", "neutral", "energetic", "strict", "humorous"}, "тон сообщений"),
 			"persona":                prop("string", "как боту себя вести; «нет» — убрать"),
 			"pause_until":            prop("string", "YYYY-MM-DD или «нет» — снять паузу"),
-			"turn_off":               listOf(enumProp(messageKinds, ""), "какие сообщения бот больше не пишет сам, когда Павел просит их не присылать: "+messageKindsAbout),
+			"turn_off":               listOf(enumProp(messageKinds, ""), "какие виды больше не присылать никогда, списком сразу все нужные: "+messageKindsAbout),
 			"turn_on":                listOf(enumProp(messageKinds, ""), "какие сообщения снова присылать"),
+			"only_on":                prop("string", "YYYY-MM-DD или «завтра»: morning_plan, evening_review, day_report только на этот день, «нет» в них — вернуть обычное время; без only_on — насовсем"),
 		}),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			current, err := core.Profile(ctx, chatID)
 			if err != nil {
 				return "", err
+			}
+			if once, ok, err := OnceRequest(args, now().In(profileLocation(current))); err != nil || ok {
+				if err != nil {
+					return "", err
+				}
+				saved, err := core.SetOnce(ctx, chatID, once)
+				if err != nil {
+					return "", err
+				}
+				return MustJSON(onceView(saved, current)), nil
 			}
 			patch, err := ProfilePatch(args, current, now())
 			if err != nil {
@@ -207,10 +227,7 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock, heard ...str
 			if err != nil {
 				return "", err
 			}
-			loc, err := time.LoadLocation(p.Timezone)
-			if err != nil {
-				loc = time.Local
-			}
+			loc := profileLocation(p)
 			in, err := EventReport(args, now().In(loc))
 			if err != nil {
 				return "", err
@@ -231,30 +248,43 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock, heard ...str
 		})
 
 	s.Add("mute_nudges",
-		"Не напоминать о работе какое-то время: пользователь сказал, что отдыхает, занят, или прямо просит не писать. Ответ «не сейчас» на одно напоминание сюда не относится. В это время бот сам не пишет ничего, кроме ответов на его сообщения. Без аргументов — на 2 часа. off=true — снова напоминать.",
+		"Тишина на время: он отдыхает, занят или просит не писать сегодня или до какого-то часа. До этого времени сам не пишешь ничего — ни напоминаний о делах, ни вопросов о начале, ни про телефон и простой, — кроме того, о чём он сам просил напомнить. На весь сегодняшний день — until=23:59. С event — отложить только напоминания и вопрос о начале про одно дело со временем, в пределах сегодня. Без аргументов — на 2 часа. off=true — снова писать.",
 		obj(map[string]any{
 			"minutes": prop("integer", "на сколько минут"),
 			"until":   prop("string", "до какого времени, HH:MM"),
-			"off":     prop("boolean", "true — снова напоминать"),
+			"off":     prop("boolean", "true — снова писать"),
+			"event":   prop("string", "дело из «Сегодня», если отложить только про него"),
 		}),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			p, err := core.Profile(ctx, chatID)
 			if err != nil {
 				return "", err
 			}
-			loc, err := time.LoadLocation(p.Timezone)
-			if err != nil {
-				loc = time.Local
-			}
+			loc := profileLocation(p)
 			until, err := MuteUntil(args, now().In(loc))
 			if err != nil {
 				return "", err
 			}
+			var about struct {
+				Event string `json:"event"`
+			}
+			if len(args) > 0 {
+				if err := decodeArgs(args, &about); err != nil {
+					return "", err
+				}
+			}
+			if event := strings.TrimSpace(about.Event); event != "" && until != nil {
+				snooze, err := core.Snooze(ctx, chatID, models.SnoozeRequest{Event: event, Until: *until})
+				if err != nil {
+					return "", err
+				}
+				return MustJSON(map[string]any{"status": "про «" + snooze.Title + "» напомню не раньше " + snooze.Until.In(loc).Format("15:04") + "; остальные сообщения идут как обычно"}), nil
+			}
 			var value any
-			status := "напоминания о работе снова включены"
+			status := "снова пишу сам"
 			if until != nil {
 				value = until.Format(time.RFC3339)
-				status = "напоминания о работе отключены до " + until.Format("15:04")
+				status = "до " + until.Format("15:04") + " сам ничего не пишу — ни напоминаний, ни вопросов о начале, ни про телефон и простой; придёт только то, о чём он сам просил напомнить. Настройки не менялись"
 			}
 			if _, err := core.UpdateProfile(ctx, chatID, map[string]any{"muted_until": value}); err != nil {
 				return "", err
@@ -374,7 +404,7 @@ func tellSent(out map[string]any, sent logic.SentDayReport) {
 	out["only_in_sent"], out["only_now"] = sent.Gone, sent.Added
 }
 
-const lastingSetting = "постоянная настройка: действует каждый день, пока её не поменяют. Только на один день её не задать — вернуть прежнее значение придётся отдельно"
+const lastingSetting = "постоянная настройка: действует каждый день, пока её не поменяют"
 
 func noteSettingChanges(out, before, after map[string]any, temporary ...string) {
 	keys := slices.Sorted(maps.Keys(before))

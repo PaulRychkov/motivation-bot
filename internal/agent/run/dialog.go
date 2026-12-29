@@ -150,18 +150,21 @@ func (s *Service) dialogSources(chatID int64, at hours, heard ...string) []tools
 	}
 	var resolve tools.TaskRef
 	if s.TasksBase != "" {
-		var spoken []tools.TaskOption
+		var options []tools.TaskOption
 		if len(heard) > 0 {
-			spoken = append(spoken, tools.Heard(heard...))
+			options = append(options, tools.Heard(heard...))
 		}
-		sources = append(sources, tools.NewTasksTools(s.TasksBase, at.today, spoken...), tools.NewWellness(s.TasksBase, at.now, at.today).WithBand(s.Core, chatID).Tools())
+		if s.PomodoroBase != "" {
+			options = append(options, tools.Pomodoros(s.PomodoroBase))
+		}
+		sources = append(sources, tools.NewTasksTools(s.TasksBase, at.today, options...), tools.NewWellness(s.TasksBase, at.now, at.today).WithBand(s.Core, chatID).Tools())
 		resolve = tools.TaskResolver(s.TasksBase, at.today)
 	}
 	if s.Knowledge != nil {
 		sources = append(sources, s.Knowledge.Tools(s.Research))
 	}
 	if s.PomodoroBase != "" {
-		sources = append(sources, tools.NewPomodoroTools(s.PomodoroBase, resolve, at.today))
+		sources = append(sources, tools.NewPomodoroTools(s.PomodoroBase, resolve, at.today, heard...))
 	}
 	if s.Cfg.StudyURL != "" {
 		sources = append(sources, tools.NewStudyTools(s.Cfg.StudyURL, s.Cfg.StudyToken, at.today))

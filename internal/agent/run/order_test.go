@@ -46,10 +46,10 @@ func TestAnAnswerThatDoesNotDoTheTaskIsNeverSent(t *testing.T) {
 	tell(t, svc, "запомни: я не пью кофе")
 	settle(t, svc)
 	order := core.orders[0]
-	if len(core.sent) != 1 || strings.Contains(core.sent[0].Text, promised) || order.Status != models.OrderAnswered || len(llm.asked) != 5 {
+	if len(core.sent) != 1 || strings.Contains(core.sent[0].Text, promised) || order.Status != models.OrderAnswered || len(llm.asked) != 4 {
 		t.Fatalf("sent %+v, asked %d, order %+v", core.sent, len(llm.asked), order)
 	}
-	if text := core.sent[0].Text; text != "Довести это до конца не получилось. Заметка не сохранена инструментом." || !core.sent[0].Permit.Covers(text) {
+	if text := core.sent[0].Text; text != "Не вышло: заметка не сохранена инструментом." || !core.sent[0].Permit.Covers(text) {
 		t.Errorf("sent %q", text)
 	}
 }
@@ -60,7 +60,7 @@ func TestWhatWasDoneIsNamedWhenTheRestIsNot(t *testing.T) {
 	llm.judge = func(string) string { return undone("напоминание не создано") }
 	tell(t, svc, "запомни: я не пью кофе, и напомни завтра про чай")
 	settle(t, svc)
-	if len(core.sent) != 1 || core.sent[0].Text != "Довести это до конца не получилось. Напоминание не создано. Сделано: запомнил." {
+	if len(core.sent) != 1 || core.sent[0].Text != "Не вышло: напоминание не создано.\n\nСделано: запомнил." {
 		t.Fatalf("sent %+v", core.sent)
 	}
 }

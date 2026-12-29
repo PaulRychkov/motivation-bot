@@ -1,7 +1,6 @@
 package gate
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +10,7 @@ import (
 
 const (
 	fromNowhere = "none"
+	byWords     = "words"
 
 	undoneReason   = "Не сделано: %s"
 	unaskedReason  = "Сделано не то, о чём он просил: %s"
@@ -22,6 +22,7 @@ var errNothingWeighed = errors.New("в проверке нет ни одной �
 
 type wish struct {
 	What string `json:"what"`
+	By   string `json:"by"`
 	Done *bool  `json:"done"`
 	Why  string `json:"why"`
 }
@@ -52,6 +53,7 @@ type Weighed struct {
 	Baseless []string
 	Extra    []string
 	missing  []string
+	idle     bool
 	doubtful []string
 }
 
@@ -75,7 +77,10 @@ func (v verdict) weighed() Weighed {
 	for _, w := range v.Asks {
 		if denied(w.Done) {
 			out.Undone = append(out.Undone, fmt.Sprintf(undoneReason, explained(w.What, w.Why)))
-			out.missing = append(out.missing, cmp.Or(strings.TrimSpace(w.Why), strings.TrimSpace(w.What)))
+			if what := strings.TrimRight(strings.TrimSpace(w.What), ".;"); what != "" {
+				out.missing = append(out.missing, what)
+			}
+			out.idle = out.idle || w.By != byWords
 		}
 	}
 	for _, c := range v.Changes {

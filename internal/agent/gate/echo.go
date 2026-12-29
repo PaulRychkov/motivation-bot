@@ -10,7 +10,7 @@ const (
 	wordLeast   = 4
 	echoLeast   = 6
 	echoShare   = 0.6
-	echoNoted   = "\n## Замечено программой\nЧерновик почти дословно повторяет твой прежний ответ: «%s»\n"
+	echoNoted   = "Черновик почти дословно повторяет твой прежний ответ: «%s»"
 )
 
 var wordRe = regexp.MustCompile(`\p{L}+|\d+(?:[.,]\d+)?`)

@@ -18,7 +18,6 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/agent/tools"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/transcript"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
-	"github.com/PaulRychkov/motivation-bot/internal/texts"
 )
 
 const (
@@ -37,8 +36,9 @@ const (
 	questionDraft   = "(вопрос кнопками) "
 	doneWord        = "готово"
 
-	cutShortText = "Довести это до конца не получилось. %s"
-	doneList     = " Сделано: %s."
+	notDoneText  = "Не вышло: %s."
+	doneList     = "Сделано: %s."
+	nothingReady = "Верного ответа на это у меня пока нет: ни один вариант не прошёл проверку по твоим данным."
 )
 
 var showing = map[string]bool{tools.ChoiceTool: true, "show_dishes": true, "show_workout_form": true}
@@ -50,8 +50,7 @@ type turn struct {
 	model   string
 	reply   reply
 	shown   bool
-	spare   string
-	missing []string
+	best    *gate.Ruling
 }
 
 func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
@@ -262,7 +261,9 @@ func (t *turn) rule(ctx context.Context, draft string) (react.Ruling, error) {
 		t.reply.text, t.reply.permit = ruling.Text, ruling.Permit
 		return react.Ruling{Pass: true, Text: ruling.Text}, nil
 	}
-	t.spare, t.missing = ruling.Spare, ruling.Missing
+	if t.best == nil || t.best.Spare == "" || (ruling.Spare != "" && len(ruling.Missing) <= len(t.best.Missing)) {
+		t.best = &ruling
+	}
 	if text != "" && !slices.Contains(t.attempt.order.Rejected, text) {
 		t.attempt.order.Rejected = append(t.attempt.order.Rejected, clipped(text, draftKept))
 	}
@@ -274,17 +275,22 @@ func saysDone(text string) bool {
 }
 
 func (t *turn) cutShort() reply {
-	if t.spare != "" {
-		passed := gate.Pass(t.attempt.order, t.spare, heldNeed)
-		return reply{text: passed.Text, permit: passed.Permit, waiting: t.reply.waiting}
+	best := gate.Ruling{}
+	if t.best != nil {
+		best = *t.best
 	}
-	why := strings.Join(t.missing, "; ")
-	if why == "" {
-		why = timeRanOut
+	parts := []string{best.Spare}
+	if len(best.Missing) > 0 {
+		parts = append(parts, fmt.Sprintf(notDoneText, strings.Join(best.Missing, "; ")))
 	}
-	text := fmt.Sprintf(cutShortText, texts.Capitalize(strings.TrimRight(why, ". "))+".")
-	if done := changes(t.attempt.order.Calls); len(done) > 0 {
-		text += fmt.Sprintf(doneList, strings.Join(done, ", "))
+	if best.Spare == "" {
+		if done := changes(t.attempt.order.Calls); len(done) > 0 {
+			parts = append(parts, fmt.Sprintf(doneList, strings.Join(done, ", ")))
+		}
+	}
+	text := strings.TrimSpace(strings.Join(parts, "\n\n"))
+	if text == "" {
+		text = nothingReady
 	}
 	passed := gate.Pass(t.attempt.order, text, heldNeed)
 	return reply{text: passed.Text, permit: passed.Permit, waiting: t.reply.waiting}

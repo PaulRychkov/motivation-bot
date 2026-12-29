@@ -24,6 +24,8 @@ const (
 	nothingDone = "Инструменты не вызывались.\n"
 	failedMark  = " — НЕ ВЫПОЛНЕНО"
 	hiddenCalls = "(ещё вызовов раньше: %d)\n"
+
+	noticedTitle = "\n## Замечено программой\n"
 )
 
 type Keeper struct {
@@ -58,9 +60,6 @@ func (k *Keeper) Rule(ctx context.Context, calls []models.ToolCall, draft string
 	if draft == "" {
 		return Ruling{Reasons: []string{emptyReply}}, nil
 	}
-	if invented := inventedScore(draft, k.matter(calls, ""), strings.Join(k.Order.Said, "\n")); invented != "" {
-		return Ruling{Reasons: []string{invented}}, nil
-	}
 	got, err := Weigh(ctx, k.Ask, k.Model, k.Prompt, k.matter(calls, draft))
 	if err != nil {
 		return Ruling{}, fmt.Errorf("проверка ответа: %w", err)
@@ -73,17 +72,14 @@ func (k *Keeper) ruled(draft string, got Weighed) Ruling {
 	if len(reasons) == 0 {
 		return Pass(k.Order, draft, fulfilled)
 	}
-	if len(got.Undone)+len(got.Unasked) > 0 {
-		return Ruling{Reasons: reasons, Missing: got.missing}
-	}
 	spare, whole, cut := without(draft, append(got.Extra, got.doubtful...))
-	switch {
-	case !cut:
-		return Ruling{Reasons: reasons}
-	case whole && len(got.Baseless) == 0:
+	if cut && whole && len(got.Undone)+len(got.Unasked)+len(got.Baseless) == 0 {
 		return Pass(k.Order, spare, fulfilled)
 	}
-	return Ruling{Reasons: reasons, Spare: spare}
+	if got.idle || len(got.Unasked) > 0 {
+		spare = ""
+	}
+	return Ruling{Reasons: reasons, Spare: spare, Missing: got.missing}
 }
 
 func (k *Keeper) matter(calls []models.ToolCall, draft string) string {
@@ -100,11 +96,22 @@ func (k *Keeper) matter(calls []models.ToolCall, draft string) string {
 	}
 	b.WriteString(strings.TrimSpace(strings.Join(said, "\n")) + "\n")
 	b.WriteString("\n## Что сделали инструменты после этих слов\n" + callsText(calls, shownInAll, outputShown))
-	if said := echoOf(draft, k.Replied); said != "" {
-		fmt.Fprintf(&b, echoNoted, clip(said, quoteShown))
+	if seen := k.noticed(draft, b.String()); len(seen) > 0 {
+		b.WriteString(noticedTitle + "- " + strings.Join(seen, "\n- ") + "\n")
 	}
 	b.WriteString("\n## Черновик ответа\n" + draft + "\n")
 	return b.String()
+}
+
+func (k *Keeper) noticed(draft, evidence string) []string {
+	var out []string
+	if said := echoOf(draft, k.Replied); said != "" {
+		out = append(out, fmt.Sprintf(echoNoted, clip(said, quoteShown)))
+	}
+	if score := unknownScore(draft, evidence); score != "" {
+		out = append(out, fmt.Sprintf(scoreNoted, score))
+	}
+	return out
 }
 
 func callsText(calls []models.ToolCall, inAll, each int) string {

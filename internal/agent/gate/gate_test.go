@@ -61,6 +61,7 @@ func TestAReplyIsHeldForEveryUnconfirmedPart(t *testing.T) {
 		"a claim from nowhere":  {`{"claims":[{"says":"Завтра зал","from":"none","ok":true}]}`, []string{"Неверно или без основания: «Завтра зал»"}, "Перенёс сборы на 07:02. Норма глубокого сна два часа. Выпей воды."},
 		"extra and an untruth":  {`{"claims":[{"says":"«Завтра зал»","from":"data","ok":false}],"extra":["Выпей воды."]}`, []string{"Неверно или без основания: «Завтра зал»", "Он об этом не спрашивал, убери: «Выпей воды.»"}, "Перенёс сборы на 07:02. Норма глубокого сна два часа."},
 		"undone and an untruth": {`{"asks":[{"what":"сборы","done":false}],"claims":[{"says":"Завтра зал","from":"data","ok":false}]}`, []string{"Не сделано: сборы", "Неверно или без основания: «Завтра зал»"}, ""},
+		"an unanswered part":    {`{"asks":[{"what":"балл за сон","by":"words","done":false}],"claims":[{"says":"Завтра зал","from":"data","ok":false}]}`, []string{"Не сделано: балл за сон", "Неверно или без основания: «Завтра зал»"}, "Перенёс сборы на 07:02. Норма глубокого сна два часа. Выпей воды."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, err := keeper(&oracle{answers: []string{c.answer}}, "перенеси сборы").Rule(context.Background(), nil, draft)

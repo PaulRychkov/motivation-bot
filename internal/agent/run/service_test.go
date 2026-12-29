@@ -48,8 +48,8 @@ type script struct {
 
 const approved = `{"asks":[{"what":"просьба","done":true}]}`
 
-func undone(why string) string {
-	return fmt.Sprintf(`{"asks":[{"what":"просьба","done":false,"why":%q}]}`, why)
+func undone(what string) string {
+	return fmt.Sprintf(`{"asks":[{"what":%q,"by":"call","done":false}]}`, what)
 }
 
 var sheetRow = regexp.MustCompile(`(?m)^\d+\. `)

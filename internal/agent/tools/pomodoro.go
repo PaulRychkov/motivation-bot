@@ -39,7 +39,7 @@ func TaskResolver(base string, now Clock) TaskRef {
 
 // NewPomodoroTools is the pomodoro timer as the dialog sees it: state, start/pause/stop, the day plan, settings,
 // sessions and presets, on top of the REST API of the pomodoro app.
-func NewPomodoroTools(base string, tasks TaskRef, now Clock) *Static {
+func NewPomodoroTools(base string, tasks TaskRef, now Clock, heard ...string) *Static {
 	p := &pomodoroAPI{c: newRestClient("pomodoro", base), tasks: tasks, now: now}
 	s := NewStatic()
 
@@ -50,21 +50,32 @@ func NewPomodoroTools(base string, tasks TaskRef, now Clock) *Static {
 			return p.state(ctx, http.MethodGet, "/api/v1/rpc/state", nil)
 		})
 
+	start := map[string]any{
+		"task":  prop("string", "название задачи или её id"),
+		"label": prop("string", "свободная метка, если это не задача"),
+		"slot":  prop("integer", "номер слота плана (с 1, как в плане)"),
+	}
+	var consent []string
+	if len(heard) > 0 {
+		start["asked"] = prop("string", "его слова, которыми он просит запустить или соглашается на твоё предложение, дословно")
+		consent = []string{"asked"}
+	}
+
 	s.Add("pomodoro_start",
-		"Запустить помидор. Без аргументов — следующий слот плана дня. task — на конкретную задачу (название или id), label — на дело вне задач («почта»), slot — конкретный слот плана по номеру.",
-		obj(map[string]any{
-			"task":  prop("string", "название задачи или её id"),
-			"label": prop("string", "свободная метка, если это не задача"),
-			"slot":  prop("integer", "номер слота плана (с 1, как в плане)"),
-		}),
+		"Запустить помидор — только когда он сам просит или соглашается на твоё предложение. Рассказ о том, что не получается или не хочется, — не просьба: сначала предложи и дождись согласия. Без task, label и slot — следующий слот плана дня. task — на задачу (название или id), label — на дело вне задач («почта»), slot — слот плана по номеру.",
+		obj(start, consent...),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			var in struct {
 				Task  string `json:"task"`
 				Label string `json:"label"`
 				Slot  *int   `json:"slot"`
+				Asked string `json:"asked"`
 			}
 			if err := decodeArgs(args, &in); err != nil {
 				return "", err
+			}
+			if len(heard) > 0 && !quoted(in.Asked, heard) {
+				return "", fmt.Errorf("помидор не запущен: в его сообщениях нет слов «%s». Запускай только по его просьбе или согласию: если их нет, предложи и спроси", in.Asked)
 			}
 			if in.Slot != nil {
 				if *in.Slot < 1 {
@@ -904,4 +915,11 @@ func truncateText(s string, n int) string {
 		return s
 	}
 	return string(r[:n]) + "…(обрезано)"
+}
+
+func quoted(quote string, heard []string) bool {
+	wanted := strings.Join(wordsOf(quote), " ")
+	return wanted != "" && slices.ContainsFunc(heard, func(said string) bool {
+		return strings.Contains(" "+strings.Join(wordsOf(said), " ")+" ", " "+wanted+" ")
+	})
 }

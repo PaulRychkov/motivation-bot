@@ -161,7 +161,7 @@ func (s *Service) dialogSources(chatID int64, at hours, heard ...string) []tools
 		sources = append(sources, s.Knowledge.Tools(s.Research))
 	}
 	if s.PomodoroBase != "" {
-		sources = append(sources, tools.NewPomodoroTools(s.PomodoroBase, resolve, at.today))
+		sources = append(sources, tools.NewPomodoroTools(s.PomodoroBase, resolve, at.today, heard...))
 	}
 	if s.Cfg.StudyURL != "" {
 		sources = append(sources, tools.NewStudyTools(s.Cfg.StudyURL, s.Cfg.StudyToken, at.today))

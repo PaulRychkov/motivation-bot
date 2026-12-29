@@ -162,7 +162,7 @@ var toolLabels = map[string]map[string]string{
 	"save_goal":                {"note": "Запись в ход цели", "start": "С чего начинаем"},
 	"nutrition_overview":       {"days": "Сколько дней"},
 	"meals_of_day":             {"date": "День"},
-	"pomodoro_start":           {"slot": "Слот плана"},
+	"pomodoro_start":           {"slot": "Слот плана", "asked": "Его слова"},
 	"tasks_topics":             {"name": "Новое название"},
 	"pomodoro_presets":         {"name": "Имя пресета"},
 	"get_journal":              {"date": "День"},

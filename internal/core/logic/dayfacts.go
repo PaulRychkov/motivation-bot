@@ -2,6 +2,7 @@ package logic
 
 import (
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -21,6 +22,7 @@ type DataStatusInput struct {
 	Phone          *PhoneAppState
 	PhoneSilent    time.Duration
 	Health         []HealthSession
+	Nights         []HealthSession
 	LaptopKnown    bool
 	LaptopTracking bool
 	LaptopUntil    *time.Time
@@ -104,7 +106,31 @@ func DataStatus(in DataStatusInput) []string {
 	default:
 		out = append(out, "сон: данные с браслета есть, по "+clockText(night.End, in.Now, in.Location))
 	}
+	if usual := usualNight(in.Nights, in.Date, in.Location); usual != "" {
+		out = append(out, usual)
+	}
 	return append(out, trainingsKnown(in), bandPath)
+}
+
+func usualNight(sleeps []HealthSession, date string, loc *time.Location) string {
+	day, err := time.ParseInLocation("2006-01-02", date, loc)
+	if err != nil {
+		return ""
+	}
+	var beds, wakes []time.Duration
+	for night := day.Add(-NightsForUsual); !night.After(day); night = night.AddDate(0, 0, 1) {
+		if s := NightSleep(sleeps, night.Format("2006-01-02"), loc); s != nil {
+			beds, wakes = append(beds, s.Start.Sub(night)), append(wakes, s.End.Sub(night))
+		}
+	}
+	if len(beds) < fewestNights {
+		return ""
+	}
+	clock := func(all []time.Duration) string {
+		slices.Sort(all)
+		return day.Add(all[len(all)/2]).Format("15:04")
+	}
+	return fmt.Sprintf("обычно засыпает около %s, встаёт около %s (середина за %d последних ночей)", clock(beds), clock(wakes), len(beds))
 }
 
 func trainingsKnown(in DataStatusInput) string {

@@ -232,6 +232,21 @@ func TestDayFactsAndDataStatus(t *testing.T) {
 	}
 }
 
+func TestTheUsualNightIsKnownFromTheLastOnes(t *testing.T) {
+	in := DataStatusInput{Date: "2026-12-11", Now: evAt(12, 0), Location: eventLoc}
+	for day := -4; day <= 0; day++ {
+		in.Nights = append(in.Nights, HealthSession{Kind: PhoneSleep, Start: evAt(24*day+2, 10-day), End: evAt(24*day+10, 20-day)})
+	}
+	const usual = "обычно засыпает около 02:12, встаёт около 10:22 (середина за 5 последних ночей)"
+	if got := strings.Join(DataStatus(in), "\n"); !strings.Contains(got, usual) {
+		t.Errorf("status must hold %q:\n%s", usual, got)
+	}
+	in.Nights = in.Nights[:4]
+	if got := strings.Join(DataStatus(in), "\n"); strings.Contains(got, "обычно") {
+		t.Errorf("four nights are too few to call them usual:\n%s", got)
+	}
+}
+
 func TestMissedEventsCountOnlyWithEvidence(t *testing.T) {
 	events := gymDay()[:3]
 	for i := range events {

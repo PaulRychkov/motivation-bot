@@ -53,9 +53,13 @@ func (a *App) daySnapshot(ctx context.Context, p models.ChatProfile, loc *time.L
 		a.Log.Warn("сон и тренировки недоступны для снимка дня", zap.Error(err))
 	}
 	snap.Facts = append(logic.DayFacts(day, health, localDate, loc), logic.ToldFacts(a.toldWorkouts(ctx, localDate))...)
+	nights, err := a.healthSessions(ctx, p.ChatID, day.Day.Add(-logic.NightsForUsual-logic.HealthLookback), now.UTC())
+	if err != nil {
+		a.Log.Warn("прошлые ночи недоступны для снимка дня", zap.Error(err))
+	}
 	status := logic.DataStatusInput{
 		Date: localDate, Now: now, Location: loc,
-		Phone: a.phoneAppState(ctx, p.ChatID), PhoneSilent: a.phoneAppSilent(), Health: health,
+		Phone: a.phoneAppState(ctx, p.ChatID), PhoneSilent: a.phoneAppSilent(), Health: health, Nights: nights,
 		BandLastSeen:   a.lastDeviceEvent(ctx, p.ChatID, []string{logic.PhoneSleep, logic.PhoneWorkout}),
 		BandKnownUntil: a.bandKnownUntil(ctx, p.ChatID),
 	}

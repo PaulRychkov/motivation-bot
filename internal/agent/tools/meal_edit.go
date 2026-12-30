@@ -271,7 +271,7 @@ func (s Scope) changedRows(lines []models.MealLine, in mealEdit) ([]foodRow, err
 			if err := row.change(l, c); err != nil {
 				return nil, err
 			}
-			row.told.Partial = !onlyMeasure(c.Amount) && s.saidWeight(row.told)
+			row.told.Partial = !onlyMeasure(c.Amount) && row.told.Weight() > 0
 			row.told.Phrase = s.phraseWith(row.told)
 		case in.Direction != "":
 			row.review(l, "")

@@ -136,7 +136,7 @@ func (s Scope) newRow(a foodArgs) (foodRow, error) {
 	row.exact = s.named(a)
 	row.told.Named = nutrientsOf(row.exact)
 	only := onlyMeasure(row.item.Amount)
-	row.told.Partial = !only && s.saidWeight(row.told)
+	row.told.Partial = !only && row.told.Weight() > 0
 	row.told.Phrase = s.phraseWith(row.told)
 	var err error
 	if row.recipe, err = a.composition(); err != nil {
@@ -151,11 +151,6 @@ func (s Scope) newRow(a foodArgs) (foodRow, error) {
 func onlyMeasure(amount string) bool {
 	tables, err := portion.DefaultTables()
 	return err != nil || tables.OnlyMeasure(amount)
-}
-
-func (s Scope) saidWeight(told appraise.Told) bool {
-	figure := cmp.Or(told.Grams, told.ML)
-	return figure > 0 && s.heard(figure)
 }
 
 func (s Scope) phraseWith(told appraise.Told) string {

@@ -60,3 +60,18 @@ func TestLessFoodIsNeverWrittenAsMoreCalories(t *testing.T) {
 		}
 	}
 }
+
+func TestAPackEatenWithoutItsBrothIsLeftToBeWeighedAgain(t *testing.T) {
+	for _, c := range []struct {
+		amount  string
+		partial bool
+	}{{"всю пачку, бульон не допил", true}, {"140 г", false}} {
+		row, err := Scope{Asked: c.amount}.newRow(foodArgs{Name: "лапша", Amount: c.amount, Grams: 140, From: "этикетка на фото"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row.told.Partial != c.partial || row.told.Weight() != 140 {
+			t.Errorf("%s: partial=%t weight=%.0f", c.amount, row.told.Partial, row.told.Weight())
+		}
+	}
+}

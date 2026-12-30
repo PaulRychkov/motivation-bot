@@ -20,7 +20,6 @@ type call struct {
 	Body                map[string]any
 }
 
-// fakeService records the requests and answers each "METHOD /path" with a canned JSON body.
 type fakeService struct {
 	mu      sync.Mutex
 	calls   []call
@@ -91,7 +90,7 @@ func TestRestBase(t *testing.T) {
 }
 
 func TestParseDay(t *testing.T) {
-	now := time.Date(2026, 12, 11, 15, 0, 0, 0, time.UTC) // пятница
+	now := time.Date(2026, 12, 11, 15, 0, 0, 0, time.UTC)
 	tests := map[string]string{
 		"": "2026-12-11", "сегодня": "2026-12-11", "Завтра": "2026-12-12", "послезавтра": "2026-12-13",
 		"вчера": "2026-12-10", "2026-12-20": "2026-12-20", "20.12.2026": "2026-12-20", "3.1": "2027-01-03",
@@ -259,8 +258,6 @@ func TestCombinedDropsDuplicateNames(t *testing.T) {
 	}
 }
 
-// TestToolSchemasAreSimple keeps the toolset small and its schemas plain: one JSON type per property (some
-// providers reject type lists), required fields that exist, and descriptions a model can act on.
 func TestToolSchemasAreSimple(t *testing.T) {
 	seen := map[string]bool{}
 	total := 0

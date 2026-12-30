@@ -14,7 +14,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// taskInputKeys are the fields of a task rule in the tasks REST API (PUT /api/v1/tasks/{id} replaces all of them).
 var taskInputKeys = []string{
 	"title", "description", "topic_id", "source", "external_id", "recurrence_kind", "recurrence_params",
 	"start_date", "due", "start_time_minutes", "estimated_duration_minutes", "effort_minutes", "all_day",
@@ -24,11 +23,8 @@ var taskInputKeys = []string{
 
 var repeatKinds = []string{"once", "daily", "weekdays", "weekends", "days_of_week", "every_n_days", "every_n_weeks", "monthly"}
 
-// Clock gives the tools the user's local date, so "today" and "tomorrow" mean the user's days.
 type Clock func() time.Time
 
-// NewTasksTools is the task planner as the dialog sees it: a few tools with plain arguments (a task by its title,
-// times as HH:MM, dates as YYYY-MM-DD or "сегодня"/"завтра") on top of the tasks REST API.
 func NewTasksTools(base string, now Clock, options ...TaskOption) *Static {
 	t := &tasksAPI{c: newRestClient("tasks", base), now: now}
 	for _, option := range options {
@@ -318,12 +314,10 @@ func (t *tasksAPI) today() time.Time {
 	return t.now()
 }
 
-// date turns the model's day into YYYY-MM-DD: empty is today, and the usual Russian and English words are understood.
 func (t *tasksAPI) date(s string) (string, error) {
 	return ParseDay(s, t.today())
 }
 
-// ParseDay reads a day as YYYY-MM-DD, DD.MM(.YYYY) or a word (сегодня, завтра, послезавтра, вчера) relative to now.
 func ParseDay(s string, now time.Time) (string, error) {
 	v := strings.ToLower(strings.TrimSpace(s))
 	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
@@ -370,7 +364,6 @@ var weekdayStems = []struct {
 	{"friday", time.Friday}, {"saturday", time.Saturday}, {"sunday", time.Sunday},
 }
 
-// weekdayWord reads "в пятницу", "среда", "в следующий вторник" as a weekday.
 func weekdayWord(v string) (time.Weekday, bool) {
 	v = strings.TrimPrefix(strings.TrimPrefix(v, "во "), "в ")
 	v = strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(v, "следующий "), "следующую "), "следующее ")
@@ -382,7 +375,6 @@ func weekdayWord(v string) (time.Weekday, bool) {
 	return 0, false
 }
 
-// ParseClock reads HH:MM (also H, H.MM, HHMM) into minutes from midnight.
 var spacedClock = regexp.MustCompile(`^(\d{1,2})\s*[\s:-]\s*(\d{2})$`)
 
 func ParseClock(s string) (int, error) {
@@ -423,7 +415,6 @@ func isNone(s string) bool {
 	return false
 }
 
-// input builds the full task body for POST (current == nil) or PUT (current is the task as stored).
 func (t *tasksAPI) input(ctx context.Context, in taskArgs, current map[string]any) (map[string]any, error) {
 	body := map[string]any{}
 	creating := current == nil
@@ -847,7 +838,6 @@ func (t *tasksAPI) occurrences(ctx context.Context, date, taskID string) ([]occu
 	return withoutReplaced(list), nil
 }
 
-// resolve finds a task by id or by title: an exact title first, then a unique part of a title, active tasks first.
 func (t *tasksAPI) resolve(ctx context.Context, ref string) (rule, error) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {

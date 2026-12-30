@@ -290,7 +290,6 @@ func TestNoButtonFreesThePlannedWindow(t *testing.T) {
 func TestTypedYesAnswersTheQuestion(t *testing.T) {
 	f := newGymFixture(t)
 	f.tick(400)
-	// The text path compares with the real clock: pretend the question went out two minutes ago.
 	f.a.DB.Model(&models.BotQuestion{}).Where("1 = 1").Update("asked_at", time.Now().UTC().Add(-2*time.Minute))
 	text := "да, уже"
 	if _, err := f.a.AppendDialogMessage(context.Background(), testChatID, models.DialogAppend{Role: models.RoleUser, Content: &text}); err != nil {
@@ -323,7 +322,7 @@ func TestGymCountsAsUsefulActivityForStallNudges(t *testing.T) {
 	}
 	occs := []map[string]any{{"task_id": "t1"}, {"task_id": "prep"}, {"task_id": "gym"}, {"task_id": "work"}}
 	f.p.MorningPlanMin = 360
-	minute := 540 // 09:00: by plan nothing since 08:20 is over an hour, but the workout ended at 08:25 and was useful
+	minute := 540
 	now := f.at(minute)
 	d := f.a.eventDay(ctx, f.p, f.loc, now, gymDate, tasks, occs)
 	last := f.a.lastActivityAt(ctx, d, now)
@@ -359,7 +358,6 @@ func TestLateWorkoutRefutesAStallNudge(t *testing.T) {
 		t.Fatalf("the plan ended the gym chain at 08:50, so the claim starts there: %s", claim.ClaimFrom.In(f.loc))
 	}
 
-	// The claim as the bot made it before the band synced: 06:40-09:00, nothing known.
 	f.a.DB.Model(&models.NudgeClaim{}).Where("id = ?", claim.ID).Update("claim_from", f.at(400))
 	f.a.correctClaims(ctx, f.p, f.loc, f.at(541), f.day(541))
 	if n := len(f.outgoing(t)); n != 0 {

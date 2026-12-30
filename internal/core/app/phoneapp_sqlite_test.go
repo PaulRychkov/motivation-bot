@@ -83,7 +83,6 @@ func TestPhoneAppHeartbeatWarnsOnceOnSQLite(t *testing.T) {
 		t.Fatalf("предупреждение о разрешении должно уйти один раз: %q", texts)
 	}
 
-	// The app goes silent: the stored heartbeat is three hours old.
 	old := *st
 	old.ReceivedAt = time.Now().UTC().Add(-3 * time.Hour)
 	value, _ := json.Marshal(old)

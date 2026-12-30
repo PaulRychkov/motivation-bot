@@ -14,17 +14,13 @@ import (
 	"github.com/google/uuid"
 )
 
-// pomodoroSettingsView is what the agent sees of the timer settings: the overlay and the activity tracker
-// (which may hold an API key) stay out of the dialog.
 var pomodoroSettingsView = []string{
 	"focus_duration_seconds", "short_break_seconds", "long_break_seconds", "day_blocks", "day_start_minutes",
 	"day_end_minutes", "window_share_percent", "auto_start_break", "auto_start_focus", "sound_enabled",
 }
 
-// TaskRef resolves a task the user named (a title or an id) to its id and title.
 type TaskRef func(ctx context.Context, ref string) (id, title string, err error)
 
-// TaskResolver gives the pomodoro tools the tasks lookup of the same dialog.
 func TaskResolver(base string, now Clock) TaskRef {
 	t := &tasksAPI{c: newRestClient("tasks", base), now: now}
 	return func(ctx context.Context, ref string) (string, string, error) {
@@ -37,8 +33,6 @@ func TaskResolver(base string, now Clock) TaskRef {
 	}
 }
 
-// NewPomodoroTools is the pomodoro timer as the dialog sees it: state, start/pause/stop, the day plan, settings,
-// sessions and presets, on top of the REST API of the pomodoro app.
 func NewPomodoroTools(base string, tasks TaskRef, now Clock, heard ...string) *Static {
 	p := &pomodoroAPI{c: newRestClient("pomodoro", base), tasks: tasks, now: now}
 	s := NewStatic()
@@ -413,8 +407,6 @@ func (p *pomodoroAPI) state(ctx context.Context, method, path string, body any) 
 	return compactState(raw), nil
 }
 
-// binding is the pomodoro body that ties a session or a slot to a task of tasks or to a free label. A task the
-// tasks service does not know becomes a label, so "помидор на чтение" works without a task named so.
 func (p *pomodoroAPI) binding(ctx context.Context, task, label string) (map[string]any, error) {
 	task, label = strings.TrimSpace(task), strings.TrimSpace(label)
 	if task != "" && p.tasks != nil {
@@ -495,7 +487,6 @@ func over(current, patch any) any {
 	return out
 }
 
-// settingsPatch turns the agent's minutes and HH:MM into the seconds and minutes the pomodoro settings keep.
 func settingsPatch(args json.RawMessage) (map[string]any, error) {
 	patch, err := patchArgs(args, []string{
 		"focus_minutes", "short_break_minutes", "long_break_minutes", "day_blocks", "day_start", "day_end",

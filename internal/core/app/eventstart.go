@@ -32,9 +32,6 @@ const (
 
 var errQuestionAnswered = errors.New("вопрос уже закрыт")
 
-// skippedOccurrence marks plan occurrences the user dropped for the day: they are not part of the real
-// day. A missed one stays: the tasks service marks every event nobody ticked off so at night, whether
-// it took place or not.
 var skippedOccurrence = map[string]bool{"skipped": true, "rescheduled": true}
 
 func plannedOccurrences(occs []map[string]any) []map[string]any {
@@ -48,8 +45,6 @@ func plannedOccurrences(occs []map[string]any) []map[string]any {
 	return out
 }
 
-// eventDay builds the plan of timed events for the local day and realizes it from confirmed starts
-// (event_runs) and band workouts.
 func (a *App) eventDay(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, localDate string, byID map[string]map[string]any, occs []map[string]any) logic.EventDay {
 	midnight, _, err := logic.LocalDayBoundsUTC(loc, localDate)
 	if err != nil {
@@ -313,7 +308,6 @@ func (a *App) askQuestion(ctx context.Context, p models.ChatProfile, q models.Bo
 	}
 }
 
-// sendBotMessage sends a message that core writes itself (no agent text) and keeps it in the dialog.
 func (a *App) sendBotMessage(ctx context.Context, p models.ChatProfile, correlationID, text string, replyTo *int64, buttons []contracts.TgButton, interventionID, runID *uuid.UUID) {
 	if a.Prod == nil {
 		return
@@ -323,7 +317,6 @@ func (a *App) sendBotMessage(ctx context.Context, p models.ChatProfile, correlat
 	}
 }
 
-// deliverBotMessage is sendBotMessage that tells the caller whether the message went out.
 func (a *App) deliverBotMessage(ctx context.Context, p models.ChatProfile, correlationID, text string, replyTo *int64, buttons []contracts.TgButton, interventionID, runID *uuid.UUID) error {
 	if a.Prod == nil {
 		return fmt.Errorf("нет продюсера сообщений")
@@ -332,7 +325,6 @@ func (a *App) deliverBotMessage(ctx context.Context, p models.ChatProfile, corre
 	return err
 }
 
-// HandleTgUpdate takes inline button presses. Text messages belong to the dialog agent.
 func (a *App) HandleTgUpdate(ctx context.Context, value []byte) error {
 	var upd contracts.TgUpdate
 	if err := json.Unmarshal(value, &upd); err != nil {
@@ -412,7 +404,6 @@ func (a *App) HandleTgUpdate(ctx context.Context, value []byte) error {
 	return nil
 }
 
-// answerQuestion records the answer and, on "yes", the realized start of the event.
 func (a *App) answerQuestion(tx *gorm.DB, p models.ChatProfile, q models.BotQuestion, answer string, at time.Time, source string) (string, error) {
 	if q.Answer != nil {
 		return "", errQuestionAnswered
@@ -445,8 +436,6 @@ func (a *App) answerQuestion(tx *gorm.DB, p models.ChatProfile, q models.BotQues
 	return fmt.Sprintf("Записал: «%s» начат в %s. Напоминания подстрою под фактическое время.", title, started.In(loc).Format("15:04")), nil
 }
 
-// recordEventStart keeps one run per event and day: the first confirmed start wins, unless the event
-// was marked as not happened before.
 func (a *App) recordEventStart(tx *gorm.DB, chatID int64, taskID, localDate string, at time.Time, source string) (time.Time, error) {
 	run, found, err := loadEventRun(tx, chatID, taskID, localDate)
 	if err != nil {
@@ -558,9 +547,6 @@ func (a *App) answerQuestionByText(tx *gorm.DB, p models.ChatProfile, content *s
 	return nil
 }
 
-// MarkEventStarted records what the user said about a timed event in his own words (the dialog agent
-// calls it). A time he named replaces whatever was recorded before: he corrects the bot, not the
-// other way round.
 func (a *App) MarkEventStarted(ctx context.Context, chatID int64, in models.EventStartRequest) (models.EventRun, error) {
 	p, err := a.ProfileByChatID(ctx, chatID)
 	if err != nil {

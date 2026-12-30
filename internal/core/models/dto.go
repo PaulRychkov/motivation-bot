@@ -119,7 +119,6 @@ type PomodoroSummary struct {
 	PlanLost bool        `json:"plan_lost,omitempty"`
 }
 
-// PlanSlot is one slot of the pomodoro day plan as the agent sees it: its index for set_plan_slot / start_slot.
 type PlanSlot struct {
 	Idx          int    `json:"idx"`
 	Start        string `json:"start,omitempty"`
@@ -147,8 +146,6 @@ type DaySnapshot struct {
 	MutedUntil string   `json:"muted_until,omitempty"`
 }
 
-// EventStartRequest is what the user said about a timed event of the day, by task id or by title: when
-// it started, when it ended, or that it did not happen.
 type EventStartRequest struct {
 	TaskID    string     `json:"task_id,omitempty"`
 	Title     string     `json:"title,omitempty"`

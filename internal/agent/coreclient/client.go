@@ -146,7 +146,6 @@ func (c *Client) SetOnce(ctx context.Context, chatID int64, in models.OnceReques
 	return res, err
 }
 
-// DayReport is the day report with its score for a local date (empty — today), as core builds it at night.
 func (c *Client) DayReport(ctx context.Context, chatID int64, date string) (json.RawMessage, error) {
 	var res json.RawMessage
 	path := "/internal/v1/day-report/" + strconv.FormatInt(chatID, 10)
@@ -157,7 +156,6 @@ func (c *Client) DayReport(ctx context.Context, chatID int64, date string) (json
 	return res, err
 }
 
-// Interventions lists the latest messages the bot sent on its own, newest first.
 func (c *Client) Interventions(ctx context.Context, chatID int64, limit int) ([]models.Intervention, error) {
 	var res struct {
 		Interventions []models.Intervention `json:"interventions"`

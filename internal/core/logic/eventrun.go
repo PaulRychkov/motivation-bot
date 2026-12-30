@@ -32,7 +32,6 @@ type PlanEvent struct {
 	ConfirmStart bool
 	MeasuredBy   string
 	Missed       bool
-	// RequiresPomodoro marks work blocks; events without pomodoros (gym, road, lunch) are offline time.
 	RequiresPomodoro bool
 }
 

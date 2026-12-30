@@ -51,8 +51,6 @@ func (a *App) phoneChat(ctx context.Context, chatID int64) *logic.PhoneChatState
 	return &st
 }
 
-// storePhoneAppHeartbeat keeps the last heartbeat of the phone app; the proactive tick compares it
-// with the clock and warns the user when the app goes silent or loses a permission.
 func (a *App) storePhoneAppHeartbeat(ctx context.Context, env cloudevents.Envelope) (models.IngestResult, error) {
 	hb, err := logic.ParsePhoneAppHeartbeat(env.Data)
 	if err != nil {
@@ -86,7 +84,6 @@ func (a *App) storePhoneAppHeartbeat(ctx context.Context, env cloudevents.Envelo
 	return models.IngestResult{Status: models.IngestStored, Received: 1, Stored: 1}, nil
 }
 
-// PhoneAppStatus is the last heartbeat of the chat's phone app, or nil when none came yet.
 func (a *App) PhoneAppStatus(ctx context.Context, chatID int64) *logic.PhoneAppState {
 	st, chat := a.phoneHeartbeat(ctx, chatID), a.phoneChat(ctx, chatID)
 	switch {
@@ -98,8 +95,6 @@ func (a *App) PhoneAppStatus(ctx context.Context, chatID int64) *logic.PhoneAppS
 	return st
 }
 
-// phoneAppState is the last heartbeat or, for an app that sends none, the last time its data came:
-// silence has to be noticed either way.
 func (a *App) phoneAppState(ctx context.Context, chatID int64) *logic.PhoneAppState {
 	chat := a.phoneChat(ctx, chatID)
 	if st := a.phoneHeartbeat(ctx, chatID); st != nil {
@@ -142,9 +137,6 @@ func (a *App) phoneAppSilent() time.Duration {
 	return time.Duration(a.Cfg.PhoneAppSilentMin) * time.Minute
 }
 
-// checkPhoneApps warns each chat once when its phone app went silent or lost a required
-// permission, and once when it is back. Paused chats and quiet hours wait: the alert state is kept
-// only after a message went out.
 func (a *App) checkPhoneApps(ctx context.Context, profiles []models.ChatProfile) {
 	now := time.Now().UTC()
 	for _, p := range profiles {

@@ -2,8 +2,6 @@ package tools
 
 import "time"
 
-// actionLabels name, in the user's words, what a tool that changes something did. The engine uses them to
-// tell the user what was done when the model fails to write its own answer. Read-only tools are not listed.
 var actionLabels = map[string]string{
 	"tasks_create_task":        "создал задачу",
 	"tasks_update_task":        "изменил задачу",
@@ -41,7 +39,6 @@ var actionLabels = map[string]string{
 	"edit_meal":                "исправил запись о еде",
 }
 
-// ActionLabel says what a tool that changes something did, or "" for a read-only tool.
 func ActionLabel(name string) string {
 	return actionLabels[name]
 }

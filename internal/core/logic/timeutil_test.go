@@ -38,7 +38,7 @@ func TestInQuietHours(t *testing.T) {
 }
 
 func TestInDailyWindow(t *testing.T) {
-	const start, end = 1200, 300 // отдых 20:00–05:00 через полночь
+	const start, end = 1200, 300
 	cases := []struct {
 		name string
 		min  int

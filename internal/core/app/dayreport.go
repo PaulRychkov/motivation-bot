@@ -259,8 +259,6 @@ func foodLine(n tasksclient.Nutrition, date string) *logic.FoodLine {
 	return nil
 }
 
-// lastDeviceEvent is when the phone last delivered an event of the kinds (any kind when nil) for
-// the chat, or nil when it never did or the lookup failed.
 func (a *App) lastDeviceEvent(ctx context.Context, chatID int64, kinds []string) *time.Time {
 	q := a.DB.WithContext(ctx).Model(&models.DeviceEvent{}).Where("chat_id = ?", chatID)
 	if len(kinds) > 0 {
@@ -276,8 +274,6 @@ func (a *App) lastDeviceEvent(ctx context.Context, chatID int64, kinds []string)
 
 var statusCode = regexp.MustCompile(`\b([45]\d\d)\b`)
 
-// serviceReason turns a client error into a few words for the report: the HTTP status, or that the
-// service did not answer at all.
 func serviceReason(err error) string {
 	if err == nil {
 		return ""
@@ -295,8 +291,6 @@ func serviceReason(err error) string {
 	return "ошибка запроса"
 }
 
-// occurrencePlan turns occurrences with the task embedded into the task index and occurrence list
-// that the event plan is built from.
 func occurrencePlan(occs []map[string]any) (map[string]map[string]any, []map[string]any) {
 	byID := make(map[string]map[string]any, len(occs))
 	out := make([]map[string]any, 0, len(occs))

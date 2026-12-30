@@ -59,8 +59,6 @@ func NewCombined(sources ...Source) *Combined {
 	return &Combined{sources: sources}
 }
 
-// Definitions lists the tools of all sources; a name defined twice keeps the first source's definition,
-// which is also the source Execute reaches first.
 func (c *Combined) Definitions(ctx context.Context) []openrouter.Tool {
 	var out []openrouter.Tool
 	seen := map[string]bool{}

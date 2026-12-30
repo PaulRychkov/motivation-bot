@@ -143,9 +143,6 @@ func RecentSignificant(ra RecentActivity, thresholdMin int) bool {
 	return ra.DistractingMin >= thresholdMin
 }
 
-// ActivityNow измеряет отвлечение с момента прошлого замера — это «что происходит
-// прямо сейчас». Если телефоном не пользовались (счётчики не выросли), вернёт 0,
-// и напоминание слать нельзя, даже если за час суммарно набралось много.
 func ActivityNow(history []Sample, cur Sample) (distractMin, gapMin int) {
 	for i := len(history) - 1; i >= 0; i-- {
 		prev := history[i]

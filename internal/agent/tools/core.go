@@ -372,7 +372,6 @@ var dayReportView = []string{
 	"pickups", "phone_screen_minutes", "coverage_percent", "plan", "efforts", "food", "review", "blind",
 }
 
-// CompactDayReport keeps the figures and the text of a day report and drops its timelines.
 func CompactDayReport(raw json.RawMessage) string {
 	var view struct {
 		Report  map[string]any       `json:"report"`

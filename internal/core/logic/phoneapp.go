@@ -8,7 +8,6 @@ import (
 	"time"
 )
 
-// Check states the phone app reports for each permission or setting it depends on.
 const (
 	PhoneCheckOK      = "ok"
 	PhoneCheckMissing = "missing"
@@ -16,7 +15,6 @@ const (
 	PhoneCheckUnknown = "unknown"
 )
 
-// PhoneAppCheck is one permission or setting of the phone app with its live state.
 type PhoneAppCheck struct {
 	ID       string `json:"id"`
 	Title    string `json:"title"`
@@ -27,7 +25,6 @@ type PhoneAppCheck struct {
 	Cause    string `json:"cause,omitempty"`
 }
 
-// Health reports whether the check is about Health Connect, so the band data depends on it.
 func (c PhoneAppCheck) Health() bool { return strings.HasPrefix(c.ID, "health") || c.ID == "band_sync" }
 
 func (c PhoneAppCheck) Behaviour() bool { return c.ID == "autostart" || c.ID == "night" }
@@ -46,7 +43,6 @@ type PhoneAppLine struct {
 	Text  string `json:"msg"`
 }
 
-// PhoneAppHeartbeat is what the phone app sends after every collection run.
 type PhoneAppHeartbeat struct {
 	DeviceID       string            `json:"device_id"`
 	ChatID         int64             `json:"chat_id"`
@@ -78,7 +74,6 @@ func (h PhoneAppHeartbeat) LastExit() string {
 	return h.Exits[0].At + " " + h.Exits[0].Text
 }
 
-// PhoneAppState is the last heartbeat with the time the bot received it.
 type PhoneAppState struct {
 	Heartbeat  PhoneAppHeartbeat `json:"heartbeat"`
 	ReceivedAt time.Time         `json:"received_at"`
@@ -86,17 +81,14 @@ type PhoneAppState struct {
 	Chat       *PhoneChatState   `json:"chat,omitempty"`
 }
 
-// PhoneAppAlerts remembers what the user was already told, so a problem is reported once.
 type PhoneAppAlerts struct {
 	SilentSince *time.Time `json:"silent_since,omitempty"`
 	SilentSent  *time.Time `json:"silent_sent,omitempty"`
 	Missing     []string   `json:"missing,omitempty"`
 }
 
-// stateChecks are about the service and the bot link themselves: silence covers them.
 var stateChecks = map[string]bool{"service": true, "server": true}
 
-// ParsePhoneAppHeartbeat reads the heartbeat payload and checks that it names a chat.
 func ParsePhoneAppHeartbeat(data json.RawMessage) (PhoneAppHeartbeat, error) {
 	var hb PhoneAppHeartbeat
 	if len(data) == 0 {
@@ -111,7 +103,6 @@ func ParsePhoneAppHeartbeat(data json.RawMessage) (PhoneAppHeartbeat, error) {
 	return hb, nil
 }
 
-// MissingRequired lists the required permissions the app reports as not granted, in a stable order.
 func (h PhoneAppHeartbeat) MissingRequired() []PhoneAppCheck {
 	var out []PhoneAppCheck
 	for _, c := range h.Checks {
@@ -123,16 +114,11 @@ func (h PhoneAppHeartbeat) MissingRequired() []PhoneAppCheck {
 	return out
 }
 
-// PhoneAppNotice is a message about the phone app for the user, and the alert state to keep once
-// it is sent.
 type PhoneAppNotice struct {
 	Text string
 	Next PhoneAppAlerts
 }
 
-// PhoneAppNotices decides what to tell the user about the phone app now: that it went silent, that
-// it lost a required permission, or that it is back after a silence it was warned about. Nothing is
-// said before the first contact or while collection is turned off in the app.
 func PhoneAppNotices(st *PhoneAppState, alerts PhoneAppAlerts, now time.Time, silentAfter time.Duration, loc *time.Location) []PhoneAppNotice {
 	if st == nil || st.ReceivedAt.IsZero() {
 		return nil
@@ -284,9 +270,6 @@ func sameIDs(a, b []string) bool {
 	return true
 }
 
-// PhoneAppIssue is a line for the day report about the phone app: missing permissions, collection
-// turned off, or no heartbeat for a while before the end of the report. Empty when all is well or
-// nothing ever came from it.
 func PhoneAppIssue(st *PhoneAppState, to time.Time, silentAfter time.Duration, loc *time.Location) string {
 	if st == nil || st.ReceivedAt.IsZero() {
 		return ""
@@ -318,8 +301,6 @@ func aboutSleep(c PhoneAppCheck) bool {
 	return aboutHealth(c) && !strings.Contains(c.ID, "workout") && !strings.Contains(c.ID, "exercise")
 }
 
-// phoneAppCause names why the phone or band data is missing when the app reports it: a permission
-// that is not granted, or the band app writing nothing into Health Connect.
 func phoneAppCause(st *PhoneAppState, about func(PhoneAppCheck) bool) string {
 	if st == nil || st.ReceivedAt.IsZero() || st.takenOverByChat() {
 		return ""
@@ -349,7 +330,6 @@ func phoneAppCause(st *PhoneAppState, about func(PhoneAppCheck) bool) string {
 	return strings.Join(notes, "; ")
 }
 
-// PhoneSilent reports whether nothing came from the phone for longer than silentAfter.
 func PhoneSilent(st *PhoneAppState, now time.Time, silentAfter time.Duration) bool {
 	if st.Contact().IsZero() {
 		return true

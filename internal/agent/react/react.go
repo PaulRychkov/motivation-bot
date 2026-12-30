@@ -1,10 +1,3 @@
-// Package react runs the dialog's tool loop: the model calls tools until it writes an answer.
-//
-// Small models fail here in a few typical ways, and the engine absorbs each of them so the user always gets an
-// answer: a final message with no text (after tools it is asked once more without tools), tool calls written as
-// text instead of native calls (they are parsed and executed), reasoning in <think> blocks (stripped), the same
-// call repeated in a loop (it is not executed again), and running out of steps or of time (it is asked for the
-// answer without tools; if that fails too, the user is told what was done).
 package react
 
 import (
@@ -24,10 +17,8 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/texts"
 )
 
-// ErrNoAnswer means the model wrote no answer and no tool changed anything, so there is nothing to tell the user.
 var ErrNoAnswer = errors.New("модель не дала ответа")
 
-// ErrIterationLimit is kept for callers that match on it; the engine no longer returns it.
 var ErrIterationLimit = ErrNoAnswer
 
 type LLM interface {
@@ -41,11 +32,8 @@ type Engine struct {
 	StepTimeout   time.Duration
 	Temperature   *float64
 	MaxTokens     int
-	// ToolTimeout bounds one tool call (default 25s): a hung service must not eat the whole turn.
 	ToolTimeout time.Duration
-	// MaxToolOutput caps a tool result in runes (default 6000): a huge result drowns a small model.
 	MaxToolOutput int
-	// FinalReserve is the time kept for the closing answer before the run's deadline (default 30s).
 	FinalReserve time.Duration
 }
 
@@ -157,8 +145,6 @@ func (u *Unfulfilled) Error() string {
 	return "задание не выполнено: " + strings.Join(u.Reasons, " ")
 }
 
-// Run drives the loop. onMessage sees every message that becomes part of the dialog (the assistant's steps, tool
-// results and the final answer), so the caller can store them. The returned text is never empty when err is nil.
 func (e *Engine) Run(ctx context.Context, src tools.Source, messages []openrouter.Message, onMessage func(openrouter.Message)) (string, error) {
 	return e.RunHooked(ctx, src, messages, Hooks{Message: onMessage})
 }
@@ -504,8 +490,6 @@ func cut(s string, limit int) string {
 	return string([]rune(s)[:limit]) + "…"
 }
 
-// finalAnswer asks the model, with tools off, to answer from what is already in the dialog. It is used when the
-// model stopped without text, ran out of steps or of time, or started repeating itself.
 func (e *Engine) finalAnswer(ctx context.Context, msgs []openrouter.Message, defs []openrouter.Tool, known map[string]bool, hooks Hooks, reason string) string {
 	if ctx.Err() != nil {
 		return ""
@@ -514,7 +498,6 @@ func (e *Engine) finalAnswer(ctx context.Context, msgs []openrouter.Message, def
 	ask := append(append([]openrouter.Message{}, msgs...), openrouter.Message{Role: "system", Content: finalNudge})
 	resp, err := e.chat(ctx, ask, defs, "none", hooks)
 	if err != nil {
-		// Some providers refuse tool_choice "none"; drop the tools and the tool traffic instead.
 		resp, err = e.chat(ctx, plainHistory(ask), nil, "", hooks)
 		if err != nil {
 			return ""
@@ -527,7 +510,6 @@ func (e *Engine) finalAnswer(ctx context.Context, msgs []openrouter.Message, def
 	return resp.Content
 }
 
-// plainHistory turns tool traffic into text, for a request without tools.
 func plainHistory(msgs []openrouter.Message) []openrouter.Message {
 	out := make([]openrouter.Message, 0, len(msgs))
 	for _, m := range msgs {
@@ -595,11 +577,10 @@ func canonicalArgs(raw string) string {
 	if json.Unmarshal([]byte(raw), &v) != nil {
 		return strings.TrimSpace(raw)
 	}
-	b, _ := json.Marshal(v) // map keys come out sorted
+	b, _ := json.Marshal(v)
 	return string(b)
 }
 
-// summarize tells the user what the tools did when the model could not say it itself.
 func summarize(actions []action) string {
 	var done, failed []string
 	for _, a := range actions {
@@ -629,7 +610,6 @@ func summarize(actions []action) string {
 	return b.String()
 }
 
-// plainError keeps the human part of a tool error: no URLs, dial errors or response dumps.
 func plainError(e string) string {
 	e = strings.TrimPrefix(e, "ошибка инструмента: ")
 	if i := strings.Index(e, "недоступен"); i >= 0 {
@@ -661,11 +641,9 @@ func dedupe(in []string) []string {
 var thinkRe = regexp.MustCompile(`(?s)<think(?:ing)?>.*?</think(?:ing)?>`)
 var toolTagRe = regexp.MustCompile(`(?s)</?tool_calls?>|\[TOOL_CALLS\]|<\|tool_call\|>|<\|/tool_call\|>`)
 
-// normalize cleans a model message: drops reasoning blocks and, when the model wrote tool calls as text, turns
-// them into native calls of known tools. step makes the ids of such calls unique within the run.
 func normalize(m openrouter.Message, known map[string]bool, step int) openrouter.Message {
 	content := thinkRe.ReplaceAllString(m.Content, "")
-	if i := strings.Index(content, "</think>"); i >= 0 { // an opening tag the provider cut off
+	if i := strings.Index(content, "</think>"); i >= 0 {
 		content = content[i+len("</think>"):]
 	}
 	m.Content = strings.TrimSpace(content)
@@ -678,8 +656,6 @@ func normalize(m openrouter.Message, known map[string]bool, step int) openrouter
 		}
 	}
 	if len(m.ToolCalls) == 0 && m.Content == "" && !m.CutOff() && strings.TrimSpace(m.Reasoning) != "" {
-		// Some gateways (AI Gateway with reasoning models) return the whole output, answer and all, as
-		// "reasoning" with an empty content. Recover a tool call from it, or else the answer.
 		r := thinkRe.ReplaceAllString(m.Reasoning, "")
 		if calls, _ := textToolCalls(r, known); len(calls) > 0 {
 			for i := range calls {
@@ -706,9 +682,6 @@ func normalize(m openrouter.Message, known map[string]bool, step int) openrouter
 	return m
 }
 
-// textToolCalls finds tool calls a model wrote into its text, in the shapes small models use:
-// {"name": "...", "arguments": {...}} (also "parameters" or "args"), alone, in a code block, inside <tool_call>
-// tags, or as a list of such objects. Only names of known tools count, so ordinary JSON in an answer stays text.
 func textToolCalls(content string, known map[string]bool) ([]openrouter.ToolCall, string) {
 	var calls []openrouter.ToolCall
 	var spans [][2]int
@@ -768,7 +741,7 @@ func callsFrom(v any, known map[string]bool) []openrouter.ToolCall {
 				break
 			}
 		}
-		if s, ok := args.(string); ok { // arguments as a JSON string
+		if s, ok := args.(string); ok {
 			var parsed any
 			if json.Unmarshal([]byte(s), &parsed) == nil {
 				args = parsed

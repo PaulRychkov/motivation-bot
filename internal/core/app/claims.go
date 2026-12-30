@@ -12,9 +12,6 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
-// recordClaim remembers what a nudge asserted: the user was idle from `from` to `to`. Everything the
-// bot already knew to be busy or useful is cut off the start, so only data that arrives later (a band
-// workout synced late, a late pomodoro, a start the user reports afterwards) can refute the claim.
 func (a *App) recordClaim(ctx context.Context, iv *models.Intervention, reason string, from, to time.Time, day logic.EventDay) {
 	if iv == nil {
 		return
@@ -34,8 +31,6 @@ func (a *App) recordClaim(ctx context.Context, iv *models.Intervention, reason s
 	}
 }
 
-// correctClaims checks today's nudges against what is known now and, when the facts show the user was
-// busy after all, sends a correction in reply to the wrong message. Each claim is corrected once.
 func (a *App) correctClaims(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, day logic.EventDay) {
 	var claims []models.NudgeClaim
 	err := a.DB.WithContext(ctx).

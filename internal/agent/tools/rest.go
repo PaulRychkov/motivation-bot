@@ -11,8 +11,6 @@ import (
 	"time"
 )
 
-// RestBase turns an MCP endpoint of a sibling service (http://host:8081/mcp) into the base URL of its REST API
-// (http://host:8081). The REST API sits on the same router as MCP, so it is reachable wherever MCP is.
 func RestBase(mcpURL, fallback string) string {
 	u := strings.TrimRight(strings.TrimSpace(mcpURL), "/")
 	if u == "" {
@@ -75,7 +73,6 @@ func (c *restClient) do(ctx context.Context, method, path string, body any) (jso
 	return raw, nil
 }
 
-// errorText pulls the message out of an error body ({"error":...} or {"message":...}), or returns it trimmed.
 func errorText(raw []byte) string {
 	var obj map[string]any
 	if json.Unmarshal(raw, &obj) == nil {
@@ -99,7 +96,6 @@ func errorText(raw []byte) string {
 	return text
 }
 
-// getObject reads a JSON object, so a patch can be merged into it before a full-replace PUT.
 func (c *restClient) getObject(ctx context.Context, path string) (map[string]any, error) {
 	raw, err := c.do(ctx, http.MethodGet, path, nil)
 	if err != nil {
@@ -112,7 +108,6 @@ func (c *restClient) getObject(ctx context.Context, path string) (map[string]any
 	return obj, nil
 }
 
-// patchArgs decodes tool arguments into a patch: only the allowed keys the model actually passed, null kept as null.
 func patchArgs(args json.RawMessage, allowed []string) (map[string]any, error) {
 	var in map[string]any
 	if len(bytes.TrimSpace(args)) > 0 {

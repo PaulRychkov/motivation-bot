@@ -8,8 +8,6 @@ import (
 	"unicode"
 )
 
-// EventDay is the plan of timed events for one local day together with what actually happened:
-// realized phases (confirmed starts, band workouts) and the events the user said he has not started.
 type EventDay struct {
 	Day       time.Time
 	Span      DaySpan
@@ -126,8 +124,6 @@ func (d EventDay) plannedSpan(e PlanEvent) (time.Time, time.Time) {
 	return start, start.Add(minutes(e.DurationMin))
 }
 
-// realizedChains returns the task ids of events whose chain already has a realized phase:
-// for them the plan no longer says when they happen, the facts do.
 func (d EventDay) realizedChains() map[string]bool {
 	phased := map[string]bool{}
 	for _, p := range d.Phases {
@@ -152,14 +148,10 @@ func (d EventDay) realizedChains() map[string]bool {
 	return out
 }
 
-// ChainRealized reports whether the event or an event of its chain has already started in fact.
 func (d EventDay) ChainRealized(taskID string) bool {
 	return d.realizedChains()[taskID]
 }
 
-// Busy reports the offline event the user is in now. Started chains count by their realized times
-// (a late start moves the whole chain), the rest by the plan; an event the user said he has not
-// started does not keep him busy.
 func (d EventDay) Busy(now time.Time) (string, bool) {
 	for _, p := range d.Phases {
 		if !d.offline(p.TaskID) {
@@ -182,8 +174,6 @@ func (d EventDay) Busy(now time.Time) (string, bool) {
 	return "", false
 }
 
-// LastOfflineEnd is the latest moment before now when an offline event ended, by facts for started
-// chains and by plan for the others.
 func (d EventDay) LastOfflineEnd(now time.Time) (time.Time, bool) {
 	var latest time.Time
 	found := false
@@ -212,8 +202,6 @@ func (d EventDay) LastOfflineEnd(now time.Time) (time.Time, bool) {
 	return latest, found
 }
 
-// LastUseful is when useful activity outside pomodoros (the gym, a confirmed useful event) last
-// went on: the end of the latest useful realized phase, or now while one is still running.
 func (d EventDay) LastUseful(now time.Time) (time.Time, bool) {
 	var latest time.Time
 	found := false
@@ -232,9 +220,6 @@ func (d EventDay) LastUseful(now time.Time) (time.Time, bool) {
 	return latest, found
 }
 
-// Contradiction finds a realized non-rest phase that shows the user was busy in [from, to], the
-// window a nudge claimed he was idle. A short window counts when the phase covers its end; a long
-// one needs at least ten minutes (or half the window) of overlap.
 func (d EventDay) Contradiction(from, to, now time.Time) (RealizedPhase, bool) {
 	need := 10 * time.Minute
 	if half := to.Sub(from) / 2; half < need {
@@ -271,7 +256,6 @@ func (d EventDay) Contradiction(from, to, now time.Time) (RealizedPhase, bool) {
 var yesWords = []string{"да", "ага", "угу", "начал", "начала", "начали", "иду", "собираюсь", "уже", "yes", "yep", "ok", "ок", "конечно", "+"}
 var noWords = []string{"нет", "неа", "не", "ещё", "еще", "no", "пока", "позже", "-"}
 
-// ParseYesNo reads a short reply to a yes/no question. Long free text is left to the dialog agent.
 func ParseYesNo(text string) (string, bool) {
 	words := strings.FieldsFunc(strings.ToLower(strings.TrimSpace(text)), func(r rune) bool {
 		return unicode.IsSpace(r) || (unicode.IsPunct(r) && r != '+' && r != '-')
@@ -339,12 +323,10 @@ func refusalAt(words []string) int {
 
 const questionCallbackPrefix = "q:"
 
-// QuestionCallback is the inline button payload of an answer to a bot question (fits Telegram's 64 bytes).
 func QuestionCallback(questionID, answer string) string {
 	return questionCallbackPrefix + questionID + ":" + answer
 }
 
-// ParseQuestionCallback reads a payload made by QuestionCallback.
 func ParseQuestionCallback(data string) (string, string, bool) {
 	rest, ok := strings.CutPrefix(data, questionCallbackPrefix)
 	if !ok {

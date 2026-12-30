@@ -47,12 +47,9 @@ type TgOutgoing struct {
 	ReactTo         int64        `json:"react_to,omitempty"`
 	Reaction        string       `json:"reaction,omitempty"`
 
-	// Action, when set, is a chat action instead of a message: "typing" shows "печатает…" while the agent works.
-	// Such an outgoing has no text and gets no TgSent.
 	Action string `json:"action,omitempty"`
 }
 
-// ActionTyping is TgOutgoing.Action for the "typing" indicator.
 const ActionTyping = "typing"
 
 type TgSent struct {

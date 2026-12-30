@@ -468,8 +468,6 @@ func pendingWork(byID map[string]map[string]any, occs []map[string]any) (int, []
 	return count, titles
 }
 
-// lastActivityAt is the latest sign of useful activity: a pomodoro event or a useful realized event
-// such as the gym, which counts like a pomodoro for the "no work for too long" nudges.
 func (a *App) lastActivityAt(ctx context.Context, day logic.EventDay, now time.Time) time.Time {
 	last := a.lastPomodoroAt(ctx)
 	if useful, ok := day.LastUseful(now); ok && useful.After(last) {

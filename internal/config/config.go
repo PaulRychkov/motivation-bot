@@ -34,7 +34,6 @@ type Config struct {
 	HelperCalls       int
 	LLMTimeoutSec     int
 	LLMMaxTokens      int
-	// LLMReasoningEffort is sent as the gateway's reasoning.effort when set (BOT_LLM_REASONING_EFFORT).
 	LLMReasoningEffort string
 	ReactMaxIter       int
 	CoreURL            string

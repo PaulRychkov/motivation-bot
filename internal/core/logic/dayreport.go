@@ -141,21 +141,13 @@ type DayReportInput struct {
 	PhoneSummary  *PhoneDaySummary
 	Health        []HealthSession
 	HealthOK      bool
-	// Events is the timed-event plan of the date with what actually happened (confirmed starts,
-	// band workouts, declined starts). When it has events, offline events are placed by their
-	// realized times instead of the plan.
 	Events *EventDay
-	// Why the services did not answer, in a few words ("отвечает 502"), for the "Нет данных" line.
 	TasksErr    string
 	PomodoroErr string
 	SessionsErr string
 	LaptopErr   string
-	// When phone events and band records last reached the bot (any day), so a stalled sync is
-	// named with its time instead of looking like an empty day.
 	PhoneLastSeen *time.Time
 	BandLastSeen  *time.Time
-	// PhoneApp is the last heartbeat of the phone app, so missing data is explained by a lost
-	// permission or a silent app; PhoneAppSilent is how long without a heartbeat counts as silent.
 	PhoneApp       *PhoneAppState
 	PhoneAppSilent time.Duration
 
@@ -331,7 +323,6 @@ type DayReport struct {
 	ToldWorkouts        []string        `json:"told_workouts,omitempty"`
 	Events              []EventLine     `json:"events"`
 	Sources             []SourceStatus  `json:"sources"`
-	// PhoneApp names problems of the phone app itself (lost permissions, silent, turned off).
 	PhoneApp string      `json:"phone_app,omitempty"`
 	Blind    []BlindLine `json:"blind"`
 	Review   DayReview   `json:"review"`
@@ -811,8 +802,6 @@ func plannedEvents(tasks []models.DayTask, date string, loc *time.Location, unti
 	return out
 }
 
-// workoutSecondsBefore is the band workout time before the report window, each second once: the
-// same workout often arrives twice (the band app and the phone both write it).
 func workoutSecondsBefore(workouts []HealthSession, from time.Time) int {
 	spans := make([]LaptopSpan, 0, len(workouts))
 	for _, w := range workouts {
@@ -1315,7 +1304,6 @@ func withReason(note, reason string) string {
 	return note + " (" + reason + ")"
 }
 
-// lastSeenText says when a phone source last delivered anything, so a broken sync reads as one.
 func lastSeenText(at *time.Time, loc *time.Location) string {
 	if at == nil || at.IsZero() {
 		return " (от телефона не приходило ничего)"

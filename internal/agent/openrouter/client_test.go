@@ -317,7 +317,6 @@ func TestChatAnswerInReasoning(t *testing.T) {
 	if r, _ := gotBody["reasoning"].(map[string]any); r["effort"] != "low" {
 		t.Errorf("reasoning в запросе = %v", gotBody["reasoning"])
 	}
-	// The reasoning is never sent back in the history.
 	b, _ := json.Marshal(msg)
 	if strings.Contains(string(b), "reasoning") || strings.Contains(string(b), "finish") {
 		t.Errorf("лишние поля в истории: %s", b)

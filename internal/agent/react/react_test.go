@@ -121,7 +121,6 @@ func TestRunToolCallCycle(t *testing.T) {
 }
 
 func TestRunLoopEndsWithAnswer(t *testing.T) {
-	// The model keeps calling the same tool: the repeat is not executed again and the answer is asked for without tools.
 	llm := &mockLLM{responses: []openrouter.Message{
 		toolCallMsg("call_x", "get_profile", `{}`),
 		toolCallMsg("call_y", "get_profile", `{}`),

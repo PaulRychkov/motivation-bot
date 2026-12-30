@@ -10,7 +10,6 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
-// ProfileView is the bot profile with times as HH:MM, the way the user talks about them.
 func ProfileView(p models.ChatProfile) map[string]any {
 	v := map[string]any{
 		"timezone":               p.Timezone,
@@ -192,7 +191,6 @@ func messageSwitches(off, on []string) (map[string]bool, error) {
 	return out, nil
 }
 
-// ProfilePatch turns the dialog's profile arguments into the core's profile patch (minutes from midnight).
 func ProfilePatch(args json.RawMessage, current models.ChatProfile, now time.Time) (map[string]any, error) {
 	var in map[string]any
 	if err := decodeArgs(args, &in); err != nil {

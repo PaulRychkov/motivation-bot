@@ -64,7 +64,7 @@ func DayFacts(d EventDay, health []HealthSession, date string, loc *time.Locatio
 	return out
 }
 
-const bandPath = "путь сна и тренировок: браслет → Mi Fitness (отдаёт записи, когда его открывают) → Health Connect на телефоне → Focus или приложение чата → бот; запись видна в Mi Fitness, а здесь её нет — она стоит после Mi Fitness"
+const bandPath = "путь сна и тренировок: браслет → Mi Fitness (отдаёт записи, когда его открывают) → Health Connect на телефоне → Focus или приложение чата → бот; где запись сейчас, отсюда не видно; только если Павел сам сказал, что в Mi Fitness она есть, значит, застряла после Mi Fitness"
 
 func DataStatus(in DataStatusInput) []string {
 	var out []string

@@ -15,7 +15,7 @@ const (
 
 	gapStaleBand   = "О тренировке за сегодня ничего не известно: данные браслета есть только по 11.12 06:00. Открой Mi Fitness, данные подтянутся, или напиши, что делал"
 	scoredDiet     = "Рацион: вчера 72 из 100 (хорошо), за 7 дней 68 (средне)"
-	dietMainLosses = "Главные потери за неделю, в среднем в день: клетчатка 14 из 30 г, соль 8,1 г при норме 5. Завтра добавь овощей, бобовых или цельного зерна"
+	dietMainLosses = "Главные потери за неделю, в среднем в день: клетчатка 14 из 30 г, соль 8,1 г при норме 5. Добавь овощей, бобовых или цельного зерна"
 	eatenToday     = "Еда: 2150 из 2030 ккал, белок 144 из 152 г — в норме"
 )
 
@@ -179,8 +179,11 @@ func TestTheReportEvaluatesFoodAndTraining(t *testing.T) {
 			without: []string{"не было:", "меньше плана"},
 		},
 		"a part is done": {
-			in:   partDoneDay(),
-			want: []string{"По программе «Грудь и трицепс»: 2 из 7 подходов; не было: трицепс; меньше плана: грудь на 2"},
+			in: partDoneDay(),
+			want: []string{
+				"По программе «Грудь и трицепс»: 2 из 7 подходов; не было: трицепс; меньше плана: грудь на 2",
+				"неполная: 2 из 7 подходов",
+			},
 		},
 		"no sets recorded": {
 			in:      trainedDay(),
@@ -218,6 +221,16 @@ func TestTheReportEvaluatesFoodAndTraining(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAGroupMissedTodayIsNamedOnce(t *testing.T) {
+	in := partDoneDay()
+	delete(in.Training.Days, "2026-12-07")
+	review := BuildDayReport(in).Training
+	said := strings.Join(review.lines(), "\n")
+	if strings.Count(said, "трицепс")+strings.Count(said, "Трицепс") != 2 || !strings.Contains(said, "нагрузки: спина, бицепс, ноги, плечи") {
+		t.Errorf("трицепс назван в строке дня и в названии дня программы, в строке недели его быть не должно:\n%s", said)
 	}
 }
 
@@ -311,7 +324,7 @@ func TestTheEvaluationStaysShort(t *testing.T) {
 		return len(strings.Split(RenderDayReport(BuildDayReport(in)), "\n"))
 	}
 	for name, in := range map[string]DayReportInput{"plan done": planDoneDay(), "part done": partDoneDay(), "silent band": silentBandDay()} {
-		if more := lines(in) - lines(bare); more > 5 {
+		if more := lines(in) - lines(bare); more > 6 {
 			t.Errorf("%s: оценка удлинила отчёт на %d строк", name, more)
 		}
 	}

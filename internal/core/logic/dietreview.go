@@ -208,7 +208,7 @@ func (d *DietReview) lossLine() string {
 	if period == dietWeek {
 		period += ", в среднем в день"
 	}
-	return head + period + ": " + strings.Join(named, ", ") + ". Завтра " + fixFor(d.Losses[0])
+	return head + period + ": " + strings.Join(named, ", ") + ". " + capitalized(fixFor(d.Losses[0]))
 }
 
 func (f FoodLine) verdict() string {

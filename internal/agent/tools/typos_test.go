@@ -11,8 +11,8 @@ func TestAQuoteIsHisWordsEvenWithHisTyposCorrected(t *testing.T) {
 		"дошёл до дома":                                          true,
 		"запусти помидор":                                        false,
 		"подготовился к отдыху":                                  false,
-		"да":                                                     false,
-		"":                                                       false,
+		"да": false,
+		"":   false,
 	} {
 		if got := quoted(quote, heard); got != want {
 			t.Errorf("quoted(%q) = %v, want %v", quote, got, want)

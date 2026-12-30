@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/PaulRychkov/motivation-bot/internal/texts"
 )
 
 const (
@@ -474,6 +476,16 @@ func (f reviewFacts) workout() (finding, bool) {
 	if len(f.r.Workouts) == 1 {
 		w := f.r.Workouts[0]
 		text = "Тренировка " + w.From + "–" + w.To + ", " + DurationText(w.Minutes)
+	}
+	if t := f.r.Training; t != nil && t.Day.cutShort() {
+		step := "добрать на следующей тренировке то, что сделано не полностью"
+		if absent := t.Day.absent(); len(absent) > 0 {
+			step = "на следующей тренировке начать с того, чего не было: " + strings.Join(absent, ", ")
+		}
+		return finding{
+			key: tellWorkout, weight: solidFocusMinutes, step: step,
+			text: text + ", неполная: " + strconv.Itoa(t.Day.Done) + " из " + texts.Count(t.Day.Planned, "подхода", "подходов", "подходов"),
+		}, true
 	}
 	return finding{key: tellWorkout, good: true, weight: solidFocusMinutes, text: text}, true
 }

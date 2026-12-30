@@ -60,6 +60,21 @@ func TestABrandWordInTheNameIsSpelledTheWayHeWroteIt(t *testing.T) {
 	}
 }
 
+func TestAWordThatIsNoKnownFoodIsLookedUpAsABrand(t *testing.T) {
+	for _, c := range []struct{ name, said, mark, called string }{
+		{"крембон", "Омлет с цветной капустой\nКремобон\nКапучино 0.3 без сахара", "кремобон", "кремобон"},
+		{"чипсы доритос", "чипсы доритос", "", "чипсы доритос"},
+		{"омлет с цветной капустой", "Омлет с цветной капустой", "", "омлет с цветной капустой"},
+		{"гурмелло", "что-то сладкое", "", "гурмелло"},
+	} {
+		s := Scope{Asked: c.said}
+		row, err := s.newRow(foodArgs{Name: c.name})
+		if err != nil || row.item.Brand != c.mark || row.item.Name != c.called {
+			t.Errorf("%s: %q %q %v", c.name, row.item.Brand, row.item.Name, err)
+		}
+	}
+}
+
 func TestTheAppraiserIsToldWhatOnePieceAndTheUsualDishAre(t *testing.T) {
 	n := &nutritionist{}
 	desk := mealDesk(t, &kitchen{}, n, func(s *Scope) { s.Asked = "3 чипсины начос, капучино без сахара" })

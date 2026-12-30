@@ -43,6 +43,14 @@ func agreed(was, now models.Appraisal) bool {
 	return within(now.Grams, was.Grams, sameWeightShare) && within(now.Grams*now.Kcal, was.Grams*was.Kcal, sameEnergyShare)
 }
 
+func (s Scope) unfamiliar(name string) string {
+	tables, err := portion.DefaultTables()
+	if err != nil {
+		return ""
+	}
+	return brand.Written(tables.Unfamiliar(name), s.toldAbout())
+}
+
 func (s Scope) asHeCalls(name, mark string) string {
 	if strings.TrimSpace(mark) == "" {
 		return name

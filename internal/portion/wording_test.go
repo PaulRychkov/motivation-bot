@@ -89,6 +89,17 @@ func TestOrdinaryWordsAreKnownInAnyForm(t *testing.T) {
 	}
 }
 
+func TestOnlyAHeadWordThatIsNoFoodIsUnfamiliar(t *testing.T) {
+	tables := loaded(t)
+	for name, want := range map[string]string{
+		"вишнёвый гурмелло 65 г": "гурмелло", "печенье Krokko": "", "чахохбили": "", "курица кубиками": "", "странный салат из моркови": "", "": "",
+	} {
+		if got := tables.Unfamiliar(name); got != want {
+			t.Errorf("%s: %q, want %q", name, got, want)
+		}
+	}
+}
+
 type plainCatalogue []Food
 
 func (c plainCatalogue) Search(context.Context, string, int) ([]Food, error) {

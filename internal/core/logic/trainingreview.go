@@ -167,7 +167,7 @@ func (t *TrainingReview) lines() []string {
 	if t.Week == nil {
 		return out
 	}
-	week := t.Week.words(t.Day != nil && !t.Day.Recorded)
+	week := t.Week.without(t.Day).words(t.Day != nil && !t.Day.Recorded)
 	if t.Rest {
 		day := "Сегодня"
 		if !t.open {
@@ -233,6 +233,27 @@ func setsList(groups []GroupSets) string {
 		out = append(out, word)
 	}
 	return strings.Join(out, ", ")
+}
+
+func (w TrainingWeek) without(day *DayTraining) TrainingWeek {
+	if day != nil {
+		w.Idle = slices.DeleteFunc(slices.Clone(w.Idle), func(name string) bool { return groupAt(day.Missing, name) >= 0 })
+	}
+	return w
+}
+
+func (d *DayTraining) cutShort() bool {
+	return d != nil && d.Recorded && d.Planned > 0 && len(d.Unnamed) == 0 && len(d.Extra) == 0 && d.Done*2 < d.Planned
+}
+
+func (d *DayTraining) absent() []string {
+	var out []string
+	for _, g := range d.Missing {
+		if g.Absent {
+			out = append(out, strings.ToLower(g.Name))
+		}
+	}
+	return out
 }
 
 func (w TrainingWeek) words(todayUnrecordedSaid bool) string {

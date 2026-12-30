@@ -27,7 +27,7 @@ export default function ScrollFeed({ signal, count, stick, more, onOlder, flush,
     setLoading(false)
   }
   const freshLabel = `${fresh} ${plural(fresh, ['новое', 'новых', 'новых'])}`
-  const jump = 'absolute bottom-3 left-1/2 -translate-x-1/2 shadow-float'
+  const jump = 'absolute bottom-3 left-1/2 z-20 -translate-x-1/2 shadow-float'
   return (
     <div className="relative min-h-0 flex-1 bg-canvas">
       <div ref={box} onScroll={onScroll} data-testid="timeline" className={`h-full overflow-y-auto overscroll-contain ${flush ? 'pb-4' : 'px-3 pb-4 md:px-6'}`}>

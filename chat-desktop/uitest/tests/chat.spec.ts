@@ -103,6 +103,26 @@ async function assertFits(page: Page, name: string) {
   expect(found.wide, `${name}: элементы вылезли за правый край`).toEqual([])
 }
 
+const turnButtons = (page: Page) => page.getByTestId('run').locator('button[aria-expanded]')
+const removedOf = (page: Page) => page.getByRole('button', { name: /Сообщение удалено/ })
+
+async function assertTappable(target: Locator) {
+  const box = (await target.boundingBox())!
+  expect(box.height).toBeGreaterThanOrEqual(44)
+  expect(box.width).toBeGreaterThanOrEqual(44)
+}
+
+async function assertWhole(frame: Locator, items: Locator) {
+  await expect(async () => {
+    const box = (await frame.boundingBox())!
+    for (const item of await items.all()) {
+      const at = (await item.boundingBox())!
+      expect(at.x).toBeGreaterThanOrEqual(box.x - 0.5)
+      expect(at.x + at.width).toBeLessThanOrEqual(box.x + box.width + 0.5)
+    }
+  }).toPass({ timeout: 3000 })
+}
+
 const filledButtons = (page: Page) =>
   page.evaluate(() =>
     [...document.querySelectorAll('button')].filter((b) => {
@@ -125,24 +145,56 @@ test('the key is asked once and a wrong one is refused', async ({ page }) => {
   await expect(page.getByTestId('timeline')).toBeVisible()
 })
 
-test('a turn is one line, errors and side effects stay in sight', async ({ page }) => {
+test('a finished turn is one quiet line that opens into the whole journal', async ({ page }) => {
   await enter(page)
   await shot(page, 'dialog')
-  await expect(turnLines(page).nth(0)).toHaveText(/^Выполнено 6 из 7 шагов · \d+ с$/)
-  await expect(turnLines(page).nth(1)).toHaveText(/^Выполнено 5 шагов · \d+ с$/)
-  await expect(turnLines(page).nth(2)).toHaveText(/^Ответ не отправлен: Модель не ответила вовремя\. Следующая попытка в \d\d:\d\d\.$/)
-  await expect(steps(page)).toHaveCount(3)
-  await expect(steps(page).filter({ hasText: 'Смотрю спорт' })).toContainText('Сервис спорта не ответил за 30 секунд')
-  await expect(steps(page).filter({ hasText: 'Записываю еду: обед' })).toContainText('540 ккал, Б 42, Ж 14, У 58')
-  await expect(page.getByText('Ищу продукт')).toHaveCount(0)
+  await expect(turnLines(page).nth(0)).toHaveText(/^6 из 7 шагов · \d+ с$/)
+  await expect(turnLines(page).nth(1)).toHaveText(/^5 шагов · \d+ с$/)
+  await expect(turnLines(page).nth(2)).toHaveText('Ответ не отправлен')
+  await expect(steps(page)).toHaveCount(0)
+  await expect(page.getByText('Записываю еду: обед')).toHaveCount(0)
+  const quiet = turnButtons(page).nth(1)
+  expect(await quiet.evaluate((el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el).borderTopWidth, getComputedStyle(el).boxShadow])).toEqual(['rgba(0, 0, 0, 0)', '0px', 'none'])
+  await assertTappable(quiet)
 
   await turnLines(page).nth(0).click()
-  await expect(steps(page)).toHaveCount(9)
+  await expect(steps(page)).toHaveCount(7)
+  await expect(steps(page).filter({ hasText: 'Смотрю спорт' })).toContainText('Сервис спорта не ответил за 30 секунд')
   await expect(steps(page).filter({ hasText: 'Пишу ответ' })).toContainText('запрос повторён 2 раза')
   await expect(page.getByTestId('run').first()).toContainText(/7 шагов · .*токен.* · \$/)
   await shot(page, 'turn-open')
   await turnLines(page).nth(0).click()
+  await expect(steps(page)).toHaveCount(0)
+
+  await turnLines(page).nth(1).click()
+  await expect(steps(page)).toHaveCount(5)
+  await expect(steps(page).filter({ hasText: 'Записываю еду: обед' })).toContainText('540 ккал, Б 42, Ж 14, У 58')
+  await turnLines(page).nth(1).click()
+})
+
+test('a failed answer is told once in one line and explains itself on a tap', async ({ page }) => {
+  await enter(page)
+  await expect(page.getByText('Ответ не отправлен')).toHaveCount(1)
+  await expect(page.getByText('Модель не ответила')).toHaveCount(0)
+  await expect(page.getByText('Решаю, что сделать')).toHaveCount(0)
+  const line = turnButtons(page).nth(2)
+  await assertTappable(line)
+  expect((await turnLines(page).nth(2).boundingBox())!.height).toBeLessThanOrEqual(22)
+  await line.click()
+  await expect(page.getByTestId('turn-detail')).toHaveText(/^Модель не ответила вовремя\. Следующая попытка в \d\d:\d\d\.$/)
+  await expect(page.getByText('Ответ не отправлен')).toHaveCount(1)
   await expect(steps(page)).toHaveCount(3)
+  await expect(steps(page).filter({ hasText: 'Решаю, что сделать' })).toContainText('превышено время ожидания')
+  await shot(page, 'error-open')
+})
+
+test('a change the bot did not speak of stays in sight', async ({ page }) => {
+  await enter(page)
+  await page.request.get('/test/silent')
+  await expect(steps(page)).toHaveCount(1)
+  await expect(steps(page).first()).toContainText('Записываю еду: перекус')
+  await openMenu(page, 'Компактно')
+  await expect(steps(page)).toHaveCount(0)
 })
 
 test('the density of the log is chosen in the menu', async ({ page }) => {
@@ -150,9 +202,9 @@ test('the density of the log is chosen in the menu', async ({ page }) => {
   await openMenu(page, 'Подробно')
   await expect(steps(page)).toHaveCount(15)
   await openMenu(page, 'Компактно')
-  await expect(steps(page)).toHaveCount(2)
+  await expect(steps(page)).toHaveCount(0)
   await openMenu(page, 'Обычно')
-  await expect(steps(page)).toHaveCount(3)
+  await expect(steps(page)).toHaveCount(0)
 })
 
 test('nothing technical reaches the screen of the dialog', async ({ page }) => {
@@ -218,9 +270,114 @@ test('a message the bot wrote by itself opens the run behind it', async ({ page 
 
 test('corrections and removals of the bot stay visible', async ({ page }) => {
   await enter(page)
-  await expect(page.getByText('бот удалил')).toBeVisible()
-  await page.getByText('исправлено').click()
+  const gone = removedOf(page)
+  await expect(gone).toBeVisible()
+  await assertTappable(gone)
+  await expect(page.getByText('Ты отвлёкся на 20 минут.')).toHaveCount(0)
+  await gone.click()
+  await expect(page.getByText('Ты отвлёкся на 20 минут.')).toBeVisible()
+  await shot(page, 'removed-open')
+  const edited = page.getByRole('button', { name: 'исправлено' })
+  await assertTappable(edited)
+  await assertTappable(page.getByRole('button', { name: 'Почему написал' }).first())
+  await edited.click()
   await expect(page.getByText('Было: Тренировки не было.')).toBeVisible()
+})
+
+test('the time shares the line of a short answer and stays inside the bubble', async ({ page }) => {
+  await enter(page)
+  const text = await say(page, 'Готово')
+  const bubble = (await text.boundingBox())!
+  expect(bubble.height).toBeLessThanOrEqual(26)
+  const stamp = (await botOf(page, 'Готово').getByTestId('stamp').boundingBox())!
+  expect(stamp.y).toBeLessThan(bubble.y + bubble.height)
+  expect(stamp.y + stamp.height).toBeLessThanOrEqual(bubble.y + bubble.height + 2)
+})
+
+test('a turn stands close to its answer and apart from the other author', async ({ page }) => {
+  await enter(page)
+  const gap = async (above: Locator, below: Locator) => {
+    const a = (await above.boundingBox())!
+    const b = (await below.boundingBox())!
+    return b.y - (a.y + a.height)
+  }
+  const line = turnLines(page).nth(1)
+  const asked = page.locator('[data-message]').filter({ has: page.getByTestId('mine').filter({ hasText: 'Обед: гречка' }) })
+  const answer = botOf(page, 'Записал обед').getByText('Записал обед')
+  expect(await gap(line, answer)).toBeLessThan(await gap(asked, line))
+})
+
+test('two quiet lines in a row keep a finger apart', async ({ page }) => {
+  await enter(page)
+  const centre = async (target: Locator) => {
+    const box = (await target.boundingBox())!
+    return box.y + box.height / 2
+  }
+  const failed = turnButtons(page).nth(2)
+  expect(Math.abs((await centre(failed)) - (await centre(removedOf(page))))).toBeGreaterThanOrEqual(44)
+})
+
+test('no tab and no quick action is cut in half', async ({ page }) => {
+  test.skip(!isPhone(), 'вкладки и быстрые действия только на телефоне')
+  await enter(page)
+  for (const width of [360, 393]) {
+    await page.setViewportSize({ width, height: 800 })
+    await expect(tabsOf(page).getByRole('tab')).toHaveCount(5)
+    await assertWhole(tabsOf(page), tabsOf(page).getByRole('tab'))
+    await assertWhole(tabsOf(page), tabsOf(page).getByTestId('fresh'))
+    const group = page.getByRole('group', { name: 'Быстрые действия' })
+    await assertWhole(group, group.getByRole('button'))
+    const row = (await group.boundingBox())!
+    for (const chip of await group.getByRole('button').all()) expect((await chip.boundingBox())!.y).toBeLessThan(row.y + row.height - 8)
+  }
+
+  await page.addStyleTag({ content: '.text-sub { font-size: 21px !important; line-height: 28px !important }' })
+  await page.setViewportSize({ width: 360, height: 740 })
+  await expect.poll(() => tabsOf(page).getByRole('tab').count()).toBeLessThan(5)
+  await assertWhole(tabsOf(page), tabsOf(page).getByRole('tab'))
+  const group = page.getByRole('group', { name: 'Быстрые действия' })
+  const box = (await group.boundingBox())!
+  for (const chip of await group.getByRole('button').all()) {
+    const at = (await chip.boundingBox())!
+    const inside = at.y < box.y + box.height - 8
+    if (inside) expect(at.x + at.width).toBeLessThanOrEqual(box.x + box.width + 0.5)
+    else expect(at.y).toBeGreaterThanOrEqual(box.y + box.height - 0.5)
+  }
+  await shot(page, 'big-font')
+  await page.getByRole('button', { name: 'Ещё', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Данные' }).click()
+  await expect(tabOf(page, 'Данные')).toHaveAttribute('aria-selected', 'true')
+  await assertWhole(tabsOf(page), tabsOf(page).getByRole('tab'))
+})
+
+async function tornWords(table: Locator): Promise<string[]> {
+  return table.evaluate((node) => {
+    const torn: string[] = []
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      for (const word of (text.textContent ?? '').matchAll(/[^\s-]+/g)) {
+        const range = document.createRange()
+        range.setStart(text, word.index!)
+        range.setEnd(text, word.index! + word[0].length)
+        if (new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size > 1) torn.push(word[0])
+      }
+    }
+    return torn
+  })
+}
+
+test('a table in a message is sized by its words and tears none', async ({ page }) => {
+  await enter(page)
+  const table = page.getByTestId('bot').filter({ hasText: 'Сегодня ты отработал' }).getByRole('table')
+  await expect(table).toBeVisible()
+  for (const large of [false, true]) {
+    if (large) await page.addStyleTag({ content: '.text-sub { font-size: 18.2px !important; line-height: 26px !important } .text-cap { font-size: 15.6px !important; line-height: 21px !important }' })
+    for (const width of [360, 393]) {
+      await page.setViewportSize({ width, height: 852 })
+      await expect.poll(() => tornWords(table)).toEqual([])
+      expect(await table.evaluate((node) => node.parentElement!.scrollWidth - node.parentElement!.clientWidth)).toBeLessThanOrEqual(1)
+    }
+  }
 })
 
 test('long answers are clamped, formatted and can be opened', async ({ page }) => {
@@ -265,7 +422,8 @@ test('a message shows the work live and then the answer', async ({ page }) => {
   await message(page).fill('что дальше')
   await page.getByRole('button', { name: 'Отправить' }).click()
   await expect(page.getByLabel('идёт')).toBeVisible()
-  await expect(turnLines(page).last()).toContainText(/Работаю · .* · \d+/)
+  await expect(turnLines(page).last()).toHaveText(/^.+ · \d+ с$/)
+  await expect(steps(page)).toHaveCount(0)
   await expect(page.getByText('Смотрю задачи на 15 декабря').last()).toBeVisible()
   await shot(page, 'live')
   await expect(page.getByTestId('timeline').getByText('Принял: что дальше')).toBeVisible({ timeout: 20_000 })
@@ -961,6 +1119,8 @@ test('the chat app offers to let the bot read the phone, and stays quiet once al
   await enter(page)
   const bar = page.getByTestId('phone-bar')
   await expect(bar).toContainText('Разреши боту видеть сон, тренировки и экран')
+  if (isPhone()) expect((await bar.boundingBox())!.height).toBeLessThanOrEqual(50)
+  await assertTappable(bar.getByRole('button', { name: 'Разрешить' }))
   await shot(page, 'phone-access')
   await bar.getByRole('button', { name: 'Разрешить' }).click()
   await expect(bar).toContainText('Разреши боту видеть время в приложениях')
@@ -1123,6 +1283,7 @@ test('a long press offers to answer and to copy, buttons inside a bubble keep wo
   await swipe(page, await middle(yes), -100)
   await expect(replyBar(page)).toContainText('Начал собираться?')
   expect((await state(page)).pressed).toEqual([])
+  await page.waitForTimeout(500)
   await yes.tap()
   await expect.poll(async () => (await state(page)).pressed).toEqual(['q:q-1:yes'])
 })
@@ -1219,6 +1380,7 @@ test('quotes of the bot, of cards and of photos read well and a lost original sa
 
 test('a removed message cannot be answered', async ({ page }) => {
   await enter(page)
+  await removedOf(page).click()
   const gone = botOf(page, 'Ты отвлёкся на 20 минут.').getByText('Ты отвлёкся на 20 минут.')
   if (isPhone()) {
     const at = await middle(gone)

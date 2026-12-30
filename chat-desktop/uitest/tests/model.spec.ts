@@ -8,6 +8,7 @@ import { reportView } from '../../frontend/src/model/report'
 import { stepRow, stepTitle } from '../../frontend/src/model/steps'
 import { clampBlocks, glueUnits, parseBlocks, plainText } from '../../frontend/src/model/text'
 import { threadRow } from '../../frontend/src/model/threads'
+import { fittingTabs } from '../../frontend/src/model/tabs'
 import { runTitle, turnView, visibleRows } from '../../frontend/src/model/turns'
 import type { Message, Run, Step, Thread } from '../../frontend/src/types'
 
@@ -109,18 +110,20 @@ test('a finished turn is one line, errors and side effects stay in sight', () =>
     step({ id: 'd', title: 'Пишу ответ', kind: 'model' }),
   ]
   const turn = turnView(run({ kind: 'dialog', thread: 'dialog', steps, started_at: at(1), finished_at: at(0.85) }), Date.parse(at(0)))
-  expect(turn.headline).toBe('Выполнено 3 из 4 шагов · 9 с')
-  expect(visibleRows(turn, 'normal', false).map((r) => r.id)).toEqual(['b', 'c'])
-  expect(visibleRows(turn, 'short', false).map((r) => r.id)).toEqual(['c'])
-  expect(visibleRows(turn, 'normal', true)).toHaveLength(4)
-  expect(visibleRows(turn, 'full', false)).toHaveLength(4)
+  expect(turn.headline).toBe('3 из 4 шагов · 9 с')
+  expect(visibleRows(turn, 'normal', false, true)).toEqual([])
+  expect(visibleRows(turn, 'normal', false, false).map((r) => r.id)).toEqual(['b'])
+  expect(visibleRows(turn, 'short', false, false)).toEqual([])
+  expect(visibleRows(turn, 'normal', true, true)).toHaveLength(4)
+  expect(visibleRows(turn, 'full', false, true)).toHaveLength(4)
 })
 
 test('a clean turn counts its steps and a running one says what is done now', () => {
   const clean = turnView(run({ steps: [step({}), step({}), step({})], started_at: at(2), finished_at: at(1) }), Date.now())
-  expect(clean.headline).toBe('Выполнено 3 шага · 1 мин')
+  expect(clean.headline).toBe('3 шага · 1 мин')
   const live = turnView(run({ status: 'running', finished_at: null, started_at: at(0.1), steps: [step({ title: 'Смотрю задачи на 15 декабря' })] }), Date.parse(at(0)))
-  expect(live.headline).toMatch(/^Работаю · Смотрю задачи на 15 декабря · \d+ с$/)
+  expect(live.headline).toBe('Смотрю задачи на 15 декабря')
+  expect(live.time).toMatch(/^\d+ с$/)
   expect(turnView(run({ steps: [] }), Date.now()).headline).toBe('')
 })
 
@@ -129,9 +132,11 @@ test('a failed turn names the reason', () => {
     run({ status: 'failed', started_at: at(1), finished_at: at(0.8), steps: [step({ title: 'Ищу задачу' }), step({ title: 'Решаю', error: 'Модель не ответила: превышено время ожидания' })] }),
     Date.now(),
   )
-  expect(failed.headline).toBe('1 из 2 шагов · модель не ответила: превышено время ожидания · 12 с')
+  expect(failed.headline).toBe('Модель не ответила')
+  expect(failed.detail).toBe('Превышено время ожидания')
   const held = 'Ответ не отправлен: Не сделано: заметка сохранена. Следующая попытка в 11:01.'
-  expect(turnView(run({ status: 'failed', result: held, steps: [step({ title: 'Решаю' })] }), Date.now()).headline).toBe(held)
+  const told = turnView(run({ status: 'failed', result: held, steps: [step({ title: 'Решаю' })] }), Date.now())
+  expect([told.headline, told.detail]).toEqual(['Ответ не отправлен', 'Не сделано: заметка сохранена. Следующая попытка в 11:01.'])
   expect(turnView(run({ status: 'skipped', result: 'Пришло новое сообщение, отвечаю на всё вместе' }), Date.now()).headline).toBe('Пришло новое сообщение, отвечаю на всё вместе')
 })
 
@@ -353,4 +358,11 @@ test('a reply preview names a card by its title, photos by a word and drops mark
   expect(previewOf(said('m', '| Время | Задача |\n|---|---|', 1))).toBe('Время · Задача')
   expect(copyableText(said('m', '## Итог: **3 из 5**, `/day`', 1, { role: 'assistant' }))).toBe('Итог: 3 из 5, /day')
   expect(copyableText(said('m', '**как есть**', 1))).toBe('**как есть**')
+})
+
+test('tabs that do not fit give way whole, never the chosen one', () => {
+  expect(fittingTabs([40, 40, 90], 200, 0)).toEqual([0, 1, 2])
+  expect(fittingTabs([40, 40, 90, 50], 180, 0)).toEqual([0, 1, 2])
+  expect(fittingTabs([40, 40, 90, 50], 180, 3)).toEqual([0, 1, 3])
+  expect(fittingTabs([40, 90, 40], 100, 2)).toEqual([0, 2])
 })

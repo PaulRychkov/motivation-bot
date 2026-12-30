@@ -1,13 +1,14 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { Api } from '../api'
 import { clock } from '../format'
 import { useWide } from '../hooks/useMedia'
 import RichText from '../ui/RichText'
 import type { Message as MessageData } from '../types'
 import Answers from './Answers'
-import MessageFooter from './MessageFooter'
+import { metaOf } from './MessageMeta'
 import Picture from './Picture'
 import Quote, { type Quoted } from './Quote'
+import Removed from './Removed'
 
 const originNotes: Partial<Record<MessageData['origin'], string>> = {
   background: 'написал сам',
@@ -37,6 +38,7 @@ function Beside({ aside, mine, className, children }: { aside: ReactNode; mine: 
 export default function Message({ api, message, onWhy, showTime = true, quoted, aside, children }: MessageProps) {
   const mine = message.role === 'user'
   const wide = useWide()
+  const [before, setBefore] = useState(false)
   const text = message.content?.trim() ?? ''
   const gone = Boolean(message.deleted_at)
   const note = originNotes[message.origin]
@@ -44,6 +46,9 @@ export default function Message({ api, message, onWhy, showTime = true, quoted, 
   const answered = (message.buttons ?? []).length > 0 && !gone
   const bubble = !children && (mine ? Boolean(text) : Boolean(text) || answered)
   const room = aside ? 'max-w-[calc(100%-40px)]' : 'max-w-full'
+  if (gone && !mine && !children) return <Removed message={message} note={note} showTime={showTime} onWhy={onWhy} />
+  const original = message.original_content?.trim()
+  const meta = mine ? null : metaOf({ message, note, showTime, before, onBefore: () => setBefore(!before), onWhy })
 
   return (
     <div data-testid={mine ? 'mine' : 'bot'} className={`flex flex-col gap-1 ${mine ? 'items-end' : 'items-start'}`}>
@@ -67,7 +72,7 @@ export default function Message({ api, message, onWhy, showTime = true, quoted, 
         </Beside>
       )}
       {bubble && mine && (
-        <Beside aside={aside} mine className="max-w-[85%]">
+        <Beside aside={aside} mine className="max-w-[88%]">
           <div className={`flow-root whitespace-pre-wrap break-words rounded-pop bg-accent px-3 py-2 text-body text-white md:text-chat ${gone ? 'line-through' : ''}`}>
             {quoted && (
               <div className="-mx-1 mb-1">
@@ -81,19 +86,18 @@ export default function Message({ api, message, onWhy, showTime = true, quoted, 
       )}
       {bubble && !mine && (
         <Beside aside={aside} mine={false} className="min-w-0 max-w-[92%] md:max-w-[85%]">
-          <div className="rounded-pop border border-line bg-surface px-3 py-2">
+          <div className="flow-root rounded-pop border border-line bg-surface px-3 py-2">
             {quoted && (
               <div className="-mx-1 mb-2">
                 <Quote quoted={quoted} mine={false} />
               </div>
             )}
-            {text && (
-              <div className={`text-body md:text-chat ${gone ? 'text-muted line-through' : ''}`}>
-                <RichText text={text} lines={14} perLine={wide ? 80 : 36} />
-              </div>
-            )}
+            {text ? (
+              <RichText text={text} lines={14} perLine={wide ? 80 : 36} tail={meta} className="text-body md:text-chat" />
+            ) : null}
+            {before && original && <div className="mt-2 whitespace-pre-wrap break-words rounded-ctl bg-fill p-3 text-sub text-ink">Было: {original}</div>}
             <Answers api={api} message={message} />
-            <MessageFooter message={message} note={note} showTime={showTime} onWhy={onWhy} />
+            {!text && meta}
           </div>
         </Beside>
       )}

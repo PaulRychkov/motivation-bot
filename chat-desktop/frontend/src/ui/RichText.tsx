@@ -23,11 +23,14 @@ function Spans({ spans }: { spans: Span[] }) {
   )
 }
 
-function BlockView({ block }: { block: Block }) {
+const holdsTail = (block: Block | undefined) => block?.kind === 'paragraph' || block?.kind === 'heading' || block?.kind === 'list'
+
+function BlockView({ block, tail }: { block: Block; tail?: ReactNode }) {
   if (block.kind === 'heading') {
     return (
-      <p className="whitespace-pre-line break-words font-semibold">
+      <p className="flow-root whitespace-pre-line break-words font-semibold">
         <Spans spans={block.spans} />
+        {tail}
       </p>
     )
   }
@@ -38,6 +41,7 @@ function BlockView({ block }: { block: Block }) {
         {block.items.map((item, i) => (
           <li key={i} className="break-words pl-1">
             <Spans spans={item} />
+            {i === block.items.length - 1 && tail}
           </li>
         ))}
       </List>
@@ -46,27 +50,41 @@ function BlockView({ block }: { block: Block }) {
   if (block.kind === 'table') return <DataTable head={block.head} rows={block.rows} />
   if (block.kind === 'code') return <pre className="whitespace-pre-wrap break-words rounded-ctl bg-fill p-3 font-mono text-mono">{block.text}</pre>
   return (
-    <p className="whitespace-pre-line break-words">
+    <p className="flow-root whitespace-pre-line break-words">
       <Spans spans={block.spans} />
+      {tail}
     </p>
   )
 }
 
-export default function RichText({ text, lines, perLine, className = '' }: { text: string; lines?: number; perLine?: number; className?: string }) {
+interface RichTextProps {
+  text: string
+  lines?: number
+  perLine?: number
+  className?: string
+  tail?: ReactNode
+}
+
+export default function RichText({ text, lines, perLine, className = '', tail }: RichTextProps) {
   const blocks = useMemo(() => parseBlocks(text), [text])
   const [full, setFull] = useState(false)
   const cut = useMemo(() => (lines ? clampBlocks(blocks, lines, perLine) : { blocks, clipped: false }), [blocks, lines, perLine])
   const shown = full ? blocks : cut.blocks
+  const inline = !cut.clipped && holdsTail(shown[shown.length - 1])
   return (
     <div className={`space-y-2 ${className}`}>
       {shown.map((block, i) => (
-        <BlockView key={i} block={block} />
+        <BlockView key={i} block={block} tail={inline && i === shown.length - 1 ? tail : undefined} />
       ))}
       {cut.clipped && (
-        <Button className="-ml-4" onClick={() => setFull(!full)}>
-          {full ? 'Свернуть' : 'Показать полностью'}
-        </Button>
+        <div className="flex flex-wrap items-center justify-between gap-x-3">
+          <Button className="-ml-4" onClick={() => setFull(!full)}>
+            {full ? 'Свернуть' : 'Показать полностью'}
+          </Button>
+          {tail}
+        </div>
       )}
+      {!cut.clipped && !inline && tail && <div className="flex justify-end">{tail}</div>}
     </div>
   )
 }

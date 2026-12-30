@@ -1,8 +1,10 @@
 import { EllipsisVertical, Wallet } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
+import type { ThreadRow } from '../model/threads'
 import type { Density } from '../model/turns'
 import { IconButton } from '../ui/Button'
 import Menu, { MenuHeading, MenuItem } from '../ui/Menu'
+import ThreadTabs from './ThreadTabs'
 
 interface AppBarProps {
   title: string
@@ -11,12 +13,14 @@ interface AppBarProps {
   spent: string | null
   onDensity: (density: Density) => void
   onSpent: () => void
-  children?: ReactNode
+  tabs?: { rows: ThreadRow[]; current: string; onOpen: (id: string) => void }
 }
 
 interface MoreMenuProps {
   density: Density | null
   spent: string | null
+  others: ThreadRow[]
+  onOpen: (id: string) => void
   onDensity: (density: Density) => void
   onSpent: () => void
 }
@@ -27,7 +31,7 @@ const densities: [Density, string][] = [
   ['full', 'Подробно'],
 ]
 
-function MoreMenu({ density, spent, onDensity, onSpent }: MoreMenuProps) {
+function MoreMenu({ density, spent, others, onOpen, onDensity, onSpent }: MoreMenuProps) {
   const [open, setOpen] = useState(false)
   const choose = (action: () => void) => () => {
     action()
@@ -35,9 +39,18 @@ function MoreMenu({ density, spent, onDensity, onSpent }: MoreMenuProps) {
   }
   return (
     <div className="relative shrink-0">
-      <IconButton icon={EllipsisVertical} label="Ещё" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} />
+      <IconButton icon={EllipsisVertical} label="Ещё" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} className="max-md:!w-11" />
+      {others.some((row) => row.unread) && <span aria-hidden className="pointer-events-none absolute right-2 top-2 h-2 w-2 rounded-full bg-bright" />}
       {open && (
         <Menu label="Ещё" onClose={() => setOpen(false)}>
+          {others.length > 0 && (
+            <>
+              <MenuHeading>Разделы</MenuHeading>
+              {others.map((row) => (
+                <MenuItem key={row.id} label={row.title} value={[row.running ? 'работает' : '', row.unread ? 'новое' : ''].filter(Boolean).join(' · ')} onClick={choose(() => onOpen(row.id))} />
+              ))}
+            </>
+          )}
           {density !== null && (
             <>
               <MenuHeading>Журнал работы</MenuHeading>
@@ -58,14 +71,22 @@ function MoreMenu({ density, spent, onDensity, onSpent }: MoreMenuProps) {
   )
 }
 
-export default function AppBar({ title, about, density, spent, onDensity, onSpent, children }: AppBarProps) {
-  const menu = density !== null || spent !== null ? <MoreMenu density={density} spent={spent} onDensity={onDensity} onSpent={onSpent} /> : null
+export default function AppBar({ title, about, density, spent, onDensity, onSpent, tabs }: AppBarProps) {
+  const [hidden, setHidden] = useState<string[]>([])
+  const others = tabs ? tabs.rows.filter((row) => hidden.includes(row.id)) : []
+  const onOpen = tabs ? tabs.onOpen : () => undefined
+  const menu =
+    density !== null || spent !== null || others.length > 0 ? (
+      <MoreMenu density={density} spent={spent} others={others} onOpen={onOpen} onDensity={onDensity} onSpent={onSpent} />
+    ) : null
   return (
     <header className="relative z-20 shrink-0 border-b border-line bg-surface pt-safe">
-      {children ? (
-        <div className="flex items-center pr-1">
+      {tabs ? (
+        <div className="flex items-center">
           <h1 className="sr-only">{title}</h1>
-          <div className="min-w-0 flex-1">{children}</div>
+          <div className="min-w-0 flex-1">
+            <ThreadTabs rows={tabs.rows} current={tabs.current} onOpen={tabs.onOpen} onHidden={setHidden} />
+          </div>
           {menu}
         </div>
       ) : (

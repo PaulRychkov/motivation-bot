@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import Button from '../ui/Button'
 
 interface PhoneAccess {
   notify?: 'ok' | 'ask'
@@ -50,9 +49,13 @@ export default function PhoneBar() {
   const text = ask || trouble(access)
   if (!text) return null
   return (
-    <div data-testid="phone-bar" role="status" className="flex min-h-12 shrink-0 items-center gap-2 border-b border-line bg-tint py-1 pl-4 pr-1 text-sub text-ink">
-      <p className="min-w-0 flex-1">{text}</p>
-      {ask && <Button onClick={() => window.ChatHost?.phoneAllow?.()}>Разрешить</Button>}
+    <div data-testid="phone-bar" role="status" className="flex shrink-0 items-start gap-1 border-b border-line bg-tint pl-3 pr-1 text-cap text-ink">
+      <p className="min-w-0 flex-1 py-2 tracking-tight">{text}</p>
+      {ask && (
+        <button type="button" onClick={() => window.ChatHost?.phoneAllow?.()} className="focus-ring relative z-10 -mb-3 flex min-h-11 min-w-11 shrink-0 items-start rounded-ctl px-1.5 py-2 font-semibold text-accent">
+          Разрешить
+        </button>
+      )}
     </div>
   )
 }

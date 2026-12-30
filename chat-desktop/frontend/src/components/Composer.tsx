@@ -81,14 +81,14 @@ export default function Composer({ draft, input, onSend, onForm }: ComposerProps
         {photos.length > 0 && <Attachments photos={photos} onRemove={draft.remove} onRetry={draft.retry} />}
         {reply && <ReplyBar reply={reply} onCancel={() => setReply(null)} />}
         {quick && (
-          <div role="group" aria-label="Быстрые действия" className="no-bar flex gap-2 overflow-x-auto px-3 pt-1">
-            <Chip tone="outline" icon={Utensils} onClick={() => void onForm('meal')}>
-              Частые блюда
+          <div role="group" aria-label="Быстрые действия" className="flex max-h-[52px] flex-wrap gap-x-1.5 overflow-hidden px-2 pt-1">
+            <Chip dense tone="outline" icon={Utensils} aria-label="Частые блюда" onClick={() => void onForm('meal')}>
+              Блюда
             </Chip>
-            <Chip tone="outline" icon={Dumbbell} onClick={() => void onForm('workout')}>
+            <Chip dense tone="outline" icon={Dumbbell} onClick={() => void onForm('workout')}>
               Тренировка
             </Chip>
-            <Chip tone="outline" icon={Camera} onClick={() => setCamera(true)}>
+            <Chip dense tone="outline" icon={Camera} onClick={() => setCamera(true)}>
               Снять еду
             </Chip>
           </div>

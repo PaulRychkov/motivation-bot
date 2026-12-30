@@ -10,12 +10,12 @@ export interface TurnView {
   runId: string
   status: Run['status']
   headline: string
+  time: string
+  detail: string
   rows: StepRow[]
   footer: string
   hasRows: boolean
 }
-
-const lowerFirst = (text: string) => (text ? text.charAt(0).toLowerCase() + text.slice(1) : text)
 
 export const spent = (run: Run, now: number) => Math.max(0, (run.finished_at ? Date.parse(run.finished_at) : now) - Date.parse(run.started_at))
 
@@ -24,35 +24,42 @@ const wholeSeconds = (ms: number) => {
   return seconds < 60 ? `${seconds} с` : took(seconds * 1000)
 }
 
-function runningLine(rows: StepRow[], elapsed: number): string {
-  const doing = rows.length > 0 ? rows[rows.length - 1].title : 'Читаю сообщение'
-  return `Работаю · ${doing} · ${wholeSeconds(elapsed)}`
+const clauseEnd = /[:.!?](?:\s|$)|\n/
+
+const firstClause = (text: string) => text.split(clauseEnd)[0].trim()
+
+const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+
+function doingLine(rows: StepRow[]): string {
+  return rows.length > 0 ? rows[rows.length - 1].title : 'Читаю сообщение'
 }
 
-function failedLine(rows: StepRow[], elapsed: number): string {
+function failure(run: Run, rows: StepRow[]): { headline: string; detail: string } {
+  const result = plainText(run.result ?? '')
   const bad = rows.find((r) => r.failed)
-  const reason = bad ? lowerFirst(bad.summary.split(' · ')[0] || bad.title) : 'не завершено'
-  if (rows.length === 0 || !bad) return `Ошибка · ${reason} · ${took(elapsed)}`
-  return `${rows.length - rows.filter((r) => r.failed).length} из ${rows.length} шагов · ${reason} · ${took(elapsed)}`
+  const detail = result || (bad ? bad.summary || bad.title : '')
+  const headline = firstClause(detail)
+  return { headline: headline || 'Не получилось ответить', detail: capitalized(detail.slice(headline.length).replace(/^[:.!?\s]+/, '')) }
 }
 
 function doneLine(rows: StepRow[], elapsed: number): string {
   const bad = rows.filter((r) => r.failed).length
   const steps = bad > 0 ? `${rows.length - bad} из ${rows.length} шагов` : stepsWord(rows.length)
-  return `Выполнено ${steps} · ${took(elapsed)}`
+  return `${steps} · ${took(elapsed)}`
 }
 
-function endedLine(run: Run, rows: StepRow[], elapsed: number): string {
+function lineOf(run: Run, rows: StepRow[], elapsed: number): { headline: string; time?: string; detail?: string } {
+  if (run.status === 'running') return { headline: doingLine(rows), time: wholeSeconds(elapsed) }
+  if (run.status === 'failed') return failure(run, rows)
   const result = plainText(run.result ?? '')
-  if (run.status === 'failed') return result || failedLine(rows, elapsed)
-  if (run.status === 'skipped' && result) return result
-  return rows.length === 0 ? '' : doneLine(rows, elapsed)
+  if (run.status === 'skipped' && result) return { headline: result }
+  return { headline: rows.length === 0 ? '' : doneLine(rows, elapsed) }
 }
 
 export function turnView(run: Run, now: number): TurnView {
   const rows = (run.steps ?? []).map(stepRow)
   const elapsed = spent(run, now)
-  const headline = run.status === 'running' ? runningLine(rows, elapsed) : endedLine(run, rows, elapsed)
+  const { headline, time = '', detail = '' } = lineOf(run, rows, elapsed)
   const footer = [
     stepsWord(rows.length),
     tokensTotal(run) > 0 ? tokensWord(tokensTotal(run)) : '',
@@ -61,13 +68,13 @@ export function turnView(run: Run, now: number): TurnView {
   ]
     .filter(Boolean)
     .join(' · ')
-  return { runId: run.id, status: run.status, headline, rows, footer, hasRows: rows.length > 0 }
+  return { runId: run.id, status: run.status, headline, time, detail, rows, footer, hasRows: rows.length > 0 }
 }
 
-export function visibleRows(turn: TurnView, density: Density, expanded: boolean): StepRow[] {
+export function visibleRows(turn: TurnView, density: Density, expanded: boolean, answered: boolean): StepRow[] {
   if (expanded || density === 'full') return turn.rows
-  if (density === 'normal') return turn.rows.filter((r) => r.failed || r.sideEffect)
-  return turn.rows.filter((r) => r.failed)
+  if (density === 'short' || answered || turn.status === 'running') return []
+  return turn.rows.filter((r) => r.sideEffect && !r.failed)
 }
 
 export function runTitle(run: Run): string {

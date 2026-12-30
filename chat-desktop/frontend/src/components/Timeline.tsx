@@ -44,10 +44,25 @@ function newFrom(items: Item[], anchor: string): number {
   return index > 0 ? index : -1
 }
 
+const sideOf = (item: Item) => (item.message?.role === 'user' ? 'user' : 'assistant')
+
+const quiet = (item: Item) => Boolean(item.run) || (Boolean(item.message?.deleted_at) && item.message?.role !== 'user')
+
+function gapAbove(before: Item, after: Item): string {
+  if (quiet(after)) return quiet(before) ? 'mt-5' : 'mt-3'
+  return sideOf(before) === sideOf(after) && together(before, after) ? 'mt-0.5' : 'mt-3'
+}
+
+const together = (before: Item, after: Item) => dayKey(before.at) === dayKey(after.at) && Date.parse(after.at) - Date.parse(before.at) < groupGapMs
+
 function sameGroup(before: Item | undefined, after: Item | undefined): boolean {
   if (!before?.message || !after?.message) return false
   if (before.message.role !== after.message.role || before.message.form || after.message.form) return false
-  return dayKey(before.at) === dayKey(after.at) && Date.parse(after.at) - Date.parse(before.at) < groupGapMs
+  return together(before, after)
+}
+
+function answeredRuns(items: Item[]): Set<string> {
+  return new Set(items.flatMap(({ message }) => (message?.role === 'assistant' && message.run_id && !message.deleted_at ? [message.run_id] : [])))
 }
 
 function daysOf(items: Item[]): Day[] {
@@ -65,6 +80,7 @@ export default function Timeline({ api, feed, unsent, sends, density, anchor, on
   const items = useMemo(() => itemsOf(feed), [feed])
   const days = useMemo(() => daysOf(items), [items])
   const fresh = useMemo(() => newFrom(items, anchor), [items, anchor])
+  const answered = useMemo(() => answeredRuns(items), [items])
   const shown = useMemo(() => new Map(items.flatMap((item) => (item.message ? [[item.message.id, item.message] as const] : []))), [items])
   const { lit, jump } = useJump()
   const signal = useMemo(() => [items, unsent], [items, unsent])
@@ -83,7 +99,6 @@ export default function Timeline({ api, feed, unsent, sends, density, anchor, on
         <section key={day.key} aria-label={dayTitle(day.at)}>
           <DayMark>{dayTitle(day.at)}</DayMark>
           {day.entries.map(({ item, index }) => {
-            const joined = sameGroup(items[index - 1], item)
             const last = !sameGroup(item, items[index + 1])
             const { message, run } = item
             return (
@@ -92,9 +107,9 @@ export default function Timeline({ api, feed, unsent, sends, density, anchor, on
                 <div
                   data-message={message?.id}
                   data-lit={(message && message.id === lit) || undefined}
-                  className={`-mx-3 px-3 transition-colors duration-300 data-[lit]:bg-pressed md:-mx-6 md:px-6 ${index === 0 || index === fresh ? '' : joined ? 'mt-1' : 'mt-3'}`}
+                  className={`-mx-3 px-3 transition-colors duration-300 data-[lit]:bg-pressed md:-mx-6 md:px-6 ${index === 0 || index === fresh ? '' : gapAbove(items[index - 1], item)}`}
                 >
-                  {run && <Turn run={run} density={density} onOpenStep={onOpenStep} />}
+                  {run && <Turn run={run} density={density} answered={answered.has(run.id)} onOpenStep={onOpenStep} />}
                   {message && (
                     <MessageRow api={api} message={message} quoted={quoteOf(message.reply_to_id)} showTime={last} onReply={onReply} onPress={onPress} onWhy={onWhy} />
                   )}

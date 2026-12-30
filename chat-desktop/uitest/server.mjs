@@ -311,6 +311,12 @@ function control(req, res, url) {
     state.runs.push(live)
     emit({ type: 'run', run: eventRun(live) })
   }
+  if (url.pathname === '/test/silent') {
+    const done = run('dialog', 'dialog', 'Перекус', 0, { steps: [step('tool', 'log_meal', { title: 'Записываю еду: перекус', summary: '180 ккал', side_effect: true })] })
+    state.runs.push(done)
+    emit({ type: 'run', run: eventRun(done) })
+    emit({ type: 'step', run: eventRun(done), step: lightStep(done.steps[0]) })
+  }
   if (url.pathname === '/test/ask') {
     const asked = message('assistant', 'Начал собираться? По плану с 06:40.', 0, {
       buttons: [

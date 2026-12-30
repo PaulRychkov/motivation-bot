@@ -10,31 +10,44 @@ function numericColumns(columns: number, rows: string[][]): boolean[] {
   return Array.from({ length: columns }, (_, i) => i > 0 && rows.every((r) => !r[i] || numeric.test(r[i])))
 }
 
+function fixedColumns(columns: number, rows: string[][]): boolean[] {
+  const fixed = Array.from({ length: columns }, (_, i) => rows.every((r) => !r[i] || numeric.test(r[i])))
+  return fixed.every(Boolean) ? fixed.map(() => false) : fixed
+}
+
 function Wide({ head, rows, total, columns }: DataTableProps & { columns: number }) {
   const right = numericColumns(columns, rows)
-  const template = { gridTemplateColumns: `minmax(0,1.6fr) repeat(${columns - 1}, minmax(0,1fr))` }
+  const fixed = fixedColumns(columns, rows)
+  const cell = (i: number) =>
+    `${i > 0 ? 'pl-3' : ''} align-top ${right[i] ? 'text-right' : 'text-left'} ${fixed[i] ? 'w-px whitespace-nowrap' : ''}`
   const line = (cells: string[], key: string, strong: boolean) => (
-    <div key={key} style={template} className={`grid gap-x-3 border-t border-line py-2 text-sub ${strong ? 'font-semibold' : ''}`}>
+    <tr key={key} className={`border-t border-line text-sub ${strong ? 'font-semibold' : ''}`}>
       {Array.from({ length: columns }, (_, i) => (
-        <span key={i} className={`min-w-0 break-words ${right[i] ? 'text-right' : ''}`}>
+        <td key={i} className={`py-2 ${cell(i)}`}>
           {cells[i] ?? ''}
-        </span>
+        </td>
       ))}
-    </div>
+    </tr>
   )
   return (
-    <div role="table" className="tabular-nums">
-      {head.length > 0 && (
-        <div style={template} className="grid gap-x-3 pb-1 text-cap text-muted">
-          {Array.from({ length: columns }, (_, i) => (
-            <span key={i} className={`min-w-0 break-words ${right[i] ? 'text-right' : ''}`}>
-              {head[i] ?? ''}
-            </span>
-          ))}
-        </div>
-      )}
-      {rows.map((row, r) => line(row, `r${r}`, false))}
-      {total && line(total, 'total', true)}
+    <div className="overflow-x-auto">
+      <table className="w-full tabular-nums">
+        {head.length > 0 && (
+          <thead>
+            <tr className="text-cap text-muted">
+              {Array.from({ length: columns }, (_, i) => (
+                <th key={i} className={`pb-1 font-normal ${cell(i)}`}>
+                  {head[i] ?? ''}
+                </th>
+              ))}
+            </tr>
+          </thead>
+        )}
+        <tbody>
+          {rows.map((row, r) => line(row, `r${r}`, false))}
+          {total && line(total, 'total', true)}
+        </tbody>
+      </table>
     </div>
   )
 }

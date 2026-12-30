@@ -10,7 +10,6 @@ import { LoadError, Loading } from '../components/LoadStates'
 import PhoneBar from '../components/PhoneBar'
 import ProblemBar from '../components/ProblemBar'
 import ThreadPane from '../components/ThreadPane'
-import ThreadTabs from '../components/ThreadTabs'
 import Timeline from '../components/Timeline'
 import { Inspector, Journal, UsagePanel } from '../components/views'
 import { cost } from '../format'
@@ -73,9 +72,8 @@ export default function ChatScreen({ api, onDenied }: { api: Api; onDenied: () =
           spent={!wide && chat.usage ? cost(chat.usage.today.cost_usd) : null}
           onDensity={chat.chooseDensity}
           onSpent={() => setUsageOpen(true)}
-        >
-          {!wide && <ThreadTabs rows={rows} current={current} onOpen={openThread} />}
-        </AppBar>
+          tabs={wide ? undefined : { rows, current, onOpen: openThread }}
+        />
         <ConnectionLine live={chat.live} />
         <PhoneBar />
         {!feed && (chat.problem ? <LoadError problem={chat.problem} onRetry={chat.refresh} /> : <Loading />)}

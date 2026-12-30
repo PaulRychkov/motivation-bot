@@ -164,6 +164,18 @@ func TestThePlanHeSleptThroughIsNotAhead(t *testing.T) {
 	if strings.Contains(got, "Обед") {
 		t.Errorf("lunch is still ahead:\n%s", got)
 	}
+	firstSign := quiet
+	firstSign.Wake = DayWake{At: evAt(7, 50), Source: WakeByActivity}
+	got = facts(firstSign, nil)
+	for _, part := range []string{"Проспано начало: Сборы в зал 06:40–07:10, Зал 07:10–08:20", "впервые за день взял в 07:50, похоже, до этого спал"} {
+		if !strings.Contains(got, part) {
+			t.Errorf("no %q in\n%s", part, got)
+		}
+	}
+	byPlan := quiet
+	byPlan.Wake = DayWake{At: evAt(7, 50), Source: WakeByPlan}
+	early := quiet
+	early.Wake = DayWake{At: evAt(6, 20), Source: WakeByActivity}
 	told := quiet
 	told.Phases = []RealizedPhase{{TaskID: "gym", Title: "Зал", Start: evAt(9, 0), End: evAt(10, 0)}}
 	trained := quiet
@@ -171,6 +183,8 @@ func TestThePlanHeSleptThroughIsNotAhead(t *testing.T) {
 	for name, facts := range map[string]string{
 		"awake in time":  facts(quiet, night(evAt(6, 10))),
 		"no night known": facts(quiet, nil),
+		"wake unknown":   facts(byPlan, nil),
+		"up before it":   facts(early, nil),
 		"already begun":  facts(told, night(evAt(7, 40))),
 		"trained later":  facts(trained, night(evAt(7, 40))),
 	} {

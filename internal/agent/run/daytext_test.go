@@ -76,6 +76,33 @@ func TestRenderDayShowsPlanSlots(t *testing.T) {
 	}
 }
 
+func TestTheMorningPlanGetsItsPomodoroLineReady(t *testing.T) {
+	slots := []models.PlanSlot{
+		{Idx: 0, Start: "06:00", End: "06:23", Title: "почта"},
+		{Idx: 1, Start: "08:50", End: "09:13", Title: "почта"},
+		{Idx: 2, Start: "09:18", End: "09:41", Title: "отчёт", Overflow: true},
+	}
+	for name, c := range map[string]struct {
+		now  string
+		day  models.PomodoroSummary
+		want string
+	}{
+		"nothing is lost":     {"05:50", models.PomodoroSummary{Total: 2, Planned: 2, Slots: slots}, "«Всего 2 помидора, первый — «почта» в 06:00.»"},
+		"the first is on":     {"06:10", models.PomodoroSummary{Total: 2, Planned: 2, Slots: slots}, "«Всего 2 помидора, первый — «почта», прямо сейчас.»"},
+		"some have run out":   {"07:50", models.PomodoroSummary{Total: 21, Planned: 23, Slots: slots}, "«Всего 21 помидор из 23, остальные сегодня уже не влезают, первый — «почта» в 08:50.»"},
+		"the plan is lost":    {"07:50", models.PomodoroSummary{PlanLost: true, Planned: 23}, ""},
+		"everything is done":  {"07:50", models.PomodoroSummary{Total: 2, Done: 2, Slots: slots}, ""},
+		"no time in the plan": {"07:50", models.PomodoroSummary{Total: 1, Slots: slots[2:]}, "«Всего 1 помидор.»"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := renderDayForMessage(models.DaySnapshot{Date: "2026-12-29", Now: c.now, Pomodoro: &c.day}, true)
+			if c.want == "" && strings.Contains(got, "Строка о помидорах") || !strings.Contains(got, c.want) {
+				t.Errorf("want %q in\n%s", c.want, got)
+			}
+		})
+	}
+}
+
 func TestRenderDayTellsTheScoreWithoutThePlan(t *testing.T) {
 	text := renderDay(models.DaySnapshot{Date: "2026-12-23", Pomodoro: &models.PomodoroSummary{Credit: 11, PlanLost: true}}, true)
 	if !strings.Contains(text, "за сегодня засчитано 11. План помидоров сейчас недоступен") || strings.Contains(text, "из 0") {

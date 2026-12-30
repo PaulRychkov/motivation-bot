@@ -13,6 +13,11 @@ import (
 const (
 	TelegramTextLimit = 3900
 	maxLabelRunes     = 32
+	maxTaskRunes      = 48
+	gapsInTitle       = 2
+	wholeDay          = 100
+	otherWork         = "остальное"
+	byPomodoro        = " по помидорам"
 	maxWorkNames      = 4
 	worthNamingAway   = 60
 	worthNaming       = 5
@@ -109,16 +114,32 @@ func reportTitle(r DayReport) string {
 		return title + ": данных почти нет, известно " + strconv.Itoa(r.CoveragePercent) + "% дня"
 	case r.Score != nil:
 		title += worked + ", оценка " + pointsText(*r.Score) + " из " + strconv.Itoa(scoreScale)
-		if r.Preliminary || len(r.ScoreGaps) > 0 {
-			title += " по неполным данным"
-		}
-		return title
+		return title + uncountedText(r)
 	case !r.measured && r.FocusMinutes == 0 && !r.PhoneMeasured:
 		return title + ": данных почти нет"
 	case !r.measured && r.FocusMinutes == 0:
 		return title + ": ноутбук не виден, оценки нет"
 	}
 	return title + worked + ", без оценки"
+}
+
+func uncountedText(r DayReport) string {
+	gaps := gapTitles(r.ScoreGaps)
+	switch {
+	case r.Preliminary || len(gaps) > gapsInTitle:
+		return " по неполным данным"
+	case len(gaps) > 0:
+		return " (не учтено: " + strings.Join(gaps, ", ") + ")"
+	}
+	return ""
+}
+
+func gapTitles(gaps []ScoreGap) []string {
+	titles := make([]string, 0, len(gaps))
+	for _, g := range gaps {
+		titles = append(titles, g.Title)
+	}
+	return titles
 }
 
 func pointsText(v float64) string {
@@ -138,16 +159,15 @@ func scoreNote(r DayReport) string {
 	if !r.Preliminary && len(r.ScoreGaps) == 0 {
 		return ""
 	}
-	note := ""
+	var notes []string
 	if len(r.ScoreGaps) > 0 {
-		titles := make([]string, 0, len(r.ScoreGaps))
-		for _, g := range r.ScoreGaps {
-			titles = append(titles, g.Title)
-		}
-		note = "Оценка по тому, что известно: учтено " + pointsText(r.ScoreBasis) + " из " + strconv.Itoa(scoreScale) +
-			" баллов и пересчитано на " + strconv.Itoa(scoreScale) + ". Не засчитано ни в плюс, ни в минус: " + strings.Join(titles, ", ") + ". "
+		notes = append(notes, "Оценка по тому, что известно: учтено "+pointsText(r.ScoreBasis)+" из "+strconv.Itoa(scoreScale)+
+			" баллов и пересчитано на "+strconv.Itoa(scoreScale)+". Не засчитано ни в плюс, ни в минус: "+strings.Join(gapTitles(r.ScoreGaps), ", ")+".")
 	}
-	return note + "Данные есть за " + strconv.Itoa(r.CoveragePercent) + "% дня."
+	if r.CoveragePercent < wholeDay {
+		notes = append(notes, "Данные есть за "+strconv.Itoa(r.CoveragePercent)+"% дня.")
+	}
+	return strings.Join(notes, " ")
 }
 
 func outsidePlanText(minutes int) string {
@@ -235,17 +255,22 @@ func workText(r DayReport) string {
 	if r.WorkFrom == "" {
 		return ""
 	}
-	var names []string
+	var parts []string
+	rest := r.ProductiveMinutes
 	for _, a := range r.Activities {
-		if a.Class == ClassProductive && a.Minutes >= worthNaming && len(names) < maxWorkNames {
-			names = append(names, shorten(a.Name, maxLabelRunes)+" "+DurationText(a.Minutes))
+		if a.Class == ClassProductive && a.Minutes >= worthNaming && len(parts) < maxWorkNames {
+			parts = append(parts, shorten(a.Name, maxLabelRunes)+" "+DurationText(a.Minutes))
+			rest -= a.Minutes
 		}
 	}
 	line := "Полезное время с " + r.WorkFrom + " до " + r.WorkTo
-	if len(names) > 0 {
-		line += ": " + strings.Join(names, ", ")
+	if len(parts) == 0 {
+		return line
 	}
-	return line
+	if rest > 0 {
+		parts = append(parts, otherWork+" "+DurationText(rest))
+	}
+	return line + ": " + strings.Join(parts, ", ")
 }
 
 func effortsText(efforts []EffortLine, untouchedTold bool) string {
@@ -256,7 +281,11 @@ func effortsText(efforts []EffortLine, untouchedTold bool) string {
 		case e.Closed:
 			parts = append(parts, e.Title+" ✓")
 		case e.Goal > 0:
-			parts = append(parts, fmt.Sprintf("%s %d из %d мин", e.Title, e.Done, e.Goal))
+			part := fmt.Sprintf("%s %d из %d мин", e.Title, e.Done, e.Goal)
+			if e.ByPomodoro {
+				part += byPomodoro
+			}
+			parts = append(parts, part)
 		default:
 			parts = append(parts, e.Title+" "+DurationText(e.Done))
 		}

@@ -11,6 +11,8 @@ type EffortLine struct {
 	Done   int    `json:"done_minutes"`
 	Goal   int    `json:"goal_minutes"`
 	Closed bool   `json:"closed"`
+
+	ByPomodoro bool `json:"by_pomodoro,omitempty"`
 }
 
 func (e EffortLine) share() float64 {
@@ -41,10 +43,12 @@ func effortLines(tasks []models.DayTask, laptop *LaptopReport) []EffortLine {
 		if t.Kind != models.DayTaskEffort || droppedStatuses[t.Status] {
 			continue
 		}
+		seen := roundMinutes(worked[normalizeName(t.Title)])
 		line := EffortLine{
-			Title: t.Title,
-			Goal:  t.EffortMinutes,
-			Done:  max(t.ProgressMinutes, roundMinutes(worked[normalizeName(t.Title)])),
+			Title:      t.Title,
+			Goal:       t.EffortMinutes,
+			Done:       max(t.ProgressMinutes, seen),
+			ByPomodoro: t.ProgressMinutes > seen,
 		}
 		line.Closed = t.Status == "completed" || (line.Goal > 0 && line.Done >= line.Goal)
 		out = append(out, line)

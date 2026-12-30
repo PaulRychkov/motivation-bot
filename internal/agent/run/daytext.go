@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
+	"github.com/PaulRychkov/motivation-bot/internal/texts"
 )
 
 var statusText = map[string]string{
@@ -27,7 +28,39 @@ var recurrenceText = map[string]string{
 }
 
 func renderDayForMessage(day models.DaySnapshot, ok bool) string {
-	return slotNumber.ReplaceAllString(strings.ReplaceAll(renderDay(day, ok), numberedSlots, unnumberedSlots), "- ")
+	text := slotNumber.ReplaceAllString(strings.ReplaceAll(renderDay(day, ok), numberedSlots, unnumberedSlots), "- ")
+	if ok {
+		text += pomodoroTotal(day.Pomodoro, day.Now)
+	}
+	return text
+}
+
+const (
+	totalLine  = "\nСтрока о помидорах для плана на день: «Всего %s%s.»\n"
+	restIsLate = " из %d, остальные сегодня уже не влезают"
+	firstAhead = ", первый — «%s» в %s"
+	firstIsOn  = ", первый — «%s», прямо сейчас"
+)
+
+func pomodoroTotal(p *models.PomodoroSummary, now string) string {
+	if p == nil || p.PlanLost || p.Total <= p.Done {
+		return ""
+	}
+	total := texts.Count(p.Total, "помидор", "помидора", "помидоров")
+	if p.Planned > p.Total {
+		total += fmt.Sprintf(restIsLate, p.Planned)
+	}
+	first := ""
+	for _, sl := range p.Slots {
+		if sl.Done || sl.Overflow || sl.Start == "" || sl.End <= now {
+			continue
+		}
+		if first = fmt.Sprintf(firstAhead, sl.Title, sl.Start); sl.Start <= now {
+			first = fmt.Sprintf(firstIsOn, sl.Title)
+		}
+		break
+	}
+	return fmt.Sprintf(totalLine, total, first)
 }
 
 func renderDay(day models.DaySnapshot, ok bool) string {

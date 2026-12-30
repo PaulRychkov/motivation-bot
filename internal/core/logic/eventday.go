@@ -22,6 +22,25 @@ type EventDay struct {
 	Workouts  []HealthSession
 
 	Incomplete bool
+	Wake       DayWake
+}
+
+const (
+	sleptUntil = "Он спал до %s, поэтому в это время их не было и не будет"
+	upSince    = "Телефон и ноутбук он впервые за день взял в %s, похоже, до этого спал, и в своё время их не было"
+	sleptOver  = "Проспано начало: %s. %s; вместе они занимают %s, новое время он ещё не называл"
+)
+
+func (d EventDay) wokeUp(night *HealthSession) (at time.Time, words string) {
+	switch {
+	case night != nil && !night.Cut && !night.MaybeUnfinished():
+		return night.End, sleptUntil
+	case d.Wake.Source == WakeByActivity:
+		return d.Wake.At, upSince
+	case night != nil:
+		return night.End, sleptUntil
+	}
+	return time.Time{}, ""
 }
 
 func (d EventDay) declinedChains() map[string]bool {
@@ -35,7 +54,8 @@ func (d EventDay) notStartedChains() map[string]bool {
 }
 
 func (d EventDay) overslept(night *HealthSession, loc *time.Location) []string {
-	if night == nil {
+	woke, words := d.wokeUp(night)
+	if woke.IsZero() {
 		return nil
 	}
 	settled := d.notStartedChains()
@@ -46,7 +66,7 @@ func (d EventDay) overslept(night *HealthSession, loc *time.Location) []string {
 	var out []string
 	for _, chain := range EventChains(d.Events) {
 		first, last := chain[0], chain[len(chain)-1]
-		if !d.Day.Add(time.Duration(first.StartMin) * time.Minute).Before(night.End) {
+		if !d.Day.Add(time.Duration(first.StartMin) * time.Minute).Before(woke) {
 			continue
 		}
 		if slices.ContainsFunc(chain, func(e PlanEvent) bool {
@@ -58,8 +78,7 @@ func (d EventDay) overslept(night *HealthSession, loc *time.Location) []string {
 		for _, e := range chain {
 			names = append(names, fmt.Sprintf("%s %s–%s", e.Title, minuteText(e.StartMin), minuteText(e.EndMin())))
 		}
-		out = append(out, fmt.Sprintf("Проспано начало: %s. Он спал до %s, поэтому в это время их не было и не будет; вместе они занимают %s, новое время он ещё не называл",
-			strings.Join(names, ", "), night.End.In(loc).Format("15:04"), DurationText(last.EndMin()-first.StartMin)))
+		out = append(out, fmt.Sprintf(sleptOver, strings.Join(names, ", "), fmt.Sprintf(words, woke.In(loc).Format("15:04")), DurationText(last.EndMin()-first.StartMin)))
 	}
 	return out
 }

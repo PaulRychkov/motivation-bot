@@ -175,7 +175,7 @@ func TestTheReportEvaluatesFoodAndTraining(t *testing.T) {
 		},
 		"the plan is done": {
 			in:      planDoneDay(),
-			want:    []string{"По программе «Грудь и трицепс» сделано всё, 7 из 7 подходов", "За 7 дней тренировок: 3, по плану 3"},
+			want:    []string{"По программе «Грудь и трицепс» сделано всё, 7 из 7 подходов", "Тренировок за 7 дней: 3, по плану 3"},
 			without: []string{"не было:", "меньше плана"},
 		},
 		"a part is done": {
@@ -187,22 +187,22 @@ func TestTheReportEvaluatesFoodAndTraining(t *testing.T) {
 		},
 		"no sets recorded": {
 			in:      trainedDay(),
-			want:    []string{"Состав тренировки не записан, с планом сверить нечего", "по записям без нагрузки: спина, бицепс, ноги, плечи (2 тренировки без состава)"},
+			want:    []string{"Состав тренировки не записан, с планом сверить нечего", "Упражнения записаны у 1 из 3, в записях нет: спина, бицепс, ноги, плечи"},
 			without: []string{"не было:", "меньше плана", "По программе"},
 		},
 		"the band has not come": {
 			in:      silentBandDay(),
-			want:    []string{gapStaleBand, "За 7 дней по вчера тренировок: 2, по плану 2"},
+			want:    []string{gapStaleBand, "Тренировок за 7 дней до сегодня: 2, по плану 2"},
 			without: []string{"пропущен", "пришлась на сон", "Состав", "Не видно: тренировка"},
 		},
 		"skipped and told": {
 			in:      skipped(),
-			want:    []string{"За 7 дней тренировок: 2, по плану 3"},
+			want:    []string{"Тренировок за 7 дней: 2, по плану 3"},
 			without: []string{"ничего не известно", "без тренировки", "По программе"},
 		},
 		"rest by the program": {
 			in:      rest(),
-			want:    []string{"Сегодня по плану без тренировки. За 7 дней тренировок: 2, по плану 2"},
+			want:    []string{"Сегодня по плану без тренировки. Тренировок за 7 дней: 2, по плану 2"},
 			without: []string{"ничего не известно", "По программе", "пропущен"},
 		},
 	}
@@ -229,7 +229,7 @@ func TestAGroupMissedTodayIsNamedOnce(t *testing.T) {
 	delete(in.Training.Days, "2026-12-07")
 	review := BuildDayReport(in).Training
 	said := strings.Join(review.lines(), "\n")
-	if strings.Count(said, "трицепс")+strings.Count(said, "Трицепс") != 2 || !strings.Contains(said, "нагрузки: спина, бицепс, ноги, плечи") {
+	if strings.Count(said, "трицепс")+strings.Count(said, "Трицепс") != 2 || !strings.Contains(said, "в записях нет: спина, бицепс, ноги, плечи") {
 		t.Errorf("трицепс назван в строке дня и в названии дня программы, в строке недели его быть не должно:\n%s", said)
 	}
 }
@@ -298,7 +298,7 @@ func TestALateIdleDaySaysEachThingOnceAndNothingAboutAMissedGym(t *testing.T) {
 	for _, want := range []string{
 		"Подъём в 09:55, на 3 ч 55 мин позже плана (20-й день подряд)",
 		"О тренировке за сегодня ничего не известно: данные браслета есть только по 15.12 09:55",
-		"За 7 дней по вчера тренировок: 5, по плану 5",
+		"Тренировок за 7 дней до сегодня: 5, по плану 5",
 		"За день ни минуты полезной работы",
 	} {
 		if !strings.Contains(text, want) {

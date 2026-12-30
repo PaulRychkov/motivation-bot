@@ -21,7 +21,7 @@ func TestADayBarelySeenGetsNoScoreAndNoBlame(t *testing.T) {
 	if r.Score != nil || !strings.Contains(text, "данных почти нет") {
 		t.Errorf("score %v of a day seen by %d%%:\n%s", r.Score, r.CoveragePercent, text)
 	}
-	for _, blame := range []string{"Без движения", "Перерыв посреди", "полезной работы не было", "Первая работа только", "меньше обычного", " 0 из"} {
+	for _, blame := range []string{"Не двигаются", "Сегодня не начато", "Перерыв посреди", "полезной работы не было", "Первая работа только", "меньше обычного", " 0 из"} {
 		if strings.Contains(text, blame) {
 			t.Errorf("%q about time nobody saw:\n%s", blame, text)
 		}

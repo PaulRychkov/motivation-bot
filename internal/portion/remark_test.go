@@ -16,6 +16,10 @@ func TestTheCardSaysWhatWasNotFoundAndWhatDiffersFromThePage(t *testing.T) {
 	}
 	bar := row("батончик", "Зорвекс", page, 500, 500, "страница https://shop.example/zorvex, названные им числа — с его слов")
 	bar.Grams, bar.Told.Appraisal.Named = NewInterval(20, sigmaStated), []string{Kcal}
+	pack := row("вафля", "Зорвекс", Label{Pack: 50, Source: "https://shop.example/wafer"}, 500, 500, "страница https://shop.example/wafer")
+	pack.Grams, pack.Told.Appraisal.Named, pack.Told.Appraisal.WholeOne = NewInterval(20, sigmaStated), []string{Kcal}, 50
+	flakes := row("хлопья", "Зорвекс", Label{Pack: 500, Source: "https://shop.example/flakes"}, 500, 500, "страница https://shop.example/flakes")
+	flakes.Told.Appraisal.Named = []string{Kcal}
 	coffee := row("капучино", "", Label{}, 0, 40, FoodGuess)
 	coffee.Told.Cafe = true
 	got := Remarks([]Item{
@@ -27,10 +31,13 @@ func TestTheCardSaysWhatWasNotFoundAndWhatDiffersFromThePage(t *testing.T) {
 		row("гречка", "", Label{}, 0, 110, FoodGuess),
 		coffee,
 		bar,
+		pack,
+		flakes,
 	})
 	want := []string{
 		"«зорвекс»: на странице продукта 500 ккал на 100 г, я взял 200.",
 		"«батончик»: записал 100 ккал, как ты сказал; по странице продукта одна штука — 50 г и 250 ккал.",
+		"«вафля»: записал 100 ккал, как ты сказал; по странице продукта одна штука — 50 г и 250 ккал.",
 		"Страницу с составом не нашёл, калории прикинул сам: бургер, соус.",
 	}
 	if !slices.Equal(got, want) {

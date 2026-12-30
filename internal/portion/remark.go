@@ -1,6 +1,7 @@
 package portion
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -31,7 +32,7 @@ func (i Item) pieceOnPage() (grams, kcal float64, less bool) {
 	if !i.Appraised() || !i.Told.Label.Known() || !slices.Contains(i.Told.Appraisal.Named, Kcal) {
 		return 0, 0, false
 	}
-	grams, page := i.Told.Label.Piece, i.Told.Per100[Kcal]
+	grams, page := cmp.Or(i.Told.Appraisal.WholeOne, i.Told.Label.Piece), i.Told.Per100[Kcal]
 	return grams, grams / gramsPerHundred * page, page > 0 && i.Grams.Mid < (1-pageTolerance)*grams
 }
 

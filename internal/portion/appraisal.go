@@ -37,8 +37,9 @@ type Appraisal struct {
 	Weighed bool     `json:"weighed,omitempty"`
 	Named   []string `json:"named,omitempty"`
 
-	WeightFrom string `json:"weight_from,omitempty"`
-	FoodFrom   string `json:"food_from,omitempty"`
+	WeightFrom string  `json:"weight_from,omitempty"`
+	WholeOne   float64 `json:"whole_one,omitempty"`
+	FoodFrom   string  `json:"food_from,omitempty"`
 }
 
 func (a *Appraisal) usable() bool { return a != nil && a.Grams > 0 }

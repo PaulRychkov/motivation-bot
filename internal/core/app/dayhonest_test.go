@@ -73,7 +73,7 @@ func TestAStreakIsCountedToItsRealLength(t *testing.T) {
 	w.worked = func(date string) bool { return date >= "2026-11-30" }
 
 	_, text := w.report(t, "2026-12-09")
-	if !strings.Contains(text, "«Поиск работы» 10-й день подряд") {
+	if !strings.Contains(text, "«Поиск работы» (10-й день подряд)") {
 		t.Errorf("ten days without movement:\n%s", text)
 	}
 }

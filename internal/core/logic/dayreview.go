@@ -285,13 +285,21 @@ func (f reviewFacts) untouchedTasks() (finding, bool) {
 		}
 		return tasks[i].line.Goal > tasks[j].line.Goal
 	})
-	names := make([]string, 0, len(tasks))
+	var stuck, fresh []string
 	for _, t := range tasks {
-		name := "«" + t.line.Title + "»"
+		name := "«" + shorten(t.line.Title, maxTaskRunes) + "»"
 		if t.days > 1 {
-			name += " " + strconv.Itoa(t.days) + "-й день подряд"
+			stuck = append(stuck, name+" ("+strconv.Itoa(t.days)+"-й день подряд)")
+		} else {
+			fresh = append(fresh, name)
 		}
-		names = append(names, name)
+	}
+	var told []string
+	if len(stuck) > 0 {
+		told = append(told, "Не двигаются: "+strings.Join(stuck, ", "))
+	}
+	if len(fresh) > 0 {
+		told = append(told, "Сегодня не начато: "+strings.Join(fresh, ", "))
 	}
 	first := tasks[0]
 	step := "первым помидором — «" + first.line.Title + "»"
@@ -300,7 +308,7 @@ func (f reviewFacts) untouchedTasks() (finding, bool) {
 	}
 	return finding{
 		key: tellTasks, weight: min(goals, untouchedGoalCap)/2 + min(first.days, untouchedStreakCap)*untouchedDayWeight,
-		text: "Без движения: " + strings.Join(names, ", "), step: step,
+		text: strings.Join(told, ". "), step: step,
 	}, true
 }
 

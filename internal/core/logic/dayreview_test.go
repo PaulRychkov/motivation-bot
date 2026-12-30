@@ -103,7 +103,7 @@ func TestUntouchedTaskCountsDaysInARow(t *testing.T) {
 	in.History = append(in.History, BuildDayReport(touched), BuildDayReport(lateDay()))
 	r := BuildDayReport(in)
 	found := strings.Join(r.Review.Bad, "\n")
-	if !strings.Contains(found, "«Поиск работы» 4-й день подряд") {
+	if !strings.Contains(found, "«Поиск работы» (4-й день подряд)") {
 		t.Errorf("bad:\n%s", found)
 	}
 	if !strings.HasSuffix(r.Review.Headline, "(6-й день подряд)") {

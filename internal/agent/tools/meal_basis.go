@@ -22,6 +22,7 @@ const (
 	weightGuided  = "обычная порция с поправкой на его слова"
 	weightPart    = "изменён по его словам о части «%s»"
 	weightTotal   = "подогнан под названный им итог"
+	weightByKcal  = "пересчитан под названные им калории"
 	fromRecord    = "прежняя запись %s"
 	foodPage      = "страница %s"
 	foodShot      = "этикетка на фото"
@@ -69,11 +70,24 @@ func (s Scope) attribute(rows []foodRow) {
 		}
 		a := *r.item.Appraisal
 		a.WeightFrom, a.FoodFrom = s.weightFrom(r, a), s.foodFrom(r, &a)
+		a.WholeOne = wholeBefore(r.before, a)
 		if len(a.Named) > 0 && !strings.HasSuffix(a.FoodFrom, foodNamed) {
 			a.FoodFrom += foodNamed
 		}
 		r.item.Appraisal = &a
 	}
+}
+
+func kcalIsHis(a models.Appraisal) bool { return slices.Contains(a.Named, portion.Kcal) }
+
+func wholeBefore(before *models.Appraisal, a models.Appraisal) float64 {
+	switch {
+	case before == nil || !kcalIsHis(a):
+		return 0
+	case before.WeightFrom == weightPack:
+		return before.Grams
+	}
+	return before.WholeOne
 }
 
 func (s Scope) weightFrom(r *foodRow, a models.Appraisal) string {
@@ -93,6 +107,8 @@ func (s Scope) weightFrom(r *foodRow, a models.Appraisal) string {
 		return weightShot
 	case figure > 0:
 		return weightCounted
+	case r.before != nil && kcalIsHis(a) && !a.Weighed:
+		return weightByKcal
 	case r.recalled != "":
 		return fmt.Sprintf(fromRecord, dayWords(r.recalled))
 	case label.Source != "" && (portionsOf(a.Grams, label.Pack) || portionsOf(a.Grams, label.Piece)):

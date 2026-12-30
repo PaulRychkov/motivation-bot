@@ -1,6 +1,7 @@
 package logic
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -257,11 +258,11 @@ func (d *DayTraining) absent() []string {
 }
 
 func (w TrainingWeek) words(todayUnrecordedSaid bool) string {
-	line := "За 7 дней"
+	line := "Тренировок за 7 дней"
 	if w.ThroughYesterday {
-		line += " по вчера"
+		line = "Тренировок за 7 дней до сегодня"
 	}
-	line += " тренировок: " + strconv.Itoa(w.Trained)
+	line += ": " + strconv.Itoa(w.Trained)
 	if w.Planned > 0 {
 		line += ", по плану " + strconv.Itoa(w.Planned)
 	}
@@ -272,14 +273,14 @@ func (w TrainingWeek) words(todayUnrecordedSaid bool) string {
 	switch {
 	case w.Trained > 0 && w.Unrecorded == w.Trained:
 		if w.Trained > 1 || !todayUnrecordedSaid {
-			line += "; состав ни одной не записан"
+			line += ". Упражнения не записаны ни у одной"
 		}
 	case idle != "" && w.Unrecorded > 0:
-		line += "; по записям без нагрузки: " + idle + " (" + texts.Count(w.Unrecorded, "тренировка", "тренировки", "тренировок") + " без состава)"
+		line += fmt.Sprintf(". Упражнения записаны у %d из %d, в записях нет: %s", w.Trained-w.Unrecorded, w.Trained, idle)
 	case idle != "":
-		line += "; без нагрузки: " + idle
+		line += ". Без нагрузки: " + idle
 	case w.Unrecorded > 0:
-		line += "; без записанного состава: " + strconv.Itoa(w.Unrecorded)
+		line += fmt.Sprintf(". Упражнения записаны у %d из %d", w.Trained-w.Unrecorded, w.Trained)
 	}
 	return line
 }

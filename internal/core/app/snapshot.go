@@ -48,6 +48,10 @@ func (a *App) daySnapshot(ctx context.Context, p models.ChatProfile, loc *time.L
 	}
 	byID, planOccs := occurrencePlan(occs)
 	day := a.eventDay(ctx, p, loc, now.UTC(), localDate, byID, planOccs)
+	covered := a.phoneCoveredUntil(ctx, p.ChatID)
+	if wake := a.presence(ctx, p.ChatID, loc, now.UTC()).Wake; !covered.Before(wake.At) {
+		day.Wake = wake
+	}
 	health, err := a.healthSessions(ctx, p.ChatID, day.Day.Add(-logic.HealthLookback), now.UTC())
 	if err != nil {
 		a.Log.Warn("сон и тренировки недоступны для снимка дня", zap.Error(err))
@@ -64,7 +68,7 @@ func (a *App) daySnapshot(ctx context.Context, p models.ChatProfile, loc *time.L
 		BandLastSeen:   a.lastDeviceEvent(ctx, p.ChatID, []string{logic.PhoneSleep, logic.PhoneWorkout}),
 		BandKnownUntil: a.bandKnownUntil(ctx, p.ChatID),
 	}
-	if covered := a.phoneCoveredUntil(ctx, p.ChatID); !covered.IsZero() {
+	if !covered.IsZero() {
 		status.PhoneUntil = &covered
 	}
 	if st, err := a.laptopStatus(ctx); err == nil && st != nil {

@@ -18,6 +18,7 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/core/forms"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 	"github.com/PaulRychkov/motivation-bot/internal/core/tasksclient"
+	"github.com/PaulRychkov/motivation-bot/internal/texts"
 )
 
 const (
@@ -305,19 +306,48 @@ func (s bodySummary) words(loc *time.Location) string {
 	if s.Profile.ExtraWater > 0 {
 		parts = append(parts, "из веса "+figure(s.Profile.ExtraWater)+" кг — вода от креатина")
 	}
-	if s.DryLean > 0 {
+	doubt := s.doubt(loc)
+	if s.DryLean > 0 && doubt == "" {
 		parts = append(parts, fmt.Sprintf("жира %s кг, без жира и лишней воды %s кг", figure(s.FatMass), figure(s.DryLean)))
 	}
-	if s.TDEE > 0 {
+	if s.TDEE > 0 && doubt == "" {
 		parts = append(parts, fmt.Sprintf("расход около %s ккал в день (расчёт)", figure(s.TDEE)))
 	}
-	if s.WeeklyTrend != nil {
+	if s.WeeklyTrend != nil && doubt == "" {
 		parts = append(parts, fmt.Sprintf("за неделю %+.1f кг", *s.WeeklyTrend))
 	}
 	if s.RestingHR != nil {
 		parts = append(parts, "пульс покоя "+figure(s.RestingHR.Value))
 	}
-	return "Тело: " + strings.Join(parts, ", ") + "."
+	return "Тело: " + strings.Join(parts, ", ") + "." + doubt
+}
+
+const (
+	waterSwing   = 3.0
+	tissueInADay = 0.2
+	doubtedMass  = " Прошлый вес %s кг (%s), разница %+.1f кг за %s: тело так быстро не меняется, это опечатка, другие весы или ошибка в одной из записей. Скажи ему об этом прямо и спроси, верно ли число; состав тела и расход по нему не считаются."
+)
+
+func daysSpan(n int) string {
+	return strconv.Itoa(n) + " " + texts.Plural(n, "день", "дня", "дней")
+}
+
+func (s bodySummary) doubt(loc *time.Location) string {
+	var before *measure
+	for i, m := range s.History["weight"] {
+		if m.At.Before(s.Weight.At) && (before == nil || m.At.After(before.At)) {
+			before = &s.History["weight"][i]
+		}
+	}
+	if before == nil {
+		return ""
+	}
+	days := s.Weight.At.Sub(before.At).Hours() / 24
+	change := s.Weight.Value - before.Value
+	if math.Abs(change) <= waterSwing+tissueInADay*days {
+		return ""
+	}
+	return fmt.Sprintf(doubtedMass, figure(before.Value), before.At.In(loc).Format("02.01"), change, daysSpan(int(math.Ceil(days))))
 }
 
 func macros(total map[string]float64) string {

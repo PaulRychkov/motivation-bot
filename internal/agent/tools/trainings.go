@@ -21,6 +21,7 @@ const (
 	trainingLongest = 366
 	journalWindow   = 30
 	weekLength      = 7
+	toldLookback    = 14
 	bandSource      = "браслет"
 )
 
@@ -35,6 +36,7 @@ func (w *Wellness) WithBand(core *coreclient.Client, chatID int64) *Wellness {
 
 type trainingLog struct {
 	days  map[string]*logic.TrainingDay
+	told  map[string]string
 	blind bool
 }
 
@@ -56,7 +58,7 @@ func (l trainingLog) trained(from, to string) []string {
 }
 
 func (w *Wellness) trainings(ctx context.Context, from, to time.Time) (trainingLog, error) {
-	log := trainingLog{days: map[string]*logic.TrainingDay{}}
+	log := trainingLog{days: map[string]*logic.TrainingDay{}, told: map[string]string{}}
 	records, err := w.tasks.Records(ctx, tasksclient.RecordWorkout, from.Format(isoDay), to.Format(isoDay))
 	if err != nil {
 		return log, err
@@ -65,7 +67,33 @@ func (w *Wellness) trainings(ctx context.Context, from, to time.Time) (trainingL
 		log.day(r.Date).AddRecord(r)
 	}
 	log.blind = w.addBand(ctx, log, from, to) != nil
+	if !log.blind {
+		w.addTold(ctx, log, from, to)
+	}
 	return log, nil
+}
+
+func (w *Wellness) addTold(ctx context.Context, log trainingLog, from, to time.Time) {
+	if recent := to.AddDate(0, 0, 1-toldLookback); from.Before(recent) {
+		from = recent
+	}
+	silent := log.silentDays(from, to)
+	if len(silent) == 0 {
+		return
+	}
+	loc := w.now().Location()
+	events, err := w.journalEntries(ctx, []string{logic.JournalEvent}, silent[0], silent[len(silent)-1], func(e models.JournalEntry) bool {
+		return logic.ToldEvent(e) && logic.IsSportTitle(e.Title)
+	})
+	if err != nil {
+		return
+	}
+	for _, e := range events {
+		date := e.At.In(loc).Format(isoDay)
+		if log.told[date] == "" {
+			log.told[date] = e.Title + " " + e.At.In(loc).Format("15:04") + "–" + e.End.In(loc).Format("15:04")
+		}
+	}
 }
 
 func (w *Wellness) addBand(ctx context.Context, log trainingLog, from, to time.Time) error {
@@ -77,6 +105,10 @@ func (w *Wellness) addBand(ctx context.Context, log trainingLog, from, to time.T
 }
 
 func (w *Wellness) bandEntries(ctx context.Context, kinds []string, from, to time.Time) ([]models.JournalEntry, error) {
+	return w.journalEntries(ctx, kinds, from, to, func(e models.JournalEntry) bool { return strings.HasPrefix(e.Source, bandSource) })
+}
+
+func (w *Wellness) journalEntries(ctx context.Context, kinds []string, from, to time.Time, wanted func(models.JournalEntry) bool) ([]models.JournalEntry, error) {
 	if w.journal == nil {
 		return nil, errors.New("данные браслета не подключены")
 	}
@@ -102,7 +134,7 @@ func (w *Wellness) bandEntries(ctx context.Context, kinds []string, from, to tim
 		}
 		for _, e := range journal.Entries {
 			key := e.Kind + e.Source + e.At.String()
-			if strings.HasPrefix(e.Source, bandSource) && e.End != nil && !seen[key] {
+			if e.End != nil && !seen[key] && wanted(e) {
 				seen[key] = true
 				out = append(out, e)
 			}
@@ -141,6 +173,17 @@ func shortDay(date string) string {
 	return d.Format("02.01")
 }
 
+func (l trainingLog) silentDays(from, to time.Time) []time.Time {
+	var out []time.Time
+	for d := from; !d.After(to); d = d.AddDate(0, 0, 1) {
+		day := l.days[d.Format(isoDay)]
+		if day == nil || !day.Worn && !day.Skipped && day.Record == nil && day.Measured == nil {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
 func (l trainingLog) silent(from, to time.Time) []string {
 	var out []string
 	var first, last time.Time
@@ -154,11 +197,12 @@ func (l trainingLog) silent(from, to time.Time) []string {
 		}
 		first = time.Time{}
 	}
-	for d := from; !d.After(to); d = d.AddDate(0, 0, 1) {
-		day := l.days[d.Format(isoDay)]
-		if day != nil && (day.Worn || day.Skipped || day.Record != nil || day.Measured != nil) {
-			flush()
+	for _, d := range l.silentDays(from, to) {
+		if l.told[d.Format(isoDay)] != "" {
 			continue
+		}
+		if !last.IsZero() && !last.AddDate(0, 0, 1).Equal(d) {
+			flush()
 		}
 		if first.IsZero() {
 			first = d
@@ -209,6 +253,15 @@ func (l trainingLog) report(from, to, today time.Time, loc *time.Location) strin
 		ended := to
 		if !ended.Before(today) {
 			ended = today.AddDate(0, 0, -1)
+		}
+		var told []string
+		for _, date := range slices.Sorted(maps.Keys(l.told)) {
+			if date >= first && date <= final {
+				told = append(told, shortDay(date)+" ("+l.told[date]+")")
+			}
+		}
+		if len(told) > 0 {
+			b.WriteString("- Сам подтвердил, что был, но ни браслета, ни записи о составе нет, в счёт дней не вошло: " + strings.Join(told, ", ") + "\n")
 		}
 		if gaps := l.silent(from, ended); len(gaps) > 0 {
 			b.WriteString("- Ни данных браслета, ни записи: " + strings.Join(gaps, ", ") + " — была ли тогда тренировка, неизвестно.\n")

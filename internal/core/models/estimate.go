@@ -77,6 +77,7 @@ type MealLine struct {
 type KnownDish struct {
 	Date    string  `json:"date"`
 	Said    string  `json:"said,omitempty"`
+	Brand   string  `json:"brand,omitempty"`
 	Grams   float64 `json:"grams"`
 	Kcal    float64 `json:"kcal"`
 	Weighed bool    `json:"weighed,omitempty"`

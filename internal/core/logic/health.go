@@ -16,9 +16,10 @@ const (
 	PhoneWorkout = "workout"
 	PhoneBody    = "body"
 
-	nightSleepEndsBefore = 15 * time.Hour
-	HealthLookback       = 24 * time.Hour
-	HealthReplaceWindow  = 3 * 24 * time.Hour
+	nightSleepEndsBefore   = 15 * time.Hour
+	nightSleepStartsBefore = 12 * time.Hour
+	HealthLookback         = 24 * time.Hour
+	HealthReplaceWindow    = 3 * 24 * time.Hour
 )
 
 var exerciseTitles = map[string]string{
@@ -421,11 +422,11 @@ func NightSleep(sessions []HealthSession, date string, loc *time.Location) *Heal
 	if err != nil {
 		return nil
 	}
-	latestEnd := day.Add(nightSleepEndsBefore)
+	latestEnd, latestStart, nextDay := day.Add(nightSleepEndsBefore), day.Add(nightSleepStartsBefore), day.AddDate(0, 0, 1)
 	var best *HealthSession
 	for i := range sessions {
 		s := sessions[i]
-		if s.Kind != PhoneSleep || s.End.Before(day) || !s.End.Before(latestEnd) {
+		if s.Kind != PhoneSleep || s.End.Before(day) || !s.End.Before(nextDay) || !s.End.Before(latestEnd) && !s.Start.Before(latestStart) {
 			continue
 		}
 		if best == nil || s.End.Sub(s.Start) > best.End.Sub(best.Start) {

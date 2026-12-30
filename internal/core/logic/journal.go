@@ -41,6 +41,18 @@ var journalSources = map[string]string{
 	PhaseSourceEndOnly:   "конец со слов Павла; начало по плану, он его не называл",
 }
 
+func ToldEvent(e models.JournalEntry) bool {
+	if e.Kind != JournalEvent {
+		return false
+	}
+	for _, source := range []string{PhaseSourceConfirmed, PhaseSourceAssumed, PhaseSourceEndOnly} {
+		if e.Source == journalSources[source] {
+			return true
+		}
+	}
+	return false
+}
+
 var laptopKindTitles = map[string]string{
 	laptopKindUseful:    "по плану",
 	laptopKindUnplanned: "полезное вне плана",

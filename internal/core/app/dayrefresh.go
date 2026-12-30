@@ -183,9 +183,10 @@ func (a *App) rewriteDayReport(ctx context.Context, p models.ChatProfile, loc *t
 		return false
 	}
 	text := logic.RenderDayReport(report)
-	if text == sent.Text() {
+	if text == logic.WithoutUpdateMark(sent.Text()) {
 		return true
 	}
+	text = logic.MarkUpdated(text, date, now.In(loc))
 	a.noteReportGaps(ctx, p, loc, when, report)
 	if err := a.applyEdit(ctx, p.ChatID, &sent, text, editableInTelegram(sent, now)); err != nil {
 		a.Log.Warn("отчёт о дне не дополнен", zap.String("date", date), zap.Error(err))

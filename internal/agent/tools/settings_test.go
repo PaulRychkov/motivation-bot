@@ -48,3 +48,18 @@ func TestTheSentDayRatingLeadsTheAnswer(t *testing.T) {
 		}
 	}
 }
+
+func TestQuietHoursAreSavedWithWhatTheyHide(t *testing.T) {
+	_, core := newFake(t, map[string]string{
+		"GET /api/v1/profiles/1":          `{"timezone":"Europe/Moscow","morning_plan_min":360,"evening_review_min":1200}`,
+		"PATCH /api/v1/profiles/1":        `{"timezone":"Europe/Moscow","morning_plan_min":360,"evening_review_min":1200,"quiet_start_min":1380,"quiet_end_min":480}`,
+		"GET /internal/v1/own-messages/1": `{"kinds":[],"quieted":["утренний план в 06:00 — придёт только после 08:00"]}`,
+	})
+	desk := NewCoreTools(coreclient.New(core.URL), 1, time.Now)
+	if out := run(t, desk, "update_profile", `{"quiet_start":"23:00","quiet_end":"08:00"}`); !strings.Contains(out, quietedWords+"утренний план в 06:00") {
+		t.Errorf("the hidden plan is not named: %s", out)
+	}
+	if out := run(t, desk, "update_profile", `{"evening_review":"20:00"}`); strings.Contains(out, quietedWords) {
+		t.Errorf("told without a change of quiet hours: %s", out)
+	}
+}

@@ -70,6 +70,10 @@ func TestRenderDayShowsPlanSlots(t *testing.T) {
 			t.Fatalf("в снимке нет %q:\n%s", want, text)
 		}
 	}
+	said := renderDayForMessage(day, true)
+	if strings.Contains(said, "#1") || strings.Contains(said, "pomodoro_start") || !strings.Contains(said, "- 09:30 почта, в окне «Работа»") {
+		t.Errorf("служебные номера попали в сообщение, которое он прочтёт:\n%s", said)
+	}
 }
 
 func TestRenderDayTellsTheScoreWithoutThePlan(t *testing.T) {

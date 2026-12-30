@@ -33,3 +33,17 @@ func TestSportOverviewCountsTheTrainingsOnlyTheBandSaw(t *testing.T) {
 		"Последняя тренировка: 12.12 (сб) 15:00–16:00 силовая, только браслет",
 		"За 7 дней тренировок: 3.")
 }
+
+func TestAGymHeConfirmedIsNotCalledUnknown(t *testing.T) {
+	_, tasks := newFake(t, map[string]string{"GET /api/v1/sport/summary": sportAnswer, "GET /api/v1/records/workout": `[]`})
+	_, core := newFake(t, map[string]string{"GET /internal/v1/journal/7": `{"entries":[
+		{"kind":"event","at":"2026-12-11T01:40:00Z","end":"2026-12-11T02:10:00Z","title":"Сборы в зал","source":"со слов Павла"},
+		{"kind":"event","at":"2026-12-12T11:02:00Z","end":"2026-12-12T12:12:00Z","title":"Зал","source":"со слов Павла"},
+		{"kind":"event","at":"2026-12-13T11:02:00Z","end":"2026-12-13T12:12:00Z","title":"Зал","source":"расчёт от соседнего события, не измерено"}]}`})
+	zone := time.FixedZone("UTC+5", 5*3600)
+	evening := func() time.Time { return time.Date(2026, 12, 14, 21, 0, 0, 0, zone) }
+	s := NewWellness(tasks.URL, evening, evening).WithBand(coreclient.New(core.URL), 7).Tools()
+	contains(t, used(t, s, "sport_overview", `{"from":"2026-12-10"}`),
+		"Сам подтвердил, что был, но ни браслета, ни записи о составе нет, в счёт дней не вошло: 12.12 (Зал 16:02–17:12)",
+		"Ни данных браслета, ни записи: 10.12–11.12, 13.12 —")
+}

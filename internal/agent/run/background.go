@@ -122,7 +122,7 @@ func (s *Service) surroundings(ctx context.Context, chatID int64, messages int) 
 	}
 	now := s.now().In(out.loc)
 	data := s.dayData(ctx, chatID)
-	plan, journal := renderDay(data.day, data.dayErr == nil), renderJournal(data.journal, data.jourErr)
+	plan, journal := renderDayForMessage(data.day, data.dayErr == nil), renderJournal(data.journal, data.jourErr)
 	history, err := s.Core.SearchDialog(ctx, chatID, models.DialogQuery{Limit: messages})
 	if err != nil {
 		s.Log.Warn("переписка недоступна", zap.Error(err))

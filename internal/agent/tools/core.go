@@ -77,11 +77,14 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock, heard ...str
 			if err != nil {
 				return "", err
 			}
-			view := ProfileView(p)
+			view, quieted := ProfileView(p), []string(nil)
 			if messages, err := core.BotMessages(ctx, chatID); err == nil {
-				view = settingsView(p, messages)
+				view, quieted = settingsView(p, messages), messages.Quieted
 			}
 			out := map[string]any{"status": "сохранено", "profile": view}
+			if _, set := patch["quiet_start_min"]; set && len(quieted) > 0 {
+				out["quieted"] = quietedWords + strings.Join(quieted, "; ")
+			}
 			noteSettingChanges(out, ProfileView(current), ProfileView(p), "pause_until")
 			return MustJSON(out), nil
 		})
@@ -408,6 +411,8 @@ func tellSent(out map[string]any, sent logic.SentDayReport) {
 	out["sent"] = "отчёт за этот день уже отправлен с оценкой score, а по нынешним данным выходит score_now: данные дополнились или изменились после отправки"
 	out["only_in_sent"], out["only_now"] = sent.Gone, sent.Added
 }
+
+const quietedWords = "из-за тихих часов вовремя не придут, скажи ему об этом: "
 
 const lastingSetting = "постоянная настройка: действует каждый день, пока её не поменяют"
 

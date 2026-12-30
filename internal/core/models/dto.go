@@ -168,6 +168,7 @@ type BotMessages struct {
 	Kinds     []BotMessageKind `json:"kinds"`
 	SilentNow string           `json:"silent_now,omitempty"`
 	Snoozed   []Snooze         `json:"snoozed,omitempty"`
+	Quieted   []string         `json:"quieted,omitempty"`
 	Once      []OnceTimes      `json:"once,omitempty"`
 }
 

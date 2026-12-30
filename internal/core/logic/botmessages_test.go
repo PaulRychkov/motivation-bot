@@ -1,6 +1,7 @@
 package logic
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -27,5 +28,24 @@ func TestBotMessageKindsSayWhatReallyGoesOut(t *testing.T) {
 	}
 	if k := kinds[TopicIdleNudge]; !strings.Contains(k.When, "с 20:00 до 05:00 не пишет") {
 		t.Fatalf("quiet window of the nudges: %+v", k)
+	}
+}
+
+func TestQuietHoursNameWhatTheyHide(t *testing.T) {
+	start, end := 23*60, 8*60
+	p := models.ChatProfile{MorningPlanMin: 6 * 60, QuietStartMin: &start, QuietEndMin: &end}
+	rules := MessageRules{DayReport: true, DayReportMin: 22 * 60, MeetingLeadMin: 15, MeetingMaxMin: 240}
+	events := []PlanEvent{
+		{Title: "Сборы", StartMin: 6*60 + 40, DurationMin: 30, ConfirmStart: true},
+		{Title: "Обед", StartMin: 14 * 60, DurationMin: 60},
+		{Title: "Подъём", StartMin: 8*60 + 5, DurationMin: 5},
+	}
+	want := []string{"утренний план в 06:00 — придёт только после 08:00", "напоминание о деле «Сборы» в 06:40", "напоминание о деле «Подъём» в 08:05"}
+	if got := QuietedMessages(p, rules, events); !slices.Equal(got, want) {
+		t.Errorf("%q", got)
+	}
+	p.MessagesOff = []string{TopicMorningPlan, TopicMeeting}
+	if got := QuietedMessages(p, rules, events); !slices.Equal(got, []string{"напоминание о деле «Сборы» в 06:40"}) {
+		t.Errorf("what is off is not hidden: %q", got)
 	}
 }

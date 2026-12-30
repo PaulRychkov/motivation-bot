@@ -2,6 +2,7 @@ package run
 
 import (
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -23,6 +24,10 @@ var recurrenceText = map[string]string{
 	"weekly":            "еженедельная",
 	"once":              "разовая",
 	"spaced_repetition": "интервальное повторение",
+}
+
+func renderDayForMessage(day models.DaySnapshot, ok bool) string {
+	return slotNumber.ReplaceAllString(strings.ReplaceAll(renderDay(day, ok), numberedSlots, unnumberedSlots), "- ")
 }
 
 func renderDay(day models.DaySnapshot, ok bool) string {
@@ -83,7 +88,7 @@ func renderDay(day models.DaySnapshot, ok bool) string {
 			b.WriteString("Слоты по задачам: " + strings.Join(parts, ", ") + ".\n")
 		}
 		if len(p.Slots) > 0 {
-			b.WriteString("\nСлоты плана помидоров (номер — для pomodoro_start и pomodoro_set_slot):\n")
+			b.WriteString(numberedSlots)
 			for _, sl := range p.Slots {
 				b.WriteString(slotLine(sl))
 			}
@@ -146,6 +151,13 @@ func statusSuffix(status string) string {
 	}
 	return ""
 }
+
+const (
+	numberedSlots   = "\nСлоты плана помидоров (номер — для pomodoro_start и pomodoro_set_slot):\n"
+	unnumberedSlots = "\nПомидоры по плану (называй дело и время):\n"
+)
+
+var slotNumber = regexp.MustCompile(`(?m)^- #\d+ `)
 
 func slotLine(sl models.PlanSlot) string {
 	var b strings.Builder

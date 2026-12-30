@@ -193,7 +193,7 @@ func (a *App) reportedMeal(ctx context.Context, p models.ChatProfile, in models.
 	if err := possible(est.Tables, res.Items); err != nil {
 		return nil, err
 	}
-	f.Items = mealItems(res.Items)
+	f.Items, f.Remarks = mealItems(res.Items), portion.Remarks(res.Items)
 	if f.Title == "" {
 		f.Title = itemNames(f.Items)
 	}

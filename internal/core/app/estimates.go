@@ -103,6 +103,9 @@ func knownDish(past []pastMeal, dish string) *models.KnownDish {
 				Date: meal.date, Said: it.Words(), Grams: math.Round(it.Grams.Mid), Kcal: math.Round(it.Kcal()),
 				Weighed: it.Appraised() && it.Evidence.Stated(), Judged: judged, Flags: it.Flags,
 			}
+			if it.Told != nil {
+				known.Brand = it.Told.Brand
+			}
 			if it.Appraised() {
 				known.Appraisal, known.Label, known.Generic = recordedAs(it), models.ProductLabel(it.Told.Label), it.Told.Generic
 			}
@@ -405,7 +408,7 @@ func (a *App) reviseMealForm(ctx context.Context, db *gorm.DB, p models.ChatProf
 	if err := possible(tables, est.Items); err != nil {
 		return portion.Change{}, nil, err
 	}
-	f.Items, f.Confirmed = mealItems(est.Items), rev.Verdict == portion.VerdictRight
+	f.Items, f.Remarks, f.Confirmed = mealItems(est.Items), portion.Remarks(est.Items), rev.Verdict == portion.VerdictRight
 	if err := a.saveMeal(ctx, f); err != nil {
 		return portion.Change{}, nil, err
 	}

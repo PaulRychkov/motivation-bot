@@ -153,3 +153,21 @@ func TestOverlappingSleepRecordsAreOneSleep(t *testing.T) {
 		t.Errorf("the night counts an hour twice: %+v", line)
 	}
 }
+
+func TestALateNightIsStillTheNightAndANapIsNot(t *testing.T) {
+	sleep := func(from, to string) HealthSession {
+		start, _ := time.Parse("2006-01-02 15:04", from)
+		end, _ := time.Parse("2006-01-02 15:04", to)
+		return HealthSession{Kind: PhoneSleep, RecordID: from, Start: start, End: end}
+	}
+	late, nap := sleep("2026-12-13 05:30", "2026-12-13 15:40"), sleep("2026-12-13 16:30", "2026-12-13 18:00")
+	if got := NightSleep([]HealthSession{late, nap}, "2026-12-13", time.UTC); got == nil || got.RecordID != late.RecordID {
+		t.Errorf("a night that ended after three is lost: %+v", got)
+	}
+	if got := NightSleep([]HealthSession{nap}, "2026-12-13", time.UTC); got != nil {
+		t.Errorf("a nap is called a night: %+v", got)
+	}
+	if got := NightSleep([]HealthSession{sleep("2026-12-13 23:00", "2026-12-14 07:00")}, "2026-12-13", time.UTC); got != nil {
+		t.Errorf("the next night is taken for this one: %+v", got)
+	}
+}

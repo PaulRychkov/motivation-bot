@@ -7,7 +7,10 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
-const MomentMaxMin = 5
+const (
+	MomentMaxMin = 5
+	minutesInDay = 24 * 60
+)
 
 type MessageRules struct {
 	DayReport         bool
@@ -62,6 +65,28 @@ func BotMessageKinds(p models.ChatProfile, r MessageRules) []models.BotMessageKi
 			kind.When = ""
 		}
 		out = append(out, kind)
+	}
+	return out
+}
+
+func QuietedMessages(p models.ChatProfile, r MessageRules, tomorrow []PlanEvent) []string {
+	hidden := func(minute int) bool {
+		return InQuietHours(p.QuietStartMin, p.QuietEndMin, (minute+minutesInDay)%minutesInDay)
+	}
+	sent := func(topic string) bool { return !slices.Contains(p.MessagesOff, topic) }
+	var out []string
+	if sent(TopicMorningPlan) && hidden(p.MorningPlanMin) {
+		out = append(out, "утренний план в "+minuteText(p.MorningPlanMin)+" — придёт только после "+minuteText(*p.QuietEndMin))
+	}
+	if r.DayReport && sent(TopicDayReport) && hidden(r.DayReportMin) {
+		out = append(out, "отчёт о дне в "+minuteText(r.DayReportMin))
+	}
+	for _, e := range tomorrow {
+		asked := e.ConfirmStart && sent(TopicEventQuestion) && hidden(e.StartMin)
+		reminded := e.DurationMin <= r.MeetingMaxMin && sent(TopicMeeting) && hidden(e.StartMin-r.MeetingLeadMin)
+		if asked || reminded {
+			out = append(out, "напоминание о деле «"+e.Title+"» в "+minuteText(e.StartMin))
+		}
 	}
 	return out
 }

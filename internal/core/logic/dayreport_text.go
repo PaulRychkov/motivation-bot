@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/PaulRychkov/motivation-bot/internal/texts"
@@ -78,6 +79,23 @@ func RenderDayReport(r DayReport) string {
 		}
 	}
 	return truncateLines(strings.Join(kept, "\n\n"), TelegramTextLimit)
+}
+
+const reportUpdated = "\n\nДополнен "
+
+func MarkUpdated(text, date string, at time.Time) string {
+	when := "в " + at.Format("15:04")
+	if at.Format("2006-01-02") != date {
+		when = at.Format("02.01") + " " + when
+	}
+	return text + reportUpdated + when + "."
+}
+
+func WithoutUpdateMark(text string) string {
+	if at := strings.LastIndex(text, reportUpdated); at >= 0 && !strings.Contains(text[at+len(reportUpdated):], "\n") {
+		return text[:at]
+	}
+	return text
 }
 
 func reportTitle(r DayReport) string {

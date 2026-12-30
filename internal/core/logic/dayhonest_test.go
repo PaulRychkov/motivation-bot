@@ -3,6 +3,7 @@ package logic
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestADayBarelySeenGetsNoScoreAndNoBlame(t *testing.T) {
@@ -27,5 +28,17 @@ func TestADayBarelySeenGetsNoScoreAndNoBlame(t *testing.T) {
 	}
 	if !strings.Contains(text, "Не видно") {
 		t.Errorf("what is missing is named:\n%s", text)
+	}
+}
+
+func TestAnUpdatedReportSaysWhen(t *testing.T) {
+	const text = "Итог дня, ср 30.12\n\nЗавтра: зал."
+	at := time.Date(2026, 12, 31, 1, 15, 0, 0, time.UTC)
+	marked := MarkUpdated(text, "2026-12-30", at)
+	if !strings.HasSuffix(marked, "Дополнен 31.12 в 01:15.") || WithoutUpdateMark(marked) != text || WithoutUpdateMark(text) != text {
+		t.Errorf("%q", marked)
+	}
+	if same := MarkUpdated(text, "2026-12-31", at); !strings.HasSuffix(same, "Дополнен в 01:15.") {
+		t.Errorf("%q", same)
 	}
 }

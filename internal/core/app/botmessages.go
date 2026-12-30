@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"go.uber.org/zap"
+
 	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
@@ -34,7 +36,7 @@ func (a *App) BotMessages(ctx context.Context, chatID int64) (models.BotMessages
 	loc := a.location(p)
 	now := time.Now().UTC()
 	localDate := logic.LocalDate(now, loc)
-	out := models.BotMessages{Kinds: logic.BotMessageKinds(p, a.messageRules(p))}
+	out := models.BotMessages{Kinds: logic.BotMessageKinds(p, a.messageRules(p)), Quieted: a.quieted(ctx, p, now.In(loc))}
 	switch {
 	case logic.Muted(p.MutedUntil, now):
 		out.SilentNow = "молчит по его просьбе до " + p.MutedUntil.In(loc).Format("15:04")
@@ -54,4 +56,17 @@ func (a *App) BotMessages(ctx context.Context, chatID int64) (models.BotMessages
 		}
 	}
 	return out, nil
+}
+
+func (a *App) quieted(ctx context.Context, p models.ChatProfile, now time.Time) []string {
+	if p.QuietStartMin == nil || p.QuietEndMin == nil {
+		return nil
+	}
+	tomorrow := logic.LocalDate(now.AddDate(0, 0, 1), now.Location())
+	occs, err := a.Tasks.Occurrences(ctx, tomorrow, tomorrow, "")
+	if err != nil {
+		a.Log.Warn("дела завтрашнего дня для тихих часов", zap.Error(err))
+	}
+	byID, planOccs := occurrencePlan(occs)
+	return logic.QuietedMessages(p, a.messageRules(p), logic.PlanEventsFrom(byID, plannedOccurrences(planOccs), nil))
 }

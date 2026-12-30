@@ -75,25 +75,26 @@ type Dish struct {
 }
 
 type Meal struct {
-	Record   string  `json:"record,omitempty"`
-	Run      string  `json:"run,omitempty"`
-	Token    string  `json:"token,omitempty"`
-	Date     string  `json:"date"`
-	At       string  `json:"at,omitempty"`
-	Clock    string  `json:"clock,omitempty"`
-	WholeDay bool    `json:"whole_day,omitempty"`
-	Kind     string  `json:"kind"`
-	Title    string  `json:"title"`
-	Items    []Item  `json:"items"`
-	Photo    string  `json:"photo,omitempty"`
-	Source   string  `json:"source,omitempty"`
-	Note     string  `json:"note,omitempty"`
-	Day      string  `json:"day,omitempty"`
-	Dishes   []Dish  `json:"dishes,omitempty"`
-	All      bool    `json:"all,omitempty"`
-	Screen   string  `json:"screen"`
-	ItemAt   int     `json:"item_at"`
-	Share    float64 `json:"share,omitempty"`
+	Record   string   `json:"record,omitempty"`
+	Run      string   `json:"run,omitempty"`
+	Token    string   `json:"token,omitempty"`
+	Date     string   `json:"date"`
+	At       string   `json:"at,omitempty"`
+	Clock    string   `json:"clock,omitempty"`
+	WholeDay bool     `json:"whole_day,omitempty"`
+	Kind     string   `json:"kind"`
+	Title    string   `json:"title"`
+	Items    []Item   `json:"items"`
+	Photo    string   `json:"photo,omitempty"`
+	Source   string   `json:"source,omitempty"`
+	Note     string   `json:"note,omitempty"`
+	Remarks  []string `json:"remarks,omitempty"`
+	Day      string   `json:"day,omitempty"`
+	Dishes   []Dish   `json:"dishes,omitempty"`
+	All      bool     `json:"all,omitempty"`
+	Screen   string   `json:"screen"`
+	ItemAt   int      `json:"item_at"`
+	Share    float64  `json:"share,omitempty"`
 
 	Confirmed bool   `json:"confirmed,omitempty"`
 	Verdict   string `json:"-"`
@@ -266,7 +267,7 @@ func (i Item) cells(name string) []string {
 func (m *Meal) heading() string {
 	title := m.Title
 	for _, k := range MealKinds {
-		if k.Key == m.Kind {
+		if k.Key == m.Kind && !strings.HasPrefix(strings.ToLower(title), strings.ToLower(k.Title)) {
 			title = k.Title + ": " + title
 		}
 	}
@@ -323,8 +324,10 @@ func (m *Meal) note() string {
 	if m.Day != "" {
 		out += " " + m.Day
 	}
-	if m.Note != "" {
-		out += "\n" + m.Note
+	for _, line := range append([]string{m.Note}, m.Remarks...) {
+		if line != "" {
+			out += "\n" + line
+		}
 	}
 	return out
 }

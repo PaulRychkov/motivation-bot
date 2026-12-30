@@ -100,6 +100,9 @@ func ownMessagesView(m models.BotMessages, loc *time.Location) map[string]any {
 	if m.SilentNow != "" {
 		out["silent_now"] = m.SilentNow
 	}
+	if len(m.Quieted) > 0 {
+		out["quieted"] = m.Quieted
+	}
 	for _, s := range m.Snoozed {
 		list, _ := out["postponed"].([]string)
 		out["postponed"] = append(list, "«"+s.Title+"» до "+s.Until.In(loc).Format("15:04"))

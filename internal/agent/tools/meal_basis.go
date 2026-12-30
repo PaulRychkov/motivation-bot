@@ -27,8 +27,8 @@ const (
 	foodShot      = "этикетка на фото"
 	foodWords     = "его слова"
 	foodTable     = "справочник, «%s»"
-	foodGuess     = "оценка"
 	foodNamed     = ", названные им числа — с его слов"
+	foodShifted   = "изменён по его словам"
 	sameFigure    = 0.05
 )
 
@@ -131,6 +131,8 @@ func (s Scope) foodFrom(r *foodRow, a *models.Appraisal) string {
 		return fmt.Sprintf(fromRecord, dayWords(r.known.Date))
 	case r.item.Label.Source != "" && nearly(a.Kcal, r.item.Per100[portion.Kcal]):
 		return page(r.item.Label.Source)
+	case r.want != "" && a.Source == r.item.Label.Source && a.Source != "":
+		return foodShifted
 	case a.Source != "":
 		return page(a.Source)
 	}
@@ -139,5 +141,5 @@ func (s Scope) foodFrom(r *foodRow, a *models.Appraisal) string {
 			return fmt.Sprintf(foodTable, dish.NameRU)
 		}
 	}
-	return foodGuess
+	return portion.FoodGuess
 }

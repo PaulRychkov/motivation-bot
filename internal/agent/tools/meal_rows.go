@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -355,6 +356,9 @@ func (s Scope) findPages(ctx context.Context, rows []foodRow) []string {
 			continue
 		}
 		query, sized := s.brandQuery(tables, r.item.Name, r.item.Amount, r.item.Brand)
+		if !sized && r.keepPage() {
+			continue
+		}
 		query.Fresh = r.search
 		r.item.Label.Sized = sized
 		queries, at = append(queries, query), append(at, i)
@@ -386,6 +390,19 @@ func (s Scope) findPages(ctx context.Context, rows []foodRow) []string {
 		}
 	}
 	return notes
+}
+
+func (r *foodRow) keepPage() bool {
+	k := r.known
+	if k == nil || k.Appraisal == nil || k.Label.Source == "" || !strings.Contains(k.Appraisal.FoodFrom, k.Label.Source) || k.Label.Pack <= 0 && k.Label.Piece <= 0 ||
+		r.search || r.was != nil || !sameText(r.item.Brand, k.Brand) || !sameNotes(r.item.Flags, k.Flags) || outsidePhysics(*k.Appraisal) {
+		return false
+	}
+	a := *k.Appraisal
+	r.item.Label = k.Label
+	r.item.Per100 = map[string]float64{portion.Kcal: a.Kcal, portion.Protein: a.Protein, portion.Fat: a.Fat, portion.Carbs: a.Carbs, portion.Fiber: a.Fiber, portion.Alcohol: a.Alcohol}
+	maps.DeleteFunc(r.item.Per100, func(key string, v float64) bool { return v == 0 && (key == portion.Fiber || key == portion.Alcohol) })
+	return true
 }
 
 func markedName(it models.MealItem) string {

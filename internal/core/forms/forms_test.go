@@ -273,6 +273,8 @@ func TestTheDayIsNamedOnceInTheHeading(t *testing.T) {
 		"Еда за 14.12":        {Clock: "14.12", Title: "Еда за 14.12"},
 		"14.12 13:05 Борщ":    {Clock: "14.12 13:05", Title: "Борщ"},
 		"13:05 Обед за 14.12": {Clock: "14.12 13:05", Title: "Обед за 14.12"},
+		"Обед: борщ":          {Kind: "lunch", Title: "Обед: борщ"},
+		"Обед: Борщ":          {Kind: "lunch", Title: "Борщ"},
 	} {
 		if got := meal.heading(); got != want {
 			t.Errorf("%q, want %q", got, want)

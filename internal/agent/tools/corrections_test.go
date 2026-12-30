@@ -53,3 +53,23 @@ func TestAGoalIsNotRewrittenIntoAnotherOne(t *testing.T) {
 		t.Errorf("the goal moved to %v", date)
 	}
 }
+
+func TestAWeightNoBodyReachesIsDoubted(t *testing.T) {
+	overview := func(now, before string) string {
+		_, s := wellnessTools(t, map[string]string{
+			"GET /api/v1/records/body":  `[]`,
+			"POST /api/v1/records/body": `{"id":"9a9b9c9d-0000-4000-8000-000000000000"}`,
+			"GET /api/v1/body": `{"weight":{"at":"2026-12-14T03:00:00Z","value":` + now + `},"dry_lean":60,"fat_mass":9,"tdee":2700,
+				"history":{"weight":[{"at":"2026-12-01T03:00:00Z","value":` + before + `},{"at":"2026-12-14T03:00:00Z","value":` + now + `}]}}`,
+		})
+		return used(t, s, "log_body", `{"weight":`+now+`}`)
+	}
+	out := overview("78.4", "69")
+	contains(t, out, "Прошлый вес 69 кг (01.12), разница +9.4 кг за 13 дней", "спроси, верно ли число")
+	if strings.Contains(out, "расход около") || strings.Contains(out, "лишней воды") {
+		t.Errorf("figures are derived from a doubtful weight: %s", out)
+	}
+	if out := overview("71.5", "69"); strings.Contains(out, "Прошлый вес") || !strings.Contains(out, "расход около") {
+		t.Errorf("an ordinary change is doubted: %s", out)
+	}
+}

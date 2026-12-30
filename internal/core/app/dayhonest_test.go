@@ -105,7 +105,7 @@ func TestLateDataRewritesAPastDayReport(t *testing.T) {
 	w.a.proactiveTick(ctx)
 
 	shown, _ = w.a.sentDayReport(ctx, w.p, yesterday)
-	if !strings.Contains(shown.Text(), "07:10–08:20") || shown.EditedAt == nil {
+	if !strings.Contains(shown.Text(), "07:10–08:20") || !strings.Contains(shown.Text(), "\n\nДополнен ") || shown.EditedAt == nil {
 		t.Errorf("the report was not rewritten:\n%s", shown.Text())
 	}
 	edited := shown.EditedAt

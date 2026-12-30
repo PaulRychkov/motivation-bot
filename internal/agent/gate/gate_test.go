@@ -62,6 +62,7 @@ func TestAReplyIsHeldForEveryUnconfirmedPart(t *testing.T) {
 		"extra and an untruth":  {`{"claims":[{"says":"«Завтра зал»","from":"data","ok":false}],"extra":["Выпей воды."]}`, []string{"Неверно или без основания: «Завтра зал»"}, "Перенёс сборы на 07:02. Норма глубокого сна два часа."},
 		"undone and said so":    {`{"asks":[{"what":"балл за сон","by":"call","done":false,"told":true}],"claims":[{"says":"Завтра зал","from":"data","ok":false}]}`, []string{"Не сделано: балл за сон", "Неверно или без основания: «Завтра зал»"}, "Перенёс сборы на 07:02. Норма глубокого сна два часа. Выпей воды."},
 		"undone and an untruth": {`{"asks":[{"what":"сборы","done":false}],"claims":[{"says":"Завтра зал","from":"data","ok":false}]}`, []string{"Не сделано: сборы", "Неверно или без основания: «Завтра зал»"}, ""},
+		"nothing but the tail":  {`{"claims":[{"says":"Перенёс сборы на 07:02","from":"data","ok":false},{"says":"Норма глубокого сна два часа","from":"none","ok":false}]}`, []string{"Неверно или без основания: «Перенёс сборы на 07:02»", "Неверно или без основания: «Норма глубокого сна два часа»"}, ""},
 		"an unanswered part":    {`{"asks":[{"what":"балл за сон","by":"words","done":false}],"claims":[{"says":"Завтра зал","from":"data","ok":false}]}`, []string{"Не сделано: балл за сон", "Неверно или без основания: «Завтра зал»"}, "Перенёс сборы на 07:02. Норма глубокого сна два часа. Выпей воды."},
 	} {
 		t.Run(name, func(t *testing.T) {

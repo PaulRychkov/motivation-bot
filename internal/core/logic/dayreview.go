@@ -141,7 +141,7 @@ func (f reviewFacts) lateRise() (finding, bool) {
 
 func (f reviewFacts) shortSleep() (finding, bool) {
 	s := f.r.Sleep
-	if s == nil || s.Minutes >= shortSleepMinutes {
+	if s == nil || s.Cut || s.Minutes >= shortSleepMinutes {
 		return finding{}, false
 	}
 	return finding{
@@ -492,7 +492,7 @@ func (f reviewFacts) workout() (finding, bool) {
 
 func (f reviewFacts) goodSleep() (finding, bool) {
 	s := f.r.Sleep
-	if s == nil || s.Minutes < goodSleepMinutes || f.r.wakeLate >= lateWakeAfter {
+	if s == nil || s.Cut || s.Minutes < goodSleepMinutes || f.r.wakeLate >= lateWakeAfter {
 		return finding{}, false
 	}
 	return finding{key: tellSleep, good: true, weight: heavyDistraction, text: "Подъём по плану, сон " + DurationText(s.Minutes)}, true

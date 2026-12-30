@@ -105,6 +105,8 @@ func DataStatus(in DataStatusInput) []string {
 			sleep += ", известен по " + clockText(last, in.Now, in.Location)
 		}
 		out = append(out, withCause(sleep, phoneAppCause(in.Phone, aboutSleep)))
+	case night.Cut:
+		out = append(out, "сон: ночь передана браслетом не до конца, только по "+clockText(night.End, in.Now, in.Location)+"; короткой её не называй, остаток придёт, когда Mi Fitness снова отдаст данные")
 	default:
 		out = append(out, "сон: данные с браслета есть, по "+clockText(night.End, in.Now, in.Location))
 	}
@@ -125,7 +127,7 @@ func usualNight(sleeps []HealthSession, date string, loc *time.Location) string 
 	}
 	var beds, wakes []time.Duration
 	for night := day.Add(-NightsForUsual); !night.After(day); night = night.AddDate(0, 0, 1) {
-		if s := NightSleep(sleeps, night.Format("2006-01-02"), loc); s != nil {
+		if s := NightSleep(sleeps, night.Format("2006-01-02"), loc); s != nil && !s.Cut {
 			beds, wakes = append(beds, s.Start.Sub(night)), append(wakes, s.End.Sub(night))
 		}
 	}

@@ -55,6 +55,7 @@ type App struct {
 	measured   map[uuid.UUID]measuredWorkout
 
 	bodyCurrent atomic.Bool
+	nightEnds   sync.Map
 
 	chatEvents chan chatEvent
 	openingMu  sync.Mutex

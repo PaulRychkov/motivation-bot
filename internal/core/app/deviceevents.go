@@ -17,7 +17,10 @@ import (
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
-const deviceEventsInsertBatch = 200
+const (
+	deviceEventsInsertBatch = 200
+	nightSettled            = 48 * time.Hour
+)
 
 type phoneCoverage struct {
 	DeviceID string    `json:"device_id"`
@@ -123,7 +126,40 @@ func (a *App) healthSessions(ctx context.Context, chatID int64, from, to time.Ti
 		Find(&events).Error; err != nil {
 		return nil, fmt.Errorf("выборка сна и тренировок: %w", err)
 	}
-	return logic.HealthSessions(events), nil
+	return a.settleNights(ctx, chatID, logic.HealthSessions(events)), nil
+}
+
+func (a *App) settleNights(ctx context.Context, chatID int64, sessions []logic.HealthSession) []logic.HealthSession {
+	now := time.Now().UTC()
+	for i, s := range sessions {
+		if !s.MaybeUnfinished() {
+			continue
+		}
+		key := fmt.Sprintf("%d:%s:%d", chatID, s.RecordID, s.End.Unix())
+		if known, ok := a.nightEnds.Load(key); ok {
+			sessions[i] = known.(logic.HealthSession)
+			continue
+		}
+		from, to := s.End.UTC(), s.End.Add(logic.LatestDayStart).UTC()
+		signs := slices.Concat(a.phoneTouches(ctx, chatID, from, to), a.phoneUse(ctx, chatID, from, to), a.saidByUser(ctx, chatID, from, to))
+		if s.SeenAfter(signs, now).Cut {
+			signs = append(signs, a.laptopAwake(ctx, a.midnightOf(ctx, chatID, s.End), from, to)...)
+		}
+		sessions[i] = s.SeenAfter(signs, now)
+		if now.Sub(s.End) > nightSettled {
+			a.nightEnds.Store(key, sessions[i])
+		}
+	}
+	return sessions
+}
+
+func (a *App) midnightOf(ctx context.Context, chatID int64, at time.Time) time.Time {
+	loc := time.UTC
+	if p, err := a.ProfileByChatID(ctx, chatID); err == nil {
+		loc = a.location(p)
+	}
+	local := at.In(loc)
+	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
 }
 
 func (a *App) healthArrived(ctx context.Context, chatID int64, since time.Time) []logic.HealthSession {

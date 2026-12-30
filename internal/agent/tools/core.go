@@ -412,7 +412,7 @@ func tellSent(out map[string]any, sent logic.SentDayReport) {
 	out["only_in_sent"], out["only_now"] = sent.Gone, sent.Added
 }
 
-const quietedWords = "из-за тихих часов вовремя не придут, скажи ему об этом: "
+const quietedWords = "из-за тихих часов вовремя не придут, назови ему каждое: "
 
 const lastingSetting = "постоянная настройка: действует каждый день, пока её не поменяют"
 

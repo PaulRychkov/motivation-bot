@@ -34,3 +34,16 @@ func TestSleepOverviewCountsEveryNightByCode(t *testing.T) {
 		t.Errorf("a line per date is expected:\n%s", out)
 	}
 }
+
+func TestANightPassedOnHalfwayStaysOutOfTheAverages(t *testing.T) {
+	_, tasks := newFake(t, nil)
+	_, core := newFake(t, map[string]string{"GET /internal/v1/journal/7": `{"entries":[
+	{"kind":"sleep","at":"2026-12-13T19:00:00Z","end":"2026-12-14T03:00:00Z","source":"браслет, Mi Fitness","sleep":{"asleep":480,"deep":70,"light":320,"rem":90,"awake":0}},
+	{"kind":"sleep","at":"2026-12-14T20:40:00Z","end":"2026-12-15T02:40:00Z","source":"браслет, Mi Fitness","sleep":{"asleep":360,"deep":70,"light":200,"rem":90,"awake":0,"cut":true,"awake_at":"2026-12-15T09:34:00Z"}}]}`})
+	zone := time.FixedZone("UTC+5", 5*3600)
+	evening := func() time.Time { return time.Date(2026, 12, 15, 21, 0, 0, 0, zone) }
+	s := NewWellness(tasks.URL, evening, evening).WithBand(coreclient.New(core.URL), 7).Tools()
+	contains(t, used(t, s, "sleep_overview", `{"from":"2026-12-14"}`),
+		"ночей с данными 1 из 2. В среднем спал 8 ч",
+		"уснул в 01:40; браслет передал ночь только до 07:40, первая активность в 14:34. Сколько спал, неизвестно")
+}

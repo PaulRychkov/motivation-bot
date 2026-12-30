@@ -311,3 +311,36 @@ func TestDayReportRunDataCarriesTheReview(t *testing.T) {
 		t.Error("no report, no data")
 	}
 }
+
+func TestANightPassedOnHalfwayIsNotCalledShort(t *testing.T) {
+	night := HealthSession{Kind: PhoneSleep, Start: rv(15, 1, 40), End: rv(15, 7, 40), Modified: rv(15, 7, 49).UnixMilli()}
+	sign := func(h, m int) Awake { return Awake{From: rv(15, h, m), To: rv(15, h, m)} }
+	now := rv(15, 22, 0)
+	for name, c := range map[string]struct {
+		night HealthSession
+		signs []Awake
+		now   time.Time
+		cut   bool
+		awake time.Time
+	}{
+		"he touched the phone hours later": {night, []Awake{sign(16, 0), sign(14, 34), sign(1, 30)}, now, true, rv(15, 14, 34)},
+		"he took the phone at once":        {night, []Awake{sign(14, 34), sign(7, 50)}, now, false, time.Time{}},
+		"nothing seen yet":                 {night, nil, rv(15, 9, 30), true, time.Time{}},
+		"nothing seen all day":             {night, nil, now, false, time.Time{}},
+		"the record is fresh":              {night, nil, rv(15, 7, 55), false, time.Time{}},
+		"passed on after waking":           {HealthSession{Kind: PhoneSleep, Start: rv(15, 1, 40), End: rv(15, 7, 40), Modified: rv(15, 11, 0).UnixMilli()}, []Awake{sign(14, 34)}, now, false, time.Time{}},
+	} {
+		if got := c.night.SeenAfter(c.signs, c.now); got.Cut != c.cut || !got.AwakeAt.Equal(c.awake) {
+			t.Errorf("%s: cut %v, awake at %v", name, got.Cut, got.AwakeAt)
+		}
+	}
+
+	in := lateDay()
+	seen := night.SeenAfter([]Awake{sign(14, 34)}, now)
+	in.Health = []HealthSession{seen}
+	in.Wake = DayWake{At: rv(15, 14, 34), Source: WakeByActivity}
+	text := RenderDayReport(BuildDayReport(in))
+	if !strings.Contains(text, "браслет передал ночь только до 07:40, первая активность в 14:34") || strings.Contains(text, "Сна всего") {
+		t.Errorf("a night passed on halfway is called short:\n%s", text)
+	}
+}

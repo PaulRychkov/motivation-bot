@@ -211,7 +211,19 @@ func sleepText(r DayReport) string {
 	return nightText(*r.Sleep)
 }
 
+const (
+	cutNight = "Сон с %s, сколько всего — неизвестно: браслет передал ночь только до %s"
+	awakeAt  = ", первая активность в %s"
+)
+
 func nightText(s SleepLine) string {
+	if s.Cut {
+		line := fmt.Sprintf(cutNight, s.From, s.To)
+		if s.AwakeAt != "" {
+			line += fmt.Sprintf(awakeAt, s.AwakeAt)
+		}
+		return line
+	}
 	line := fmt.Sprintf("Сон %s–%s, %s", s.From, s.To, DurationText(s.Minutes))
 	if s.DeepMinutes > 0 {
 		line += ", глубокий " + DurationText(s.DeepMinutes)

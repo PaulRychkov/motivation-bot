@@ -309,6 +309,9 @@ type SleepFigures struct {
 	Light  int `json:"light"`
 	Rem    int `json:"rem"`
 	Awake  int `json:"awake"`
+
+	Cut     bool       `json:"cut,omitempty"`
+	AwakeAt *time.Time `json:"awake_at,omitempty"`
 }
 
 type Journal struct {

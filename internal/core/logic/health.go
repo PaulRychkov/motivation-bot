@@ -123,10 +123,32 @@ type HealthSession struct {
 	Measured Measured      `json:"measured,omitzero"`
 	Modified int64         `json:"-"`
 	Seen     time.Time     `json:"-"`
+	Cut      bool          `json:"-"`
+	AwakeAt  time.Time     `json:"-"`
 }
 
-func (s HealthSession) maybeUnfinished() bool {
+func (s HealthSession) MaybeUnfinished() bool {
 	return s.Kind == PhoneSleep && s.Modified > 0 && time.UnixMilli(s.Modified).Sub(s.End) < sleepSettles
+}
+
+func (s HealthSession) SeenAfter(signs []Awake, now time.Time) HealthSession {
+	s.Cut, s.AwakeAt = false, time.Time{}
+	if !s.MaybeUnfinished() || now.Sub(s.End) <= sleepSettles {
+		return s
+	}
+	for _, sign := range signs {
+		switch {
+		case sign.To.Before(s.End):
+			continue
+		case sign.From.Sub(s.End) <= sleepSettles:
+			s.Cut, s.AwakeAt = false, time.Time{}
+			return s
+		case s.AwakeAt.IsZero() || sign.From.Before(s.AwakeAt):
+			s.AwakeAt = sign.From
+		}
+	}
+	s.Cut = !s.AwakeAt.IsZero() || now.Sub(s.End) < LatestDayStart
+	return s
 }
 
 type SleepLine struct {
@@ -138,6 +160,8 @@ type SleepLine struct {
 	RemMinutes   int    `json:"rem_minutes"`
 	AwakeMinutes int    `json:"awake_minutes"`
 	Source       string `json:"source"`
+	Cut          bool   `json:"cut,omitempty"`
+	AwakeAt      string `json:"awake_at,omitempty"`
 }
 
 type WorkoutLine struct {
@@ -466,6 +490,10 @@ func sleepLine(s HealthSession, loc *time.Location) *SleepLine {
 		To:      s.End.In(loc).Format("15:04"),
 		Minutes: int(s.End.Sub(s.Start) / time.Minute),
 		Source:  s.Source,
+		Cut:     s.Cut,
+	}
+	if !s.AwakeAt.IsZero() {
+		line.AwakeAt = s.AwakeAt.In(loc).Format("15:04")
 	}
 	for _, st := range s.Stages {
 		m := int(st.End.Sub(st.Start) / time.Minute)

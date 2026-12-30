@@ -299,6 +299,9 @@ func better(now, best gate.Ruling) bool {
 	if (now.Spare == "") != (best.Spare == "") {
 		return now.Spare != ""
 	}
+	if (now.Kept >= keptEnough) != (best.Kept >= keptEnough) {
+		return now.Kept >= keptEnough
+	}
 	if len(now.Missing) != len(best.Missing) {
 		return len(now.Missing) < len(best.Missing)
 	}

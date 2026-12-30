@@ -14,6 +14,8 @@ func TestTheCardSaysWhatWasNotFoundAndWhatDiffersFromThePage(t *testing.T) {
 		}
 		return Item{Name: name, Grams: NewInterval(50, sigmaStated), Per100: Nutrients{Kcal: kcal}, Told: &line}
 	}
+	bar := row("батончик", "Зорвекс", page, 500, 500, "страница https://shop.example/zorvex, названные им числа — с его слов")
+	bar.Grams, bar.Told.Appraisal.Named = NewInterval(20, sigmaStated), []string{Kcal}
 	coffee := row("капучино", "", Label{}, 0, 40, FoodGuess)
 	coffee.Told.Cafe = true
 	got := Remarks([]Item{
@@ -24,9 +26,11 @@ func TestTheCardSaysWhatWasNotFoundAndWhatDiffersFromThePage(t *testing.T) {
 		row("бургер из записи", "Бургерная", Label{}, 0, 240, "прежняя запись 12.12 (сб)"),
 		row("гречка", "", Label{}, 0, 110, FoodGuess),
 		coffee,
+		bar,
 	})
 	want := []string{
 		"«зорвекс»: на странице продукта 500 ккал на 100 г, я взял 200.",
+		"«батончик»: записал 100 ккал, как ты сказал; по странице продукта одна штука — 50 г и 250 ккал.",
 		"Страницу с составом не нашёл, калории прикинул сам: бургер, соус.",
 	}
 	if !slices.Equal(got, want) {

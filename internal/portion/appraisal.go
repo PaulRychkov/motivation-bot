@@ -69,7 +69,11 @@ func (a Appraisal) interval() Interval {
 func (a Appraisal) basis() string {
 	why := strings.TrimSpace(a.Why)
 	if a.WeightFrom != "" || a.FoodFrom != "" {
-		parts := []string{"вес: " + a.WeightFrom, "состав: " + a.FoodFrom, why}
+		food := a.FoodFrom
+		if food != "" && a.Kcal > 0 {
+			food += ", " + number(math.Round(a.Kcal)) + " ккал на 100 г"
+		}
+		parts := []string{"вес: " + a.WeightFrom, "состав: " + food, why}
 		return strings.Join(slices.DeleteFunc(parts, func(part string) bool { return part == "" || strings.HasSuffix(part, ": ") }), "; ")
 	}
 	if !a.Weighed {

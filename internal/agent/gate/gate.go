@@ -20,6 +20,7 @@ const (
 	beforeShown = 4000
 	quoteShown  = 500
 	saidShown   = 6
+	aloneShare  = 0.6
 
 	emptyReply  = "Ответа нет."
 	fulfilled   = "просьба Павла выполнена"
@@ -102,13 +103,20 @@ func (k *Keeper) ruled(draft string, got Weighed) Ruling {
 		}
 		return Pass(k.Order, draft, fulfilled)
 	}
-	if got.idle {
-		spare = ""
+	kept := float64(utf8.RuneCountInString(spare)) / float64(utf8.RuneCountInString(draft))
+	if got.idle || kept < aloneShare && !strings.HasPrefix(draft, firstLine(spare)) {
+		spare, kept = "", 0
 	}
-	return Ruling{
-		Reasons: reasons, Spare: spare, Missing: got.missing, Untrue: len(got.Undone)+len(got.Unasked) == 0,
-		Kept: float64(utf8.RuneCountInString(spare)) / float64(utf8.RuneCountInString(draft)),
+	return Ruling{Reasons: reasons, Spare: spare, Missing: got.missing, Untrue: len(got.Undone)+len(got.Unasked) == 0, Kept: kept}
+}
+
+func firstLine(text string) string {
+	line, _, _ := strings.Cut(text, "\n")
+	sentence := strings.TrimSpace(sentenceRe.FindString(line))
+	if sentence == "" {
+		return line
 	}
+	return sentence
 }
 
 func (k *Keeper) matter(calls []models.ToolCall, draft string) string {

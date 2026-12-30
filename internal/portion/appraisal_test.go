@@ -179,7 +179,7 @@ func TestTheTotalIsTheSumOfTheRowsHeSees(t *testing.T) {
 
 func TestTheBasisNamesBothSourcesAndTheAddressOnce(t *testing.T) {
 	item := estimated(t, plateOfBuckwheat(Appraisal{Grams: 150, Kcal: 110, Weighed: true, Why: "отварная", Source: "https://buckwheat.example", WeightFrom: "упаковка на фото", FoodFrom: "страница https://buckwheat.example"}))
-	if item.Basis != "вес: упаковка на фото; состав: страница https://buckwheat.example; отварная" || item.Origin != "" {
+	if item.Basis != "вес: упаковка на фото; состав: страница https://buckwheat.example, 110 ккал на 100 г; отварная" || item.Origin != "" {
 		t.Errorf("%q %q", item.Basis, item.Origin)
 	}
 }

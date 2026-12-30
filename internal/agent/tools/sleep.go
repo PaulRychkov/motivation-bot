@@ -22,6 +22,7 @@ const (
 	nightLeast     = 3 * time.Hour
 	stagedEnough   = 80
 	eveningOfSleep = 18 * 60
+	nightCut       = "уснул в %s; браслет передал ночь только до %s, %s. Сколько спал, неизвестно: короткой эту ночь не называй, в средние она не вошла"
 	dayMinutes     = 24 * 60
 )
 
@@ -69,7 +70,7 @@ func sumNights(days map[string]sleptDay, from, to time.Time, loc *time.Location)
 	var out sleepSums
 	for d := from; !d.After(to); d = d.AddDate(0, 0, 1) {
 		night := days[d.Format(isoDay)].night
-		if night == nil {
+		if night == nil || cutNight(*night) {
 			continue
 		}
 		minutes := asleep(*night)
@@ -83,6 +84,16 @@ func sumNights(days map[string]sleptDay, from, to time.Time, loc *time.Location)
 		}
 	}
 	return out
+}
+
+func cutNight(e models.JournalEntry) bool { return e.Sleep != nil && e.Sleep.Cut }
+
+func cutWords(e models.JournalEntry, loc *time.Location) string {
+	seen := "первой активности после неё не видно"
+	if at := e.Sleep.AwakeAt; at != nil {
+		seen = "первая активность в " + at.In(loc).Format("15:04")
+	}
+	return fmt.Sprintf(nightCut, e.At.In(loc).Format("15:04"), e.End.In(loc).Format("15:04"), seen)
 }
 
 func share(part, whole int) int { return int(math.Round(100 * float64(part) / float64(whole))) }
@@ -190,6 +201,8 @@ func (w *Wellness) sleepText(ctx context.Context, from, to time.Time) (string, e
 		day := days[date]
 		b.WriteString("- " + dayWords(date) + ": ")
 		switch {
+		case day.night != nil && cutNight(*day.night):
+			b.WriteString(cutWords(*day.night, loc))
 		case day.night != nil:
 			b.WriteString(spanWords(*day.night, loc) + ", спал " + logic.MinutesWords(asleep(*day.night)) + versusUsual(asleep(*day.night), usual) + stageWords(*day.night, usual))
 		case d.Equal(today):

@@ -45,7 +45,7 @@ func WakeTime(midnight, planned time.Time, night *HealthSession, signs []Awake) 
 }
 
 func wakeAfter(night HealthSession, planned time.Time, signs []Awake) DayWake {
-	if !night.maybeUnfinished() {
+	if !night.MaybeUnfinished() {
 		return DayWake{At: night.End, Source: WakeBySleep}
 	}
 	for _, s := range signs {

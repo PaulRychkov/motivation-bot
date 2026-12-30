@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/PaulRychkov/motivation-bot/internal/agent/gate"
 	"github.com/PaulRychkov/motivation-bot/internal/agent/openrouter"
 	"github.com/PaulRychkov/motivation-bot/internal/contracts"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
@@ -305,5 +306,13 @@ func TestTheConfirmedRestIsSentInsteadOfEndlessRewriting(t *testing.T) {
 				t.Fatalf("sent %+v, asked %d", core.sent, len(llm.asked))
 			}
 		})
+	}
+}
+
+func TestAWholeDraftIsBetterThanItsTail(t *testing.T) {
+	tail := gate.Ruling{Spare: "100 ккал было бы в батончике поменьше.", Kept: 0.4}
+	whole := gate.Ruling{Spare: "В нём 250 ккал: 51 г по 490. 100 ккал было бы в батончике поменьше.", Kept: 1, Missing: []string{"убрать предложение"}}
+	if better(tail, whole) || !better(whole, tail) {
+		t.Error("a tail without the answer is preferred")
 	}
 }

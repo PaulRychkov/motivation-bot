@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Api } from '../api'
 import AppBar from '../components/AppBar'
 import BackgroundBar from '../components/BackgroundBar'
@@ -42,6 +42,11 @@ export default function ChatScreen({ api, onDenied }: { api: Api; onDenied: () =
     return all
   }, [feeds])
 
+  useEffect(() => {
+    setTarget(null)
+    setUsageOpen(false)
+  }, [chat.jumps])
+
   const openThread = (id: string) => {
     setTarget(null)
     chat.open(id)
@@ -81,7 +86,7 @@ export default function ChatScreen({ api, onDenied }: { api: Api; onDenied: () =
             api={api}
             feed={feed}
             unsent={chat.unsent}
-            sends={chat.sends}
+            sends={chat.sends + chat.jumps}
             density={chat.density}
             anchor={chat.anchor}
             onOlder={older}

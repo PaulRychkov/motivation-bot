@@ -5,4 +5,5 @@
         <item name="android:windowBackground">@color/canvas</item>
     </style>
     <color name="canvas">#F8FAFC</color>
+    <color name="accent">#007D9C</color>
 </resources>

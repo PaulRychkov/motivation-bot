@@ -127,6 +127,17 @@ func TestAThreadHoldsItsRunsAndOnlyTheDialogHasMessages(t *testing.T) {
 	}
 }
 
+func TestOnlyWhatIsNewInTheDialogCanBeAsked(t *testing.T) {
+	s := newStand(t)
+	_, news := s.do(t, http.MethodGet, "/chat/api/threads/dialog?limit=10&from=2026-12-30T01:02:03.456Z", testToken, "")
+	if news != `{"runs":[],"messages":[{"id":"m1"}],"more":false}` {
+		t.Errorf("news %s", news)
+	}
+	if len(s.core) != 1 || !strings.Contains(s.core[0], "/messages/42?from=2026-12-30T01") || !strings.Contains(s.core[0], "limit=10") {
+		t.Errorf("asked %v", s.core)
+	}
+}
+
 func TestAFullPageTellsThatThereIsMore(t *testing.T) {
 	s := newStand(t)
 	_, page := s.do(t, http.MethodGet, "/api/threads/watch?limit=1", testToken, "")

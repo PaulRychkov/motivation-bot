@@ -4,4 +4,7 @@
     <string name="connecting">Подключаюсь к боту…</string>
     <string name="no_connection">Нет связи с ботом.\nПробую ещё раз…</string>
     <string name="band_overlay">Найди «Чат» и включи: так доходят сон и тренировки</string>
+    <string name="bot_channel">Сообщения бота</string>
+    <string name="bot_name">Бот</string>
+    <string name="me">Я</string>
 </resources>

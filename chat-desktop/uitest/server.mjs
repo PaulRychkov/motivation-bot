@@ -189,6 +189,10 @@ async function api(req, res, url) {
     const thread = path.slice(8)
     const before = url.searchParams.get('before')
     const limit = Number(url.searchParams.get('limit'))
+    const from = url.searchParams.get('from')
+    if (from && thread === 'dialog') {
+      return send(200, { runs: [], messages: state.messages.filter((m) => Date.parse(m.created_at) >= Date.parse(from)).slice(-limit) })
+    }
     const runs = slice(state.runs.filter((r) => r.thread === thread), 'started_at', before, limit)
     return send(200, { runs: runs.map(pageRun), messages: thread === 'dialog' ? slice(state.messages, 'created_at', before, limit) : [] })
   }

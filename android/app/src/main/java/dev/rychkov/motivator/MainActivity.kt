@@ -69,9 +69,22 @@ class MainActivity : Activity() {
         open()
     }
 
+    override fun onStart() {
+        super.onStart()
+        ChatAlerts.opened(this)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(ChatAlerts.LATEST, false)) {
+            web.evaluateJavascript("window.dispatchEvent(new Event('app-latest'))", null)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         web.onResume()
+        ChatReceiver.arm(applicationContext)
         FocusCollector.ensure(applicationContext)
         PhoneCollector.collect(this, false) { tellPage() }
         PhoneJob.schedule(applicationContext)
@@ -80,8 +93,15 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         main.removeCallbacks(reload)
+        rememberSeen()
         web.onPause()
         super.onPause()
+    }
+
+    override fun onStop() {
+        ChatAlerts.closed()
+        ChatReceiver.arm(applicationContext)
+        super.onStop()
     }
 
     override fun onDestroy() {
@@ -103,6 +123,14 @@ class MainActivity : Activity() {
         main.removeCallbacks(reload)
         broken = false
         web.loadUrl(BuildConfig.CHAT_URL)
+    }
+
+    private fun rememberSeen() {
+        if (broken || web.visibility != View.VISIBLE) return
+        val app = applicationContext
+        web.evaluateJavascript(NEWEST_ON_PAGE) { newest ->
+            newest.toDoubleOrNull()?.let { ChatAlerts.seen(app, it.toLong()) }
+        }
     }
 
     private fun showPage(shown: Boolean) {
@@ -143,12 +171,41 @@ class MainActivity : Activity() {
         val needsUsage = !UsageReader.hasAccess(this)
         val needsBand = BandFetch.wanted(this) && !BandFetch.allowed(this)
         when {
+            !ChatAlerts.allowed(this) -> askNotices()
+            !ChatAlerts.unrestricted(this) -> askBackground()
             needsHealth && (!needsUsage || granted.none { it in PhoneCollector.healthNeeded }) ->
                 askHealth(PhoneCollector.wanted(this) - granted)
             needsUsage -> openUsageAccess()
             needsBand -> openOverlayAccess()
         }
     }
+
+    private fun askNotices() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), ASK_NOTICES)
+        } else {
+            openNoticeSettings()
+        }
+    }
+
+    private fun noticesAnswered() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !ChatAlerts.allowed(this) &&
+            !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+        ) {
+            openNoticeSettings()
+        }
+        tellPage()
+    }
+
+    private fun openNoticeSettings() =
+        openFirst(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+
+    private fun askBackground() = openFirst(
+        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")),
+        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+    )
 
     private fun openOverlayAccess() {
         Toast.makeText(this, R.string.band_overlay, Toast.LENGTH_LONG).show()
@@ -254,6 +311,7 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         if (requestCode == ASK_HEALTH) healthAnswered()
+        if (requestCode == ASK_NOTICES) noticesAnswered()
         if (requestCode != ASK_CAMERA) return
         val request = cameraAsked ?: return
         cameraAsked = null
@@ -293,5 +351,8 @@ class MainActivity : Activity() {
         const val ASK_CAMERA = 1
         const val ASK_FILES = 2
         const val ASK_HEALTH = 3
+        const val ASK_NOTICES = 4
+        const val NEWEST_ON_PAGE =
+            "(()=>{try{return Math.max(0,...JSON.parse(localStorage.getItem('chat_dialog')||'[]').map(m=>Date.parse(m.created_at)))}catch(e){return 0}})()"
     }
 }

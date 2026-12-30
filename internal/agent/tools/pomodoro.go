@@ -918,8 +918,14 @@ func truncateText(s string, n int) string {
 }
 
 func quoted(quote string, heard []string) bool {
-	wanted := strings.Join(wordsOf(quote), " ")
-	return wanted != "" && slices.ContainsFunc(heard, func(said string) bool {
-		return strings.Contains(" "+strings.Join(wordsOf(said), " ")+" ", " "+wanted+" ")
+	wanted := wordsOf(quote)
+	return len(wanted) > 0 && slices.ContainsFunc(heard, func(said string) bool {
+		words := wordsOf(said)
+		for i := 0; i+len(wanted) <= len(words); i++ {
+			if slices.EqualFunc(words[i:i+len(wanted)], wanted, sameButForTypos) {
+				return true
+			}
+		}
+		return false
 	})
 }

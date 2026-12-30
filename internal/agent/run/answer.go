@@ -228,7 +228,7 @@ func (t *turn) mayAsk(ctx context.Context, question string) error {
 		return fmt.Errorf("вопрос не показан: %w", err)
 	}
 	if !ruling.Passed() {
-		return fmt.Errorf("вопрос не показан: %s", strings.Join(ruling.Reasons, " "))
+		return fmt.Errorf("вопрос не показан: %s Больше его не задавай: реши сам и ответь текстом", strings.Join(ruling.Reasons, " "))
 	}
 	return nil
 }

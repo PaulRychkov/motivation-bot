@@ -69,6 +69,8 @@ func TestAWordThatIsNoKnownFoodIsLookedUpAsABrand(t *testing.T) {
 		{"гурмелло", "Зорвекс", "гурмелло маленькая упаковка", "гурмелло", "гурмелло"},
 		{"гурмелло", "Zorvex", "гурмелло от зорвекс", "Zorvex", "гурмелло"},
 		{"кола", "Coca-Cola", "стакан колы", "Coca-Cola", "кола"},
+		{"капучино", "Пармалат", "Капучино 0.3", "", "капучино"},
+		{"стрипсы", "KFC", "стрипсы кфс", "KFC", "стрипсы"},
 	} {
 		s := Scope{Asked: c.said}
 		row, err := s.newRow(foodArgs{Name: c.name, Brand: c.given})

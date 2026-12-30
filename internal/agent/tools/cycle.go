@@ -85,6 +85,7 @@ type volume struct {
 
 type shortfall struct {
 	name         string
+	planned      int
 	sets, madeUp int
 	covered      bool
 	pending      string
@@ -122,7 +123,11 @@ func (p cycleProgram) training(date string, d logic.TrainingDay) cycleTraining {
 	t.title, t.planned, t.owned, t.unnamed = match.Title, match.Planned, match.Done, match.Unnamed
 	t.plan, t.extra = volumes(match.Plan), volumes(match.Extra)
 	for _, g := range match.Missing {
-		t.missing = append(t.missing, shortfall{name: g.Name, sets: g.Sets})
+		gap := shortfall{name: g.Name, sets: g.Sets}
+		if at := named(t.plan, g.Name); at >= 0 {
+			gap.planned = t.plan[at].sets
+		}
+		t.missing = append(t.missing, gap)
 	}
 	return t
 }
@@ -223,7 +228,7 @@ func (g shortfall) words() string {
 	if g.sets == 0 {
 		return g.name
 	}
-	return fmt.Sprintf("%s %d подх.", g.name, g.sets)
+	return fmt.Sprintf("%s %d из %d подх.", g.name, max(0, g.planned-g.sets), max(g.planned, g.sets))
 }
 
 func (g shortfall) outcome() string {
@@ -233,7 +238,7 @@ func (g shortfall) outcome() string {
 	case g.pending != "":
 		return g.pending
 	case g.madeUp > 0:
-		return fmt.Sprintf("доделано только %d, %s", g.madeUp, shortDay(g.covering))
+		return fmt.Sprintf("%s сделано ещё %d, не сделано %d", shortDay(g.covering), g.madeUp, g.sets-g.madeUp)
 	}
 	return "не доделано"
 }

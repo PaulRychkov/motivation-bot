@@ -51,6 +51,21 @@ func (s Scope) unfamiliar(name string) string {
 	return brand.Written(tables.Unfamiliar(name), s.toldAbout())
 }
 
+func (s Scope) markHeSaid(mark, name string) string {
+	if brand.Written(mark, s.toldAbout()) != "" {
+		return mark
+	}
+	if own := s.unfamiliar(name); own != "" {
+		return own
+	}
+	for _, word := range spelledWord.FindAllString(mark, -1) {
+		if brand.Written(word, name) != "" {
+			return mark
+		}
+	}
+	return ""
+}
+
 func (s Scope) asHeCalls(name, mark string) string {
 	if strings.TrimSpace(mark) == "" {
 		return name

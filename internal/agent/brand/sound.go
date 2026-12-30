@@ -47,11 +47,15 @@ func sound(word string) string {
 			continue
 		}
 		heard[i] = 'k'
-		if i+1 < len(heard) && strings.ContainsRune(softenBefore, heard[i+1]) {
+		if i+1 < len(heard) && strings.ContainsRune(softenBefore, heard[i+1]) || spelledOut(heard) {
 			heard[i] = 's'
 		}
 	}
 	return string(slices.Compact(heard))
+}
+
+func spelledOut(heard []rune) bool {
+	return !strings.ContainsAny(string(heard), soundVowels)
 }
 
 func bones(heard string) string {

@@ -154,6 +154,7 @@ func TestKnownNumbersAreKeptAndTheRestIsAppraised(t *testing.T) {
 func TestABrandIsLookedUpAndGivenToTheAppraiser(t *testing.T) {
 	k, n := &kitchen{}, &nutritionist{}
 	tool := mealDesk(t, k, n, func(s *Scope) {
+		s.Asked = "чипсы доритос 20 г, вафли незнакомка"
 		s.Brands = shelf{"Doritos": {Title: "Doritos", Kcal: 505, Protein: 7, Fat: 25, Carbs: 62, PackGrams: 100, Source: "https://shop.example/doritos"}}
 	})
 	out, err := do(t, tool, "log_meal", `{"items":[{"name":"чипсы","brand":"Doritos","amount":"20 г"},{"name":"вафли","brand":"Незнакомка"}]}`)

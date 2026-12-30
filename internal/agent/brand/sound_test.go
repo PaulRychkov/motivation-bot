@@ -24,6 +24,7 @@ func TestAMarkIsFoundInHisOwnSpelling(t *testing.T) {
 		{"Danone", "йогурт с фруктами и мёдом", ""},
 		{"Lay's", "лосось с рисом и лист салата", ""},
 		{"Parmalat", "капучино 0.3", ""},
+		{"KFC", "стрипсы из кфс", "кфс"},
 	} {
 		if got := Written(tc.mark, tc.message); got != tc.want {
 			t.Errorf("%s in %q: %q, want %q", tc.mark, tc.message, got, tc.want)

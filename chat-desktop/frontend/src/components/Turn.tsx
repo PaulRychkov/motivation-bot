@@ -16,7 +16,7 @@ function Line({ turn }: { turn: TurnView }) {
   return (
     <span data-testid="turn-line" className="flex min-w-0">
       <span className="truncate">{turn.headline}</span>
-      {turn.time && <span className="shrink-0 whitespace-pre tabular-nums"> · {turn.time}</span>}
+      {turn.time && <span className="shrink-0 whitespace-pre tabular-nums text-muted"> · {turn.time}</span>}
     </span>
   )
 }

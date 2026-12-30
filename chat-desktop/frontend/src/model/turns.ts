@@ -1,4 +1,4 @@
-import { cost, ruDates, stepsWord, took, tokensTotal, tokensWord } from '../format'
+import { clock, cost, ruDates, stepsWord, took, tokensTotal, tokensWord } from '../format'
 import type { Run } from '../types'
 import { kindTitle } from './names'
 import { stepRow, type StepRow } from './steps'
@@ -50,7 +50,7 @@ function doneLine(rows: StepRow[], elapsed: number): string {
 
 function lineOf(run: Run, rows: StepRow[], elapsed: number): { headline: string; time?: string; detail?: string } {
   if (run.status === 'running') return { headline: doingLine(rows), time: wholeSeconds(elapsed) }
-  if (run.status === 'failed') return failure(run, rows)
+  if (run.status === 'failed') return { ...failure(run, rows), time: clock(run.finished_at ?? run.started_at) }
   const result = plainText(run.result ?? '')
   if (run.status === 'skipped' && result) return { headline: result }
   return { headline: rows.length === 0 ? '' : doneLine(rows, elapsed) }

@@ -50,6 +50,7 @@ const quiet = (item: Item) => Boolean(item.run) || (Boolean(item.message?.delete
 
 function gapAbove(before: Item, after: Item): string {
   if (quiet(after)) return quiet(before) ? 'mt-5' : 'mt-3'
+  if (before.run?.status === 'failed') return 'mt-3'
   return sideOf(before) === sideOf(after) && together(before, after) ? 'mt-0.5' : 'mt-3'
 }
 

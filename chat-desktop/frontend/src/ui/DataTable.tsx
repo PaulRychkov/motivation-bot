@@ -19,7 +19,7 @@ function Wide({ head, rows, total, columns }: DataTableProps & { columns: number
   const right = numericColumns(columns, rows)
   const fixed = fixedColumns(columns, rows)
   const cell = (i: number) =>
-    `${i > 0 ? 'pl-3' : ''} align-top ${right[i] ? 'text-right' : 'text-left'} ${fixed[i] ? 'w-px whitespace-nowrap' : ''}`
+    `${i > 0 ? 'pl-2' : ''} align-top ${right[i] ? 'text-right' : 'text-left'} ${fixed[i] ? 'w-px whitespace-nowrap' : ''}`
   const line = (cells: string[], key: string, strong: boolean) => (
     <tr key={key} className={`border-t border-line text-sub ${strong ? 'font-semibold' : ''}`}>
       {Array.from({ length: columns }, (_, i) => (
@@ -34,7 +34,7 @@ function Wide({ head, rows, total, columns }: DataTableProps & { columns: number
       <table className="w-full tabular-nums">
         {head.length > 0 && (
           <thead>
-            <tr className="text-cap text-muted">
+            <tr className="text-cap tracking-tight text-muted">
               {Array.from({ length: columns }, (_, i) => (
                 <th key={i} className={`pb-1 font-normal ${cell(i)}`}>
                   {head[i] ?? ''}

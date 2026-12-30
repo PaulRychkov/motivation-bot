@@ -5,7 +5,7 @@ import type { ThreadRow } from '../model/threads'
 
 const short: Record<string, string> = { plan: 'План', body: 'Спорт' }
 const labelOf = (row: ThreadRow) => short[row.id] ?? row.title
-const tabBox = 'inline-flex h-12 min-w-11 shrink-0 items-center justify-center px-1 text-sub font-medium'
+const tabBox = 'inline-flex h-12 min-w-11 shrink-0 items-center justify-center px-1.5 text-sub font-medium'
 
 interface ThreadTabsProps {
   rows: ThreadRow[]
@@ -36,26 +36,25 @@ export default function ThreadTabs({ rows, current, onOpen, onHidden }: ThreadTa
 
   const visible = shown ? rows.filter((row) => shown.includes(row.id)) : rows
   const hidden = rows.filter((row) => !visible.includes(row)).map((row) => row.id)
-  const whole = hidden.length === 0
   useLayoutEffect(() => onHidden(hidden), [hidden.join()])
 
   return (
-    <div className="relative max-w-[480px] px-1">
-      <div ref={ruler} aria-hidden className="invisible absolute inset-x-1 top-0 flex h-0 overflow-hidden">
+    <div className="relative max-w-[480px]">
+      <div ref={ruler} aria-hidden className="invisible absolute inset-x-0 top-0 flex h-0 overflow-hidden">
         {rows.map((row) => (
           <span key={row.id} className={tabBox}>
             {labelOf(row)}
           </span>
         ))}
       </div>
-      <div ref={list} role="tablist" aria-label="Потоки" className={`flex overflow-hidden ${whole ? 'justify-between' : 'justify-start'}`}>
+      <div ref={list} role="tablist" aria-label="Потоки" className="flex justify-between overflow-hidden">
         {visible.map((row) => {
           const selected = row.id === current
           return (
             <button key={row.id} type="button" role="tab" aria-selected={selected} aria-label={row.title} onClick={() => onOpen(row.id)} className={`focus-ring relative ${tabBox}`}>
               <span className={`relative whitespace-nowrap ${selected ? 'text-ink' : 'text-muted'}`}>
                 {labelOf(row)}
-                {row.unread && <span data-testid="fresh" role="img" aria-label="новое" className="absolute -right-1 -top-0.5 h-1.5 w-1.5 rounded-full bg-bright" />}
+                {row.unread && <span data-testid="fresh" role="img" aria-label="новое" className="absolute -right-px -top-1 h-1.5 w-1.5 rounded-full bg-bright" />}
                 {row.running && <LoaderCircle size={10} className="absolute -bottom-2 left-1/2 -translate-x-1/2 animate-spin text-accent" role="img" aria-label="работает" />}
               </span>
               {selected && <span className="absolute inset-x-1 bottom-0 h-[3px] rounded-full bg-accent" aria-hidden />}

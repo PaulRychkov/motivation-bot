@@ -284,7 +284,7 @@ export function dialogMessages(runs) {
   const ask = message('user', day.title, 27)
   const answer = message('assistant', longAnswer, 25, { run_id: day.id })
   const photos = message('user', 'Обед: гречка с курицей и салат', 18, { attachments: ['fixture-photo-1', 'fixture-photo-2'] })
-  const form = message('assistant', 'Что делал первым?', 14, { form_id: 'form-1' })
+  const form = message('assistant', 'Какие группы делал?', 14, { form_id: 'form-1' })
   const nudge = message('assistant', 'Ты уже 40 минут в YouTube. Отчёт для заказчика ждёт, давай один помидор?', 75, { origin: 'background', run_id: nudgeRun.id })
   const edited = message('assistant', 'Тренировка записана: 36 минут.', 8, { origin: 'background', original_content: 'Тренировки не было.', edited_at: ago(7), run_id: failed.id })
   const deleted = message('assistant', 'Ты отвлёкся на 20 минут.', 9, { origin: 'background', deleted_at: ago(8) })

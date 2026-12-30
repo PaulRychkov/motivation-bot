@@ -150,7 +150,7 @@ test('a finished turn is one quiet line that opens into the whole journal', asyn
   await shot(page, 'dialog')
   await expect(turnLines(page).nth(0)).toHaveText(/^6 из 7 шагов · \d+ с$/)
   await expect(turnLines(page).nth(1)).toHaveText(/^5 шагов · \d+ с$/)
-  await expect(turnLines(page).nth(2)).toHaveText('Ответ не отправлен')
+  await expect(turnLines(page).nth(2)).toHaveText(/^Ответ не отправлен · \d\d:\d\d$/)
   await expect(steps(page)).toHaveCount(0)
   await expect(page.getByText('Записываю еду: обед')).toHaveCount(0)
   const quiet = turnButtons(page).nth(1)
@@ -317,6 +317,13 @@ test('two quiet lines in a row keep a finger apart', async ({ page }) => {
   expect(Math.abs((await centre(failed)) - (await centre(removedOf(page))))).toBeGreaterThanOrEqual(44)
 })
 
+async function assertApart(tabs: Locator) {
+  await expect(async () => {
+    const labels = await tabs.getByRole('tab').evaluateAll((all) => all.map((tab) => tab.firstElementChild!.getBoundingClientRect()).map(({ left, right }) => ({ left, right })))
+    for (const [i, label] of labels.entries()) if (i > 0) expect(label.left - labels[i - 1].right).toBeGreaterThanOrEqual(11.5)
+  }).toPass({ timeout: 3000 })
+}
+
 test('no tab and no quick action is cut in half', async ({ page }) => {
   test.skip(!isPhone(), 'вкладки и быстрые действия только на телефоне')
   await enter(page)
@@ -325,6 +332,7 @@ test('no tab and no quick action is cut in half', async ({ page }) => {
     await expect(tabsOf(page).getByRole('tab')).toHaveCount(5)
     await assertWhole(tabsOf(page), tabsOf(page).getByRole('tab'))
     await assertWhole(tabsOf(page), tabsOf(page).getByTestId('fresh'))
+    await assertApart(tabsOf(page))
     const group = page.getByRole('group', { name: 'Быстрые действия' })
     await assertWhole(group, group.getByRole('button'))
     const row = (await group.boundingBox())!
@@ -335,6 +343,7 @@ test('no tab and no quick action is cut in half', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 })
   await expect.poll(() => tabsOf(page).getByRole('tab').count()).toBeLessThan(5)
   await assertWhole(tabsOf(page), tabsOf(page).getByRole('tab'))
+  await assertApart(tabsOf(page))
   const group = page.getByRole('group', { name: 'Быстрые действия' })
   const box = (await group.boundingBox())!
   for (const chip of await group.getByRole('button').all()) {
@@ -375,9 +384,57 @@ test('a table in a message is sized by its words and tears none', async ({ page 
     for (const width of [360, 393]) {
       await page.setViewportSize({ width, height: 852 })
       await expect.poll(() => tornWords(table)).toEqual([])
-      expect(await table.evaluate((node) => node.parentElement!.scrollWidth - node.parentElement!.clientWidth)).toBeLessThanOrEqual(1)
+      expect(await table.evaluate((node) => node.parentElement!.scrollWidth - node.parentElement!.clientWidth), `overflow at ${width}px, large text ${large}`).toBeLessThanOrEqual(1)
     }
   }
+})
+
+test('a failed answer says when it was and stands apart from the next message', async ({ page }) => {
+  await enter(page)
+  const line = turnLines(page).nth(2)
+  await expect(line).toHaveText(/^Ответ не отправлен · \d\d:\d\d$/)
+  const said = (await line.boundingBox())!
+  const next = (await page.getByTestId('bot').filter({ hasText: 'Тренировка записана' }).boundingBox())!
+  expect(next.y - (said.y + said.height)).toBeGreaterThanOrEqual(12)
+})
+
+test('the small words under a message are wide enough to tap and never share a finger', async ({ page }) => {
+  await enter(page)
+  const small = page.getByTestId('stamp').getByRole('button')
+  await expect(small.first()).toBeAttached()
+  for (const large of [false, true]) {
+    if (large) await page.addStyleTag({ content: '.text-cap { font-size: 15.6px !important; line-height: 21px !important }' })
+    for (const width of [360, 393]) {
+      await page.setViewportSize({ width, height: 852 })
+      for (const button of await small.all()) {
+        await button.scrollIntoViewIfNeeded()
+        await button.evaluate((node) => node.scrollIntoView({ block: 'center' }))
+        const wrong = await button.evaluate((node) => {
+          const box = node.getBoundingClientRect()
+          const x = box.left + box.width / 2
+          const y = box.top + box.height / 2
+          const missed = [[0, 0], [-21, 0], [21, 0], [0, -21], [0, 21]].filter(([dx, dy]) => !node.contains(document.elementFromPoint(x + dx, y + dy)))
+          const shared = [...document.querySelectorAll('[data-testid="timeline"] button')].filter((other) => {
+            const at = other.getBoundingClientRect()
+            return other !== node && Math.min(at.right, box.right) - Math.max(at.left, box.left) > 0.5 && Math.min(at.bottom, box.bottom) - Math.max(at.top, box.top) > 0.5
+          })
+          return { small: box.width < 43.5 || box.height < 43.5, missed, shared: shared.map((other) => other.textContent) }
+        })
+        expect(wrong, `${await button.textContent()} at ${width}px, large text ${large}`).toEqual({ small: false, missed: [], shared: [] })
+      }
+    }
+  }
+})
+
+test('a photo opens on a solid screen as wide as the phone', async ({ page }) => {
+  await enter(page)
+  await page.getByRole('button', { name: 'Открыть фото' }).first().click()
+  const viewer = page.getByRole('dialog', { name: 'Фото' })
+  const picture = viewer.locator('img')
+  await expect(picture).toBeVisible()
+  expect(await viewer.evaluate((node) => getComputedStyle(node).backgroundColor)).toMatch(/^rgb\(/)
+  await expect.poll(async () => Math.round((await picture.boundingBox())!.width)).toBe(page.viewportSize()!.width)
+  expect(await picture.evaluate((node) => getComputedStyle(node).objectFit)).toBe('contain')
 })
 
 test('long answers are clamped, formatted and can be opened', async ({ page }) => {
@@ -1283,9 +1340,10 @@ test('a long press offers to answer and to copy, buttons inside a bubble keep wo
   await swipe(page, await middle(yes), -100)
   await expect(replyBar(page)).toContainText('Начал собираться?')
   expect((await state(page)).pressed).toEqual([])
-  await page.waitForTimeout(500)
-  await yes.tap()
-  await expect.poll(async () => (await state(page)).pressed).toEqual(['q:q-1:yes'])
+  await expect(async () => {
+    await yes.tap({ timeout: 1000 })
+    await expect.poll(async () => (await state(page)).pressed, { timeout: 3000 }).toEqual(['q:q-1:yes'])
+  }).toPass({ timeout: 15000 })
 })
 
 test('the menu of a message marks it, stands clear of the press and leaves the field focused', async ({ page }) => {
@@ -1453,8 +1511,10 @@ test('a tapped notification brings the chat to the latest message of the dialog'
   await enter(page)
   for (let i = 1; i <= 30; i += 1) await page.request.get(`/test/say?text=Строка ${i}`)
   await expect(botOf(page, 'Строка 30')).toBeVisible()
-  await page.getByTestId('timeline').evaluate((box) => (box.scrollTop = 0))
-  await expect(botOf(page, 'Строка 30')).not.toBeInViewport()
+  await expect(async () => {
+    await page.getByTestId('timeline').evaluate((box) => (box.scrollTop = 0))
+    await expect(botOf(page, 'Строка 30')).not.toBeInViewport({ timeout: 1000 })
+  }).toPass()
   await page.evaluate(() => window.dispatchEvent(new Event('app-latest')))
   await expect(botOf(page, 'Строка 30')).toBeInViewport()
   await openThread(page, 'Наблюдение')

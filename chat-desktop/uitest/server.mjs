@@ -49,7 +49,7 @@ const formOf = (kind, chosen) =>
           rows: chosen.saved
             ? []
             : [
-                [{ text: 'Гречка', act: 'd0', on: chosen.has('d0') }, { text: 'Курица', act: 'd1', on: chosen.has('d1') }],
+                [{ text: 'Гречка', act: 'd0', on: chosen.has('d0') }, { text: 'Курица', act: 'd1', on: chosen.has('d1') }, { text: 'Салат', act: 'd2', on: chosen.has('d2') }],
                 [{ text: 'Записать', act: 'save', main: true }],
               ],
         },
@@ -62,7 +62,7 @@ const formOf = (kind, chosen) =>
         view: {
           kind: 'workout',
           title: 'Тренировка сегодня',
-          text: chosen.saved ? 'Записано' : 'Что делал первым?',
+          text: chosen.saved ? 'Записано' : 'Какие группы делал?',
           table: { head: ['Группа', 'Подходы', 'Вес'], rows: [['Грудь', '6', '60 кг'], ['Бёдра', '4', '—']], total: ['Итого', '10', ''] },
           note: 'Можно отметить несколько',
           rows: chosen.saved

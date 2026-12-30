@@ -134,6 +134,7 @@ test('a failed turn names the reason', () => {
   )
   expect(failed.headline).toBe('Модель не ответила')
   expect(failed.detail).toBe('Превышено время ожидания')
+  expect(failed.time).toMatch(/^\d\d:\d\d$/)
   const held = 'Ответ не отправлен: Не сделано: заметка сохранена. Следующая попытка в 11:01.'
   const told = turnView(run({ status: 'failed', result: held, steps: [step({ title: 'Решаю' })] }), Date.now())
   expect([told.headline, told.detail]).toEqual(['Ответ не отправлен', 'Не сделано: заметка сохранена. Следующая попытка в 11:01.'])

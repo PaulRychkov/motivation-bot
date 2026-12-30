@@ -175,6 +175,29 @@ func TestStartQuestionKeepsAskingWhileHeAnswersNotYet(t *testing.T) {
 	}
 }
 
+func TestTheAgentKnowsWhenTheStartQuestionComesAgain(t *testing.T) {
+	f := newGymFixture(t)
+	asks := func(minute int) string {
+		return strings.Join(f.a.nextStartAsks(context.Background(), f.p, f.loc, f.at(minute), gymDate, f.day(minute), f.occs), "\n")
+	}
+	if got := asks(399); got != "" {
+		t.Fatalf("nothing was asked yet: %q", got)
+	}
+	f.tick(400)
+	f.press(t, f.questions(t)[0], "no", 402)
+	if got := asks(403); !strings.Contains(got, "«Сборы в зал» придёт снова в 06:52") {
+		t.Fatalf("after a no the next question is ten minutes away: %q", got)
+	}
+	f.tick(412)
+	f.press(t, f.questions(t)[1], "no", 425)
+	if got := asks(426); !strings.Contains(got, "сегодня больше не придёт") {
+		t.Fatalf("the next one would fall past the plan: %q", got)
+	}
+	if got := asks(431); got != "" {
+		t.Fatalf("the time of the event is over: %q", got)
+	}
+}
+
 func TestYesButtonRecordsStartAndStopsQuestions(t *testing.T) {
 	f := newGymFixture(t)
 	f.tick(400)

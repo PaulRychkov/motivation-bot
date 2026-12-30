@@ -332,6 +332,52 @@ func FirstSeen(ev models.DeviceEvent) time.Time {
 	return ev.CreatedAt.UTC()
 }
 
+type HealthSlot struct {
+	Kind, Package, Title string
+	At                   int64
+}
+
+func SlotOf(ev models.DeviceEvent) HealthSlot {
+	return HealthSlot{Kind: ev.Kind, Package: ev.Package, Title: ev.Title, At: ev.OccurredAt.UnixMicro()}
+}
+
+func Supersedes(next, prev models.DeviceEvent) bool {
+	var a, b healthDetail
+	if json.Unmarshal(next.Detail, &a) != nil {
+		return false
+	}
+	if json.Unmarshal(prev.Detail, &b) != nil {
+		return true
+	}
+	if a.ModifiedMs != b.ModifiedMs {
+		return a.ModifiedMs > b.ModifiedMs
+	}
+	until, _ := time.Parse(time.RFC3339Nano, a.End)
+	was, _ := time.Parse(time.RFC3339Nano, b.End)
+	return !until.Before(was)
+}
+
+func LatestHealth(events []models.DeviceEvent) []models.DeviceEvent {
+	out := make([]models.DeviceEvent, 0, len(events))
+	placed := map[HealthSlot]int{}
+	for _, ev := range events {
+		if !IsHealthKind(ev.Kind) {
+			out = append(out, ev)
+			continue
+		}
+		slot := SlotOf(ev)
+		i, taken := placed[slot]
+		switch {
+		case !taken:
+			placed[slot] = len(out)
+			out = append(out, ev)
+		case Supersedes(ev, out[i]):
+			out[i] = ev
+		}
+	}
+	return out
+}
+
 func KeepFirstSeen(ev models.DeviceEvent, at time.Time) models.DeviceEvent {
 	fields := map[string]any{}
 	if at.IsZero() || json.Unmarshal(ev.Detail, &fields) != nil {

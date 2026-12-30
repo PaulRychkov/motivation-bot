@@ -91,6 +91,26 @@ func TestASilentModelIsAdmittedOnceAndTheQuestionIsStillAnswered(t *testing.T) {
 	}
 }
 
+func TestAnEmptyAccountIsNamedAtOnceAndOnce(t *testing.T) {
+	core := &fakeCore{}
+	svc, llm, _ := stand(t, core)
+	llm.refuse = &openrouter.HTTPError{Status: http.StatusPaymentRequired}
+	tell(t, svc, "сколько я съел?")
+	settle(t, svc)
+	order := core.orders[0]
+	for range retryAfter {
+		retry(t, svc, order.ID)
+	}
+	if len(core.sent) != 1 || core.sent[0].Text != brokeText || core.orders[0].NextAt == nil {
+		t.Fatalf("sent %+v, order %+v", core.sent, core.orders[0])
+	}
+	llm.refuse, llm.answers = nil, []openrouter.Message{{Content: "Сегодня 1200 ккал."}}
+	retry(t, svc, order.ID)
+	if len(core.sent) != 2 || core.orders[0].Status != models.OrderAnswered {
+		t.Fatalf("sent %+v, order %+v", core.sent, core.orders[0])
+	}
+}
+
 func TestADayWithoutTheModelEndsWithAWord(t *testing.T) {
 	core := &fakeCore{}
 	svc, llm, bus := stand(t, core)

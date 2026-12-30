@@ -42,6 +42,7 @@ const (
 	noticeAfter = 2
 	longWait    = 10 * time.Minute
 	outageText  = "Модель, которая готовит ответы, сейчас не отвечает. Твоё сообщение у меня, отвечу сам, следующая попытка в %s."
+	brokeText   = "На модель, которая готовит ответы, закончились деньги, поэтому сейчас ответить не могу. Пополнить счёт — в Vercel, раздел AI Gateway. Твоё сообщение сохранено: отвечу сам, как только модель снова заработает."
 	gaveUpText  = "Ответить так и не получилось: модель не отвечала сутки. Напиши мне что угодно, и я вернусь к этому сообщению."
 	outageNeed  = "честно сказано, что ответа пока нет"
 	heldNeed    = "честно сказано, что не сделано"
@@ -283,10 +284,15 @@ func nextTry(failed int, err error, age time.Duration) (time.Duration, bool) {
 
 func (s *Service) tellOutage(ctx context.Context, a *attempt) {
 	order, text := &a.order, ""
+	broke := order.LastReason == worklog.NoMoney
 	switch {
 	case order.NextAt == nil:
 		s.react(a, reactionGaveUp)
 		text = gaveUpText
+	case broke:
+		if order.Attempts == 1 {
+			text = brokeText
+		}
 	case order.Attempts == noticeAfter || order.NextAt.Sub(s.now()) > longWait && order.Attempts < noticeAfter:
 		text = fmt.Sprintf(outageText, order.NextAt.In(location(a.profile.Timezone)).Format("15:04"))
 	}

@@ -32,10 +32,11 @@ func (a *App) storeActivityEvents(ctx context.Context, env cloudevents.Envelope)
 	result := models.IngestResult{Status: models.IngestStored, Received: batch.Received, Skipped: batch.Skipped}
 	if len(batch.Events) > 0 {
 		err := a.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			if err := replaceHealthRecords(tx, batch); err != nil {
+			events, err := replaceHealthRecords(tx, batch)
+			if err != nil {
 				return err
 			}
-			res := tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(&batch.Events, deviceEventsInsertBatch)
+			res := tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(&events, deviceEventsInsertBatch)
 			if res.Error != nil {
 				return res.Error
 			}
@@ -62,53 +63,55 @@ func (a *App) storeActivityEvents(ctx context.Context, env cloudevents.Envelope)
 	return result, nil
 }
 
-func replaceHealthRecords(tx *gorm.DB, batch logic.ActivityBatch) error {
-	incoming := map[string]bool{}
+func replaceHealthRecords(tx *gorm.DB, batch logic.ActivityBatch) ([]models.DeviceEvent, error) {
+	events := logic.LatestHealth(batch.Events)
+	records, slots := map[string]int{}, map[logic.HealthSlot]int{}
 	var since time.Time
-	for _, ev := range batch.Events {
-		id := logic.HealthRecordID(ev)
-		if id == "" {
+	for i, ev := range events {
+		if !logic.IsHealthKind(ev.Kind) {
 			continue
 		}
-		incoming[ev.Kind+"|"+id] = true
+		slots[logic.SlotOf(ev)] = i
+		if id := logic.HealthRecordID(ev); id != "" {
+			records[ev.Kind+"|"+id] = i
+		}
 		if since.IsZero() || ev.OccurredAt.Before(since) {
 			since = ev.OccurredAt
 		}
 	}
-	if len(incoming) == 0 {
-		return nil
+	if len(slots) == 0 {
+		return events, nil
 	}
 	var existing []models.DeviceEvent
 	if err := tx.Where("chat_id = ? AND device_id = ? AND kind IN ? AND occurred_at >= ?",
 		batch.ChatID, batch.DeviceID, logic.HealthKinds, since.Add(-logic.HealthReplaceWindow)).
 		Find(&existing).Error; err != nil {
-		return err
+		return nil, err
 	}
 	var stale []uuid.UUID
-	firstSeen := map[string]time.Time{}
+	firstSeen := map[int]time.Time{}
 	for _, ev := range existing {
-		if id := logic.HealthRecordID(ev); id != "" && incoming[ev.Kind+"|"+id] {
-			stale = append(stale, ev.ID)
-			key, seen := ev.Kind+"|"+id, logic.FirstSeen(ev)
-			if kept, ok := firstSeen[key]; !ok || seen.Before(kept) {
-				firstSeen[key] = seen
-			}
-			for i := range batch.Events {
-				if batch.Events[i].Kind == ev.Kind && logic.HealthRecordID(batch.Events[i]) == id {
-					logic.KeepMeasured(&batch.Events[i], ev)
-				}
-			}
+		i, rewritten := records[ev.Kind+"|"+logic.HealthRecordID(ev)]
+		if !rewritten {
+			i, rewritten = slots[logic.SlotOf(ev)]
+			rewritten = rewritten && logic.Supersedes(events[i], ev)
 		}
+		if !rewritten {
+			continue
+		}
+		stale = append(stale, ev.ID)
+		if seen := logic.FirstSeen(ev); firstSeen[i].IsZero() || seen.Before(firstSeen[i]) {
+			firstSeen[i] = seen
+		}
+		logic.KeepMeasured(&events[i], ev)
 	}
 	if len(stale) == 0 {
-		return nil
+		return events, nil
 	}
-	for i, ev := range batch.Events {
-		if seen, ok := firstSeen[ev.Kind+"|"+logic.HealthRecordID(ev)]; ok {
-			batch.Events[i] = logic.KeepFirstSeen(ev, seen)
-		}
+	for i, seen := range firstSeen {
+		events[i] = logic.KeepFirstSeen(events[i], seen)
 	}
-	return tx.Where("id IN ?", stale).Delete(&models.DeviceEvent{}).Error
+	return events, tx.Where("id IN ?", stale).Delete(&models.DeviceEvent{}).Error
 }
 
 func (a *App) healthSessions(ctx context.Context, chatID int64, from, to time.Time) ([]logic.HealthSession, error) {

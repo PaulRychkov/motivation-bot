@@ -268,6 +268,33 @@ func healthBatch(t *testing.T, a *App, id string, events string) models.IngestRe
 	return res
 }
 
+func TestANightWrittenAnewUnderAnotherIDReplacesTheCutOne(t *testing.T) {
+	night := func(id, end string, modified int) string {
+		return fmt.Sprintf(`{"t":"2026-12-08T20:40:00.000Z","kind":"sleep","package":"com.xiaomi.wearable","label":"Mi Fitness","end":%q,"record_id":%q,"modified_ms":%d}`, end, id, modified)
+	}
+	cut, whole := night("a", "2026-12-09T02:40:00.000Z", 1), night("b", "2026-12-09T09:26:00.000Z", 2)
+	for name, batches := range map[string][]string{
+		"the whole night comes later":            {cut, whole},
+		"the cut one is sent again":              {whole, cut},
+		"both come at once":                      {cut + "," + whole},
+		"both come at once, the cut one last":    {whole + "," + cut},
+		"both are sent again after the whole":    {cut, whole, cut + "," + whole},
+		"the same whole night is sent once more": {whole, whole},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := sqliteApp(t, "")
+			for i, b := range batches {
+				healthBatch(t, a, fmt.Sprintf("h%d", i), b)
+			}
+			var kept []models.DeviceEvent
+			a.DB.Where("kind = ?", "sleep").Find(&kept)
+			if len(kept) != 1 || logic.HealthRecordID(kept[0]) != "b" {
+				t.Fatalf("one whole night is kept, got %d: %+v", len(kept), kept)
+			}
+		})
+	}
+}
+
 func TestDayReportShowsBandSleepAndWorkouts(t *testing.T) {
 	a := sqliteApp(t, "")
 	ctx := context.Background()

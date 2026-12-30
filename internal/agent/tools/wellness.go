@@ -783,7 +783,7 @@ func partialDays(days []dayFood, today string) (header, list string) {
 	case len(partial) == len(days):
 		return overPartial, "Неполные дни: " + strings.Join(partial, "; ") + ".\n"
 	}
-	return overFull, "Неполные дни, в среднее не входят: " + strings.Join(partial, "; ") + ".\n"
+	return overFull, "Неполные дни в средние ниже уже не вошли, поправку на них делать не надо: " + strings.Join(partial, "; ") + ".\n"
 }
 
 var nutrientStatus = map[string]string{"low": "мало", "bit_low": "чуть меньше нормы", "high": "много", "ok": ""}

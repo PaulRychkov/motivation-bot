@@ -14,6 +14,7 @@ const (
 	errorLimit       = 160
 	genericToolError = "Инструмент не сработал"
 	genericLLMError  = "Модель не ответила"
+	NoMoney          = "Провайдеру не хватает средств на счёте"
 )
 
 var (
@@ -92,7 +93,7 @@ func LLMError(raw string) string {
 	case status == http.StatusTooManyRequests, has("rate limit", "too many requests"):
 		return "Превышен лимит запросов к модели"
 	case status == http.StatusPaymentRequired, has("insufficient", "credits", "balance"):
-		return "Провайдеру не хватает средств на счёте"
+		return NoMoney
 	case has("unavailable_in_region", "available in your region"):
 		return "Модель закрыта для этого региона"
 	case has("model_not_found"):

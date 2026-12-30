@@ -167,16 +167,95 @@ func (a *App) trainingSettled(ctx context.Context, localDate string, d logic.Eve
 	return logic.CalledOffChains(d.Events, off)
 }
 
-func (a *App) askEventStarts(ctx context.Context, p models.ChatProfile, now time.Time, localDate string, localMin int, d logic.EventDay, dayOccs []map[string]any) {
+func (a *App) startRepeat() time.Duration {
+	return time.Duration(positiveOr(a.Cfg.EventStartRepeatMin, 10)) * time.Minute
+}
+
+func (a *App) startMaxAsks() int {
+	return positiveOr(a.Cfg.EventStartMaxAsks, 6)
+}
+
+type startHistory struct {
+	asked      int
+	unanswered int
+	last       time.Time
+	yes        bool
+}
+
+func startHistoryOf(questions []models.BotQuestion, taskID string) startHistory {
+	var h startHistory
+	for _, q := range questions {
+		if q.TaskID != taskID {
+			continue
+		}
+		h.asked++
+		h.last = q.AskedAt
+		h.unanswered++
+		if q.AnsweredAt != nil {
+			h.unanswered = 0
+			if q.AnsweredAt.After(h.last) {
+				h.last = *q.AnsweredAt
+			}
+		}
+		if q.Answer != nil && *q.Answer == models.AnswerYes {
+			h.yes = true
+		}
+	}
+	return h
+}
+
+func (h startHistory) spent(maxAsks int, resumed bool) bool {
+	return h.asked >= maxAsks || (!resumed && h.unanswered >= unansweredStartAsks)
+}
+
+func pendingEvents(occs []map[string]any) map[string]bool {
 	pending := map[string]bool{}
-	for _, occ := range dayOccs {
+	for _, occ := range occs {
 		status, _ := occ["status"].(string)
 		if id, _ := occ["task_id"].(string); id != "" && (status == "" || status == "pending") {
 			pending[id] = true
 		}
 	}
-	repeat := time.Duration(positiveOr(a.Cfg.EventStartRepeatMin, 10)) * time.Minute
-	maxAsks := positiveOr(a.Cfg.EventStartMaxAsks, 6)
+	return pending
+}
+
+func (a *App) nextStartAsks(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, localDate string, d logic.EventDay, occs []map[string]any) []string {
+	questions := a.dayQuestions(ctx, p.ChatID, localDate)
+	if len(questions) == 0 {
+		return nil
+	}
+	pending, trained := pendingEvents(occs), a.trainingSettled(ctx, localDate, d)
+	var out []string
+	for _, e := range d.Events {
+		h := startHistoryOf(questions, e.TaskID)
+		if h.asked == 0 || h.yes || !pending[e.TaskID] || trained[e.TaskID] || d.ChainRealized(e.TaskID) || d.CalledOff[e.TaskID] {
+			continue
+		}
+		end := d.Day.Add(time.Duration(e.EndMin()) * time.Minute)
+		next := h.last.Add(a.startRepeat())
+		put, deferred := a.snoozed(ctx, p.ChatID, localDate, e.TaskID)
+		if deferred {
+			if until := put.Until.Add(a.startRepeat()); until.After(end) {
+				end = until
+			}
+			if put.Until.After(h.last) {
+				next = put.Until
+			}
+		}
+		if !now.Before(end) {
+			continue
+		}
+		if h.spent(a.startMaxAsks(), deferred && put.Until.After(h.last)) || !next.Before(end) {
+			out = append(out, "Вопрос «начал собираться?» про «"+e.Title+"» сегодня больше не придёт")
+			continue
+		}
+		out = append(out, "Вопрос «начал собираться?» про «"+e.Title+"» придёт снова в "+next.In(loc).Format("15:04")+", если он не начнёт и не откажется раньше")
+	}
+	return out
+}
+
+func (a *App) askEventStarts(ctx context.Context, p models.ChatProfile, now time.Time, localDate string, localMin int, d logic.EventDay, dayOccs []map[string]any) {
+	pending, repeat, maxAsks := pendingEvents(dayOccs), a.startRepeat(), a.startMaxAsks()
 	var questions []models.BotQuestion
 	var trained map[string]bool
 	loaded := false
@@ -203,31 +282,14 @@ func (a *App) askEventStarts(ctx context.Context, p models.ChatProfile, now time
 		if trained[e.TaskID] {
 			continue
 		}
-		asked, unanswered, last, yes := 0, 0, time.Time{}, false
-		for _, q := range questions {
-			if q.TaskID != e.TaskID {
-				continue
-			}
-			asked++
-			last = q.AskedAt
-			unanswered++
-			if q.AnsweredAt != nil {
-				unanswered = 0
-				if q.AnsweredAt.After(last) {
-					last = *q.AnsweredAt
-				}
-			}
-			if q.Answer != nil && *q.Answer == models.AnswerYes {
-				yes = true
-			}
-		}
-		resumed := deferred && put.Until.After(last)
-		if yes || asked >= maxAsks || (!resumed && (unanswered >= unansweredStartAsks || (asked > 0 && now.Sub(last) < repeat))) {
+		h := startHistoryOf(questions, e.TaskID)
+		resumed := deferred && put.Until.After(h.last)
+		if h.yes || h.spent(maxAsks, resumed) || (!resumed && h.asked > 0 && now.Sub(h.last) < repeat) {
 			continue
 		}
 		loc := a.location(p)
-		if unanswered > 0 {
-			if seen := a.presence(ctx, p.ChatID, loc, now); seen.Tracked && !seen.LastSign.After(last) {
+		if h.unanswered > 0 {
+			if seen := a.presence(ctx, p.ChatID, loc, now); seen.Tracked && !seen.LastSign.After(h.last) {
 				continue
 			}
 		}
@@ -236,8 +298,8 @@ func (a *App) askEventStarts(ctx context.Context, p models.ChatProfile, now time
 			continue
 		}
 		a.askEventStart(ctx, p, now, localDate, startAsk{
-			event: e, asked: asked, left: endMin - localMin,
-			unanswered: unanswered, final: asked+1 >= maxAsks || unanswered+1 >= unansweredStartAsks,
+			event: e, asked: h.asked, left: endMin - localMin,
+			unanswered: h.unanswered, final: h.asked+1 >= maxAsks || h.unanswered+1 >= unansweredStartAsks,
 		})
 	}
 }
@@ -420,10 +482,10 @@ func (a *App) answerQuestion(tx *gorm.DB, p models.ChatProfile, q models.BotQues
 			Count(&asked).Error; err != nil {
 			return "", fmt.Errorf("count questions: %w", err)
 		}
-		if int(asked) >= positiveOr(a.Cfg.EventStartMaxAsks, 6) {
+		if int(asked) >= a.startMaxAsks() {
 			return fmt.Sprintf("Понял, «%s» пока не начат. Больше сегодня не спрошу.", title), nil
 		}
-		return fmt.Sprintf("Понял, «%s» пока не начат. Спрошу ещё раз через %d мин, если время дела не выйдет.", title, positiveOr(a.Cfg.EventStartRepeatMin, 10)), nil
+		return fmt.Sprintf("Понял, «%s» пока не начат. Спрошу ещё раз через %d мин, если время дела не выйдет.", title, int(a.startRepeat()/time.Minute)), nil
 	}
 	started, err := a.recordEventStart(tx, q.ChatID, q.TaskID, q.LocalDate, at, source)
 	if err != nil {

@@ -116,23 +116,34 @@ func (w *Wellness) DayMeals(ctx context.Context, said string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	records, err := w.tasks.Records(ctx, tasksclient.RecordMeal, date, date)
+	from, to, err := daysNear(date, oddSpanDays)
+	if err != nil {
+		return "", err
+	}
+	records, err := w.tasks.Records(ctx, tasksclient.RecordMeal, from, to)
 	if err != nil {
 		return "", err
 	}
 	loc := now.Location()
-	var meals []models.DayMeal
+	var meals, near []models.DayMeal
 	for _, r := range records {
 		meal, err := models.DayMealOf(r)
-		if err != nil {
+		if err != nil && r.Date == date {
 			return "", err
 		}
-		if r.Date == date && len(meal.Lines) > 0 {
+		if err != nil || len(meal.Lines) == 0 {
+			continue
+		}
+		near = append(near, meal)
+		if r.Date == date {
 			meals = append(meals, meal)
 		}
 	}
 	if len(meals) == 0 {
 		return w.daysWithMeals(ctx, date)
+	}
+	if err := markOdd(meals, near); err != nil {
+		return "", err
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Еда за %s, записей: %d.\n", date, len(meals))
@@ -162,12 +173,20 @@ func (w *Wellness) dayGoal(ctx context.Context, date string, eaten float64) stri
 	return out
 }
 
-func (w *Wellness) daysWithMeals(ctx context.Context, date string) (string, error) {
+func daysNear(date string, span int) (from, to string, err error) {
 	day, err := time.Parse(isoDay, date)
+	if err != nil {
+		return "", "", err
+	}
+	return day.AddDate(0, 0, -span).Format(isoDay), day.AddDate(0, 0, span).Format(isoDay), nil
+}
+
+func (w *Wellness) daysWithMeals(ctx context.Context, date string) (string, error) {
+	from, to, err := daysNear(date, daysAround)
 	if err != nil {
 		return "", err
 	}
-	records, err := w.tasks.Records(ctx, tasksclient.RecordMeal, day.AddDate(0, 0, -daysAround).Format(isoDay), day.AddDate(0, 0, daysAround).Format(isoDay))
+	records, err := w.tasks.Records(ctx, tasksclient.RecordMeal, from, to)
 	if err != nil {
 		return "", err
 	}

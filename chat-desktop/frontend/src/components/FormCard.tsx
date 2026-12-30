@@ -35,7 +35,7 @@ export default function FormCard({ form, onPress }: { form: Card; onPress: (act:
       {(view.rows ?? []).length > 0 && (
         <div className="space-y-2">
           {(view.rows ?? []).map((row, r) => (
-            <div key={r} className="flex gap-2">
+            <div key={r} className="flex flex-wrap gap-2">
               {row.map((button) => (
                 <button
                   key={button.act}
@@ -43,7 +43,7 @@ export default function FormCard({ form, onPress }: { form: Card; onPress: (act:
                   aria-pressed={button.on}
                   disabled={busy === button.act}
                   onClick={() => void press(button.act)}
-                  className={`focus-ring flex min-h-12 min-w-0 flex-1 items-center justify-center gap-2 rounded-ctl px-3 text-sub font-medium transition-colors duration-100 md:min-h-10 ${look(button)} ${busy === button.act ? 'opacity-60' : ''}`}
+                  className={`focus-ring flex min-h-12 max-w-full flex-1 items-center justify-center gap-2 rounded-ctl px-3 text-sub font-medium transition-colors duration-100 md:min-h-10 ${look(button)} ${busy === button.act ? 'opacity-60' : ''}`}
                 >
                   {button.on === true && <SquareCheck size={18} className="shrink-0 text-accent" aria-hidden />}
                   {button.on === false && <Square size={18} className="shrink-0 text-soft" aria-hidden />}

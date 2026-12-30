@@ -994,6 +994,29 @@ test('a running run is marked in the list of threads', async ({ page }) => {
   else await expect(page.getByRole('navigation', { name: 'Потоки' }).getByRole('button', { name: 'Наблюдение', exact: true }).getByLabel('работает')).toBeVisible()
 })
 
+test('a word in a button of a form is never torn and a tight choice moves down', async ({ page }) => {
+  await enter(page)
+  await addAction(page, 'Частые блюда')
+  await expect(page.getByTestId('form')).toHaveCount(1)
+  await addAction(page, 'Записать тренировку')
+  await expect(page.getByTestId('form')).toHaveCount(2)
+  const words = page.getByTestId('form').locator('button[aria-pressed] span')
+  await expect(words).toHaveCount(5)
+  for (const large of [false, true]) {
+    if (large) await page.addStyleTag({ content: '.text-sub { font-size: 18.2px !important; line-height: 26px !important }' })
+    for (const width of [360, 393]) {
+      await page.setViewportSize({ width, height: 852 })
+      for (const word of await words.all()) {
+        const at = await word.evaluate((node) => ({
+          lines: Math.round(node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight)),
+          inside: node.parentElement!.getBoundingClientRect().right <= node.closest('[data-testid="form"]')!.getBoundingClientRect().right,
+        }))
+        expect(at, `${await word.textContent()} at ${width}px, large text ${large}`).toEqual({ lines: 1, inside: true })
+      }
+    }
+  }
+})
+
 test('a form is filled with buttons and its table fits', async ({ page }) => {
   await enter(page)
   await addAction(page, 'Записать тренировку')

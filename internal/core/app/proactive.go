@@ -393,6 +393,9 @@ func (a *App) maybeStallNudge(ctx context.Context, p models.ChatProfile, loc *ti
 			since = m
 		}
 	}
+	if wake := a.presence(ctx, p.ChatID, loc, now).Wake; wake.Source != logic.WakeByPlan && logic.LocalDate(wake.At, loc) == localDate {
+		since = max(since, logic.LocalMinutes(wake.At, loc))
+	}
 	if localMin < since+gap {
 		a.holdBack(ctx, p, loc, kindStallNudge, stallNudgeSubject, "ещё рано, простой не набрался")
 		return

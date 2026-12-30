@@ -31,10 +31,7 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock, heard ...str
 			if err != nil {
 				return "", err
 			}
-			view := ProfileView(p)
-			if neverSent(messages, "evening_review") {
-				delete(view, "evening_review")
-			}
+			view := settingsView(p, messages)
 			view["own_messages"] = ownMessagesView(messages, profileLocation(p))
 			return MustJSON(view), nil
 		})
@@ -80,7 +77,11 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock, heard ...str
 			if err != nil {
 				return "", err
 			}
-			out := map[string]any{"status": "сохранено", "profile": ProfileView(p)}
+			view := ProfileView(p)
+			if messages, err := core.BotMessages(ctx, chatID); err == nil {
+				view = settingsView(p, messages)
+			}
+			out := map[string]any{"status": "сохранено", "profile": view}
 			noteSettingChanges(out, ProfileView(current), ProfileView(p), "pause_until")
 			return MustJSON(out), nil
 		})

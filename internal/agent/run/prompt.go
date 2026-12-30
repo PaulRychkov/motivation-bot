@@ -81,11 +81,21 @@ func dateContext(now time.Time, today string) string {
 		d := now.AddDate(0, 0, i)
 		fmt.Fprintf(&b, " %s %s;", weekdaysRU[d.Weekday()], d.Format("2006-01-02"))
 	}
-	b.WriteString("\n")
+	b.WriteString("\n" + calendarWeeks(today))
 	if date := now.Format(isoDay); today != date {
 		fmt.Fprintf(&b, "Павел ещё не ложился, поэтому у него продолжается день %s. То, что только будет («сегодня в 8 утра»), — уже %s.\n", today, date)
 	}
 	return b.String()
+}
+
+func calendarWeeks(today string) string {
+	day, err := time.Parse(isoDay, today)
+	if err != nil {
+		return ""
+	}
+	monday := day.AddDate(0, 0, -(int(day.Weekday())+6)%7)
+	return fmt.Sprintf("Эта неделя — с понедельника %s, прошлая — %s…%s.\n",
+		monday.Format(isoDay), monday.AddDate(0, 0, -7).Format(isoDay), monday.AddDate(0, 0, -1).Format(isoDay))
 }
 
 const relativeDays = "«Сегодня», «вчера», «позавчера» в сообщении Павла считай от дня, который у него шёл, когда он это писал, а не от текущего времени: пока он не лёг спать, продолжается прежний день, даже после полуночи.\n"

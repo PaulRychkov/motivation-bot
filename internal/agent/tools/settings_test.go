@@ -18,6 +18,16 @@ func TestASettingChangeSaysWhatItWasAndThatItStays(t *testing.T) {
 		t.Fatalf("прежнее и новое значение, и что это навсегда: %s", out)
 	}
 
+	_, reporting := newFake(t, map[string]string{
+		"GET /api/v1/profiles/1":          `{"timezone":"Asia/Tokyo","morning_plan_min":360,"evening_review_min":1200}`,
+		"PATCH /api/v1/profiles/1":        `{"timezone":"Europe/Moscow","morning_plan_min":360,"evening_review_min":1200}`,
+		"GET /internal/v1/own-messages/1": `{"kinds":[{"kind":"evening_review","not_sent":"вместо него отчёт"},{"kind":"day_report","when":"каждый день в 22:00"}]}`,
+	})
+	out = run(t, NewCoreTools(coreclient.New(reporting.URL), 1, time.Now), "update_profile", `{"timezone":"Europe/Moscow"}`)
+	if strings.Contains(out, "20:00") || !strings.Contains(out, "каждый день в 22:00") {
+		t.Fatalf("the saved profile names only what is really sent: %s", out)
+	}
+
 	_, timer := newFake(t, map[string]string{
 		"GET /api/v1/settings": `{"focus_duration_seconds":1500,"day_start_minutes":360,"day_end_minutes":1200}`,
 		"PUT /api/v1/settings": `{"focus_duration_seconds":1500,"day_start_minutes":540,"day_end_minutes":1200}`,

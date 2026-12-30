@@ -288,6 +288,16 @@ func TestWakeTime(t *testing.T) {
 	if w := WakeTime(midnight, planned, nil, nil); w.Source != WakeByPlan || !w.At.Equal(planned) {
 		t.Errorf("nothing seen: %+v", w)
 	}
+	cut := &HealthSession{Kind: PhoneSleep, Start: rv(15, 1, 40), End: rv(15, 7, 40), Modified: rv(15, 7, 49).UnixMilli()}
+	if w := WakeTime(midnight, planned, cut, []Awake{sign(15, 1, 35)}); w.Source != WakeByPlan {
+		t.Errorf("a night copied while he sleeps has no end yet: %+v", w)
+	}
+	if w := WakeTime(midnight, planned, cut, []Awake{sign(15, 14, 34)}); w.Source != WakeByActivity || !w.At.Equal(rv(15, 14, 34)) {
+		t.Errorf("he got up when he first touched something: %+v", w)
+	}
+	if w := WakeTime(midnight, planned, cut, []Awake{sign(15, 7, 45)}); w.Source != WakeBySleep || !w.At.Equal(cut.End) {
+		t.Errorf("he took the phone at once: %+v", w)
+	}
 }
 
 func TestDayReportRunDataCarriesTheReview(t *testing.T) {

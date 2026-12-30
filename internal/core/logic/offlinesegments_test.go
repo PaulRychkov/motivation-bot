@@ -202,6 +202,9 @@ func TestDayFactsAndDataStatus(t *testing.T) {
 			t.Errorf("status must hold %q:\n%s", part, text)
 		}
 	}
+	if !strings.Contains(text, "телефон молчит, поэтому ни сон, ни тренировки до бота сейчас не дойдут") {
+		t.Errorf("nothing comes through a silent phone:\n%s", text)
+	}
 	if !strings.Contains(text, "браслет: сон и тренировки не приходили ни разу") {
 		t.Errorf("a band that never delivered must be named:\n%s", text)
 	}
@@ -229,6 +232,9 @@ func TestDayFactsAndDataStatus(t *testing.T) {
 		if !strings.Contains(text, part) {
 			t.Errorf("status must hold %q:\n%s", part, text)
 		}
+	}
+	if strings.Contains(text, "телефон молчит") {
+		t.Errorf("the phone is in touch:\n%s", text)
 	}
 }
 

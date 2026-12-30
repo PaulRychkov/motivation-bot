@@ -13,6 +13,7 @@ const (
 	PhoneTimelineMargin = 3 * time.Hour
 	phoneMergeGap       = 5 * time.Second
 	phoneMediaMaxTail   = 4 * time.Hour
+	bandApp             = "com.xiaomi.wearable"
 )
 
 type TimelineOptions struct {
@@ -111,6 +112,8 @@ type timelineBuilder struct {
 	app      *openPhoneApp
 	screen   *openPhoneSpan
 	media    map[string]*openPhoneMedia
+	locked   bool
+	fetching bool
 	out      PhoneTimeline
 }
 
@@ -202,6 +205,10 @@ func (b *timelineBuilder) applyKind(ev models.DeviceEvent) {
 	t := ev.OccurredAt
 	switch ev.Kind {
 	case PhoneAppResumed:
+		if b.locked && ev.Package == bandApp {
+			b.fetching = true
+			return
+		}
 		b.ensureScreen(t)
 		if b.app != nil && b.app.pkg == ev.Package {
 			b.app.last = t
@@ -217,6 +224,7 @@ func (b *timelineBuilder) applyKind(ev models.DeviceEvent) {
 		b.closeApp(t)
 		b.closeScreen(t)
 	case PhoneLocked:
+		b.locked = true
 		b.closeApp(t)
 	case PhoneShutdown:
 		b.closeApp(t)
@@ -235,6 +243,7 @@ func (b *timelineBuilder) applyKind(ev models.DeviceEvent) {
 		if b.inWindow(t) {
 			b.out.Unlocks++
 		}
+		b.locked, b.fetching = false, false
 		b.ensureScreen(t)
 	case PhoneMedia:
 		b.applyMedia(ev)
@@ -279,10 +288,7 @@ func (b *timelineBuilder) closeStale(t time.Time) {
 		b.appendApp(*b.app, b.staleEnd(b.app.last, t))
 		b.app = nil
 	}
-	if b.screen != nil {
-		b.appendScreen(*b.screen, b.staleEnd(b.screen.last, t))
-		b.screen = nil
-	}
+	b.endScreen(b.staleEnd(b.lastOfScreen(), t))
 }
 
 func (b *timelineBuilder) closeApp(t time.Time) {
@@ -293,12 +299,20 @@ func (b *timelineBuilder) closeApp(t time.Time) {
 	b.app = nil
 }
 
-func (b *timelineBuilder) closeScreen(t time.Time) {
+func (b *timelineBuilder) closeScreen(t time.Time) { b.endScreen(t) }
+
+func (b *timelineBuilder) lastOfScreen() time.Time {
 	if b.screen == nil {
-		return
+		return time.Time{}
 	}
-	b.appendScreen(*b.screen, t)
-	b.screen = nil
+	return b.screen.last
+}
+
+func (b *timelineBuilder) endScreen(t time.Time) {
+	if b.screen != nil && !b.fetching {
+		b.appendScreen(*b.screen, t)
+	}
+	b.screen, b.fetching = nil, false
 }
 
 func (b *timelineBuilder) applyMedia(ev models.DeviceEvent) {
@@ -377,10 +391,7 @@ func (b *timelineBuilder) finish() {
 		b.appendApp(*b.app, b.openEnd(b.app.last))
 		b.app = nil
 	}
-	if b.screen != nil {
-		b.appendScreen(*b.screen, b.openEnd(b.screen.last))
-		b.screen = nil
-	}
+	b.endScreen(b.openEnd(b.lastOfScreen()))
 	for _, pkg := range b.openMediaPackages() {
 		cur := b.media[pkg]
 		end := b.openEnd(cur.last)

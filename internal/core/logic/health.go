@@ -124,6 +124,10 @@ type HealthSession struct {
 	Seen     time.Time     `json:"-"`
 }
 
+func (s HealthSession) maybeUnfinished() bool {
+	return s.Kind == PhoneSleep && s.Modified > 0 && time.UnixMilli(s.Modified).Sub(s.End) < sleepSettles
+}
+
 type SleepLine struct {
 	From         string `json:"from"`
 	To           string `json:"to"`

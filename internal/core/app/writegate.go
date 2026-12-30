@@ -15,9 +15,13 @@ const (
 	reasonSwitchedOff  = "этот вид сообщений выключен"
 	phoneUseSeconds    = 30
 	presenceSlackAhead = time.Minute
+	lockLookback       = 7 * 24 * time.Hour
 )
 
-var phoneTouchKinds = []string{logic.PhoneUnlocked, logic.PhoneAppResumed, logic.PhoneAppPaused}
+var (
+	phoneTouchKinds = []string{logic.PhoneUnlocked, logic.PhoneAppResumed, logic.PhoneAppPaused}
+	phoneLockKinds  = []string{logic.PhoneUnlocked, logic.PhoneLocked}
+)
 
 func (a *App) writeHold(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, topic string) string {
 	switch {
@@ -94,16 +98,29 @@ func (a *App) phoneTracked(ctx context.Context, chatID int64) bool {
 	return snapshots > 0
 }
 
-func (a *App) phoneTouches(ctx context.Context, chatID int64, from, to time.Time) []logic.Awake {
+func (a *App) phoneLocks(ctx context.Context, chatID int64, from, to time.Time) logic.PhoneLocks {
 	var events []models.DeviceEvent
-	if err := a.DB.WithContext(ctx).Select("occurred_at").
+	if err := a.DB.WithContext(ctx).Select("kind", "occurred_at").
+		Where("chat_id = ? AND kind IN ? AND occurred_at > ? AND occurred_at < ?", chatID, phoneLockKinds, from.Add(-lockLookback), to).
+		Order("occurred_at").Find(&events).Error; err != nil {
+		a.Log.Warn("блокировки телефона недоступны", zap.Error(err))
+	}
+	return logic.PhoneLocksOf(events)
+}
+
+func (a *App) phoneTouches(ctx context.Context, chatID int64, from, to time.Time) []logic.Awake {
+	locks := a.phoneLocks(ctx, chatID, from, to)
+	var events []models.DeviceEvent
+	if err := a.DB.WithContext(ctx).Select("kind", "occurred_at").
 		Where("chat_id = ? AND kind IN ? AND occurred_at > ? AND occurred_at < ?", chatID, phoneTouchKinds, from, to).
 		Find(&events).Error; err != nil {
 		a.Log.Warn("активность телефона недоступна", zap.Error(err))
 	}
 	out := make([]logic.Awake, 0, len(events))
 	for _, ev := range events {
-		out = append(out, logic.Awake{From: ev.OccurredAt, To: ev.OccurredAt})
+		if ev.Kind == logic.PhoneUnlocked || !locks.Locked(ev.OccurredAt) {
+			out = append(out, logic.Awake{From: ev.OccurredAt, To: ev.OccurredAt})
+		}
 	}
 	return out
 }
@@ -115,10 +132,11 @@ func (a *App) phoneUse(ctx context.Context, chatID int64, from, to time.Time) []
 		Find(&events).Error; err != nil {
 		a.Log.Warn("сводки телефона недоступны", zap.Error(err))
 	}
+	locks := a.phoneLocks(ctx, chatID, from, to)
 	var out []logic.Awake
 	for _, ev := range events {
 		payload, ok := decodePhonePayload(ev.Payload)
-		if !ok || (payload.ChatID != 0 && payload.ChatID != chatID) || !phoneWasUsed(payload) {
+		if !ok || locks.Locked(ev.OccurredAt) || (payload.ChatID != 0 && payload.ChatID != chatID) || !phoneWasUsed(payload) {
 			continue
 		}
 		out = append(out, logic.Awake{From: ev.OccurredAt, To: ev.OccurredAt})

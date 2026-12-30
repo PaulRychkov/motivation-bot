@@ -42,7 +42,7 @@ func BotMessageKinds(p models.ChatProfile, r MessageRules) []models.BotMessageKi
 		TopicEventQuestion: fmt.Sprintf("«Начал собираться?» в начале дела, где нужно подтвердить старт; без ответа повторит один раз, после «ещё нет» спрашивает каждые %d мин, всего до %d раз",
 			r.EventRepeatMin, r.EventMaxAsks),
 		TopicWorkoutSurvey: "после тренировки по браслету — форма с подходами",
-		TopicPhoneApp: fmt.Sprintf("когда приложение на телефоне %d мин не выходит на связь, когда снова выходит и когда ему не хватает разрешения",
+		TopicPhoneApp: fmt.Sprintf("когда приложение на телефоне %d мин не выходит на связь, когда снова выходит и когда ему не хватает разрешения; в любое время, пока он не спит",
 			r.PhoneSilentMin),
 		TopicPhoneDistraction: "когда долго сидит в играх, соцсетях или видео и когда исчерпан дневной лимит телефона" + quietRest,
 		TopicIdleNudge: fmt.Sprintf("когда дела на сегодня есть, а помидоров нет %d мин или за ноутбуком отдых %d мин, не чаще раза в %d мин%s",

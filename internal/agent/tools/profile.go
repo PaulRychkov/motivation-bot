@@ -171,8 +171,17 @@ func onceView(saved models.OnceTimes, usual models.ChatProfile) map[string]any {
 	return map[string]any{"status": status, "usual": ProfileView(usual)}
 }
 
-func neverSent(m models.BotMessages, kind string) bool {
-	return slices.ContainsFunc(m.Kinds, func(k models.BotMessageKind) bool { return k.Kind == kind && k.NotSent != "" })
+func settingsView(p models.ChatProfile, m models.BotMessages) map[string]any {
+	view := ProfileView(p)
+	for _, k := range m.Kinds {
+		switch {
+		case k.Kind == "evening_review" && k.NotSent != "":
+			delete(view, k.Kind)
+		case k.Kind == "day_report" && k.When != "" && !k.Off && k.NotSent == "":
+			view[k.Kind] = k.When
+		}
+	}
+	return view
 }
 
 func messageSwitches(off, on []string) (map[string]bool, error) {

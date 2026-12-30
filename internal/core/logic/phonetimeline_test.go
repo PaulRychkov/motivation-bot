@@ -67,6 +67,20 @@ func TestPhoneTimelineBasicIntervals(t *testing.T) {
 	}
 }
 
+func TestThePhoneReadingTheBandIsNotHisScreenTime(t *testing.T) {
+	band := func(kind string, moment time.Time) models.DeviceEvent {
+		return appEv(kind, moment, bandApp, "Mi Fitness", "health")
+	}
+	tl := buildDay([]models.DeviceEvent{
+		phoneEv(PhoneLocked, at(5, 0, 0)),
+		phoneEv(PhoneScreenOn, at(7, 45, 1)), band(PhoneAppResumed, at(7, 45, 2)), band(PhoneAppPaused, at(7, 46, 10)), phoneEv(PhoneScreenOff, at(7, 46, 11)),
+		phoneEv(PhoneScreenOn, at(9, 0, 0)), phoneEv(PhoneUnlocked, at(9, 0, 5)), band(PhoneAppResumed, at(9, 0, 10)), phoneEv(PhoneScreenOff, at(9, 2, 0)),
+	}, TimelineOptions{})
+	if len(tl.Screen) != 1 || tl.ScreenOnSeconds != 120 || len(tl.Apps) != 1 || tl.Apps[0].Seconds != 110 {
+		t.Errorf("only what he opened himself counts: screen %+v, apps %+v", tl.Screen, tl.Apps)
+	}
+}
+
 func TestPhoneTimelineSwitchMergeAndGames(t *testing.T) {
 	events := []models.DeviceEvent{
 		phoneEv(PhoneScreenOn, at(7, 0, 0)),

@@ -24,6 +24,14 @@ func unlockedAt(t *testing.T, a *App, at time.Time) {
 	}
 }
 
+func phoneSaid(t *testing.T, a *App, kind string, at time.Time) {
+	t.Helper()
+	ev := models.DeviceEvent{ChatID: testChatID, DeviceID: "PKX110", Kind: kind, Package: "com.xiaomi.wearable", OccurredAt: at.UTC(), Detail: []byte("{}")}
+	if err := a.DB.Create(&ev).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func morningPlan(t *testing.T, f *gymFixture, minute int) *models.Intervention {
 	t.Helper()
 	iv, err := f.a.createIntervention(context.Background(), f.p, f.loc, f.at(minute), createParams{Kind: models.KindMorningPlan, TriggeredBy: models.TriggerSchedule})
@@ -46,6 +54,28 @@ func TestNothingIsWrittenBeforeHeWakesUp(t *testing.T) {
 	unlockedAt(t, f.a, f.at(424))
 	if morningPlan(t, f, 426) == nil {
 		t.Fatal("the morning plan did not come after he woke")
+	}
+}
+
+func TestAnAppOpenedOnALockedPhoneIsNotHim(t *testing.T) {
+	f := newGymFixture(t)
+	unlockedAt(t, f.a, f.at(90))
+	phoneSaid(t, f.a, logic.PhoneLocked, f.at(95))
+	for _, minute := range []int{395, 400, 424} {
+		phoneSaid(t, f.a, logic.PhoneAppResumed, f.at(minute))
+		phoneSaid(t, f.a, logic.PhoneAppPaused, f.at(minute))
+	}
+	f.tick(400)
+	if n := len(f.questions(t)); n != 0 {
+		t.Fatalf("asked %d times while he sleeps", n)
+	}
+	if morningPlan(t, f, 426) != nil {
+		t.Fatal("the phone reading the band was taken for him")
+	}
+	unlockedAt(t, f.a, f.at(500))
+	phoneSaid(t, f.a, logic.PhoneAppResumed, f.at(501))
+	if morningPlan(t, f, 502) == nil {
+		t.Fatal("he unlocked the phone, the plan is due")
 	}
 }
 

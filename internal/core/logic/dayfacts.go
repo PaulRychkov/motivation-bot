@@ -69,6 +69,8 @@ func DayFacts(d EventDay, health []HealthSession, date string, loc *time.Locatio
 
 const bandPath = "путь сна и тренировок: браслет → Mi Fitness (отдаёт записи, когда его открывают) → Health Connect на телефоне → Focus или приложение чата → бот; где запись сейчас, отсюда не видно; только если Павел сам сказал, что в Mi Fitness она есть, значит, застряла после Mi Fitness"
 
+const silentPath = "телефон молчит, поэтому ни сон, ни тренировки до бота сейчас не дойдут: сначала на нём надо открыть Focus или приложение чата; "
+
 func DataStatus(in DataStatusInput) []string {
 	var out []string
 	laptop := "ноутбук: активность записывается"
@@ -109,7 +111,11 @@ func DataStatus(in DataStatusInput) []string {
 	if usual := usualNight(in.Nights, in.Date, in.Location); usual != "" {
 		out = append(out, usual)
 	}
-	return append(out, trainingsKnown(in), bandPath)
+	path := bandPath
+	if !in.Phone.Contact().IsZero() && PhoneSilent(in.Phone, in.Now, in.PhoneSilent) {
+		path = silentPath + bandPath
+	}
+	return append(out, trainingsKnown(in), path)
 }
 
 func usualNight(sleeps []HealthSession, date string, loc *time.Location) string {

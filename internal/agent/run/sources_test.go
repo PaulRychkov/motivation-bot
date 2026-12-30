@@ -56,10 +56,13 @@ func TestClockInUsesZoneAndFallsBack(t *testing.T) {
 
 func TestDateContextNamesDays(t *testing.T) {
 	got := dateContext(time.Date(2026, 12, 11, 9, 5, 0, 0, time.UTC), "2026-12-11")
-	for _, want := range []string{"09:05, пятница (2026-12-11)", "суббота 2026-12-12", "четверг 2026-12-17"} {
+	for _, want := range []string{"09:05, пятница (2026-12-11)", "суббота 2026-12-12", "четверг 2026-12-17", "Эта неделя — с понедельника 2026-12-07, прошлая — 2026-11-30…2026-12-06."} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("нет %q в %q", want, got)
 		}
+	}
+	if sunday := calendarWeeks("2026-12-13"); !strings.Contains(sunday, "с понедельника 2026-12-07") {
+		t.Fatalf("воскресенье закрывает неделю: %q", sunday)
 	}
 	if strings.Contains(got, "не ложился") {
 		t.Fatalf("днём сказано, что он не ложился: %q", got)

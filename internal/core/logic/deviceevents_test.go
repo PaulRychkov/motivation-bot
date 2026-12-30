@@ -8,7 +8,7 @@ import (
 )
 
 func TestParseActivityBatch(t *testing.T) {
-	data := json.RawMessage(`{"device_id":"PKX110","chat_id":1986746872,"timezone":"Asia/Qyzylorda",
+	data := json.RawMessage(`{"device_id":"PKX110","chat_id":42004200,"timezone":"Asia/Qyzylorda",
 		"from":"2026-12-10T05:00:00.000+05:00","to":"2026-12-10T10:00:00.000+05:00","events":[
 		{"t":"2026-12-10T06:01:02.345+05:00","kind":"app_resumed","package":"com.google.android.youtube","label":"YouTube","category":"video"},
 		{"t":"2026-12-10T06:02:00.000+05:00","kind":"media","package":"com.google.android.youtube","label":"YouTube","state":"playing","title":"Как работает Kafka","artist":"Канал","album":"","duration_ms":600000,"position_ms":1000},
@@ -20,7 +20,7 @@ func TestParseActivityBatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("валидная пачка отвергнута: %v", err)
 	}
-	if batch.DeviceID != "PKX110" || batch.ChatID != 1986746872 {
+	if batch.DeviceID != "PKX110" || batch.ChatID != 42004200 {
 		t.Fatalf("device/chat не те: %+v", batch)
 	}
 	if batch.Received != 5 || batch.Skipped != 2 || len(batch.Events) != 3 {

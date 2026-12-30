@@ -86,7 +86,7 @@ func TestOfflineActivityReachesThePomodoro(t *testing.T) {
 	healthBatch(t, f.a, "gym", `{"t":"2026-12-09T02:15:00.000Z","kind":"workout","package":"com.mi.health","label":"Mi Fitness","end":"2026-12-09T03:25:00.000Z","record_id":"gym","modified_ms":1,"exercise":"strength_training"}`)
 	f.sync(600)
 	got := day.taken()
-	if len(got) != 1 || got[0].Source != "bot:1986746872" || !got[0].From.Equal(f.at(0)) || !got[0].To.Equal(f.at(1440)) || len(got[0].Segments) != 3 {
+	if len(got) != 1 || got[0].Source != "bot:42004200" || !got[0].From.Equal(f.at(0)) || !got[0].To.Equal(f.at(1440)) || len(got[0].Segments) != 3 {
 		t.Fatalf("one batch for the day with the gym and the road: %+v", got)
 	}
 	gym := got[0].Segments[1]

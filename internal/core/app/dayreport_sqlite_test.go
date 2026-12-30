@@ -25,7 +25,7 @@ import (
 	migrationssqlite "github.com/PaulRychkov/motivation-bot/migrations_sqlite"
 )
 
-const testChatID = int64(1986746872)
+const testChatID = int64(42004200)
 
 type recordingSender struct {
 	mu     sync.Mutex

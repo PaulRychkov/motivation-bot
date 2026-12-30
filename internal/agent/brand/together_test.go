@@ -64,3 +64,57 @@ func TestTheBoxIsNotTakenForOnePieceWhenPiecesAreCounted(t *testing.T) {
 		t.Fatalf("ok=%v err=%v pack %v piece %v", ok, err, food.PackGrams, food.PieceGrams)
 	}
 }
+
+func TestThePieceIsReadOffTheBoxesOfOnePage(t *testing.T) {
+	for name, c := range map[string]struct {
+		text string
+		want float64
+	}{
+		"boxes of one sweet":        {text: "Набор Из 3 Конфет\n37,5г\nПодробнее\nНабор Из 10 Конфет\n125г\nПодробнее\nНабор Из 16 Конфет\n200г", want: 12.5},
+		"two boxes are not enough":  {text: "Набор Из 3 Конфет\n37,5г\nПодробнее\nНабор Из 10 Конфет\n125г"},
+		"boxes of different sweets": {text: "Набор из 3 конфет 37,5 г. Набор из 10 конфет 180 г. Набор из 16 конфет 110 г"},
+		"the same box three times":  {text: "10 конфет 125 г; 10 конфет 125 г; 10 конфет 125 г"},
+		"a piece named by itself":   {text: "3 шт по 30 г; 5 шт по 30 г; 9 шт по 30 г"},
+	} {
+		if got := pieceOfBoxes(c.text); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+func TestABoxPrintedAsPiecesTimesWeightIsSplit(t *testing.T) {
+	text := "Зорвекс батончик какао 5x30 g, 150 g"
+	if !countsPieces(text, 5) || countsPieces(text, 3) {
+		t.Fatal("the count before the weight is not read")
+	}
+	one := claim{}
+	one.PieceGrams.Value, one.Pieces.Value, one.PackGrams.Value = 30, 5, 150
+	read := one.printedWeight(text, false)
+	piece, pieces := split(150, []printedClaim{{pack: 150}, read})
+	if read.pack != 150 || piece != 30 || pieces != 5 {
+		t.Fatalf("pack %v, piece %v, pieces %v", read.pack, piece, pieces)
+	}
+	if piece, pieces = split(150, []printedClaim{{pack: 150, one: 50, count: 5}}); piece != 0 || pieces != 0 {
+		t.Fatalf("a split that does not add up was taken: %v %v", piece, pieces)
+	}
+}
+
+func TestTheWeightOfAPieceIsAskedOfTheWeigher(t *testing.T) {
+	w := newWorld(t, answering(replyWith([]pageClaim{goodClaim("http://" + siteA + "/zorvex")})))
+	w.site.serveHTML(siteA+"/zorvex", zorvexPage())
+	w.finder.Model, w.finder.Weigher = "test/reader", "test/weigher"
+	q := zorvexQuery()
+	q.Unweighed = true
+	w.finder.FindAll(context.Background(), []Query{q})
+	seen := map[string]bool{}
+	for i := range w.llm.calls() {
+		r := w.llm.request(i)
+		seen[r.Model] = true
+		if weighs := strings.Contains(r.Messages[0].Content, "сколько весит"); weighs != (r.Model == "test/weigher") {
+			t.Errorf("request %d went to %s", i, r.Model)
+		}
+	}
+	if !seen["test/reader"] || !seen["test/weigher"] {
+		t.Fatalf("asked %v", seen)
+	}
+}

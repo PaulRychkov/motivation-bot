@@ -33,6 +33,7 @@ type Found struct {
 type Finder struct {
 	LLM     Chatter
 	Model   string
+	Weigher string
 	Core    Store
 	HTTP    *http.Client
 	Detour  *http.Client
@@ -392,6 +393,9 @@ func (f *Finder) check(ctx context.Context, q Query, c *candidate) {
 		c.Pieces = 0
 	}
 	c.PieceGrams, c.Pieces = boundWeights(c.weighingText(found.text, numbers), c.PackGrams, c.PieceGrams, c.Pieces)
+	if c.onePiece() == 0 {
+		c.PieceGrams = pieceOfBoxes(found.text)
+	}
 }
 
 func (c candidate) weighingText(pageText string, pageNumbers []foundNumber) string {

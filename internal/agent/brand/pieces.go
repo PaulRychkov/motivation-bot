@@ -1,6 +1,7 @@
 package brand
 
 import (
+	"cmp"
 	"context"
 	"math"
 	"regexp"
@@ -105,7 +106,7 @@ func (f *Finder) piecesOf(ctx context.Context, q Query, food models.BrandFood) (
 	}
 	ctx, cancel := context.WithTimeout(ctx, f.searchTimeout()+f.pageTimeout())
 	defer cancel()
-	reply, err := f.LLM.Chat(ctx, piecesRequest(f.Model, q, food))
+	reply, err := f.LLM.Chat(ctx, piecesRequest(cmp.Or(f.Weigher, f.Model), q, food))
 	if err != nil {
 		f.logger().Warn("поиск веса штуки не удался", zap.String("key", food.Key), zap.Error(err))
 		return food, false
@@ -132,6 +133,7 @@ func (f *Finder) piecesOf(ctx context.Context, q Query, food models.BrandFood) (
 	}
 	if packed {
 		food.PackGrams = grams
+		food.PieceGrams, food.Pieces = split(grams, read)
 	} else {
 		food.PieceGrams = grams
 	}
@@ -144,7 +146,16 @@ func (f *Finder) piecesOf(ctx context.Context, q Query, food models.BrandFood) (
 	return food, true
 }
 
-type printedClaim struct{ piece, pack float64 }
+type printedClaim struct{ piece, pack, one, count float64 }
+
+func split(pack float64, read []printedClaim) (piece float64, pieces int) {
+	for _, p := range read {
+		if whole := p.one * p.count; whole > 0 && math.Abs(whole-pack) <= pieceAgreement*pack {
+			return rounded(p.one), int(p.count)
+		}
+	}
+	return 0, 0
+}
 
 func (f *Finder) agreed(key string, claims []claim, read []printedClaim, pick func(printedClaim) float64) (float64, []string) {
 	var found []float64
@@ -211,6 +222,9 @@ func (c claim) printedWeight(text string, counted bool) printedClaim {
 	if printedInGrams(text, c.PackGrams.Value) {
 		out.pack = c.PackGrams.Value
 	}
+	if one := c.PieceGrams.Value; c.several() && printedInGrams(text, one) && printedBeside(text, one, c.Pieces.Value) {
+		out.one, out.count = one, c.Pieces.Value
+	}
 	switch {
 	case !counted:
 	case printedInGrams(text, c.PieceGrams.Value):
@@ -225,7 +239,7 @@ func countsPieces(text string, count float64) bool {
 	return printedByPieces(text, count) || slices.ContainsFunc(multiplePattern.FindAllStringSubmatch(text, -1), func(found []string) bool {
 		printed, err := strconv.ParseFloat(found[1], 64)
 		return err == nil && printed == count
-	})
+	}) || slices.ContainsFunc(mentions(text, portionPattern, 2, 3), func(m mention) bool { return m.value == count })
 }
 
 func printedInGrams(text string, value float64) bool {

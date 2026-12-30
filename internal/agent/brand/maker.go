@@ -21,6 +21,7 @@ const (
 	excerptHeadRunes  = 3000
 	excerptReachRunes = 700
 	figuresInRow      = 5
+	ownWordsRunes     = 200
 
 	systemPromptForMaker = `Ты находишь на собственном сайте производителя или сети страницы, где напечатана пищевая ценность его продуктов. Пользуйся инструментом поиска; первый запрос не дал такой страницы — поищи ещё раз другими словами.
 Правила:
@@ -185,7 +186,22 @@ func (q Query) described() string {
 	if product == "" {
 		product = productNotNamed
 	}
-	return fmt.Sprintf("Как написал пользователь: %s; продукт: %s; бренд (догадка бота): %s\n", strings.TrimSpace(q.Said), product, strings.TrimSpace(q.Brand)) + q.whereabouts()
+	return fmt.Sprintf("Как написал пользователь: %s; продукт: %s; бренд (догадка бота): %s\n", strings.TrimSpace(q.Said), product, strings.TrimSpace(q.Brand)) + q.ownWords() + q.whereabouts()
+}
+
+func (q Query) ownWords() string {
+	said := fold(strings.ToLower(strings.TrimSpace(q.Said)))
+	if said == "" {
+		return ""
+	}
+	for line := range strings.Lines(q.Message) {
+		for part := range strings.SplitSeq(line, ", ") {
+			if part = strings.TrimSpace(part); strings.Contains(fold(strings.ToLower(part)), said) {
+				return "Его слова об этой еде: " + clipText(part, ownWordsRunes) + "\n"
+			}
+		}
+	}
+	return ""
 }
 
 func excerpt(text string, q Query) string {

@@ -1,6 +1,7 @@
 package brand
 
 import (
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -8,11 +9,16 @@ import (
 	"unicode/utf8"
 )
 
-const pairReachRunes = 30
+const (
+	pairReachRunes = 30
+	boxesLeast     = 3
+	boxPieceSpread = 0.03
+)
 
 var (
 	countedPattern = regexp.MustCompile(`(?i)(\d{1,3})[\s\p{Z}]*(шт\p{L}*|pcs|pieces?|mints?|конфет\p{L}*|шоколадк\p{L}*|пластин\p{L}*|дол(?:ек|ьк\p{L}*))(?:[^\p{L}]|$)`)
 	timesPattern   = regexp.MustCompile(`(?i)(?:^|[^\p{L}])[x×х*][\s\p{Z}]*(\d{1,3})(?:[^\d\p{L}.,]|$)`)
+	portionPattern = regexp.MustCompile(`(?i)(?:^|[^\d.,])(\d{1,2})[\s\p{Z}]*[x×х*][\s\p{Z}]*\d+(?:[.,]\d+)?[\s\p{Z}]*(?:г|гр|g|gr)(?:[^\p{L}]|$)`)
 	bracketPattern = regexp.MustCompile(`\([\s\p{Z}]*(\d{1,3})[\s\p{Z}]*\)`)
 	apiecePattern  = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:[x×х*]|по)(?:[^\p{L}]|$)`)
 	pairBreak      = regexp.MustCompile(`\d|…|\.\.\.`)
@@ -62,6 +68,7 @@ func countMentions(text string) []mention {
 		times.times = true
 		out = append(out, times)
 	}
+	out = append(out, mentions(text, portionPattern, 2, 3)...)
 	return append(out, mentions(text, bracketPattern, 0, 1)...)
 }
 
@@ -99,6 +106,42 @@ func (p pairing) equated(text string) bool {
 		return openingBefore.MatchString(text[:p.first.from])
 	}
 	return equatedBetween.MatchString(p.gap)
+}
+
+func pieceOfBoxes(text string) float64 {
+	type box struct{ grams, count float64 }
+	var boxes []box
+	for _, counted := range countMentions(text) {
+		if counted.value < 2 || counted.times {
+			continue
+		}
+		for _, weight := range mentions(text, gramsPattern, 2, 5) {
+			first, second := counted, weight
+			if weight.from < counted.from {
+				first, second = weight, counted
+			}
+			if first.to > second.from {
+				continue
+			}
+			p := pairing{first: first, second: second, gap: text[first.to:second.from]}
+			if utf8.RuneCountInString(p.gap) <= pairReachRunes && !pairBreak.MatchString(p.gap) && !p.apiece() {
+				boxes = append(boxes, box{grams: weight.value, count: counted.value})
+			}
+		}
+	}
+	for _, b := range boxes {
+		one := b.grams / b.count
+		counts := map[float64]bool{}
+		for _, other := range boxes {
+			if math.Abs(other.grams/other.count-one) <= boxPieceSpread*one {
+				counts[other.count] = true
+			}
+		}
+		if len(counts) >= boxesLeast && one > 0 && one <= pieceGramsAtMost {
+			return rounded(one)
+		}
+	}
+	return 0
 }
 
 func printedBeside(text string, grams, count float64) bool {

@@ -14,7 +14,9 @@ import (
 
 func TestSearchRequestUsesTheGatewaySearchTool(t *testing.T) {
 	w := newWorld(t, answering(replyWith(nil)))
-	if _, _, err := w.finder.Find(context.Background(), zorvexQuery()); err != nil {
+	q := zorvexQuery()
+	q.Message = "утром каша, " + q.Message
+	if _, _, err := w.finder.Find(context.Background(), q); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := json.Marshal(w.llm.request(0))
@@ -48,7 +50,7 @@ func TestSearchRequestUsesTheGatewaySearchTool(t *testing.T) {
 			t.Errorf("the prompt lacks %q:\n%s", want, user)
 		}
 	}
-	if strings.Contains(user, zorvexQuery().Message) {
+	if strings.Contains(user, "каша") {
 		t.Error("the user's whole message went to the gateway")
 	}
 	system := sent.Messages[0].Content
@@ -244,5 +246,20 @@ func TestPlainFunctionToolsAreNotTouchedByTheSearchEntry(t *testing.T) {
 	raw, err := json.Marshal(openrouter.Tool{Type: "function", Function: openrouter.ToolFunction{Name: "x"}})
 	if err != nil || string(raw) != `{"type":"function","function":{"name":"x"}}` {
 		t.Fatalf("%s %v", raw, err)
+	}
+}
+
+func TestTheSearchSeesHowMuchHeHad(t *testing.T) {
+	q := Query{Brand: "Zorvex", Said: "зорвекс", Product: "зорвекс шоколадный", Message: "Еда сегодня\n\nхлеб 30г\nмасло, Зорвекс шоколадный 200мл, сыр 20г"}
+	prompt := searchPrompt(q)
+	if !strings.Contains(prompt, "Его слова об этой еде: Зорвекс шоколадный 200мл\n") {
+		t.Fatalf("the search does not see the line with the amount:\n%s", prompt)
+	}
+	if strings.Contains(prompt, "хлеб") || strings.Contains(prompt, "сыр 20г") || strings.Contains(prompt, "масло") {
+		t.Fatalf("the search sees the other foods:\n%s", prompt)
+	}
+	q.Message = "что-то другое"
+	if strings.Contains(searchPrompt(q), "Его слова") {
+		t.Fatal("a line was made up")
 	}
 }

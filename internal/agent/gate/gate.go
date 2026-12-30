@@ -95,12 +95,9 @@ func (r Ruling) silent() Ruling {
 
 func (k *Keeper) ruled(draft string, got Weighed) Ruling {
 	reasons := got.Reasons()
-	if len(reasons) == 0 {
-		return Pass(k.Order, draft, fulfilled)
-	}
 	spare, whole, cut := without(draft, slices.Concat(got.Extra, got.doubtful))
-	if len(got.Undone)+len(got.Unasked)+len(got.Baseless) == 0 {
-		if cut && whole && (spare != "" || k.Carded) {
+	if len(reasons) == 0 {
+		if len(got.Extra) > 0 && cut && whole && (spare != "" || k.Carded) {
 			return Pass(k.Order, spare, fulfilled)
 		}
 		return Pass(k.Order, draft, fulfilled)

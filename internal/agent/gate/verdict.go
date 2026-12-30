@@ -15,7 +15,6 @@ const (
 	undoneReason   = "Не сделано: %s"
 	unaskedReason  = "Сделано не то, о чём он просил: %s"
 	baselessReason = "Неверно или без основания: «%s»"
-	extraReason    = "Он об этом не спрашивал, убери: «%s»"
 )
 
 var errNothingWeighed = errors.New("в проверке нет ни одной просьбы и ни одного утверждения")
@@ -104,11 +103,7 @@ func (v verdict) weighed() Weighed {
 }
 
 func (w Weighed) Reasons() []string {
-	out := slices.Concat(w.Undone, w.Unasked, w.Baseless)
-	for _, e := range w.Extra {
-		out = append(out, fmt.Sprintf(extraReason, e))
-	}
-	return out
+	return slices.Concat(w.Undone, w.Unasked, w.Baseless)
 }
 
 func denied(ok *bool) bool { return ok != nil && !*ok }

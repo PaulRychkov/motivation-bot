@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -196,7 +197,7 @@ func newStand(job Job, dir string, log *zap.Logger) (*stand, error) {
 
 		Knowledge: knowledge,
 		Research:  tools.NewResearch(""),
-		Brands:    &brand.Finder{LLM: llm, Model: cfg.LLMModel, Core: core, Generic: portions.Generic, Log: log},
+		Brands:    &brand.Finder{LLM: llm, Model: cmp.Or(cfg.LLMHelperModel, cfg.LLMModel), Weigher: cfg.LLMModel, Core: core, Generic: portions.Generic, Log: log},
 
 		TasksBase:    tools.RestBase(cfg.TasksMCPURL, cfg.TasksURL),
 		PomodoroBase: tools.RestBase(cfg.PomodoroMCPURL, cfg.PomodoroURL),

@@ -1,6 +1,7 @@
 package logic
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -29,6 +30,40 @@ func (d EventDay) notStartedChains() map[string]bool {
 	out := fromFirstOf(d.Events, d.Declined)
 	maps.Copy(out, fromFirstOf(d.Events, d.Postponed))
 	return out
+}
+
+func (d EventDay) overslept(night *HealthSession, loc *time.Location) []string {
+	if night == nil {
+		return nil
+	}
+	settled := d.notStartedChains()
+	maps.Copy(settled, d.CalledOff)
+	for _, p := range d.Phases {
+		settled[p.TaskID] = true
+	}
+	var out []string
+	for _, chain := range EventChains(d.Events) {
+		first, last := chain[0], chain[len(chain)-1]
+		if !d.Day.Add(time.Duration(first.StartMin) * time.Minute).Before(night.End) {
+			continue
+		}
+		if slices.ContainsFunc(chain, func(e PlanEvent) bool {
+			return e.RequiresPomodoro || settled[e.TaskID] || SportEvent(e) && len(d.Workouts) > 0
+		}) {
+			continue
+		}
+		var names []string
+		for _, e := range chain {
+			names = append(names, fmt.Sprintf("%s %s–%s", e.Title, minuteText(e.StartMin), minuteText(e.EndMin())))
+		}
+		out = append(out, fmt.Sprintf("Проспано начало: %s. Он спал до %s, поэтому в это время их не было и не будет; вместе они занимают %s, новое время он ещё не называл",
+			strings.Join(names, ", "), night.End.In(loc).Format("15:04"), DurationText(last.EndMin()-first.StartMin)))
+	}
+	return out
+}
+
+func minuteText(minute int) string {
+	return fmt.Sprintf("%02d:%02d", minute/60%24, minute%60)
 }
 
 func fromFirstOf(events []PlanEvent, off map[string]bool) map[string]bool {

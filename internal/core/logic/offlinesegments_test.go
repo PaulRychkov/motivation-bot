@@ -147,6 +147,39 @@ func TestFindEvent(t *testing.T) {
 	}
 }
 
+func TestThePlanHeSleptThroughIsNotAhead(t *testing.T) {
+	night := func(until time.Time) []HealthSession {
+		return []HealthSession{{Kind: PhoneSleep, RecordID: "n", Start: evAt(1, 0), End: until}}
+	}
+	facts := func(d EventDay, health []HealthSession) string {
+		return strings.Join(DayFacts(d, health, "2026-12-11", eventLoc), "\n")
+	}
+	quiet := EventDay{Day: evAt(0, 0), Events: gymDay()}
+	got := facts(quiet, night(evAt(7, 40)))
+	for _, part := range []string{"Проспано начало: Сборы в зал 06:40–07:10, Зал 07:10–08:20", "Он спал до 07:40", "занимают 2 ч 10 мин"} {
+		if !strings.Contains(got, part) {
+			t.Errorf("no %q in\n%s", part, got)
+		}
+	}
+	if strings.Contains(got, "Обед") {
+		t.Errorf("lunch is still ahead:\n%s", got)
+	}
+	told := quiet
+	told.Phases = []RealizedPhase{{TaskID: "gym", Title: "Зал", Start: evAt(9, 0), End: evAt(10, 0)}}
+	trained := quiet
+	trained.Workouts = []HealthSession{workout(evAt(9, 0), evAt(10, 0))}
+	for name, facts := range map[string]string{
+		"awake in time":  facts(quiet, night(evAt(6, 10))),
+		"no night known": facts(quiet, nil),
+		"already begun":  facts(told, night(evAt(7, 40))),
+		"trained later":  facts(trained, night(evAt(7, 40))),
+	} {
+		if strings.Contains(facts, "Проспано") {
+			t.Errorf("%s:\n%s", name, facts)
+		}
+	}
+}
+
 func TestDayFactsAndDataStatus(t *testing.T) {
 	w := workout(evAt(7, 10), evAt(8, 20))
 	sleep := HealthSession{Kind: PhoneSleep, RecordID: "n", Start: evAt(-1, 0), End: evAt(6, 10)}

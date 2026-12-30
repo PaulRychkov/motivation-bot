@@ -51,6 +51,7 @@ func DayFacts(d EventDay, health []HealthSession, date string, loc *time.Locatio
 		}
 		out = append(out, fmt.Sprintf("%s — %s–%s (%s)", p.Title, p.Start.In(loc).Format("15:04"), to, eventSourceTexts[p.Source]))
 	}
+	out = append(out, d.overslept(NightSleep(health, date, loc), loc)...)
 	declined := d.notStartedChains()
 	realized := map[string]bool{}
 	for _, p := range d.Phases {

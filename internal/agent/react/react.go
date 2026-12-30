@@ -32,9 +32,9 @@ type Engine struct {
 	StepTimeout   time.Duration
 	Temperature   *float64
 	MaxTokens     int
-	ToolTimeout time.Duration
+	ToolTimeout   time.Duration
 	MaxToolOutput int
-	FinalReserve time.Duration
+	FinalReserve  time.Duration
 }
 
 const finalNudge = "Инструменты больше не вызывай. Ответь пользователю сейчас коротко по-русски: что сделано " +

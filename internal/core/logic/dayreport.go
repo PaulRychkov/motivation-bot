@@ -126,28 +126,28 @@ func FocusSessionSpan(kind, title string, started time.Time, ended *time.Time, p
 }
 
 type DayReportInput struct {
-	Date          string
-	Location      *time.Location
-	From          time.Time
-	To            time.Time
-	TargetMinutes int
-	Tasks         []models.DayTask
-	TasksOK       bool
-	Pomodoro      *models.PomodoroSummary
-	Sessions      []FocusSession
-	SessionsOK    bool
-	Laptop        *LaptopReport
-	Phone         *PhoneTimeline
-	PhoneSummary  *PhoneDaySummary
-	Health        []HealthSession
-	HealthOK      bool
-	Events *EventDay
-	TasksErr    string
-	PomodoroErr string
-	SessionsErr string
-	LaptopErr   string
-	PhoneLastSeen *time.Time
-	BandLastSeen  *time.Time
+	Date           string
+	Location       *time.Location
+	From           time.Time
+	To             time.Time
+	TargetMinutes  int
+	Tasks          []models.DayTask
+	TasksOK        bool
+	Pomodoro       *models.PomodoroSummary
+	Sessions       []FocusSession
+	SessionsOK     bool
+	Laptop         *LaptopReport
+	Phone          *PhoneTimeline
+	PhoneSummary   *PhoneDaySummary
+	Health         []HealthSession
+	HealthOK       bool
+	Events         *EventDay
+	TasksErr       string
+	PomodoroErr    string
+	SessionsErr    string
+	LaptopErr      string
+	PhoneLastSeen  *time.Time
+	BandLastSeen   *time.Time
 	PhoneApp       *PhoneAppState
 	PhoneAppSilent time.Duration
 
@@ -323,9 +323,9 @@ type DayReport struct {
 	ToldWorkouts        []string        `json:"told_workouts,omitempty"`
 	Events              []EventLine     `json:"events"`
 	Sources             []SourceStatus  `json:"sources"`
-	PhoneApp string      `json:"phone_app,omitempty"`
-	Blind    []BlindLine `json:"blind"`
-	Review   DayReview   `json:"review"`
+	PhoneApp            string          `json:"phone_app,omitempty"`
+	Blind               []BlindLine     `json:"blind"`
+	Review              DayReview       `json:"review"`
 
 	wakeLate   time.Duration
 	measured   bool

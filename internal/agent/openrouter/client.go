@@ -14,9 +14,9 @@ import (
 )
 
 type Client struct {
-	apiKey  string
-	baseURL string
-	http    *http.Client
+	apiKey          string
+	baseURL         string
+	http            *http.Client
 	ReasoningEffort string
 	RetryDelays     []time.Duration
 	Interchangeable []string
@@ -56,7 +56,7 @@ type Message struct {
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"`
 
-	Reasoning string `json:"-"`
+	Reasoning    string `json:"-"`
 	FinishReason string `json:"-"`
 
 	Images   []string `json:"-"`
@@ -163,14 +163,14 @@ type ToolFunction struct {
 }
 
 type ChatRequest struct {
-	Model       string    `json:"model"`
-	Messages    []Message `json:"messages"`
-	Temperature *float64  `json:"temperature,omitempty"`
-	MaxTokens   int       `json:"max_tokens,omitempty"`
-	Stream      bool      `json:"stream,omitempty"`
-	Tools       []Tool    `json:"tools,omitempty"`
-	ToolChoice  any       `json:"tool_choice,omitempty"`
-	Reasoning *ReasoningOptions `json:"reasoning,omitempty"`
+	Model       string            `json:"model"`
+	Messages    []Message         `json:"messages"`
+	Temperature *float64          `json:"temperature,omitempty"`
+	MaxTokens   int               `json:"max_tokens,omitempty"`
+	Stream      bool              `json:"stream,omitempty"`
+	Tools       []Tool            `json:"tools,omitempty"`
+	ToolChoice  any               `json:"tool_choice,omitempty"`
+	Reasoning   *ReasoningOptions `json:"reasoning,omitempty"`
 }
 
 func Float(v float64) *float64 { return &v }

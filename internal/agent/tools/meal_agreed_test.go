@@ -61,14 +61,17 @@ func TestABrandWordInTheNameIsSpelledTheWayHeWroteIt(t *testing.T) {
 }
 
 func TestAWordThatIsNoKnownFoodIsLookedUpAsABrand(t *testing.T) {
-	for _, c := range []struct{ name, said, mark, called string }{
-		{"крембон", "Омлет с цветной капустой\nКремобон\nКапучино 0.3 без сахара", "кремобон", "кремобон"},
-		{"чипсы доритос", "чипсы доритос", "", "чипсы доритос"},
-		{"омлет с цветной капустой", "Омлет с цветной капустой", "", "омлет с цветной капустой"},
-		{"гурмелло", "что-то сладкое", "", "гурмелло"},
+	for _, c := range []struct{ name, given, said, mark, called string }{
+		{"крембон", "", "Омлет с цветной капустой\nКремобон\nКапучино 0.3 без сахара", "кремобон", "кремобон"},
+		{"чипсы доритос", "", "чипсы доритос", "", "чипсы доритос"},
+		{"омлет с цветной капустой", "", "Омлет с цветной капустой", "", "омлет с цветной капустой"},
+		{"гурмелло", "", "что-то сладкое", "", "гурмелло"},
+		{"гурмелло", "Зорвекс", "гурмелло маленькая упаковка", "гурмелло", "гурмелло"},
+		{"гурмелло", "Zorvex", "гурмелло от зорвекс", "Zorvex", "гурмелло"},
+		{"кола", "Coca-Cola", "стакан колы", "Coca-Cola", "кола"},
 	} {
 		s := Scope{Asked: c.said}
-		row, err := s.newRow(foodArgs{Name: c.name})
+		row, err := s.newRow(foodArgs{Name: c.name, Brand: c.given})
 		if err != nil || row.item.Brand != c.mark || row.item.Name != c.called {
 			t.Errorf("%s: %q %q %v", c.name, row.item.Brand, row.item.Name, err)
 		}

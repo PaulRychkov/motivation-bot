@@ -11,29 +11,29 @@ import (
 )
 
 type Config struct {
-	HTTPPort          int
-	DBHost            string
-	DBPort            int
-	DBUser            string
-	DBPassword        string
-	DBName            string
-	DBSSLMode         string
-	KafkaBrokers      []string
-	TelegramToken     string
-	OpenRouterAPIKey  string
-	OpenRouterBaseURL string
-	LLMModel          string
-	LLMVisionModel    string
-	LLMFallbackModel  string
-	LLMCheckModel     string
-	LLMHelperModel    string
-	HelperMaxSteps    int
-	HelperTimeoutSec  int
-	HelperMaxTokens   int
-	HelperTokenBudget int
-	HelperCalls       int
-	LLMTimeoutSec     int
-	LLMMaxTokens      int
+	HTTPPort           int
+	DBHost             string
+	DBPort             int
+	DBUser             string
+	DBPassword         string
+	DBName             string
+	DBSSLMode          string
+	KafkaBrokers       []string
+	TelegramToken      string
+	OpenRouterAPIKey   string
+	OpenRouterBaseURL  string
+	LLMModel           string
+	LLMVisionModel     string
+	LLMFallbackModel   string
+	LLMCheckModel      string
+	LLMHelperModel     string
+	HelperMaxSteps     int
+	HelperTimeoutSec   int
+	HelperMaxTokens    int
+	HelperTokenBudget  int
+	HelperCalls        int
+	LLMTimeoutSec      int
+	LLMMaxTokens       int
 	LLMReasoningEffort string
 	ReactMaxIter       int
 	CoreURL            string

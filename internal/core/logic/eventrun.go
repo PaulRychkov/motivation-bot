@@ -24,14 +24,14 @@ const (
 )
 
 type PlanEvent struct {
-	TaskID       string
-	Title        string
-	StartMin     int
-	DurationMin  int
-	ActivityKind string
-	ConfirmStart bool
-	MeasuredBy   string
-	Missed       bool
+	TaskID           string
+	Title            string
+	StartMin         int
+	DurationMin      int
+	ActivityKind     string
+	ConfirmStart     bool
+	MeasuredBy       string
+	Missed           bool
 	RequiresPomodoro bool
 }
 

@@ -131,8 +131,8 @@ func (s Scope) newRow(a foodArgs) (foodRow, error) {
 	if told, found := s.measured(name, row.item.Amount); found && a.Grams == 0 {
 		row.told.Grams, row.told.ML, row.told.Poured = told.Grams, told.ML, told.Poured
 	}
-	if row.item.Brand == "" {
-		row.item.Brand = s.unfamiliar(name)
+	if brand.Written(row.item.Brand, s.toldAbout()) == "" {
+		row.item.Brand = cmp.Or(s.unfamiliar(name), row.item.Brand)
 	}
 	row.item.Name = s.asHeCalls(row.item.Name, row.item.Brand)
 	row.exact = s.named(a)

@@ -9,6 +9,8 @@ import android.content.Context
 
 class PhoneJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
+        ChatReceiver.arm(applicationContext)
+        ChatAlerts.ask(applicationContext)
         FocusCollector.ensure(applicationContext)
         PhoneCollector.collect(applicationContext, force = true, background = true) {
             BandFetch.run(applicationContext) { jobFinished(params, false) }

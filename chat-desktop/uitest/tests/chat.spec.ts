@@ -968,6 +968,32 @@ test('the chat app offers to let the bot read the phone, and stays quiet once al
   await expect(bar).toHaveCount(0)
 })
 
+test('the phone bar asks for notifications first, then for working in the background', async ({ page }) => {
+  await page.addInitScript(() => {
+    const phone = { notify: 'ask', battery: 'ask', health: 'ok', usage: 'ok', error: '' }
+    Object.assign(window, {
+      ChatHost: {
+        token: () => 'test-key',
+        phoneState: () => JSON.stringify(phone),
+        phoneAllow: () => {
+          if (phone.notify === 'ask') phone.notify = 'ok'
+          else phone.battery = 'ok'
+          window.dispatchEvent(new Event('phone-state'))
+        },
+      },
+    })
+  })
+  await enter(page)
+  const bar = page.getByTestId('phone-bar')
+  await expect(bar).toContainText('Разреши боту присылать уведомления о сообщениях')
+  await shot(page, 'phone-notify')
+  await bar.getByRole('button', { name: 'Разрешить' }).click()
+  await expect(bar).toContainText('Разреши работу в фоне, чтобы сообщения приходили вовремя')
+  await shot(page, 'phone-battery')
+  await bar.getByRole('button', { name: 'Разрешить' }).click()
+  await expect(bar).toHaveCount(0)
+})
+
 test('without the phone bridge there is no phone bar', async ({ page }) => {
   await enter(page)
   await expect(page.getByTestId('phone-bar')).toHaveCount(0)
@@ -1246,6 +1272,32 @@ test('the typed text and the chosen reply survive a reload and go after sending'
   await expect(mineOf(page, 'недописанное')).toHaveCount(1)
   await expect(message(page)).toHaveValue('')
   await expect(replyBar(page)).toHaveCount(0)
+})
+
+test('the typed text is still there after the phone closed the chat', async ({ page, context }) => {
+  await enter(page)
+  await message(page).fill('не отправлено, телефон закрыл чат')
+  await page.close()
+  const again = await context.newPage()
+  await again.addInitScript(() => window.localStorage.setItem('chat_token', 'test-key'))
+  await again.goto('/')
+  await expect(message(again)).toHaveValue('не отправлено, телефон закрыл чат')
+  await sendButton(again).click()
+  await expect(message(again)).toHaveValue('')
+  await expect.poll(() => again.evaluate(() => window.localStorage.getItem('chat_draft'))).toBeNull()
+})
+
+test('a tapped notification brings the chat to the latest message of the dialog', async ({ page }) => {
+  await enter(page)
+  for (let i = 1; i <= 30; i += 1) await page.request.get(`/test/say?text=Строка ${i}`)
+  await expect(botOf(page, 'Строка 30')).toBeVisible()
+  await page.getByTestId('timeline').evaluate((box) => (box.scrollTop = 0))
+  await expect(botOf(page, 'Строка 30')).not.toBeInViewport()
+  await page.evaluate(() => window.dispatchEvent(new Event('app-latest')))
+  await expect(botOf(page, 'Строка 30')).toBeInViewport()
+  await openThread(page, 'Наблюдение')
+  await page.evaluate(() => window.dispatchEvent(new Event('app-latest')))
+  await expect(botOf(page, 'Строка 30')).toBeInViewport()
 })
 
 test('a sent copy leaves as soon as the reloaded feed holds the message', async ({ page }) => {

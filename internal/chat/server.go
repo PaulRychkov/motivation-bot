@@ -443,16 +443,23 @@ func (s *Server) thread(c *gin.Context) {
 	ctx, done := context.WithTimeout(c.Request.Context(), answerTimeout)
 	defer done()
 	out := page{Messages: json.RawMessage("[]")}
+	newsOnly := thread == models.ThreadDialog && c.Query("from") != ""
+	if newsOnly {
+		q.Set("from", c.Query("from"))
+		out.Runs = json.RawMessage("[]")
+	}
 	if thread == models.ThreadDialog {
 		if err := s.part(ctx, s.address(c, "/messages/{chat}?"+q.Encode()), &out); err != nil {
 			s.unavailable(c, err)
 			return
 		}
 	}
-	q.Set("thread", thread)
-	if err := s.part(ctx, s.address(c, "/runs/{chat}?"+q.Encode()), &out); err != nil {
-		s.unavailable(c, err)
-		return
+	if !newsOnly {
+		q.Set("thread", thread)
+		if err := s.part(ctx, s.address(c, "/runs/{chat}?"+q.Encode()), &out); err != nil {
+			s.unavailable(c, err)
+			return
+		}
 	}
 	out.More = out.full(limit)
 	c.JSON(http.StatusOK, out)

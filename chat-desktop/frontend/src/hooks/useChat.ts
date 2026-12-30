@@ -45,6 +45,16 @@ export function useChat(api: Api, onDenied: () => void) {
   )
   useBack(current !== dialog, () => open(dialog))
 
+  const [jumps, setJumps] = useState(0)
+  useEffect(() => {
+    const showLatest = () => {
+      open(dialog)
+      setJumps((n) => n + 1)
+    }
+    window.addEventListener('app-latest', showLatest)
+    return () => window.removeEventListener('app-latest', showLatest)
+  }, [open])
+
   const chooseDensity = useCallback((next: Density) => {
     window.localStorage.setItem(densityKey, next)
     setDensity(next)
@@ -67,5 +77,5 @@ export function useChat(api: Api, onDenied: () => void) {
     [api, failed, setFeeds, setProblem],
   )
 
-  return { ...feeds, ...unread, ...outbox, draft, current, open, density, chooseDensity, openForm, press }
+  return { ...feeds, ...unread, ...outbox, jumps, draft, current, open, density, chooseDensity, openForm, press }
 }

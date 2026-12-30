@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import Button from '../ui/Button'
 
 interface PhoneAccess {
+  notify?: 'ok' | 'ask'
+  battery?: 'ok' | 'ask'
   health: 'ok' | 'ask' | 'unavailable' | 'failed'
   usage: 'ok' | 'ask' | 'failed'
   error: string
@@ -17,7 +19,9 @@ function read(): PhoneAccess | null {
   }
 }
 
-function request({ health, usage }: PhoneAccess): string {
+function request({ notify, battery, health, usage }: PhoneAccess): string {
+  if (notify === 'ask') return 'Разреши боту присылать уведомления о сообщениях'
+  if (battery === 'ask') return 'Разреши работу в фоне, чтобы сообщения приходили вовремя'
   if (health === 'ask' && usage === 'ask') return 'Разреши боту видеть сон, тренировки и экран'
   if (health === 'ask') return 'Разреши боту видеть сон и тренировки'
   if (usage === 'ask') return 'Разреши боту видеть время в приложениях'

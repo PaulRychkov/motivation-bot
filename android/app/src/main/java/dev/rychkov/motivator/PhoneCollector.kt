@@ -68,6 +68,8 @@ object PhoneCollector {
         return JSONObject()
             .put("health", if (health == "ok" && !opensBand) "ask" else health)
             .put("usage", usageState(UsageReader.hasAccess(context), prefs.getBoolean(SEND_FAILED, false)))
+            .put("notify", if (ChatAlerts.allowed(context)) "ok" else "ask")
+            .put("battery", if (ChatAlerts.unrestricted(context)) "ok" else "ask")
             .put("error", prefs.getString(PROBLEM, ""))
             .put("sent_at", prefs.getLong(SENT_AT, 0L))
             .toString()

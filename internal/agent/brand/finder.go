@@ -292,17 +292,22 @@ func (f *Finder) attempt(ctx context.Context, j *job, answer []claim, err error,
 			return false
 		}
 		if j.heard {
-			return f.conclude(ctx, j, nil, true)
+			return f.conclude(ctx, j, nil, err, true)
 		}
 		f.finish(*j, models.BrandFood{}, false, err)
 		return true
 	}
 	j.heard = true
-	return f.conclude(ctx, j, answer, last)
+	return f.conclude(ctx, j, answer, nil, last)
 }
 
 func worthRepeating(err error) bool {
 	return errors.Is(err, errUnreadable) || errors.Is(err, errEmptyAnswer)
+}
+
+func turnedAway(err error) bool {
+	var refused *openrouter.HTTPError
+	return errors.As(err, &refused)
 }
 
 func gathered(seen, fresh []candidate) []candidate {
@@ -315,7 +320,7 @@ func gathered(seen, fresh []candidate) []candidate {
 	return out
 }
 
-func (f *Finder) conclude(ctx context.Context, j *job, claims []claim, last bool) bool {
+func (f *Finder) conclude(ctx context.Context, j *job, claims []claim, unasked error, last bool) bool {
 	j.seen = gathered(gathered(j.seen, screenAll(j.maker)), screenAll(claims))
 	f.confirm(ctx, j.query, j.seen)
 	unreachable := slices.ContainsFunc(j.seen, func(c candidate) bool { return c.Unreachable })
@@ -326,6 +331,10 @@ func (f *Finder) conclude(ctx context.Context, j *job, claims []claim, last bool
 		zap.Bool("found", ok), zap.Bool("contested", contested))
 	if !ok && !last {
 		return false
+	}
+	if !ok && turnedAway(unasked) {
+		f.finish(*j, models.BrandFood{}, false, unasked)
+		return true
 	}
 	if !ok && (unreachable || j.kept != nil) {
 		f.finish(*j, models.BrandFood{}, false, errPagesUnreachable)

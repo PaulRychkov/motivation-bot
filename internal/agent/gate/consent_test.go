@@ -29,6 +29,16 @@ func TestAnUnaskedChangeIsStoppedWithTheReason(t *testing.T) {
 	}
 }
 
+func TestAFactAboutHisDayIsStoppedOnlyByABan(t *testing.T) {
+	c := asks(&oracle{answers: []string{`{"allowed":false,"why":"время наугад"}`, `{"allowed":false,"all":true,"why":"он запретил записывать"}`}})
+	if err := c.Refusal(context.Background(), "report_event", "записал время события", nil); err != nil {
+		t.Fatalf("what he says about his day is recorded: %v", err)
+	}
+	if err := c.Refusal(context.Background(), "report_event", "записал время события", nil); err == nil {
+		t.Fatal("the ban holds")
+	}
+}
+
 func TestAFullBanStopsEveryNextChangeWithoutAsking(t *testing.T) {
 	o := &oracle{answers: []string{`{"allowed":false,"all":true,"why":"он запретил любые действия"}`}}
 	c := asks(o)

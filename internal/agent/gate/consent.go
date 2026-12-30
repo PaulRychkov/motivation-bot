@@ -17,6 +17,8 @@ const (
 	refusedUnnamed  = "он об этом не просил"
 )
 
+var ownFacts = map[string]bool{"report_event": true}
+
 type Consent struct {
 	Ask    Ask
 	Model  string
@@ -62,8 +64,11 @@ func (c *Consent) Refusal(ctx context.Context, tool, does string, args json.RawM
 		return nil
 	}
 	refusal := got.refusal()
-	if refusal != nil && got.All {
+	switch {
+	case refusal != nil && got.All:
 		c.forbidden = refusal
+	case ownFacts[tool]:
+		return nil
 	}
 	return refusal
 }

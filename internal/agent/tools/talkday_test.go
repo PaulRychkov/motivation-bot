@@ -35,9 +35,18 @@ func TestAListSentAfterTalkingOfYesterdayIsNotTakenForToday(t *testing.T) {
 	if err := s.talkedDay("2026-12-27", ""); err != nil {
 		t.Errorf("the day of the talk was refused: %v", err)
 	}
-	if err := s.talkedDay("2026-12-28", "сейчас перекусил"); err != nil {
+	if err := s.talkedDay("2026-12-28", "Когда была зафиксирована еда последний раз?"); err == nil {
+		t.Error("words from another message explained the day")
+	}
+	s.Asked = "Сейчас перекусил:\nкапучино 0.3, бургер"
+	if err := s.talkedDay("2026-12-28", "«сейчас  перекусил»"); err != nil {
 		t.Errorf("an explained day was refused: %v", err)
 	}
+	s.Asked, s.Attached = "", []string{"photo"}
+	if err := s.talkedDay("2026-12-28", ""); err != nil {
+		t.Errorf("a photo sent now was refused: %v", err)
+	}
+	s.Attached = nil
 	s.Asked = "теперь на сегодня: бургер"
 	if err := s.talkedDay("2026-12-28", ""); err != nil {
 		t.Errorf("a named day was refused: %v", err)

@@ -136,3 +136,36 @@ func TestQuestionCallbackRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestAnUnnamedSpanFollowsWhatTheDayAlreadyKnows(t *testing.T) {
+	day := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	at := func(minute int) time.Time { return day.Add(time.Duration(minute) * time.Minute) }
+	gym, road := PlanEvent{TaskID: "gym", Title: "Зал", StartMin: 430, DurationMin: 70}, PlanEvent{TaskID: "road", Title: "Дорога из зала", StartMin: 500, DurationMin: 30}
+	phase := func(e PlanEvent, from, to int, open bool, source string) RealizedPhase {
+		return RealizedPhase{TaskID: e.TaskID, Title: e.Title, Start: at(from), End: at(to), Open: open, Source: source}
+	}
+	for name, tc := range map[string]struct {
+		phases   []RealizedPhase
+		now      int
+		from, to int
+		ok       bool
+	}{
+		"nothing is known":          {nil, 640, 500, 530, true},
+		"the plan is not over":      {nil, 510, 0, 0, false},
+		"the gym went on later":     {[]RealizedPhase{phase(gym, 580, 0, true, PhaseSourceConfirmed)}, 640, 0, 0, false},
+		"the gym ended later":       {[]RealizedPhase{phase(gym, 540, 610, false, PhaseSourceConfirmed)}, 640, 0, 0, false},
+		"the gym ended a bit later": {[]RealizedPhase{phase(gym, 432, 505, false, PhaseSourceConfirmed)}, 640, 500, 530, true},
+		"the road follows the band": {[]RealizedPhase{phase(gym, 440, 520, false, PhaseSourceWorkout), phase(road, 520, 550, false, PhaseSourceChain)}, 640, 520, 550, true},
+	} {
+		d := EventDay{Day: day, Events: []PlanEvent{gym, road}, Phases: tc.phases}
+		got, ok := d.LikelySpan(road, at(tc.now))
+		if ok != tc.ok || ok && (!got.Start.Equal(at(tc.from)) || !got.End.Equal(at(tc.to))) {
+			t.Errorf("%s: %v %+v", name, ok, got)
+		}
+	}
+
+	d := EventDay{Day: day, Events: []PlanEvent{gym, road}, Phases: []RealizedPhase{phase(gym, 540, 620, false, PhaseSourceWorkout), phase(road, 500, 530, false, PhaseSourceAssumed)}}
+	if start, _ := d.StartBefore(road, at(640)); !start.Equal(at(620)) {
+		t.Errorf("the road starts where the gym ended: %s", start)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -588,5 +589,22 @@ func TestAProductMissedAtFirstIsFoundByTheSecondSearch(t *testing.T) {
 	w.site.serveHTML(siteA+"/zorvex", zorvexPage())
 	if food, ok, err := w.finder.Find(context.Background(), zorvexQuery()); err != nil || !ok || !near(food.Kcal, 452) || w.llm.calls() != 2 {
 		t.Errorf("food=%+v ok=%v err=%v calls=%d", food, ok, err, w.llm.calls())
+	}
+}
+
+func TestASecondSearchTurnedAwayIsNotRememberedAsMissing(t *testing.T) {
+	unpaid := &openrouter.HTTPError{Status: http.StatusPaymentRequired}
+	llm := &fakeLLM{answer: func(_ openrouter.ChatRequest, call int) (string, error) {
+		if call == 1 {
+			return replyWith(nil), nil
+		}
+		return "", unpaid
+	}}
+	w := newWorld(t, llm)
+	if _, ok, err := w.finder.Find(context.Background(), zorvexQuery()); ok || !errors.Is(err, unpaid) {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if _, saved := w.store.row(zorvexQuery().Key()); saved {
+		t.Fatal("a half of a search was remembered as «no such product»")
 	}
 }

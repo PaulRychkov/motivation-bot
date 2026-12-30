@@ -39,7 +39,11 @@ func TestATimeFromThePlanIsShownAsSuch(t *testing.T) {
 	start := time.Date(2026, 3, 2, 7, 10, 0, 0, time.UTC)
 	end := start.Add(70 * time.Minute)
 	view := EventReportView("Зал", models.EventRun{StartedAt: start, EndedAt: &end, StartByPlan: true}, time.UTC)
-	if view["started"] != "07:10 (по плану, он это время не называл)" || view["ended"] != "08:20" {
+	if view["started"] != "07:10"+unnamedByLength || view["ended"] != "08:20" {
+		t.Fatalf("view %+v", view)
+	}
+	view = EventReportView("Зал", models.EventRun{StartedAt: start, EndedAt: &end, StartByPlan: true, EndByPlan: true}, time.UTC)
+	if view["started"] != "07:10"+unnamedByPlan || view["ended"] != "08:20"+unnamedByPlan {
 		t.Fatalf("view %+v", view)
 	}
 }

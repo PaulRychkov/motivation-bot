@@ -9,6 +9,8 @@ import (
 	"unicode"
 )
 
+const planSlack = 10 * time.Minute
+
 type EventDay struct {
 	Day       time.Time
 	Span      DaySpan
@@ -131,22 +133,45 @@ func (d EventDay) FindEvent(taskID, title string) (PlanEvent, bool) {
 
 func (d EventDay) StartBefore(e PlanEvent, end time.Time) (start time.Time, measured bool) {
 	for _, p := range d.Phases {
-		if p.TaskID == e.TaskID && p.Start.Before(end) {
+		if p.TaskID == e.TaskID && p.Start.Before(end) && p.Source != PhaseSourceAssumed {
 			return p.Start.UTC(), p.Source == PhaseSourceWorkout
 		}
 	}
-	if e.DurationMin > 0 {
-		return end.Add(-minutes(e.DurationMin)), false
+	start = end.Add(-minutes(max(e.DurationMin, 1)))
+	for _, p := range d.earlierInChain(e) {
+		if !p.Open && p.End.After(start) && p.End.Before(end) {
+			start = p.End.UTC()
+		}
 	}
-	return end.Add(-time.Minute), false
+	return start, false
 }
 
-func (d EventDay) PlannedSpan(e PlanEvent) (time.Time, time.Time, bool) {
-	if e.DurationMin <= 0 {
-		return time.Time{}, time.Time{}, false
+func (d EventDay) earlierInChain(e PlanEvent) []RealizedPhase {
+	var out []RealizedPhase
+	for _, chain := range EventChains(d.Events) {
+		at := slices.IndexFunc(chain, func(other PlanEvent) bool { return other.TaskID == e.TaskID })
+		for _, before := range chain[:max(at, 0)] {
+			for _, p := range d.Phases {
+				if p.TaskID == before.TaskID {
+					out = append(out, p)
+				}
+			}
+		}
 	}
-	start := d.Day.Add(minutes(e.StartMin)).UTC()
-	return start, start.Add(minutes(e.DurationMin)), true
+	return out
+}
+
+func (d EventDay) LikelySpan(e PlanEvent, now time.Time) (RealizedPhase, bool) {
+	for _, p := range d.Phases {
+		if p.TaskID == e.TaskID && !p.Open && !p.End.After(now) {
+			return p, true
+		}
+	}
+	start, end := d.plannedSpan(e)
+	outrun := slices.ContainsFunc(d.earlierInChain(e), func(p RealizedPhase) bool {
+		return p.Open || p.End.After(start.Add(planSlack))
+	})
+	return RealizedPhase{TaskID: e.TaskID, Title: e.Title, Start: start, End: end, Source: PhaseSourceAssumed}, e.DurationMin > 0 && !end.After(now) && !outrun
 }
 
 func (d EventDay) offline(taskID string) bool {

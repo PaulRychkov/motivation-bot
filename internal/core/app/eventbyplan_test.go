@@ -64,3 +64,29 @@ func TestAStartTakenFromThePlanIsMarkedWhenHeNamedOnlyTheEnd(t *testing.T) {
 		t.Fatalf("the start comes from the plan, the end from him: %+v", got)
 	}
 }
+
+func TestAnEventThatIsOverEndsNow(t *testing.T) {
+	a, midnight := earlyEventFixture(t)
+	ctx := context.Background()
+	report := func(in models.EventStartRequest) models.EventRun {
+		t.Helper()
+		in.Title = "Сборы в зал"
+		if _, err := a.MarkEventStarted(ctx, testChatID, in); err != nil {
+			t.Fatal(err)
+		}
+		return eventRun(t, a, "prep")
+	}
+	if got := report(models.EventStartRequest{Finished: true}); !got.StartedAt.Equal(midnight) || got.EndedAt == nil || !got.EndByPlan {
+		t.Fatalf("nothing speaks against the plan: %+v", got)
+	}
+	before := time.Now().UTC().Add(-time.Second)
+	got := report(models.EventStartRequest{Finished: true, JustNow: true})
+	if got.EndedAt == nil || got.EndedAt.Before(before) || got.EndByPlan || !got.StartByPlan || got.EndedAt.Sub(got.StartedAt) != time.Minute {
+		t.Fatalf("it is over just now, whatever the plan says: %+v", got)
+	}
+	report(models.EventStartRequest{Cancelled: true})
+	started := report(models.EventStartRequest{JustNow: true}).StartedAt
+	if got := report(models.EventStartRequest{Finished: true}); !got.StartedAt.Equal(started) || got.EndedAt == nil || got.EndByPlan {
+		t.Fatalf("what was going on ends: %+v", got)
+	}
+}

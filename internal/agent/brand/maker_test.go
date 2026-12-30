@@ -104,3 +104,21 @@ func TestALongMenuKeepsEveryRowWithFiguresEvenUnderAnotherName(t *testing.T) {
 		t.Fatalf("runes=%d text=%q", len([]rune(got)), got[max(0, len(got)-300):])
 	}
 }
+
+func TestTheSameMenuInOtherLanguagesIsNotReadAgain(t *testing.T) {
+	const translated = "http://www.zorvex.test/menu_en.pdf"
+	w := chainWorld(t, []string{chainMenu, translated}, []pageClaim{menuClaim()})
+	w.site.serveHTML("www.zorvex.test/menu_en.pdf", menuPage())
+	if _, ok, err := w.finder.Find(context.Background(), atHome("стрипсы")); err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	read := 0
+	for i := range w.llm.calls() {
+		if stageOf(w.llm.request(i)) == systemPromptForExcerpt {
+			read++
+		}
+	}
+	if read != 1 {
+		t.Fatalf("the menu was read %d times", read)
+	}
+}

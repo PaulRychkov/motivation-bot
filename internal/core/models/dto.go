@@ -153,6 +153,7 @@ type EventStartRequest struct {
 	EndedAt   *time.Time `json:"ended_at,omitempty"`
 	Cancelled bool       `json:"cancelled,omitempty"`
 	JustNow   bool       `json:"just_now,omitempty"`
+	Finished  bool       `json:"finished,omitempty"`
 	Still     bool       `json:"-"`
 }
 

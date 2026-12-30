@@ -220,7 +220,8 @@ func NewCoreTools(core *coreclient.Client, chatID int64, now Clock, heard ...str
 			"started_at": prop("string", "во сколько началось, HH:MM"),
 			"ended_at":   prop("string", "во сколько закончилось, HH:MM"),
 			"cancelled":  prop("boolean", "true — события сегодня не было"),
-			"just_now":   prop("boolean", "true — началось или закончилось только что: «пошёл», «уже собираюсь», «только закончил»"),
+			"just_now":   prop("boolean", "true — началось только что: «пошёл», «уже собираюсь»; вместе с finished — закончилось только что"),
+			"finished":   prop("boolean", "true — уже закончилось, а во сколько, он не сказал: «вернулся из зала», «дошёл до дома», «пообедал». Из разговора видно, что закончилось недавно и позже плана, — добавь just_now"),
 			"still":      prop("boolean", "true — идёт уже какое-то время, а когда началось, он не сказал: «ещё в зале», «до сих пор обедаю»"),
 		}, "event"),
 		func(ctx context.Context, args json.RawMessage) (string, error) {

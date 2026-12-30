@@ -17,6 +17,9 @@ const (
 
 	almostNow = 15 * time.Minute
 	soon      = 3 * time.Hour
+
+	unnamedByPlan   = " (по плану, он это время не называл)"
+	unnamedByLength = " (расчётно, по длительности из плана: он это время не называл)"
 )
 
 func EventReport(args json.RawMessage, now time.Time) (models.EventStartRequest, error) {
@@ -29,11 +32,12 @@ func EventReport(args json.RawMessage, now time.Time) (models.EventStartRequest,
 		Cancelled bool   `json:"cancelled"`
 		JustNow   bool   `json:"just_now"`
 		Still     bool   `json:"still"`
+		Finished  bool   `json:"finished"`
 	}
 	if err := decodeArgs(args, &in); err != nil {
 		return models.EventStartRequest{}, err
 	}
-	out := models.EventStartRequest{TaskID: strings.TrimSpace(in.TaskID), Title: strings.TrimSpace(in.Event), Cancelled: in.Cancelled, JustNow: in.JustNow || in.Still, Still: in.Still}
+	out := models.EventStartRequest{TaskID: strings.TrimSpace(in.TaskID), Title: strings.TrimSpace(in.Event), Cancelled: in.Cancelled, JustNow: in.JustNow || in.Still, Still: in.Still, Finished: in.Finished && !in.Still}
 	if out.Title == "" {
 		out.Title = strings.TrimSpace(in.Title)
 	}
@@ -88,9 +92,9 @@ func EventReportView(title string, run models.EventRun, loc *time.Location) map[
 		v["status"] = "записано: события не было"
 		return v
 	}
-	v["started"] = timeSaid(run.StartedAt, run.StartByPlan, loc)
+	v["started"] = timeSaid(run.StartedAt, run.StartByPlan, startUnnamed(run), loc)
 	if run.EndedAt != nil {
-		v["ended"] = timeSaid(*run.EndedAt, run.EndByPlan, loc)
+		v["ended"] = timeSaid(*run.EndedAt, run.EndByPlan, unnamedByPlan, loc)
 	}
 	return v
 }
@@ -99,10 +103,17 @@ func startUnsaid(in models.EventStartRequest, run models.EventRun, now time.Time
 	return in.Still && in.StartedAt == nil && now.Sub(run.StartedAt) < time.Minute
 }
 
-func timeSaid(at time.Time, byPlan bool, loc *time.Location) string {
+func startUnnamed(run models.EventRun) string {
+	if run.EndByPlan {
+		return unnamedByPlan
+	}
+	return unnamedByLength
+}
+
+func timeSaid(at time.Time, unnamed bool, how string, loc *time.Location) string {
 	clock := at.In(loc).Format("15:04")
-	if byPlan {
-		return clock + " (по плану, он это время не называл)"
+	if unnamed {
+		return clock + how
 	}
 	return clock
 }

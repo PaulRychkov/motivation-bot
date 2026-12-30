@@ -24,6 +24,7 @@ type wish struct {
 	What string `json:"what"`
 	By   string `json:"by"`
 	Done *bool  `json:"done"`
+	Told bool   `json:"told"`
 	Why  string `json:"why"`
 }
 
@@ -80,7 +81,7 @@ func (v verdict) weighed() Weighed {
 			if what := strings.TrimRight(strings.TrimSpace(w.What), ".;"); what != "" {
 				out.missing = append(out.missing, what)
 			}
-			out.idle = out.idle || w.By != byWords
+			out.idle = out.idle || w.By != byWords && !w.Told
 		}
 	}
 	for _, c := range v.Changes {

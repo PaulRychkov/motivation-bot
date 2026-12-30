@@ -582,9 +582,19 @@ func (a *App) MarkEventStarted(ctx context.Context, chatID int64, in models.Even
 			return err
 		}
 		run = current
-		applyReport(&run, found, in, at, day, event)
-		if planned := !found || current.Cancelled; planned && !in.Cancelled && !in.JustNow && in.StartedAt == nil && in.EndedAt == nil {
-			takePlannedSpan(&run, day, event, now)
+		known := found && !current.Cancelled
+		if in.Finished && in.JustNow && current.StartByPlan && current.EndByPlan {
+			known = false
+		}
+		unnamed := !in.Cancelled && in.StartedAt == nil && in.EndedAt == nil
+		likely, placed := day.LikelySpan(event, now)
+		placed = placed && unnamed && !known && !in.JustNow
+		if in.Finished && in.EndedAt == nil && !in.Cancelled && !placed && (!known || current.EndedAt == nil) {
+			in.EndedAt = &now
+		}
+		applyReport(&run, known, in, at, day, event)
+		if placed {
+			takeSpan(&run, likely)
 		}
 		if err := tx.Save(&run).Error; err != nil {
 			return fmt.Errorf("save event run: %w", err)
@@ -600,8 +610,7 @@ func (a *App) MarkEventStarted(ctx context.Context, chatID int64, in models.Even
 	return run, err
 }
 
-func applyReport(run *models.EventRun, found bool, in models.EventStartRequest, at time.Time, day logic.EventDay, event logic.PlanEvent) {
-	known := found && !run.Cancelled
+func applyReport(run *models.EventRun, known bool, in models.EventStartRequest, at time.Time, day logic.EventDay, event logic.PlanEvent) {
 	run.Source = models.EventRunSourceChat
 	run.Cancelled = in.Cancelled
 	if in.Cancelled {
@@ -627,13 +636,10 @@ func applyReport(run *models.EventRun, found bool, in models.EventStartRequest, 
 	}
 }
 
-func takePlannedSpan(run *models.EventRun, day logic.EventDay, event logic.PlanEvent, now time.Time) {
-	start, end, ok := day.PlannedSpan(event)
-	if !ok || end.After(now) {
-		return
-	}
-	run.StartedAt, run.EndedAt = start, &end
-	run.StartByPlan, run.EndByPlan = true, true
+func takeSpan(run *models.EventRun, span logic.RealizedPhase) {
+	end, assumed := span.End.UTC(), span.Source != logic.PhaseSourceWorkout
+	run.StartedAt, run.EndedAt = span.Start.UTC(), &end
+	run.StartByPlan, run.EndByPlan = assumed, assumed
 }
 
 func (a *App) reportedEvent(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, localDate string, in models.EventStartRequest) (logic.EventDay, logic.PlanEvent, error) {

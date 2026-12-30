@@ -146,15 +146,18 @@ func (f *Finder) makerClaims(ctx context.Context, q Query) []claim {
 	}
 	ctx, cancel := context.WithTimeout(ctx, f.searchTimeout())
 	defer cancel()
-	pages := f.makerPagesFor(ctx, q)
-	read := make([][]claim, len(pages))
-	var wg sync.WaitGroup
-	for i, p := range pages {
-		wg.Go(func() { read[i] = f.readMaker(ctx, q, p) })
+	var out []claim
+	for _, p := range f.makerPagesFor(ctx, q) {
+		read := f.readMaker(ctx, q, p)
+		out = append(out, read...)
+		if slices.ContainsFunc(read, claim.itself) {
+			break
+		}
 	}
-	wg.Wait()
-	return slices.Concat(read...)
+	return out
 }
+
+func (c claim) itself() bool { return bool(c.SameProduct) && !bool(c.Variant) }
 
 func (f *Finder) readMaker(ctx context.Context, q Query, p makerPage) []claim {
 	claims, err := f.chat(ctx, openrouter.ChatRequest{

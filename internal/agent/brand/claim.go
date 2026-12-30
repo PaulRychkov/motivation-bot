@@ -173,7 +173,7 @@ func screen(c claim) (candidate, bool) {
 	if !ok {
 		return candidate{}, false
 	}
-	exact, variant := bool(c.SameProduct) && !bool(c.Variant), bool(c.Variant)
+	exact, variant := c.itself(), bool(c.Variant)
 	if !exact && !variant {
 		return candidate{}, false
 	}

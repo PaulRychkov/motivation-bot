@@ -83,6 +83,9 @@ func RenderDayReport(r DayReport) string {
 func reportTitle(r DayReport) string {
 	title := "Итог дня, " + r.Weekday + " " + reportDateText(r.Date)
 	worked := ": " + DurationText(r.ProductiveMinutes) + " полезного времени из " + DurationText(r.TargetMinutes)
+	if r.Review.told[tellIdle] || r.Review.told[tellVolume] {
+		worked = ""
+	}
 	switch {
 	case r.thin():
 		return title + ": данных почти нет, известно " + strconv.Itoa(r.CoveragePercent) + "% дня"
@@ -154,10 +157,12 @@ func factLines(r DayReport) []string {
 			out = append(out, line)
 		}
 	}
-	add(sleepText(r))
+	told := r.Review.told
+	if !told[tellSleep] {
+		add(sleepText(r))
+	}
 	add(workText(r))
 	add(outsidePlanText(r.UnplannedMinutes))
-	told := r.Review.told
 	if f := r.LongestFocus; f.Minutes > 0 && !told[tellFocus] {
 		add("Самый длинный фокус " + DurationText(f.Minutes) + ", " + f.From + "–" + f.To)
 	}
@@ -167,6 +172,7 @@ func factLines(r DayReport) []string {
 		add(workoutsText(r.Workouts))
 		add(toldWorkoutsText(r.ToldWorkouts))
 	}
+	out = append(out, r.Training.lines()...)
 	if r.PhoneMeasured && r.DistractionMinutes > 0 && !told[tellDistraction] {
 		add(distractionText(r))
 	}
@@ -174,8 +180,7 @@ func factLines(r DayReport) []string {
 		add("Не за экраном " + DurationText(r.AwayMinutes))
 	}
 	add(studyText(r.Study))
-	add(foodText(r.Food))
-	return out
+	return append(out, foodLines(r.Food, r.Diet)...)
 }
 
 func sleepText(r DayReport) string {

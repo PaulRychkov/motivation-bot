@@ -58,7 +58,7 @@ func lateDay() DayReportInput {
 
 func TestALateRiseExplainsTheLostWorkout(t *testing.T) {
 	r := BuildDayReport(lateDay())
-	want := "Подъём в 10:13, на 4 ч 13 мин позже плана, тренировка в 07:10 пришлась на сон"
+	want := "Подъём в 10:13, на 4 ч 13 мин позже плана"
 	if r.Review.Headline != want {
 		t.Errorf("headline %q, want %q", r.Review.Headline, want)
 	}
@@ -69,6 +69,12 @@ func TestALateRiseExplainsTheLostWorkout(t *testing.T) {
 		t.Errorf("the plan slept through is not time spent: sport %d, neutral %d", r.SportMinutes, r.NeutralMinutes)
 	}
 	text := RenderDayReport(r)
+	if strings.Contains(text, "пришлась на сон") || strings.Contains(text, "пропущена") {
+		t.Errorf("the band stops at 10:13, so nobody knows about the rest of the day:\n%s", text)
+	}
+	if !strings.Contains(text, "О тренировке за этот день ничего не известно: данные браслета есть только по 15.12 10:13. Открой Mi Fitness, данные подтянутся, или напиши, что делал") {
+		t.Errorf("the missing gym is said once and plainly:\n%s", text)
+	}
 	for _, gone := range []string{"Обед", "Сборы", "Дорога"} {
 		if strings.Contains(text, gone) {
 			t.Errorf("%q never happened and must not be in the report:\n%s", gone, text)
@@ -127,7 +133,8 @@ func TestABlindPhoneIsLeftOutOfTheScoreAndSaysWhatToDo(t *testing.T) {
 	for _, want := range []string{
 		"по неполным данным",
 		"Не засчитано ни в плюс, ни в минус: отвлечения на телефоне, спорт.",
-		"Не видно: телефон с 11:00, сон за ночь и тренировка — сбор выключен в Focus; открой приложение, пропущенное догрузится.",
+		"Не видно: телефон с 11:00 и сон за ночь — сбор выключен в Focus; открой приложение, пропущенное догрузится.",
+		"О тренировке за этот день ничего не известно: телефон передал данные только по 11:00. Напиши, что делал",
 		"Первая активность в 09:58, на 3 ч 58 мин позже планового подъёма",
 	} {
 		if !strings.Contains(text, want) {
@@ -170,14 +177,14 @@ func TestASilentBandDoesNotProveAMissedWorkout(t *testing.T) {
 		missed bool
 		blind  []string
 	}{
-		"nothing since yesterday": {band: &stale, blind: []string{"Не видно: сон за ночь и тренировка — браслет ничего не передавал с 14.12 15:27; открой Mi Fitness, данные подтянутся."}},
+		"nothing since yesterday": {band: &stale, blind: []string{"О тренировке за этот день и сне за ночь ничего не известно: браслет ничего не передавал с 14.12 15:27. Открой Mi Fitness, данные подтянутся, или напиши, что делал"}},
 		"nothing since yesterday and the phone went silent": {band: &stale, phone: &silent, blind: []string{
-			"• телефон с 18:06 — Focus не на связи; открой приложение, пропущенное догрузится",
-			"• сон за ночь и тренировка — браслет ничего не передавал с 14.12 15:27; открой Mi Fitness, данные подтянутся"}},
-		"only the night came": {band: &morning, health: night, blind: []string{"Не видно: тренировка — данные браслета есть только по 15.12 06:10; открой Mi Fitness, данные подтянутся."}},
-		"never any data":      {blind: []string{"Не видно: сон за ночь и тренировка — браслет ещё ничего не передавал; открой Mi Fitness, данные подтянутся."}},
+			"Не видно: телефон с 18:06 — Focus не на связи; открой приложение, пропущенное догрузится.",
+			"О тренировке за этот день и сне за ночь ничего не известно: браслет ничего не передавал с 14.12 15:27. Открой Mi Fitness"}},
+		"only the night came": {band: &morning, health: night, blind: []string{"О тренировке за этот день ничего не известно: данные браслета есть только по 15.12 06:10. Открой Mi Fitness, данные подтянутся, или напиши, что делал"}},
+		"never any data":      {blind: []string{"О тренировке за этот день и сне за ночь ничего не известно: браслет ещё ничего не передавал. Открой Mi Fitness"}},
 		"an evening batch that stops in the morning": {band: &evening, health: night, blind: []string{
-			"Не видно: тренировка — данные браслета есть только по 15.12 06:10; открой Mi Fitness, данные подтянутся."}},
+			"О тренировке за этот день ничего не известно: данные браслета есть только по 15.12 06:10. Открой Mi Fitness"}},
 		"the whole day has no gym": {band: &evening, known: &nextMorning, health: night, missed: true},
 		"the whole day has no night": {band: &evening, known: &nextMorning, missed: true, blind: []string{
 			"Не видно: сон за ночь — браслет его не передал; открой Mi Fitness, данные подтянутся."}},
@@ -200,7 +207,7 @@ func TestASilentBandDoesNotProveAMissedWorkout(t *testing.T) {
 					t.Errorf("no %q in:\n%s", want, text)
 				}
 			}
-			if len(c.blind) == 0 && strings.Contains(text, "Не видно") {
+			if len(c.blind) == 0 && (strings.Contains(text, "Не видно") || strings.Contains(text, "ничего не известно")) {
 				t.Errorf("everything has arrived:\n%s", text)
 			}
 		})
@@ -247,7 +254,7 @@ func TestAGoodDayIsCalledGood(t *testing.T) {
 		t.Errorf("headline %q", r.Review.Headline)
 	}
 	text := RenderDayReport(r)
-	if !strings.HasPrefix(text, "Итог дня, чт 10.12: 6 ч 40 мин полезного времени из 6 ч, оценка 9,6 из 10\n") {
+	if !strings.HasPrefix(text, "Итог дня, чт 10.12, оценка 9,6 из 10\n") || strings.Count(text, "6 ч 40 мин") != 1 || ScoreIn(text) != "9,6 из 10" {
 		t.Errorf("title:\n%s", text)
 	}
 	if strings.Contains(text, "Не видно") || !strings.Contains(text, "Фокус 2 ч без перерыва, 10:00–12:00") {

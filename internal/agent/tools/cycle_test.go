@@ -81,6 +81,16 @@ func TestSportOverviewBlamesOnlyWhatIsKnownNotToBeMadeUp(t *testing.T) {
 		"Пропуски без возмещения 15 из 20 (не доделано: Трицепс 10.12; не засчитано в вину, пока неизвестно: Бицепс 13.12, Кисть 13.12)")
 }
 
+func TestSportOverviewDoesNotCallAnOpenCountShort(t *testing.T) {
+	out := cycleOverview(t, nights(),
+		trained("2026-12-12", 0, `{"name":"Грудь","sets":6},{"name":"Трицепс","sets":1,"partial":true}`),
+		trained("2026-12-14", 1, `{"name":"Спина","sets":7},{"name":"Икры","sets":5}`),
+	)
+	if strings.Contains(out, "не хватило") {
+		t.Errorf("«минимум один подход» не значит, что остальных не было:\n%s", out)
+	}
+}
+
 func TestSportOverviewGivesNoScoreOnTooLittleData(t *testing.T) {
 	out := cycleOverview(t, `{"entries":[]}`,
 		trained("2026-12-13", 0, `{"name":"Грудь","sets":6}`),

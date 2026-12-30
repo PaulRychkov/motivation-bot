@@ -119,7 +119,7 @@ func (s *scoreSheet) sport(r DayReport, band bool) {
 		s.count("sport", "спорт", float64(r.SportMinutes)/fullSportMinutes, weightSport, "спорт "+DurationText(r.SportMinutes))
 	case missed:
 		s.count("sport", "спорт", 0, weightSport, "тренировка пропущена")
-	case unknownWorkout(r.Events) || !band:
+	case unknownSport(r.Events) || !band:
 		s.skip("sport", "спорт", weightSport)
 	default:
 		s.count("sport", "спорт", 0, weightSport, "тренировки не было")

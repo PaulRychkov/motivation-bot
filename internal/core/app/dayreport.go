@@ -57,6 +57,7 @@ func (a *App) DayReport(ctx context.Context, chatID int64, date string) (logic.D
 }
 
 func (a *App) createDayReport(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, localDate string) error {
+	seen, seenErr := a.lateDataStamp(ctx, p, loc, localDate, now)
 	report, err := a.buildDayReport(ctx, p, loc, localDate, now)
 	if err != nil {
 		return err
@@ -71,6 +72,9 @@ func (a *App) createDayReport(ctx context.Context, p models.ChatProfile, loc *ti
 	})
 	if err != nil {
 		return err
+	}
+	if iv != nil && seenErr == nil {
+		a.keepStamp(ctx, dayReportLateKey(p.ChatID, localDate), seen)
 	}
 	if iv != nil {
 		a.Log.Info("отчёт о дне создан",
@@ -88,6 +92,7 @@ func (a *App) buildDayReport(ctx context.Context, p models.ChatProfile, loc *tim
 	if err != nil {
 		return logic.DayReport{}, err
 	}
+	a.addEvaluations(ctx, p, loc, date, &in)
 	in.History = a.daysBefore(ctx, p, loc, date, now, 1, reportHistoryDays)
 	report := logic.BuildDayReport(in)
 	for len(in.History) < longestStreakDays && logic.StreakContinues(report, in.History) {
@@ -152,7 +157,7 @@ func (a *App) dayReportInput(ctx context.Context, p models.ChatProfile, loc *tim
 			}
 		}
 		for _, w := range logic.Workouts(health, midnight.Add(-lastWorkoutLookback), midnight) {
-			if in.LastWorkout == nil || w.End.After(*in.LastWorkout) {
+			if logic.TrainingSession(w) && (in.LastWorkout == nil || w.End.After(*in.LastWorkout)) {
 				in.LastWorkout = &w.End
 			}
 		}
@@ -188,9 +193,6 @@ func (a *App) dayReportInput(ctx context.Context, p models.ChatProfile, loc *tim
 	} else {
 		in.TasksErr = serviceReason(err)
 		a.Log.Warn("отчёт о дне: задачи недоступны", zap.Error(err))
-	}
-	if food, err := a.Tasks.Nutrition(ctx, date, date); err == nil {
-		in.Food = foodLine(food, date)
 	}
 	in.Study = a.studyLine(ctx, date)
 	if span.Has(now) {

@@ -164,6 +164,8 @@ type DayReportInput struct {
 	PlannedEnd  time.Time
 	LastWorkout *time.Time
 	Food        *FoodLine
+	Diet        *DietFacts
+	Training    *TrainingFacts
 	Study       *StudyLine
 	History     []DayReport
 
@@ -275,58 +277,60 @@ type SourceStatus struct {
 }
 
 type DayReport struct {
-	Date                string         `json:"date"`
-	Weekday             string         `json:"weekday"`
-	From                string         `json:"from"`
-	To                  string         `json:"to"`
-	WindowMinutes       int            `json:"window_minutes"`
-	TargetMinutes       int            `json:"target_minutes"`
-	Classes             []ClassTotal   `json:"classes"`
-	ProductiveMinutes   int            `json:"productive_minutes"`
-	SportMinutes        int            `json:"sport_minutes"`
-	DistractionMinutes  int            `json:"distraction_minutes"`
-	NeutralMinutes      int            `json:"neutral_minutes"`
-	UnplannedMinutes    int            `json:"unplanned_minutes"`
-	AwayMinutes         int            `json:"away_minutes"`
-	UnknownMinutes      int            `json:"unknown_minutes"`
-	UnplacedProductive  int            `json:"unplaced_productive_minutes"`
-	UnplacedDistraction int            `json:"unplaced_distraction_minutes"`
-	UnplacedPhone       int            `json:"unplaced_phone_minutes"`
-	UnplacedPhoneDistr  int            `json:"unplaced_phone_distraction_minutes"`
-	LaptopByHours       bool           `json:"laptop_by_hours"`
-	PhoneMeasured       bool           `json:"phone_measured"`
-	PhoneSummaryAt      string         `json:"phone_summary_at,omitempty"`
-	CoveragePercent     int            `json:"coverage_percent"`
-	Preliminary         bool           `json:"preliminary"`
-	FocusMinutes        int            `json:"focus_minutes"`
-	LaptopUsefulMinutes int            `json:"laptop_useful_minutes"`
-	LongestFocus        FocusStretch   `json:"longest_focus"`
-	Pickups             *int           `json:"pickups"`
-	PhoneScreenMinutes  *int           `json:"phone_screen_minutes"`
-	PhoneDataUntil      string         `json:"phone_data_until,omitempty"`
-	Plan                PlanStats      `json:"plan"`
-	Efforts             []EffortLine   `json:"efforts"`
-	WorkFrom            string         `json:"work_from,omitempty"`
-	WorkTo              string         `json:"work_to,omitempty"`
-	Wake                string         `json:"wake,omitempty"`
-	WakeSource          string         `json:"wake_source,omitempty"`
-	Food                *FoodLine      `json:"food,omitempty"`
-	Study               *StudyLine     `json:"study,omitempty"`
-	Score               *float64       `json:"score,omitempty"`
-	ScoreParts          []ScorePart    `json:"score_parts"`
-	ScoreBasis          float64        `json:"score_basis"`
-	ScoreGaps           []ScoreGap     `json:"score_gaps"`
-	Activities          []ActivityLine `json:"activities"`
-	TopDistractions     []NamedMinutes `json:"top_distractions"`
-	Hours               []HourLine     `json:"hours"`
-	YouTube             []TitleLine    `json:"youtube"`
-	Games               []NamedMinutes `json:"games"`
-	Social              []NamedMinutes `json:"social"`
-	Sleep               *SleepLine     `json:"sleep,omitempty"`
-	Workouts            []WorkoutLine  `json:"workouts"`
-	ToldWorkouts        []string       `json:"told_workouts,omitempty"`
-	Events              []EventLine    `json:"events"`
-	Sources             []SourceStatus `json:"sources"`
+	Date                string          `json:"date"`
+	Weekday             string          `json:"weekday"`
+	From                string          `json:"from"`
+	To                  string          `json:"to"`
+	WindowMinutes       int             `json:"window_minutes"`
+	TargetMinutes       int             `json:"target_minutes"`
+	Classes             []ClassTotal    `json:"classes"`
+	ProductiveMinutes   int             `json:"productive_minutes"`
+	SportMinutes        int             `json:"sport_minutes"`
+	DistractionMinutes  int             `json:"distraction_minutes"`
+	NeutralMinutes      int             `json:"neutral_minutes"`
+	UnplannedMinutes    int             `json:"unplanned_minutes"`
+	AwayMinutes         int             `json:"away_minutes"`
+	UnknownMinutes      int             `json:"unknown_minutes"`
+	UnplacedProductive  int             `json:"unplaced_productive_minutes"`
+	UnplacedDistraction int             `json:"unplaced_distraction_minutes"`
+	UnplacedPhone       int             `json:"unplaced_phone_minutes"`
+	UnplacedPhoneDistr  int             `json:"unplaced_phone_distraction_minutes"`
+	LaptopByHours       bool            `json:"laptop_by_hours"`
+	PhoneMeasured       bool            `json:"phone_measured"`
+	PhoneSummaryAt      string          `json:"phone_summary_at,omitempty"`
+	CoveragePercent     int             `json:"coverage_percent"`
+	Preliminary         bool            `json:"preliminary"`
+	FocusMinutes        int             `json:"focus_minutes"`
+	LaptopUsefulMinutes int             `json:"laptop_useful_minutes"`
+	LongestFocus        FocusStretch    `json:"longest_focus"`
+	Pickups             *int            `json:"pickups"`
+	PhoneScreenMinutes  *int            `json:"phone_screen_minutes"`
+	PhoneDataUntil      string          `json:"phone_data_until,omitempty"`
+	Plan                PlanStats       `json:"plan"`
+	Efforts             []EffortLine    `json:"efforts"`
+	WorkFrom            string          `json:"work_from,omitempty"`
+	WorkTo              string          `json:"work_to,omitempty"`
+	Wake                string          `json:"wake,omitempty"`
+	WakeSource          string          `json:"wake_source,omitempty"`
+	Food                *FoodLine       `json:"food,omitempty"`
+	Diet                *DietReview     `json:"diet,omitempty"`
+	Training            *TrainingReview `json:"training,omitempty"`
+	Study               *StudyLine      `json:"study,omitempty"`
+	Score               *float64        `json:"score,omitempty"`
+	ScoreParts          []ScorePart     `json:"score_parts"`
+	ScoreBasis          float64         `json:"score_basis"`
+	ScoreGaps           []ScoreGap      `json:"score_gaps"`
+	Activities          []ActivityLine  `json:"activities"`
+	TopDistractions     []NamedMinutes  `json:"top_distractions"`
+	Hours               []HourLine      `json:"hours"`
+	YouTube             []TitleLine     `json:"youtube"`
+	Games               []NamedMinutes  `json:"games"`
+	Social              []NamedMinutes  `json:"social"`
+	Sleep               *SleepLine      `json:"sleep,omitempty"`
+	Workouts            []WorkoutLine   `json:"workouts"`
+	ToldWorkouts        []string        `json:"told_workouts,omitempty"`
+	Events              []EventLine     `json:"events"`
+	Sources             []SourceStatus  `json:"sources"`
 	// PhoneApp names problems of the phone app itself (lost permissions, silent, turned off).
 	PhoneApp string      `json:"phone_app,omitempty"`
 	Blind    []BlindLine `json:"blind"`
@@ -506,6 +510,7 @@ func BuildDayReport(in DayReportInput) DayReport {
 		band:          in.bandCoversDay(),
 	})
 	r.Food, r.Study = in.Food, in.Study
+	r.Diet = reviewDiet(in)
 	if !in.Wake.At.IsZero() && in.Wake.Source != WakeByPlan {
 		r.Wake, r.WakeSource = in.Wake.At.In(loc).Format("15:04"), in.Wake.Source
 		if !in.PlannedWake.IsZero() && (in.Wake.Source == WakeBySleep || cover.phoneSees(in.Wake.At)) {
@@ -521,7 +526,9 @@ func BuildDayReport(in DayReportInput) DayReport {
 	r.Social = categoryLines(in, phoneApps, "social", "social")
 	r.Sources = reportSources(in, loc, useSummary)
 	r.PhoneApp = PhoneAppIssue(in.PhoneApp, in.To, in.PhoneAppSilent, loc)
-	r.Blind = blindLines(in, r, cover, loc)
+	gap := workoutGap(in, r, cover, loc)
+	r.Blind = blindLines(in, r, cover, gap, loc)
+	r.Training = reviewTraining(in, r, gap.line)
 	r.Review = reviewDay(in, r, classes, loc)
 	return r
 }

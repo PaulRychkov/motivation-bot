@@ -21,6 +21,9 @@ type dayWorld struct {
 	tasks     []map[string]any
 	statuses  map[string]string
 	workouts  []tasksclient.Record
+	program   *tasksclient.Program
+	food      []tasksclient.DayFood
+	weekFood  tasksclient.Rating
 	worked    func(date string) bool
 	completed []string
 	a         *App
@@ -39,7 +42,29 @@ func (w *dayWorld) occurrences(date, status string) []map[string]any {
 		if status != "" && status != state {
 			continue
 		}
-		out = append(out, map[string]any{"id": date + "/" + id, "task_id": id, "status": state, "task": task})
+		out = append(out, map[string]any{"id": date + "/" + id, "task_id": id, "date": date, "status": state, "task": task})
+	}
+	return out
+}
+
+func (w *dayWorld) occurrencesBetween(from, to, status string) []map[string]any {
+	day, err := time.Parse("2006-01-02", from)
+	if err != nil {
+		return nil
+	}
+	var out []map[string]any
+	for ; day.Format("2006-01-02") <= to; day = day.AddDate(0, 0, 1) {
+		out = append(out, w.occurrences(day.Format("2006-01-02"), status)...)
+	}
+	return out
+}
+
+func (w *dayWorld) nutrition(from, to string) tasksclient.Nutrition {
+	out := tasksclient.Nutrition{Rating: w.weekFood}
+	for _, day := range w.food {
+		if day.Date >= from && day.Date <= to {
+			out.Days = append(out.Days, day)
+		}
 	}
 	return out
 }
@@ -49,11 +74,12 @@ func (w *dayWorld) serveTasks(rw http.ResponseWriter, r *http.Request) {
 	defer w.mu.Unlock()
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1")
 	reply := func(v any) { _ = json.NewEncoder(rw).Encode(v) }
+	from, to := r.URL.Query().Get("from"), r.URL.Query().Get("to")
 	switch {
 	case path == "/tasks":
 		reply(map[string]any{"tasks": w.tasks})
 	case path == "/occurrences":
-		reply(map[string]any{"occurrences": w.occurrences(r.URL.Query().Get("from"), r.URL.Query().Get("status"))})
+		reply(map[string]any{"occurrences": w.occurrencesBetween(from, to, r.URL.Query().Get("status"))})
 	case strings.HasPrefix(path, "/occurrences/") && r.Method == http.MethodPost:
 		id, action, _ := cutLast(strings.TrimPrefix(path, "/occurrences/"))
 		state := map[string]string{"complete": "completed", "reopen": "pending", "skip": "skipped"}[action]
@@ -67,11 +93,18 @@ func (w *dayWorld) serveTasks(rw http.ResponseWriter, r *http.Request) {
 	case path == "/records/workout":
 		list := []tasksclient.Record{}
 		for _, rec := range w.workouts {
-			if rec.Date >= r.URL.Query().Get("from") && rec.Date <= r.URL.Query().Get("to") {
+			if rec.Date >= from && rec.Date <= to {
 				list = append(list, rec)
 			}
 		}
 		reply(list)
+	case path == "/records/meal":
+		reply([]tasksclient.Record{})
+	case path == "/sport/summary" && w.program != nil:
+		data, _ := json.Marshal(w.program)
+		reply(tasksclient.SportSummary{Program: &tasksclient.Record{ID: "program", Kind: "program", Data: data}})
+	case path == "/nutrition/overview" && w.food != nil:
+		reply(w.nutrition(from, to))
 	case path == "/features":
 		reply([]map[string]any{{"key": featureSport, "active": true}, {"key": featureSurvey, "active": true}})
 	default:

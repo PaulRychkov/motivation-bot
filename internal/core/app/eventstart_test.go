@@ -138,11 +138,40 @@ func TestStartQuestionIsAskedAtPlannedTimeAndRepeated(t *testing.T) {
 	f.tick(429)
 	f.tick(430)
 	qs = f.questions(t)
-	if len(qs) != 3 {
-		t.Fatalf("repeats every 10 minutes up to the limit of 3 and never after the planned end, got %d", len(qs))
+	if len(qs) != 2 {
+		t.Fatalf("a question left without an answer is repeated once, got %d", len(qs))
 	}
-	if !strings.Contains(qs[1].Body, "Уже начал собираться?") {
+	if want := "«Сборы в зал»: ты не ответил, по плану осталось 20 мин. Уже начал? Больше сегодня не спрошу."; qs[1].Body != want {
 		t.Fatalf("repeat text %q", qs[1].Body)
+	}
+}
+
+func TestStartQuestionKeepsAskingWhileHeAnswersNotYet(t *testing.T) {
+	f := newGymFixture(t)
+	f.tick(400)
+	f.press(t, f.questions(t)[0], "no", 401)
+	f.tick(411)
+	f.press(t, f.questions(t)[1], "no", 412)
+	f.tick(422)
+	f.tick(429)
+	qs := f.questions(t)
+	if len(qs) != 3 {
+		t.Fatalf("three questions within the limit, got %d", len(qs))
+	}
+	bodies := map[string]bool{}
+	for _, q := range qs {
+		bodies[q.Body] = true
+	}
+	if len(bodies) != 3 {
+		t.Fatalf("no question repeats another word for word: %v", bodies)
+	}
+	if strings.Contains(qs[1].Body, "Больше сегодня") || !strings.Contains(qs[2].Body, "Больше сегодня не спрошу") {
+		t.Fatalf("only the last one promises silence: %q, %q", qs[1].Body, qs[2].Body)
+	}
+	f.press(t, qs[2], "no", 423)
+	msgs := f.outgoing(t)
+	if last := msgs[len(msgs)-1].Text; !strings.Contains(last, "Больше сегодня не спрошу") {
+		t.Fatalf("after the last question nothing more is promised: %q", last)
 	}
 }
 

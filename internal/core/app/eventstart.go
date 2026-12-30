@@ -26,6 +26,8 @@ const (
 	correlationNotice     = "note:"
 
 	textAnswerWindow = 20 * time.Minute
+
+	unansweredStartAsks = 2
 )
 
 var errQuestionAnswered = errors.New("вопрос уже закрыт")
@@ -206,26 +208,30 @@ func (a *App) askEventStarts(ctx context.Context, p models.ChatProfile, now time
 		if trained[e.TaskID] {
 			continue
 		}
-		asked, last, yes, ignored := 0, time.Time{}, false, false
+		asked, unanswered, last, yes := 0, 0, time.Time{}, false
 		for _, q := range questions {
 			if q.TaskID != e.TaskID {
 				continue
 			}
 			asked++
-			last, ignored = q.AskedAt, q.AnsweredAt == nil
-			if q.AnsweredAt != nil && q.AnsweredAt.After(last) {
-				last = *q.AnsweredAt
+			last = q.AskedAt
+			unanswered++
+			if q.AnsweredAt != nil {
+				unanswered = 0
+				if q.AnsweredAt.After(last) {
+					last = *q.AnsweredAt
+				}
 			}
 			if q.Answer != nil && *q.Answer == models.AnswerYes {
 				yes = true
 			}
 		}
 		resumed := deferred && put.Until.After(last)
-		if yes || asked >= maxAsks || (asked > 0 && !resumed && now.Sub(last) < repeat) {
+		if yes || asked >= maxAsks || (!resumed && (unanswered >= unansweredStartAsks || (asked > 0 && now.Sub(last) < repeat))) {
 			continue
 		}
 		loc := a.location(p)
-		if ignored {
+		if unanswered > 0 {
 			if seen := a.presence(ctx, p.ChatID, loc, now); seen.Tracked && !seen.LastSign.After(last) {
 				continue
 			}
@@ -234,7 +240,10 @@ func (a *App) askEventStarts(ctx context.Context, p models.ChatProfile, now time
 			a.holdBack(ctx, p, loc, kindEventStart, "Не спросил про «"+e.Title+"»", reason)
 			continue
 		}
-		a.askEventStart(ctx, p, now, localDate, e, asked)
+		a.askEventStart(ctx, p, now, localDate, startAsk{
+			event: e, asked: asked, left: endMin - localMin,
+			unanswered: unanswered, final: asked+1 >= maxAsks || unanswered+1 >= unansweredStartAsks,
+		})
 	}
 }
 
@@ -242,20 +251,37 @@ func clockOf(minute int) string {
 	return fmt.Sprintf("%02d:%02d", (minute/60)%24, minute%60)
 }
 
-func eventStartQuestion(e logic.PlanEvent, asked int) string {
-	if asked == 0 {
-		return fmt.Sprintf("Начал собираться? По плану с %s — «%s».", clockOf(e.StartMin), e.Title)
-	}
-	return fmt.Sprintf("Напоминаю про «%s» (по плану с %s). Уже начал собираться?", e.Title, clockOf(e.StartMin))
+type startAsk struct {
+	event      logic.PlanEvent
+	asked      int
+	unanswered int
+	left       int
+	final      bool
 }
 
-func (a *App) askEventStart(ctx context.Context, p models.ChatProfile, now time.Time, localDate string, e logic.PlanEvent, asked int) {
+func (q startAsk) text() string {
+	if q.asked == 0 {
+		return fmt.Sprintf("Начал собираться? По плану с %s — «%s».", clockOf(q.event.StartMin), q.event.Title)
+	}
+	before := "ты ещё не начинал"
+	if q.unanswered > 0 {
+		before = "ты не ответил"
+	}
+	text := fmt.Sprintf("«%s»: %s, по плану осталось %s. Уже начал?", q.event.Title, before, logic.DurationText(q.left))
+	if q.final {
+		text += " Больше сегодня не спрошу."
+	}
+	return text
+}
+
+func (a *App) askEventStart(ctx context.Context, p models.ChatProfile, now time.Time, localDate string, ask startAsk) {
+	e := ask.event
 	q := models.BotQuestion{
 		ChatID:    p.ChatID,
 		Kind:      models.QuestionEventStart,
 		TaskID:    e.TaskID,
 		LocalDate: localDate,
-		Body:      eventStartQuestion(e, asked),
+		Body:      ask.text(),
 		AskedAt:   now,
 	}
 	if err := a.DB.WithContext(ctx).Create(&q).Error; err != nil {
@@ -270,7 +296,7 @@ func (a *App) askEventStart(ctx context.Context, p models.ChatProfile, now time.
 	a.askQuestion(ctx, p, q, buttons, &runID)
 	a.recordRun(ctx, models.AgentRun{ID: runID, ChatID: p.ChatID, Thread: models.ThreadWatch, Kind: kindEventStart, Title: "Спросил, начал ли ты собираться на «" + e.Title + "»"},
 		models.RunFinish{Status: models.RunDone, Result: q.Body})
-	a.Log.Info("вопрос о старте события", zap.String("task", e.Title), zap.Int("повтор", asked))
+	a.Log.Info("вопрос о старте события", zap.String("task", e.Title), zap.Int("повтор", ask.asked))
 }
 
 func (a *App) askQuestion(ctx context.Context, p models.ChatProfile, q models.BotQuestion, buttons []contracts.TgButton, runID *uuid.UUID) {
@@ -397,8 +423,16 @@ func (a *App) answerQuestion(tx *gorm.DB, p models.ChatProfile, q models.BotQues
 	}
 	title := quotedTitle(q.Body)
 	if answer != models.AnswerYes {
-		repeat := positiveOr(a.Cfg.EventStartRepeatMin, 10)
-		return fmt.Sprintf("Понял, «%s» пока не начат. Спрошу ещё раз через %d мин.", title, repeat), nil
+		var asked int64
+		if err := tx.Model(&models.BotQuestion{}).
+			Where("chat_id = ? AND kind = ? AND task_id = ? AND local_date = ?", q.ChatID, q.Kind, q.TaskID, q.LocalDate).
+			Count(&asked).Error; err != nil {
+			return "", fmt.Errorf("count questions: %w", err)
+		}
+		if int(asked) >= positiveOr(a.Cfg.EventStartMaxAsks, 6) {
+			return fmt.Sprintf("Понял, «%s» пока не начат. Больше сегодня не спрошу.", title), nil
+		}
+		return fmt.Sprintf("Понял, «%s» пока не начат. Спрошу ещё раз через %d мин, если время дела не выйдет.", title, positiveOr(a.Cfg.EventStartRepeatMin, 10)), nil
 	}
 	started, err := a.recordEventStart(tx, q.ChatID, q.TaskID, q.LocalDate, at, source)
 	if err != nil {

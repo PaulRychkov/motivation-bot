@@ -1,7 +1,6 @@
 package logic
 
 import (
-	"fmt"
 	"slices"
 	"sort"
 	"strconv"
@@ -44,7 +43,6 @@ const (
 	tellIdle        = "idle"
 	tellTasks       = "tasks"
 	tellWorkout     = "workout"
-	tellFood        = "food"
 	tellPickups     = "pickups"
 	tellVolume      = "volume"
 	tellFocus       = "focus"
@@ -79,7 +77,7 @@ func reviewDay(in DayReportInput, r DayReport, classes []DayClass, loc *time.Loc
 	var found []finding
 	for _, look := range []func() (finding, bool){
 		f.lateRise, f.shortSleep, f.distractions, f.longBreak, f.earlyStop, f.slowStart, f.idleDay, f.untouchedTasks,
-		f.missedWorkout, f.food, f.pickups, f.volume, f.allTasks, f.longFocus, f.workout, f.goodSleep, f.littleDistraction,
+		f.missedWorkout, f.pickups, f.volume, f.allTasks, f.longFocus, f.workout, f.goodSleep, f.littleDistraction,
 	} {
 		if item, ok := look(); ok {
 			found = append(found, item)
@@ -127,14 +125,14 @@ func (f reviewFacts) lateRise() (finding, bool) {
 	if f.r.WakeSource == WakeByActivity {
 		text = "Первая активность в " + f.r.Wake + ", на " + DurationText(late) + " позже планового подъёма"
 	}
+	if days := f.streak(lateRiser); days > 1 {
+		text += " (" + strconv.Itoa(days) + "-й день подряд)"
+	}
 	for _, e := range f.r.Events {
-		if e.Sport && e.Reason == missedInSleep {
-			text += ", тренировка в " + e.From + " пришлась на сон"
+		if e.Sport && e.Outcome == OutcomeMissed && e.Reason == missedInSleep {
+			text += ", тренировка в " + e.From + " пропущена: пришлась на сон"
 			break
 		}
-	}
-	if days := f.streak(func(d DayReport) bool { return d.wakeLate >= lateWakeAfter }); days > 1 {
-		text += " (" + strconv.Itoa(days) + "-й день подряд)"
 	}
 	return finding{key: tellRise, weight: late, text: text, step: f.bedtimeStep()}, true
 }
@@ -358,6 +356,7 @@ func (f reviewFacts) mostlyUnknown(from, to int) bool {
 }
 
 var missedWorkoutReasons = map[string]string{
+	missedInSleep:   "в это время был сон",
 	missedAtLaptop:  "в это время шла работа за ноутбуком",
 	missedNoWorkout: "браслет ничего не записал",
 	missedByAnswer:  "по твоему ответу не начиналось",
@@ -369,12 +368,12 @@ func (f reviewFacts) missedWorkout() (finding, bool) {
 	}
 	for _, e := range f.r.Events {
 		reason := missedWorkoutReasons[e.Reason]
-		if !e.Sport || e.Outcome != OutcomeMissed || reason == "" {
+		if !e.Sport || e.Outcome != OutcomeMissed || reason == "" || e.Reason == missedInSleep && f.r.wakeLate >= lateWakeAfter {
 			continue
 		}
 		text := "Тренировка пропущена: " + reason
 		days := 0
-		if last := f.in.LastWorkout; last != nil {
+		if last := f.in.lastTraining(f.loc); last != nil {
 			text += ", последняя тренировка " + last.In(f.loc).Format("02.01")
 			days = int(f.in.To.Sub(*last) / (24 * time.Hour))
 		}
@@ -385,28 +384,6 @@ func (f reviewFacts) missedWorkout() (finding, bool) {
 		return finding{key: tellWorkout, weight: 2*solidFocusMinutes + days*lightDistraction, text: text, step: step}, true
 	}
 	return finding{}, false
-}
-
-func (f reviewFacts) food() (finding, bool) {
-	food := f.r.Food
-	if food == nil || food.Meals < mealsForConclusion {
-		return finding{}, false
-	}
-	var parts []string
-	if food.KcalGoal > 0 && absInt(food.Kcal-food.KcalGoal)*5 > food.KcalGoal {
-		word := "меньше"
-		if food.Kcal > food.KcalGoal {
-			word = "больше"
-		}
-		parts = append(parts, fmt.Sprintf("на %d ккал %s цели", absInt(food.Kcal-food.KcalGoal), word))
-	}
-	if food.ProteinGoal > 0 && food.Protein*4 < food.ProteinGoal*3 {
-		parts = append(parts, fmt.Sprintf("белка не хватило %d г", food.ProteinGoal-food.Protein))
-	}
-	if len(parts) == 0 {
-		return finding{}, false
-	}
-	return finding{key: tellFood, weight: heavyDistraction, text: "Еда: " + strings.Join(parts, ", ")}, true
 }
 
 func (f reviewFacts) pickups() (finding, bool) {

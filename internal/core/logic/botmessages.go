@@ -39,7 +39,7 @@ func BotMessageKinds(p models.ChatProfile, r MessageRules) []models.BotMessageKi
 		TopicDeadline:      "когда срок задачи сегодня или завтра, один раз на срок",
 		TopicMeeting: fmt.Sprintf("за %d мин до дела со временем не длиннее %d мин; у дела с помидорами ещё в начале и через %d мин, если помидор не запущен; дело без помидоров не длиннее %d мин — напоминание, приходит в своё время",
 			r.MeetingLeadMin, r.MeetingMaxMin, r.MeetingSilenceMin, MomentMaxMin),
-		TopicEventQuestion: fmt.Sprintf("«Начал собираться?» в начале дела, где нужно подтвердить старт; без ответа повторяет каждые %d мин, всего до %d раз",
+		TopicEventQuestion: fmt.Sprintf("«Начал собираться?» в начале дела, где нужно подтвердить старт; без ответа повторит один раз, после «ещё нет» спрашивает каждые %d мин, всего до %d раз",
 			r.EventRepeatMin, r.EventMaxAsks),
 		TopicWorkoutSurvey: "после тренировки по браслету — форма с подходами",
 		TopicPhoneApp: fmt.Sprintf("когда приложение на телефоне %d мин не выходит на связь, когда снова выходит и когда ему не хватает разрешения",

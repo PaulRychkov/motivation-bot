@@ -182,10 +182,28 @@ func (b Body) Words() string {
 	return strings.Join(parts, ", ")
 }
 
+type ScorePart struct {
+	Key    string   `json:"key"`
+	Title  string   `json:"title"`
+	Points float64  `json:"points"`
+	Max    float64  `json:"max"`
+	Fact   *float64 `json:"fact"`
+	Target float64  `json:"target"`
+	Unit   string   `json:"unit"`
+}
+
+type Rating struct {
+	Score      *float64    `json:"score"`
+	ScoreWord  string      `json:"score_word,omitempty"`
+	ScoreParts []ScorePart `json:"score_parts,omitempty"`
+	ScoreNote  string      `json:"score_note,omitempty"`
+}
+
 type DayFood struct {
 	Date  string             `json:"date"`
 	Meals int                `json:"meals"`
 	Total map[string]float64 `json:"total"`
+	Rating
 }
 
 type Nutrition struct {
@@ -193,6 +211,7 @@ type Nutrition struct {
 		Values map[string]float64 `json:"values"`
 	} `json:"targets"`
 	Days []DayFood `json:"days"`
+	Rating
 }
 
 type Dish struct {

@@ -36,7 +36,7 @@ func TestTheScoreTakesWhatIsKnown(t *testing.T) {
 		"everything has arrived": {
 			change: func(*DayReportInput) {},
 			score:  9.6, basis: 10, gaps: []string{},
-			says:  []string{"6 ч 40 мин полезного времени из 6 ч, оценка 9,6 из 10\n"},
+			says:  []string{"Итог дня, чт 10.12, оценка 9,6 из 10\n"},
 			never: []string{"неполным", "Не засчитано", "Оценк"},
 		},
 		"no phone": {
@@ -162,9 +162,20 @@ func TestAWorkoutSkippedForWorkStaysInTheScore(t *testing.T) {
 	in.Wake, in.From = DayWake{At: rv(15, 6, 10), Source: WakeByActivity}, rv(15, 6, 10)
 	in.Health = nil
 	in.Laptop.Timeline = append(in.Laptop.Timeline, LaptopSpan{Start: rv(15, 7, 0), End: rv(15, 8, 30), Kind: "useful", Activity: "Работа"})
+	worn := rv(15, 21, 0)
+	in.BandKnownUntil = &worn
 	r := BuildDayReport(in)
 	sport := partOf(r, "sport")
 	if sport == nil || sport.Points != 0 || sport.Max != 1 || slices.Contains(gapKeys(r), "sport") {
 		t.Errorf("sport %+v, gaps %v, events %+v", sport, gapKeys(r), r.Events)
+	}
+
+	in.BandKnownUntil = nil
+	r = BuildDayReport(in)
+	if partOf(r, "sport") != nil || !slices.Contains(gapKeys(r), "sport") {
+		t.Errorf("without the band the rest of the day is unknown: %+v, events %+v", partOf(r, "sport"), r.Events)
+	}
+	if text := RenderDayReport(r); strings.Contains(text, "Тренировка пропущена") {
+		t.Errorf("text:\n%s", text)
 	}
 }

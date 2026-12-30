@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 
 	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
+	"github.com/PaulRychkov/motivation-bot/internal/core/tasksclient"
 	"github.com/PaulRychkov/motivation-bot/internal/texts"
 )
 
@@ -26,37 +29,97 @@ func dayReportDataKey(chatID int64, date string) string {
 	return fmt.Sprintf("day_report_data:%d:%s", chatID, date)
 }
 
+func dayReportLateKey(chatID int64, date string) string {
+	return fmt.Sprintf("day_report_late:%d:%s", chatID, date)
+}
+
+type reportMark struct {
+	key    string
+	stamp  func(context.Context, models.ChatProfile, *time.Location, string, time.Time) (string, error)
+	adopts bool
+}
+
 func (a *App) refreshDayReports(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time) {
 	today, err := time.ParseInLocation("2006-01-02", a.dayAt(ctx, p.ChatID, loc, now, now).Date, loc)
 	if err != nil {
 		return
 	}
-	for back := 1; back <= reportRefreshDays; back++ {
+	for back := 0; back <= reportRefreshDays; back++ {
 		date := today.AddDate(0, 0, -back).Format("2006-01-02")
-		sent, ok := a.sentDayReport(ctx, p, date)
-		if !ok {
-			continue
+		marks := []reportMark{{key: dayReportLateKey(p.ChatID, date), stamp: a.lateDataStamp, adopts: true}}
+		if back > 0 {
+			marks = append(marks, reportMark{key: dayReportDataKey(p.ChatID, date), stamp: a.dayDataStamp})
 		}
-		stamp, err := a.dayDataStamp(ctx, p, loc, date, now)
+		a.refreshDayReport(ctx, p, loc, date, now, marks)
+	}
+}
+
+func (a *App) refreshDayReport(ctx context.Context, p models.ChatProfile, loc *time.Location, date string, now time.Time, marks []reportMark) {
+	sent, ok := a.sentDayReport(ctx, p, date)
+	if !ok {
+		return
+	}
+	fresh, changed := map[string]string{}, false
+	for _, m := range marks {
+		stamp, err := m.stamp(ctx, p, loc, date, now)
 		if err != nil {
 			a.Log.Warn("что нового в данных дня", zap.String("date", date), zap.Error(err))
 			continue
 		}
-		key := dayReportDataKey(p.ChatID, date)
-		if a.noteText(ctx, key) == stamp {
+		kept := a.noteText(ctx, m.key)
+		if kept == stamp {
 			continue
 		}
-		if !a.rewriteDayReport(ctx, p, loc, date, now, sent, dayReportAfterNewData) {
-			continue
-		}
-		value, err := json.Marshal(stamp)
+		fresh[m.key] = stamp
+		changed = changed || kept != "" || !m.adopts
+	}
+	if changed && !a.rewriteDayReport(ctx, p, loc, date, now, sent, dayReportAfterNewData) {
+		return
+	}
+	for key, stamp := range fresh {
+		a.keepStamp(ctx, key, stamp)
+	}
+}
+
+func (a *App) keepStamp(ctx context.Context, key, stamp string) {
+	value, err := json.Marshal(stamp)
+	if err != nil {
+		return
+	}
+	if err := a.UpsertNote(ctx, key, value, nil); err != nil {
+		a.Log.Warn("отметка данных отчёта", zap.String("key", key), zap.Error(err))
+	}
+}
+
+func (a *App) lateDataStamp(ctx context.Context, p models.ChatProfile, loc *time.Location, date string, now time.Time) (string, error) {
+	span, err := a.daySpan(ctx, p.ChatID, loc, date, now)
+	if err != nil {
+		return "", err
+	}
+	var health int64
+	if err := a.DB.WithContext(ctx).Model(&models.DeviceEvent{}).
+		Where("chat_id = ? AND kind IN ? AND occurred_at >= ? AND occurred_at < ?",
+			p.ChatID, []string{logic.PhoneSleep, logic.PhoneWorkout}, span.From.Add(-reportStampMargin).UTC(), span.To.Add(reportStampMargin).UTC()).
+		Count(&health).Error; err != nil {
+		return "", fmt.Errorf("сон и тренировки дня: %w", err)
+	}
+	band := ""
+	if known := a.bandKnownUntil(ctx, p.ChatID); known != nil && known.Before(span.To) {
+		band = known.UTC().Format(time.RFC3339)
+	}
+	records := fnv.New64a()
+	for _, kind := range []string{tasksclient.RecordWorkout, tasksclient.RecordMeal} {
+		list, err := a.Tasks.Records(ctx, kind, date, date)
 		if err != nil {
-			continue
+			return "", fmt.Errorf("записи дня: %w", err)
 		}
-		if err := a.UpsertNote(ctx, key, value, nil); err != nil {
-			a.Log.Warn("отметка данных отчёта", zap.String("date", date), zap.Error(err))
+		slices.SortFunc(list, func(x, y tasksclient.Record) int { return strings.Compare(x.ID, y.ID) })
+		for _, r := range list {
+			_, _ = records.Write([]byte(r.ID))
+			_, _ = records.Write(r.Data)
 		}
 	}
+	return fmt.Sprintf("health=%d;band=%s;records=%x", health, band, records.Sum64()), nil
 }
 
 func (a *App) noteText(ctx context.Context, key string) string {

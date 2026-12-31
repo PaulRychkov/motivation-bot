@@ -17,6 +17,24 @@ func toldByPhone(sent, sleep, workout, written string) PhoneAppHeartbeat {
 	}}
 }
 
+func TestPiecesOfOneNightAreOneNight(t *testing.T) {
+	piece := func(id, from, to string) models.DeviceEvent {
+		at, _ := time.Parse(time.RFC3339, from)
+		return models.DeviceEvent{Kind: PhoneSleep, OccurredAt: at, Detail: []byte(`{"end":"` + to + `","record_id":"` + id + `","stages":[{"start":"` + from + `","end":"` + to + `","stage":"light"}]}`)}
+	}
+	got := HealthSessions([]models.DeviceEvent{
+		piece("a", "2026-12-30T20:50:00Z", "2026-12-30T21:43:00Z"),
+		piece("b", "2026-12-30T22:37:00Z", "2026-12-31T04:07:00Z"),
+		piece("nap", "2026-12-31T09:00:00Z", "2026-12-31T09:40:00Z"),
+	})
+	if len(got) != 2 {
+		t.Fatalf("%d sleeps", len(got))
+	}
+	if line := sleepLine(got[0], time.UTC); line.From != "20:50" || line.To != "04:07" || line.Minutes != 53+330 || line.AwakeMinutes != 54 {
+		t.Errorf("the night is %+v", line)
+	}
+}
+
 func TestTheLastNightIsReadFromThePhoneSignal(t *testing.T) {
 	loc := time.FixedZone("UTC+5", 5*3600)
 	for _, c := range []struct{ sent, sleep, from, to string }{

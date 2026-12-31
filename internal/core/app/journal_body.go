@@ -57,13 +57,7 @@ func recordEntry(r tasksclient.Record) (models.JournalEntry, bool) {
 	if json.Unmarshal(r.Data, &m) != nil || m.Title == "" {
 		return models.JournalEntry{}, false
 	}
-	title := m.Title
-	for _, k := range forms.MealKinds {
-		if k.Key == m.Kind {
-			title = k.Title + ": " + title
-		}
-	}
-	return models.JournalEntry{Kind: logic.JournalMeal, At: *r.At, Title: title, Detail: foodWords(m.Total), Source: firstOf(m.Source, sourceRecords)}, true
+	return models.JournalEntry{Kind: logic.JournalMeal, At: *r.At, Title: forms.MealTitle(m.Kind, m.Title), Detail: foodWords(m.Total), Source: firstOf(m.Source, sourceRecords)}, true
 }
 
 func foodWords(total map[string]float64) string {

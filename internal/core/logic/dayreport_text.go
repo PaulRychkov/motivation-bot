@@ -2,6 +2,7 @@ package logic
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -43,6 +44,13 @@ func DurationText(minutes int) string {
 
 func decimalText(v float64) string {
 	return strings.Replace(strconv.FormatFloat(v, 'f', 1, 64), ".", ",", 1)
+}
+
+func timesText(v float64) string {
+	if whole := math.Round(v*10) / 10; whole == math.Trunc(whole) {
+		return strconv.Itoa(int(whole)) + " " + texts.Plural(int(whole), "раз", "раза", "раз")
+	}
+	return decimalText(v) + " раза"
 }
 
 func reportDateText(date string) string {

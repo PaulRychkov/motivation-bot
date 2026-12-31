@@ -158,7 +158,7 @@ func (f reviewFacts) distractions() (finding, bool) {
 	}
 	text := distractionText(f.r)
 	if p > 0 && d*2 >= p*3 {
-		text += ", в " + decimalText(float64(d)/float64(p)) + " раза больше полезного времени"
+		text += ", в " + timesText(float64(d)/float64(p)) + " больше полезного времени"
 	}
 	if from, to := longestRun(f.classes, distractionBridge, ClassDistraction); to-from >= heavyDistraction {
 		text += ". Самый длинный заход " + f.clock(from) + "–" + f.clock(to)

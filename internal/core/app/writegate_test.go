@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strconv"
 	"testing"
@@ -54,6 +55,23 @@ func TestNothingIsWrittenBeforeHeWakesUp(t *testing.T) {
 	unlockedAt(t, f.a, f.at(424))
 	if morningPlan(t, f, 426) == nil {
 		t.Fatal("the morning plan did not come after he woke")
+	}
+}
+
+func TestANightInTwoPiecesIsNotOverWhileTheLastOneLasts(t *testing.T) {
+	f := newGymFixture(t)
+	unlockedAt(t, f.a, f.at(90))
+	handedOver := f.at(237).Add(27 * time.Second).UnixMilli()
+	for id, piece := range map[string][2]int{"first": {110, 163}, "second": {217, 237}} {
+		detail := fmt.Sprintf(`{"end":%q,"record_id":%q,"modified_ms":%d}`, f.at(piece[1]).UTC().Format(time.RFC3339), id, handedOver)
+		ev := models.DeviceEvent{ChatID: testChatID, DeviceID: "PKX110", Kind: logic.PhoneSleep, OccurredAt: f.at(piece[0]).UTC(), Detail: []byte(detail)}
+		if err := f.a.DB.Create(&ev).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.tick(400)
+	if n := len(f.questions(t)); n != 0 {
+		t.Fatalf("asked %d times while he sleeps", n)
 	}
 }
 

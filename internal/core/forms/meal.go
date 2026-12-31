@@ -264,13 +264,17 @@ func (i Item) cells(name string) []string {
 	return out
 }
 
-func (m *Meal) heading() string {
-	title := m.Title
+func MealTitle(kind, title string) string {
 	for _, k := range MealKinds {
-		if k.Key == m.Kind && !strings.HasPrefix(strings.ToLower(title), strings.ToLower(k.Title)) {
-			title = k.Title + ": " + title
+		if k.Key == kind && !strings.HasPrefix(strings.ToLower(title), strings.ToLower(k.Title)) {
+			return k.Title + ": " + title
 		}
 	}
+	return title
+}
+
+func (m *Meal) heading() string {
+	title := MealTitle(m.Kind, m.Title)
 	marks := slices.DeleteFunc(strings.Fields(m.Clock), func(mark string) bool { return strings.Contains(title, mark) })
 	return strings.Join(append(marks, title), " ")
 }

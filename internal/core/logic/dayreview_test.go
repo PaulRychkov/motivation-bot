@@ -237,7 +237,7 @@ func TestDistractionsLeadWhenTheyTookTheDay(t *testing.T) {
 	known := rv(16, 9, 0)
 	in.BandLastSeen, in.BandKnownUntil = &synced, &known
 	r := BuildDayReport(in)
-	if r.Review.Headline != "Отвлечения: YouTube 4 ч, в 4,0 раза больше полезного времени. Самый длинный заход 13:00–17:00" {
+	if r.Review.Headline != "Отвлечения: YouTube 4 ч, в 4 раза больше полезного времени. Самый длинный заход 13:00–17:00" {
 		t.Errorf("headline %q", r.Review.Headline)
 	}
 	if r.Review.Tomorrow != "YouTube — только после двух часов полезной работы" {

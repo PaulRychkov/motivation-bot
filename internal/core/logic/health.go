@@ -18,6 +18,7 @@ const (
 
 	nightSleepEndsBefore   = 15 * time.Hour
 	nightSleepStartsBefore = 12 * time.Hour
+	awakeAtNight           = 90 * time.Minute
 	HealthLookback         = 24 * time.Hour
 	HealthReplaceWindow    = 3 * 24 * time.Hour
 )
@@ -284,8 +285,12 @@ func oneSleepPerSpan(sessions []HealthSession) []HealthSession {
 	for _, s := range sessions {
 		switch {
 		case s.Kind != PhoneSleep:
-		case sleep >= 0 && !s.Start.After(out[sleep].End):
+		case sleep >= 0 && s.Start.Sub(out[sleep].End) <= awakeAtNight:
+			woke := out[sleep].End
 			out[sleep] = joinSleep(out[sleep], s)
+			if s.Start.After(woke) {
+				out[sleep].Stages = append(out[sleep].Stages, HealthStage{Start: woke, End: s.Start, Stage: "awake"})
+			}
 			continue
 		default:
 			sleep = len(out)

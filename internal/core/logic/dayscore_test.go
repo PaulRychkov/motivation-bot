@@ -37,14 +37,14 @@ func TestTheScoreTakesWhatIsKnown(t *testing.T) {
 			change: func(*DayReportInput) {},
 			score:  9.6, basis: 10, gaps: []string{},
 			says:  []string{"Итог дня, чт 10.12, оценка 9,6 из 10\n"},
-			never: []string{"неполным", "Не засчитано", "Оценк"},
+			never: []string{"неполным", "не вошло", "Оценк"},
 		},
 		"no phone": {
 			change: func(in *DayReportInput) { in.Phone = nil },
 			score:  9.7, basis: 9, gaps: []string{"balance_phone"},
 			says: []string{
 				"оценка 9,7 из 10 по неполным данным",
-				"Оценка по тому, что известно: учтено 9 из 10 баллов и пересчитано на 10. Не засчитано ни в плюс, ни в минус: отвлечения на телефоне. Данные есть за ",
+				"В оценку не вошло: отвлечения на телефоне. Данные есть за ",
 				"Не видно: телефон весь день",
 			},
 			never: []string{"Отвлечени", "разблокиров"},
@@ -54,7 +54,7 @@ func TestTheScoreTakesWhatIsKnown(t *testing.T) {
 			score:  9.7, basis: 9, gaps: []string{"balance_laptop"},
 			says: []string{
 				"6 ч полезного времени из 6 ч, оценка 9,7 из 10 по неполным данным",
-				"Не засчитано ни в плюс, ни в минус: отвлечения на ноутбуке.",
+				"В оценку не вошло: отвлечения на ноутбуке.",
 				"ноутбук — сервер помидоров не ответил",
 			},
 			never: []string{"ноутбук не виден, оценки нет"},
@@ -64,7 +64,7 @@ func TestTheScoreTakesWhatIsKnown(t *testing.T) {
 				in.Tasks, in.Health, in.BandLastSeen = in.Tasks[3:], nil, &stale
 			},
 			score: 9.5, basis: 9, gaps: []string{"sport"},
-			says:  []string{"Не засчитано ни в плюс, ни в минус: спорт.", "сон за ночь"},
+			says:  []string{"(не учтено: спорт)", "сон за ночь"},
 			never: []string{"Тренировка"},
 		},
 		"the band is alive and brought no workout": {
@@ -73,7 +73,7 @@ func TestTheScoreTakesWhatIsKnown(t *testing.T) {
 				in.Tasks, in.BandLastSeen, in.BandKnownUntil = in.Tasks[3:], &seen, &known
 			},
 			score: 8.6, basis: 10, gaps: []string{},
-			never: []string{"Не засчитано"},
+			never: []string{"не вошло"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

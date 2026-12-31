@@ -43,7 +43,7 @@ func (a *App) toldWorkouts(ctx context.Context, date string) []logic.ToldWorkout
 	return out
 }
 
-func (a *App) bandKnownUntil(ctx context.Context, chatID int64) *time.Time {
+func (a *App) bandKnownUntil(ctx context.Context, chatID int64, loc *time.Location) *time.Time {
 	var events []models.DeviceEvent
 	if err := a.DB.WithContext(ctx).
 		Where("chat_id = ? AND kind IN ?", chatID, []string{logic.PhoneSleep, logic.PhoneWorkout}).
@@ -52,7 +52,11 @@ func (a *App) bandKnownUntil(ctx context.Context, chatID int64) *time.Time {
 		return nil
 	}
 	var latest time.Time
-	for _, s := range logic.HealthSessions(events) {
+	sessions := logic.HealthSessions(events)
+	if st := a.phoneHeartbeat(ctx, chatID); st != nil {
+		latest = st.Heartbeat.BandHandedOver(sessions, loc)
+	}
+	for _, s := range sessions {
 		if s.End.After(latest) {
 			latest = s.End
 		}

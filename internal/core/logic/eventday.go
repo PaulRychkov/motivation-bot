@@ -23,6 +23,23 @@ type EventDay struct {
 
 	Incomplete bool
 	Wake       DayWake
+	BandUntil  *time.Time
+	AsOf       time.Time
+}
+
+const (
+	bandBehind    = time.Hour
+	sportUnproven = "; была ли тренировка в другое время — неизвестно: с браслета они известны только по %s, поэтому «не было» не говори"
+)
+
+func (d EventDay) unproven(chain []PlanEvent, loc *time.Location) string {
+	if d.BandUntil == nil || len(d.Workouts) > 0 || d.AsOf.Sub(*d.BandUntil) < bandBehind {
+		return ""
+	}
+	if !slices.ContainsFunc(chain, SportEvent) {
+		return ""
+	}
+	return fmt.Sprintf(sportUnproven, clockText(*d.BandUntil, d.AsOf, loc))
 }
 
 const (
@@ -78,7 +95,7 @@ func (d EventDay) overslept(night *HealthSession, loc *time.Location) []string {
 		for _, e := range chain {
 			names = append(names, fmt.Sprintf("%s %s–%s", e.Title, minuteText(e.StartMin), minuteText(e.EndMin())))
 		}
-		out = append(out, fmt.Sprintf(sleptOver, strings.Join(names, ", "), fmt.Sprintf(words, woke.In(loc).Format("15:04")), DurationText(last.EndMin()-first.StartMin)))
+		out = append(out, fmt.Sprintf(sleptOver, strings.Join(names, ", "), fmt.Sprintf(words, woke.In(loc).Format("15:04")), DurationText(last.EndMin()-first.StartMin))+d.unproven(chain, loc))
 	}
 	return out
 }

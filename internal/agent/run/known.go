@@ -2,12 +2,14 @@ package run
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"time"
 
 	"go.uber.org/zap"
 
 	"github.com/PaulRychkov/motivation-bot/internal/agent/tools"
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
 type knowledge struct {
@@ -16,11 +18,31 @@ type knowledge struct {
 	told  time.Time
 	day   string
 	hours hours
+
+	bandUntil, phoneUntil *time.Time
+}
+
+const dataBehind = time.Hour
+
+var (
+	aboutBand  = regexp.MustCompile(`(?i)браслет|mi fitness`)
+	aboutPhone = regexp.MustCompile(`(?i)focus|телефон`)
+)
+
+func (k knowledge) awaited(answer string) string {
+	behind := func(until *time.Time) bool { return until != nil && k.told.Sub(*until) > dataBehind }
+	switch {
+	case aboutBand.MatchString(answer) && behind(k.bandUntil):
+		return models.AwaitsBand
+	case aboutPhone.MatchString(answer) && behind(k.phoneUntil):
+		return models.AwaitsPhone
+	}
+	return ""
 }
 
 func (s *Service) knownNow(ctx context.Context, a *attempt, told time.Time) knowledge {
 	data := s.dayData(ctx, a.chatID)
-	out := knowledge{told: told, day: livedOn(data.day, told), hours: s.hoursIn(a.profile.Timezone, data.day)}
+	out := knowledge{bandUntil: data.day.BandUntil, phoneUntil: data.day.PhoneUntil, told: told, day: livedOn(data.day, told), hours: s.hoursIn(a.profile.Timezone, data.day)}
 	out.at = out.hours.now()
 	out.text = strings.Join([]string{
 		dateContext(out.at, livedOn(data.day, out.at)) + toldContext(told, out.at, out.day),

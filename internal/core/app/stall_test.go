@@ -6,7 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
+	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
 
 func TestLastOfflineEndByPlan(t *testing.T) {
@@ -72,4 +75,21 @@ func TestStallNudgeSparesUnplannedWorkAndOfflineEvents(t *testing.T) {
 	if n := len(laptopRestNudges(t, a)); n != 1 {
 		t.Fatalf("пять часов без помидоров и без дел — простой, получено %d", n)
 	}
+
+	after := func(minutes, want int) {
+		t.Helper()
+		later := now.Add(time.Duration(minutes) * time.Minute)
+		a.maybeStallNudge(ctx, p, loc, later, byID, occs, localDate, logic.LocalMinutes(later, loc), a.eventDay(ctx, p, loc, later, localDate, byID, occs))
+		if n := len(laptopRestNudges(t, a)); n != want {
+			t.Fatalf("через %d мин напоминаний %d, а не %d", minutes, n, want)
+		}
+	}
+	after(50, 1)
+	after(62, 2)
+	text := "Работа стоит"
+	if err := a.DB.Create(&models.DialogMessage{ID: uuid.New(), ChatProfileID: p.ID, Role: models.RoleAssistant, Origin: models.OriginBackground, Content: &text, InterventionID: &laptopRestNudges(t, a)[1].ID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	after(150, 2)
+	after(185, 3)
 }

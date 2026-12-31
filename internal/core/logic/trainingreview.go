@@ -186,7 +186,7 @@ func (d DayTraining) words() string {
 	case d.Title == "":
 		return "Тренировка не по дням программы: " + setsList(d.Extra)
 	}
-	line := "По программе «" + shorten(d.Title, maxLabelRunes) + "»"
+	line := "По программе «" + ShortText(d.Title, maxLabelRunes) + "»"
 	var absent, short []GroupSets
 	for _, g := range d.Missing {
 		if g.Absent {
@@ -276,7 +276,7 @@ func (w TrainingWeek) words(todayUnrecordedSaid bool) string {
 			line += ". Упражнения не записаны ни у одной"
 		}
 	case idle != "" && w.Unrecorded > 0:
-		line += fmt.Sprintf(". Упражнения записаны у %d из %d, в записях нет: %s", w.Trained-w.Unrecorded, w.Trained, idle)
+		line += fmt.Sprintf(". Упражнения записаны у %d из %d, там нет: %s; ещё %d не описаны", w.Trained-w.Unrecorded, w.Trained, idle, w.Unrecorded)
 	case idle != "":
 		line += ". Без нагрузки: " + idle
 	case w.Unrecorded > 0:

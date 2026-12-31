@@ -39,6 +39,7 @@ func (a *App) schedulerTick(ctx context.Context) {
 			continue
 		}
 		a.requestSelfReview(ctx, p, now)
+		a.resumeAwaited(ctx, p, loc, now)
 		a.requestDueOrders(ctx, p, now)
 		localMin := logic.LocalMinutes(now, loc)
 		localDate := logic.LocalDate(now, loc)

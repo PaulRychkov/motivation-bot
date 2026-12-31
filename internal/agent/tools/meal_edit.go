@@ -271,7 +271,7 @@ func (s Scope) changedRows(lines []models.MealLine, in mealEdit) ([]foodRow, err
 			if err := row.change(l, c); err != nil {
 				return nil, err
 			}
-			row.told.Partial = !onlyMeasure(c.Amount) && row.told.Weight() > 0
+			row.told.Partial = !onlyMeasure(row.changed(c)) && row.told.Weight() > 0
 			row.told.Phrase = s.phraseWith(row.told)
 		case in.Direction != "":
 			row.review(l, "")
@@ -298,14 +298,17 @@ func (s Scope) saidWith(lines []models.MealLine) string {
 }
 
 func (s Scope) weighedChange(l models.MealLine, c rowChange) rowChange {
-	told, found := s.measured(l.Name, c.Amount)
-	if !found || c.Grams > 0 {
-		return c
-	}
-	if tables, err := portion.DefaultTables(); err == nil && tables.OnlyMeasure(c.Amount) {
+	line := portion.Line{Name: l.Name, Amount: c.Amount}
+	if told, found := s.measured(line); found && c.Grams == 0 && onlyMeasure(line) {
 		c.Grams = told.Weight()
 	}
 	return c
+}
+
+func (r *foodRow) changed(c rowChange) portion.Line {
+	line := r.line()
+	line.Amount = c.Amount
+	return line
 }
 
 func (r *foodRow) review(l models.MealLine, want appraise.Direction) {
@@ -342,7 +345,7 @@ func (r *foodRow) change(l models.MealLine, c rowChange) error {
 		return err
 	}
 	was := r.item.Appraisal
-	only := onlyMeasure(c.Amount)
+	only := onlyMeasure(r.changed(c))
 	partial := !only && (c.Grams > 0 || r.recipe != nil)
 	samePortion := !other && c.Grams == 0 && c.Amount == "" && r.recipe == nil && want == ""
 	if samePortion {

@@ -101,15 +101,15 @@ func (s Scope) toldAbout() string {
 	return strings.Join(said, "\n")
 }
 
-func (s Scope) measured(name, amount string) (appraise.Told, bool) {
+func (s Scope) measured(line portion.Line) (appraise.Told, bool) {
 	tables, err := portion.DefaultTables()
 	if err != nil {
 		s.logger().Warn("таблицы порций", zap.Error(err))
 		return appraise.Told{}, false
 	}
-	said, poured, found := tables.Measured(portion.Line{Name: name, Amount: amount})
+	said, poured, found := tables.Measured(line)
 	switch {
-	case !found || !tables.Quotes(amount, s.hisWords()):
+	case !found || !tables.Quotes(line.Amount, s.hisWords()):
 		return appraise.Told{}, false
 	case said.Grams > 0:
 		return appraise.Told{Grams: said.Grams}, true
@@ -129,14 +129,14 @@ func (s Scope) newRow(a foodArgs) (foodRow, error) {
 		item: models.MealItem{Name: name, English: a.English, Brand: strings.TrimSpace(a.Brand), Amount: strings.TrimSpace(a.Amount), Cafe: a.Cafe},
 		told: a.stated(), derived: a.Grams > 0 && !s.heard(a.Grams), search: a.Search,
 	}
-	if told, found := s.measured(name, row.item.Amount); found && a.Grams == 0 {
+	if told, found := s.measured(row.line()); found && a.Grams == 0 {
 		row.told.Grams, row.told.ML, row.told.Poured = told.Grams, told.ML, told.Poured
 	}
 	row.item.Brand = s.markHeSaid(row.item.Brand, name)
 	row.item.Name = s.asHeCalls(row.item.Name, row.item.Brand)
 	row.exact = s.named(a)
 	row.told.Named = nutrientsOf(row.exact)
-	only := onlyMeasure(row.item.Amount)
+	only := onlyMeasure(row.line())
 	row.told.Partial = !only && row.told.Weight() > 0
 	row.told.Phrase = s.phraseWith(row.told)
 	var err error
@@ -149,9 +149,13 @@ func (s Scope) newRow(a foodArgs) (foodRow, error) {
 	return row, nil
 }
 
-func onlyMeasure(amount string) bool {
+func (r *foodRow) line() portion.Line {
+	return portion.Line{Name: r.item.Name, English: r.item.English, Amount: r.item.Amount}
+}
+
+func onlyMeasure(line portion.Line) bool {
 	tables, err := portion.DefaultTables()
-	return err != nil || tables.OnlyMeasure(amount)
+	return err != nil || tables.OnlyMeasure(line)
 }
 
 func (s Scope) phraseWith(told appraise.Told) string {
@@ -300,7 +304,7 @@ func (r *foodRow) sameTelling(known models.KnownDish, photos string) bool {
 func (r *foodRow) borrow() {
 	known := r.known
 	if known == nil || known.Appraisal == nil || r.was != nil || r.part != nil || r.recipe != nil || r.item.Brand != "" || r.item.Label.Source != "" ||
-		!sameNotes(r.item.Flags, known.Flags) || outsidePhysics(*known.Appraisal) || !onlyMeasure(r.item.Amount) {
+		!sameNotes(r.item.Flags, known.Flags) || outsidePhysics(*known.Appraisal) || !onlyMeasure(r.line()) {
 		return
 	}
 	r.recipe, r.borrowed = compositionOf(*known.Appraisal), known.Date

@@ -164,6 +164,18 @@ func TestThePlanHeSleptThroughIsNotAhead(t *testing.T) {
 	if strings.Contains(got, "Обед") {
 		t.Errorf("lunch is still ahead:\n%s", got)
 	}
+	known := evAt(13, 2)
+	const later = "была ли тренировка в другое время — неизвестно: с браслета они известны только по 13:02"
+	behind := quiet
+	behind.AsOf, behind.BandUntil = evAt(23, 2), &known
+	if got := facts(behind, night(evAt(7, 40))); !strings.Contains(got, later) {
+		t.Errorf("a missed plan is told as a day without a workout:\n%s", got)
+	}
+	upToDate := behind
+	upToDate.AsOf = evAt(13, 30)
+	if got := facts(upToDate, night(evAt(7, 40))); strings.Contains(got, later) {
+		t.Errorf("the band has told everything:\n%s", got)
+	}
 	firstSign := quiet
 	firstSign.Wake = DayWake{At: evAt(7, 50), Source: WakeByActivity}
 	got = facts(firstSign, nil)

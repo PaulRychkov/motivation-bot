@@ -24,6 +24,18 @@ func TestAFamiliarDrinkAddedByAnEditCountsTheSameAsBefore(t *testing.T) {
 	}
 }
 
+func TestALitreFigureWithoutAUnitKeepsTheUsualComposition(t *testing.T) {
+	k, n := usualCup(false), &nutritionist{}
+	desk := mealDesk(t, k, n, func(s *Scope) { s.Asked, s.Said = "капучино 0.3", "капучино 0.3" })
+	if _, err := do(t, desk, "log_meal", `{"items":[{"name":"капучино","amount":"0.3"}]}`); err != nil {
+		t.Fatal(err)
+	}
+	cup := k.last().Items[0].Appraisal
+	if cup.Kcal != 40 || cup.Grams < 295 || cup.Grams > 310 {
+		t.Errorf("appraised %d times, %+v", len(n.sheets), cup)
+	}
+}
+
 func TestAWeightHeNamedOnceIsNotTodaysButTheCompositionIs(t *testing.T) {
 	k, n := usualCup(true), &nutritionist{}
 	if _, err := do(t, mealDesk(t, k, n, nil), "log_meal", `{"items":[{"name":"капучино"}]}`); err != nil {

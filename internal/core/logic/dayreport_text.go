@@ -5,7 +5,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/PaulRychkov/motivation-bot/internal/texts"
 )
@@ -15,9 +14,9 @@ const (
 	maxLabelRunes     = 32
 	maxTaskRunes      = 48
 	gapsInTitle       = 2
-	wholeDay          = 100
+	wellCovered       = 95
 	otherWork         = "остальное"
-	byPomodoro        = " по помидорам"
+	pomodoroMinutes   = 25
 	maxWorkNames      = 4
 	worthNamingAway   = 60
 	worthNaming       = 5
@@ -44,15 +43,6 @@ func DurationText(minutes int) string {
 
 func decimalText(v float64) string {
 	return strings.Replace(strconv.FormatFloat(v, 'f', 1, 64), ".", ",", 1)
-}
-
-func shorten(s string, limit int) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if utf8.RuneCountInString(s) <= limit {
-		return s
-	}
-	r := []rune(s)
-	return strings.TrimSpace(string(r[:limit-1])) + "…"
 }
 
 func reportDateText(date string) string {
@@ -126,13 +116,15 @@ func reportTitle(r DayReport) string {
 func uncountedText(r DayReport) string {
 	gaps := gapTitles(r.ScoreGaps)
 	switch {
-	case r.Preliminary || len(gaps) > gapsInTitle:
+	case !r.gapsInTitle():
 		return " по неполным данным"
 	case len(gaps) > 0:
 		return " (не учтено: " + strings.Join(gaps, ", ") + ")"
 	}
 	return ""
 }
+
+func (r DayReport) gapsInTitle() bool { return !r.Preliminary && len(r.ScoreGaps) <= gapsInTitle }
 
 func gapTitles(gaps []ScoreGap) []string {
 	titles := make([]string, 0, len(gaps))
@@ -160,11 +152,10 @@ func scoreNote(r DayReport) string {
 		return ""
 	}
 	var notes []string
-	if len(r.ScoreGaps) > 0 {
-		notes = append(notes, "Оценка по тому, что известно: учтено "+pointsText(r.ScoreBasis)+" из "+strconv.Itoa(scoreScale)+
-			" баллов и пересчитано на "+strconv.Itoa(scoreScale)+". Не засчитано ни в плюс, ни в минус: "+strings.Join(gapTitles(r.ScoreGaps), ", ")+".")
+	if gaps := gapTitles(r.ScoreGaps); len(gaps) > 0 && !r.gapsInTitle() {
+		notes = append(notes, "В оценку не вошло: "+strings.Join(gaps, ", ")+".")
 	}
-	if r.CoveragePercent < wholeDay {
+	if r.CoveragePercent < wellCovered {
 		notes = append(notes, "Данные есть за "+strconv.Itoa(r.CoveragePercent)+"% дня.")
 	}
 	return strings.Join(notes, " ")
@@ -259,7 +250,7 @@ func workText(r DayReport) string {
 	rest := r.ProductiveMinutes
 	for _, a := range r.Activities {
 		if a.Class == ClassProductive && a.Minutes >= worthNaming && len(parts) < maxWorkNames {
-			parts = append(parts, shorten(a.Name, maxLabelRunes)+" "+DurationText(a.Minutes))
+			parts = append(parts, ShortText(a.Name, maxLabelRunes)+" "+DurationText(a.Minutes))
 			rest -= a.Minutes
 		}
 	}
@@ -283,7 +274,7 @@ func effortsText(efforts []EffortLine, untouchedTold bool) string {
 		case e.Goal > 0:
 			part := fmt.Sprintf("%s %d из %d мин", e.Title, e.Done, e.Goal)
 			if e.ByPomodoro {
-				part += byPomodoro
+				part += " (" + pomodorosText(e.Done) + ")"
 			}
 			parts = append(parts, part)
 		default:
@@ -294,6 +285,13 @@ func effortsText(efforts []EffortLine, untouchedTold bool) string {
 		return ""
 	}
 	return "Задачи: " + strings.Join(parts, ", ")
+}
+
+func pomodorosText(minutes int) string {
+	if minutes%pomodoroMinutes == 0 {
+		return texts.Count(minutes/pomodoroMinutes, "помидор", "помидора", "помидоров")
+	}
+	return decimalText(float64(minutes)/pomodoroMinutes) + " помидора"
 }
 
 func workoutsText(ws []WorkoutLine) string {
@@ -330,7 +328,7 @@ func studyText(s *StudyLine) string {
 	}
 	parts := make([]string, 0, len(s.Lessons)+2)
 	for _, lesson := range s.Lessons {
-		parts = append(parts, "урок «"+shorten(lesson, maxLabelRunes)+"»")
+		parts = append(parts, "урок «"+ShortText(lesson, maxLabelRunes)+"»")
 	}
 	if s.Answers > 0 {
 		parts = append(parts, texts.Count(s.Answers, "ответ", "ответа", "ответов"))

@@ -56,6 +56,7 @@ func (a *App) daySnapshot(ctx context.Context, p models.ChatProfile, loc *time.L
 	if err != nil {
 		a.Log.Warn("сон и тренировки недоступны для снимка дня", zap.Error(err))
 	}
+	day.AsOf, day.BandUntil = now, a.bandKnownUntil(ctx, p.ChatID, loc)
 	snap.Facts = append(logic.DayFacts(day, health, localDate, loc), logic.ToldFacts(a.toldWorkouts(ctx, localDate))...)
 	snap.Facts = append(snap.Facts, a.nextStartAsks(ctx, p, loc, now.UTC(), localDate, day, occs)...)
 	nights, err := a.healthSessions(ctx, p.ChatID, day.Day.Add(-logic.NightsForUsual-logic.HealthLookback), now.UTC())
@@ -66,7 +67,7 @@ func (a *App) daySnapshot(ctx context.Context, p models.ChatProfile, loc *time.L
 		Date: localDate, Now: now, Location: loc,
 		Phone: a.phoneAppState(ctx, p.ChatID), PhoneSilent: a.phoneAppSilent(), Health: health, Nights: nights,
 		BandLastSeen:   a.lastDeviceEvent(ctx, p.ChatID, []string{logic.PhoneSleep, logic.PhoneWorkout}),
-		BandKnownUntil: a.bandKnownUntil(ctx, p.ChatID),
+		BandKnownUntil: day.BandUntil,
 	}
 	if !covered.IsZero() {
 		status.PhoneUntil = &covered
@@ -79,7 +80,7 @@ func (a *App) daySnapshot(ctx context.Context, p models.ChatProfile, loc *time.L
 			status.LaptopUntil = report.Until
 		}
 	}
-	snap.DataStatus = logic.DataStatus(status)
+	snap.DataStatus, snap.BandUntil, snap.PhoneUntil = logic.DataStatus(status), status.BandKnownUntil, status.PhoneUntil
 	return snap, nil
 }
 

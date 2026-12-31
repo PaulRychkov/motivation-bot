@@ -14,8 +14,18 @@ func TestOnlyAMeasureWithAUnitIsTakenFromTheWords(t *testing.T) {
 		}
 	}
 	for amount, want := range map[string]bool{"": true, "150 г": true, "примерно 0,5 л": true, "300 г сырой": false, "вся пачка, 140 г": false, "половина": false} {
-		if tables.OnlyMeasure(amount) != want {
+		if tables.OnlyMeasure(Line{Name: "рис", Amount: amount}) != want {
 			t.Errorf("%q: only a measure %v", amount, !want)
+		}
+	}
+	for name, want := range map[string]bool{"капучино": true, "латте": true, "творог": false} {
+		line := Line{Name: name, Amount: "0.3"}
+		said, _, found := tables.Measured(line)
+		if found != want || want && !near(said.ML, 300, 0.5) {
+			t.Errorf("0.3 of %q: %v %+v", name, found, said)
+		}
+		if tables.OnlyMeasure(line) != want {
+			t.Errorf("0.3 of %q is only a measure: %v", name, !want)
 		}
 	}
 	if !tables.Quotes("30 г", "протеин 30г и банан") || tables.Quotes("200 г", "омлет") || tables.Quotes("тарелка", "тарелка супа") {

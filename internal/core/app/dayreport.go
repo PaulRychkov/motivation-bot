@@ -165,7 +165,7 @@ func (a *App) dayReportInput(ctx context.Context, p models.ChatProfile, loc *tim
 		a.Log.Warn("отчёт о дне: сон и тренировки недоступны", zap.Error(err))
 	}
 	in.Told = a.toldWorkouts(ctx, date)
-	in.BandKnownUntil = a.bandKnownUntil(ctx, p.ChatID)
+	in.BandKnownUntil = a.bandKnownUntil(ctx, p.ChatID, loc)
 	signs := a.awake(ctx, p.ChatID, midnight)
 	if raw, err := a.PomoReport.LaptopReport(ctx, date, loc.String()); err == nil {
 		if rep, perr := logic.ParseLaptopReport(raw, loc); perr == nil {

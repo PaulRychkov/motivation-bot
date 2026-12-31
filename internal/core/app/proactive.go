@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 
 	"github.com/PaulRychkov/motivation-bot/internal/core/logic"
@@ -90,7 +91,9 @@ func (a *App) proactiveTick(ctx context.Context) {
 const (
 	workNudgeSubject  = "Не писал о работе"
 	stallNudgeSubject = "Не писал о простое"
-	laptopRestSubject = "Не писал об отдыхе за ноутбуком"
+
+	unsentNudgePauseMin = 60
+	laptopRestSubject   = "Не писал об отдыхе за ноутбуком"
 
 	reasonMuted      = "ты просил не напоминать"
 	reasonRestWindow = "время без напоминаний"
@@ -369,7 +372,7 @@ func (a *App) maybeWorkNudge(ctx context.Context, p models.ChatProfile, loc *tim
 	if iv == nil {
 		return
 	}
-	a.setNudgeAt(ctx, workNudgeKey(p.ChatID), localDate, now)
+	a.rememberNudge(ctx, workNudgeKey(p.ChatID), localDate, iv.ID, now)
 	claimFrom := now.Add(-time.Hour)
 	if !last.IsZero() && last.After(claimFrom) {
 		claimFrom = last
@@ -419,7 +422,7 @@ func (a *App) maybeStallNudge(ctx context.Context, p models.ChatProfile, loc *ti
 		a.holdBack(ctx, p, loc, kindStallNudge, stallNudgeSubject, "ни ноутбук, ни телефон не присылают данные")
 		return
 	}
-	if !a.nudgeCooldownPassed(ctx, p.ChatID, localDate, now, a.Cfg.StallCooldownMin, 150) {
+	if !a.nudgeCooldownPassed(ctx, p.ChatID, localDate, now, a.Cfg.StallCooldownMin, 120) {
 		a.holdBack(ctx, p, loc, kindStallNudge, stallNudgeSubject, reasonTooSoon)
 		return
 	}
@@ -446,7 +449,7 @@ func (a *App) maybeStallNudge(ctx context.Context, p models.ChatProfile, loc *ti
 	if iv == nil {
 		return
 	}
-	a.setNudgeAt(ctx, stallNudgeKey(p.ChatID), localDate, now)
+	a.rememberNudge(ctx, stallNudgeKey(p.ChatID), localDate, iv.ID, now)
 	a.recordClaim(ctx, iv, "stall_nudge", now.Add(-time.Duration(stallMin)*time.Minute), now, day)
 	a.Log.Info("нудж по простою", zap.Int("дел", pending), zap.Int("минут_без_помидоров", stallMin))
 }
@@ -495,33 +498,40 @@ func (a *App) nudgeCooldownPassed(ctx context.Context, chatID int64, localDate s
 	if cooldown <= 0 {
 		cooldown = defMin
 	}
-	last := a.lastNudgeAt(ctx, chatID, localDate)
-	return last.IsZero() || now.Sub(last) >= time.Duration(cooldown)*time.Minute
-}
-
-func (a *App) lastNudgeAt(ctx context.Context, chatID int64, localDate string) time.Time {
-	var latest time.Time
 	for _, key := range []string{workNudgeKey(chatID), stallNudgeKey(chatID), laptopRestNudgeKey(chatID)} {
-		if at := a.nudgeAt(ctx, key, localDate); at.After(latest) {
-			latest = at
+		last := a.lastNudge(ctx, key, localDate)
+		pause := cooldown
+		if !last.At.IsZero() && !a.reachedDialog(ctx, last.Intervention) {
+			pause = min(cooldown, unsentNudgePauseMin)
+		}
+		if !last.At.IsZero() && now.Sub(last.At) < time.Duration(pause)*time.Minute {
+			return false
 		}
 	}
-	return latest
+	return true
 }
 
-func (a *App) nudgeAt(ctx context.Context, key, localDate string) time.Time {
+type nudge struct {
+	Date         string    `json:"date"`
+	At           time.Time `json:"at"`
+	Intervention uuid.UUID `json:"intervention"`
+}
+
+func (a *App) lastNudge(ctx context.Context, key, localDate string) nudge {
 	var note models.AgentNote
 	if err := a.DB.WithContext(ctx).Where("key = ?", key).First(&note).Error; err != nil {
-		return time.Time{}
+		return nudge{}
 	}
-	var v struct {
-		Date string    `json:"date"`
-		At   time.Time `json:"at"`
+	var last nudge
+	if json.Unmarshal(note.Value, &last) != nil || last.Date != localDate {
+		return nudge{}
 	}
-	if json.Unmarshal(note.Value, &v) != nil || v.Date != localDate {
-		return time.Time{}
-	}
-	return v.At
+	return last
+}
+
+func (a *App) reachedDialog(ctx context.Context, intervention uuid.UUID) bool {
+	shown, err := a.shownInDialog(ctx, intervention)
+	return err != nil || shown != nil
 }
 
 func (a *App) maybeLaptopRestNudge(ctx context.Context, p models.ChatProfile, loc *time.Location, now time.Time, byID map[string]map[string]any, occs []map[string]any, localDate string, localMin int, day logic.EventDay) {
@@ -555,7 +565,7 @@ func (a *App) maybeLaptopRestNudge(ctx context.Context, p models.ChatProfile, lo
 		return
 	}
 	key := laptopRestNudgeKey(p.ChatID)
-	if last := a.nudgeAt(ctx, key, localDate); !last.IsZero() && now.Sub(last) < time.Duration(positiveOr(a.Cfg.LaptopRestCooldownMin, 30))*time.Minute {
+	if last := a.lastNudge(ctx, key, localDate).At; !last.IsZero() && now.Sub(last) < time.Duration(positiveOr(a.Cfg.LaptopRestCooldownMin, 30))*time.Minute {
 		a.holdBack(ctx, p, loc, kindLaptopRest, laptopRestSubject, reasonTooSoon)
 		return
 	}
@@ -581,7 +591,7 @@ func (a *App) maybeLaptopRestNudge(ctx context.Context, p models.ChatProfile, lo
 	if iv == nil {
 		return
 	}
-	a.setNudgeAt(ctx, key, localDate, now)
+	a.rememberNudge(ctx, key, localDate, iv.ID, now)
 	a.recordClaim(ctx, iv, "laptop_rest", now.Add(-time.Duration(restMin)*time.Minute), now, day)
 	a.Log.Info("нудж по отдыху на ноутбуке", zap.Int("минут_отдыха", restMin), zap.String("активность", st.Activity))
 }
@@ -653,8 +663,8 @@ func positiveOr(v, def int) int {
 	return def
 }
 
-func (a *App) setNudgeAt(ctx context.Context, key, localDate string, now time.Time) {
-	b, err := json.Marshal(map[string]any{"date": localDate, "at": now})
+func (a *App) rememberNudge(ctx context.Context, key, localDate string, intervention uuid.UUID, now time.Time) {
+	b, err := json.Marshal(nudge{Date: localDate, At: now, Intervention: intervention})
 	if err != nil {
 		return
 	}

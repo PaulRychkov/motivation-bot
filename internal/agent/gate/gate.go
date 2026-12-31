@@ -29,6 +29,7 @@ const (
 	hiddenCalls = "(ещё вызовов раньше: %d)\n"
 
 	noticedTitle = "\n## Замечено программой\n"
+	lateNoted    = "Это второй, поздний ответ: первый Павел уже получил, тогда не хватило данных. В asks пиши только то, на что их тогда не хватило."
 	cardAlone    = "(словами ответа нет: Павел видит карточку записи)"
 )
 
@@ -42,6 +43,7 @@ type Keeper struct {
 	Before  []models.ToolCall
 	Replied []string
 	Carded  bool
+	Late    bool
 }
 
 type Ruling struct {
@@ -142,6 +144,9 @@ func (k *Keeper) matter(calls []models.ToolCall, draft string) string {
 
 func (k *Keeper) noticed(draft, evidence string) []string {
 	var out []string
+	if k.Late {
+		out = append(out, lateNoted)
+	}
 	if said := echoOf(draft, k.Replied); said != "" {
 		out = append(out, fmt.Sprintf(echoNoted, clip(said, quoteShown)))
 	}

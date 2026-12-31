@@ -104,7 +104,7 @@ func (a *App) lateDataStamp(ctx context.Context, p models.ChatProfile, loc *time
 		return "", fmt.Errorf("сон и тренировки дня: %w", err)
 	}
 	band := ""
-	if known := a.bandKnownUntil(ctx, p.ChatID); known != nil && known.Before(span.To) {
+	if known := a.bandKnownUntil(ctx, p.ChatID, loc); known != nil && known.Before(span.To) {
 		band = known.UTC().Format(time.RFC3339)
 	}
 	records := fnv.New64a()
@@ -156,7 +156,7 @@ func (a *App) dayDataStamp(ctx context.Context, p models.ChatProfile, loc *time.
 		return "", fmt.Errorf("события телефона дня: %w", err)
 	}
 	parts = append(parts, fmt.Sprintf("events=%d", count))
-	if known := a.bandKnownUntil(ctx, p.ChatID); known != nil && known.Before(span.To) {
+	if known := a.bandKnownUntil(ctx, p.ChatID, loc); known != nil && known.Before(span.To) {
 		parts = append(parts, "band="+known.UTC().Format(time.RFC3339))
 	} else if known != nil {
 		parts = append(parts, "band=day")

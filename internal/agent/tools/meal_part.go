@@ -30,7 +30,7 @@ func splitting(l models.MealLine, at int, c rowChange, added []foodArgs) error {
 }
 
 func (s Scope) partWeight(l models.MealLine, c rowChange) float64 {
-	if told, found := s.measured(l.Name, c.Amount); found {
+	if told, found := s.measured(portion.Line{Name: l.Name, Amount: c.Amount}); found {
 		return told.Weight()
 	}
 	if c.Grams > 0 && s.heard(c.Grams) {

@@ -120,6 +120,7 @@ func (b *bus) takeFailures() error {
 type stand struct {
 	bus    *bus
 	db     *gorm.DB
+	app    *app.App
 	core   *httptest.Server
 	agent  *run.Service
 	client *coreclient.Client
@@ -158,7 +159,7 @@ func newStand(job Job, dir string, log *zap.Logger) (*stand, error) {
 	s := &stand{bus: &bus{}, db: db, stop: stop}
 
 	a := app.New(db, s.bus, cfg, log)
-	s.core = httptest.NewServer(handler.New(a, log, ""))
+	s.app, s.core = a, httptest.NewServer(handler.New(a, log, ""))
 	cfg.CoreURL = s.core.URL
 
 	llm := openrouter.New("stand", job.GatewayURL+"/v1")

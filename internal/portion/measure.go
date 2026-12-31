@@ -10,20 +10,28 @@ const nameTrim = " ,;:—–-("
 
 var (
 	measurePattern  = regexp.MustCompile(`(` + decimalText + `)\s*(?:кг|килограм\p{L}*|кило|г|гр|грамм\p{L}*|мл|миллилитр\p{L}*|л|литр\p{L}*|g|kg|ml|l)($|[^\p{L}])`)
+	fractionOnly    = regexp.MustCompile(`^\s*\d*[.,]\d+\s*$`)
 	lackingPattern  = regexp.MustCompile(`(?i)\s+без\s+\p{L}+(?:\s+и\s+(?:без\s+)?\p{L}+)?`)
 	additionPattern = regexp.MustCompile(`(?i)\s+(?:с|со|без|на|в|под)\s+`)
 )
 
 func (t *Tables) Measured(line Line) (said Amount, poured float64, found bool) {
-	if !measurePattern.MatchString(t.plain(line.Amount)) {
+	said, poured = t.AmountOf(line)
+	if !measurePattern.MatchString(t.plain(line.Amount)) && !t.litresOnly(line, said) {
 		return Amount{}, 0, false
 	}
-	said, poured = t.AmountOf(line)
 	return said, poured, said.Stated()
 }
 
-func (t *Tables) OnlyMeasure(amount string) bool {
-	return len(contentWords(measurePattern.ReplaceAllString(t.plain(amount), "$2"))) == 0
+func (t *Tables) litresOnly(line Line, said Amount) bool {
+	return said.Grams == 0 && said.ML > 0 && fractionOnly.MatchString(t.plain(line.Amount))
+}
+
+func (t *Tables) OnlyMeasure(line Line) bool {
+	if said, _ := t.AmountOf(line); t.litresOnly(line, said) {
+		return true
+	}
+	return len(contentWords(measurePattern.ReplaceAllString(t.plain(line.Amount), "$2"))) == 0
 }
 
 func (t *Tables) Quotes(amount, words string) bool {

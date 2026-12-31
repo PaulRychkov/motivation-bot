@@ -20,8 +20,9 @@ const (
 )
 
 type CaseTurn struct {
-	Say    string   `json:"say"`
-	Photos []string `json:"photos,omitempty"`
+	Say    string            `json:"say"`
+	Photos []string          `json:"photos,omitempty"`
+	Arrive []json.RawMessage `json:"arrive,omitempty"`
 }
 
 type Case struct {

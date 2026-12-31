@@ -36,6 +36,7 @@ const (
 
 	waitsForPavel = "жду ответа Павла"
 	againTitle    = "Повторная попытка"
+	lateTitle     = "Дошли данные, которых не хватило для ответа"
 	mergedResult  = "Пришло новое сообщение, отвечаю на всё вместе"
 	restartResult = "Сервис перезапускается, отвечу сразу после запуска"
 
@@ -61,6 +62,8 @@ type attempt struct {
 	created  bool
 	run      *trace.Run
 }
+
+func (a *attempt) late() bool { return a.order.Awaits != "" }
 
 type reply struct {
 	text    string
@@ -209,6 +212,9 @@ func orderTitle(o models.Order) string {
 
 func (s *Service) try(ctx context.Context, a *attempt) {
 	a.run = s.tracer().Start(models.AgentRun{ChatID: a.chatID, Thread: models.ThreadDialog, Kind: "dialog", Title: orderTitle(a.order)})
+	if a.late() {
+		a.run.Log(lateTitle, awaitedData[a.order.Awaits], "")
+	}
 	if a.order.Attempts > 0 {
 		a.run.Log(againTitle, fmt.Sprintf("попытка %d", a.order.Attempts+1), a.order.LastReason)
 	}
@@ -265,6 +271,14 @@ func (s *Service) conclude(ctx context.Context, a *attempt, done reply, err erro
 			order.NextAt = after(wait)
 		}
 		order.Attempts++
+		if a.late() {
+			order.NextAt = after(retryAfter[min(order.Attempts, len(retryAfter))-1])
+			if order.Attempts > len(retryAfter) {
+				order.Status, order.NextAt, order.Awaits = models.OrderAnswered, nil, ""
+			}
+			a.run.Finish(models.RunFailed, heldResult(order, location(a.profile.Timezone)))
+			break
+		}
 		a.run.Finish(models.RunFailed, heldResult(order, location(a.profile.Timezone)))
 		s.tellOutage(ctx, a)
 	}

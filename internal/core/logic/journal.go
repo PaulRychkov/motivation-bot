@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/PaulRychkov/motivation-bot/internal/core/models"
 )
@@ -282,7 +283,13 @@ func ShortText(s string, limit int) string {
 	if len(r) <= limit {
 		return string(r)
 	}
-	return strings.TrimSpace(string(r[:limit-1])) + "…"
+	kept := string(r[:limit-1])
+	if r[limit-1] != ' ' {
+		if at := strings.LastIndex(kept, " "); utf8.RuneCountInString(kept[:max(at, 0)])*3 >= limit*2 {
+			kept = kept[:at]
+		}
+	}
+	return strings.TrimRight(kept, " ,.;:—–-") + "…"
 }
 
 func MinutesWords(m int) string {

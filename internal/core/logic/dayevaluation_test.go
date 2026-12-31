@@ -15,7 +15,7 @@ const (
 
 	gapStaleBand   = "О тренировке за сегодня ничего не известно: данные браслета есть только по 11.12 06:00. Открой Mi Fitness, данные подтянутся, или напиши, что делал"
 	scoredDiet     = "Рацион: вчера 72 из 100 (хорошо), за 7 дней 68 (средне)"
-	dietMainLosses = "Главные потери за неделю, в среднем в день: клетчатка 14 из 30 г, соль 8,1 г при норме 5. Добавь овощей, бобовых или цельного зерна"
+	dietMainLosses = "Балл рациона снижают (за неделю, в среднем в день): клетчатка 14 из 30 г, соль 8,1 г при норме 5. Добавь овощей, бобовых или цельного зерна"
 	eatenToday     = "Еда: 2150 из 2030 ккал, белок 144 из 152 г — в норме"
 )
 
@@ -166,12 +166,12 @@ func TestTheReportEvaluatesFoodAndTraining(t *testing.T) {
 		"no score says why": {
 			in:      unscored(),
 			want:    []string{eatenToday, "Рацион: за вчера без оценки (записано меньше половины нормы калорий"},
-			without: []string{"Главн", "из 100"},
+			without: []string{"снижа", "из 100"},
 		},
 		"no food": {
 			in:      hungry(),
 			want:    []string{"Еда за 7 дней не записана — оценивать нечего"},
-			without: []string{"Рацион", "Главн", "Еда сегодня"},
+			without: []string{"Рацион", "снижа", "Еда сегодня"},
 		},
 		"the plan is done": {
 			in:      planDoneDay(),
@@ -187,7 +187,7 @@ func TestTheReportEvaluatesFoodAndTraining(t *testing.T) {
 		},
 		"no sets recorded": {
 			in:      trainedDay(),
-			want:    []string{"Состав тренировки не записан, с планом сверить нечего", "Упражнения записаны у 1 из 3, в записях нет: спина, бицепс, ноги, плечи"},
+			want:    []string{"Состав тренировки не записан, с планом сверить нечего", "Упражнения записаны у 1 из 3, там нет: спина, бицепс, ноги, плечи; ещё 2 не описаны"},
 			without: []string{"не было:", "меньше плана", "По программе"},
 		},
 		"the band has not come": {
@@ -229,7 +229,7 @@ func TestAGroupMissedTodayIsNamedOnce(t *testing.T) {
 	delete(in.Training.Days, "2026-12-07")
 	review := BuildDayReport(in).Training
 	said := strings.Join(review.lines(), "\n")
-	if strings.Count(said, "трицепс")+strings.Count(said, "Трицепс") != 2 || !strings.Contains(said, "в записях нет: спина, бицепс, ноги, плечи") {
+	if strings.Count(said, "трицепс")+strings.Count(said, "Трицепс") != 2 || !strings.Contains(said, "там нет: спина, бицепс, ноги, плечи") {
 		t.Errorf("трицепс назван в строке дня и в названии дня программы, в строке недели его быть не должно:\n%s", said)
 	}
 }

@@ -124,6 +124,7 @@ type HealthSession struct {
 	Modified int64         `json:"-"`
 	Seen     time.Time     `json:"-"`
 	Cut      bool          `json:"-"`
+	Told     bool          `json:"-"`
 	AwakeAt  time.Time     `json:"-"`
 }
 
@@ -192,6 +193,7 @@ type healthDetail struct {
 	ModifiedMs int64  `json:"modified_ms"`
 	Exercise   string `json:"exercise"`
 	FirstSeen  string `json:"first_seen"`
+	Told       bool   `json:"told"`
 	Stages     []struct {
 		Start string `json:"start"`
 		End   string `json:"end"`
@@ -237,6 +239,7 @@ func HealthSessions(events []models.DeviceEvent) []HealthSession {
 			Exercise: strings.TrimSpace(d.Exercise),
 			Measured: d.Measured,
 			Modified: d.ModifiedMs,
+			Told:     d.Told,
 			Seen:     FirstSeen(ev),
 		}
 		for _, st := range d.Stages {
@@ -312,7 +315,7 @@ func joinSleep(a, b HealthSession) HealthSession {
 	if other.Seen.Before(main.Seen) {
 		main.Seen = other.Seen
 	}
-	main.Modified = max(a.Modified, b.Modified)
+	main.Modified, main.Told = max(a.Modified, b.Modified), a.Told || b.Told
 	return main
 }
 
@@ -374,11 +377,14 @@ func Supersedes(next, prev models.DeviceEvent) bool {
 	if json.Unmarshal(prev.Detail, &b) != nil {
 		return true
 	}
-	if a.ModifiedMs != b.ModifiedMs {
-		return a.ModifiedMs > b.ModifiedMs
-	}
 	until, _ := time.Parse(time.RFC3339Nano, a.End)
 	was, _ := time.Parse(time.RFC3339Nano, b.End)
+	switch {
+	case b.Told && !a.Told:
+		return !until.Before(was.Add(-spokenSlack))
+	case a.ModifiedMs != b.ModifiedMs:
+		return a.ModifiedMs > b.ModifiedMs
+	}
 	return !until.Before(was)
 }
 
@@ -494,6 +500,9 @@ func sleepLine(s HealthSession, loc *time.Location) *SleepLine {
 	}
 	if !s.AwakeAt.IsZero() {
 		line.AwakeAt = s.AwakeAt.In(loc).Format("15:04")
+	}
+	if s.Told {
+		return line
 	}
 	for _, st := range s.Stages {
 		m := int(st.End.Sub(st.Start) / time.Minute)

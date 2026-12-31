@@ -287,7 +287,7 @@ func (f reviewFacts) untouchedTasks() (finding, bool) {
 	})
 	var stuck, fresh []string
 	for _, t := range tasks {
-		name := "«" + shorten(t.line.Title, maxTaskRunes) + "»"
+		name := "«" + ShortText(t.line.Title, maxTaskRunes) + "»"
 		if t.days > 1 {
 			stuck = append(stuck, name+" ("+strconv.Itoa(t.days)+"-й день подряд)")
 		} else {
@@ -536,7 +536,7 @@ func distractionText(r DayReport) string {
 	var names []string
 	for _, it := range r.TopDistractions {
 		if it.Minutes >= worthNaming && len(names) < reviewNamesPerPoint {
-			names = append(names, shorten(it.Name, maxLabelRunes)+" "+DurationText(it.Minutes))
+			names = append(names, ShortText(it.Name, maxLabelRunes)+" "+DurationText(it.Minutes))
 		}
 	}
 	switch {

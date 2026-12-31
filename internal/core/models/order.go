@@ -17,6 +17,11 @@ const (
 )
 
 const (
+	AwaitsBand  = "band"
+	AwaitsPhone = "phone"
+)
+
+const (
 	NeedChange = "change"
 	NeedText   = "text"
 )
@@ -60,6 +65,7 @@ type Order struct {
 	MessageID     int64                           `json:"message_id,omitempty"`
 	Attempts      int                             `json:"attempts"`
 	LastReason    string                          `json:"last_reason,omitempty"`
+	Awaits        string                          `json:"awaits,omitempty"`
 	NextAt        *time.Time                      `json:"next_at,omitempty"`
 	CreatedAt     time.Time                       `json:"created_at"`
 	UpdatedAt     time.Time                       `json:"updated_at"`

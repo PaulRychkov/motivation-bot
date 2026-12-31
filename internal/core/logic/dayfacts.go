@@ -61,7 +61,7 @@ func DayFacts(d EventDay, health []HealthSession, date string, loc *time.Locatio
 	}
 	for _, e := range d.Events {
 		if !e.RequiresPomodoro && declined[e.TaskID] && !realized[e.TaskID] {
-			out = append(out, e.Title+" — не начато или не состоялось")
+			out = append(out, e.Title+" — не начато или не состоялось"+d.unproven([]PlanEvent{e}, loc))
 		}
 	}
 	return out

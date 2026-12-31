@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -68,6 +69,9 @@ func (a *App) storePhoneAppHeartbeat(ctx context.Context, env cloudevents.Envelo
 	if err := a.UpsertNote(ctx, phoneAppKey(hb.ChatID), value, nil); err != nil {
 		return models.IngestResult{}, fmt.Errorf("%w: сохранение сигнала приложения: %v", models.ErrUnavailable, err)
 	}
+	if err := a.finishNight(ctx, hb, st.ReceivedAt); err != nil {
+		a.Log.Warn("конец ночи по сигналу телефона не записан", zap.Int64("chat_id", hb.ChatID), zap.Error(err))
+	}
 	missing := hb.MissingRequired()
 	ids := make([]string, 0, len(missing))
 	for _, c := range missing {
@@ -82,6 +86,37 @@ func (a *App) storePhoneAppHeartbeat(ctx context.Context, env cloudevents.Envelo
 		zap.String("trigger", hb.Trigger), zap.Bool("enabled", hb.Enabled), zap.Strings("missing", ids),
 		zap.Int("pending", hb.Pending), zap.String("last_error", hb.LastError), zap.String("last_exit", hb.LastExit()))
 	return models.IngestResult{Status: models.IngestStored, Received: 1, Stored: 1}, nil
+}
+
+func (a *App) finishNight(ctx context.Context, hb logic.PhoneAppHeartbeat, now time.Time) error {
+	p, err := a.ProfileByChatID(ctx, hb.ChatID)
+	if err != nil {
+		return err
+	}
+	loc, err := time.LoadLocation(p.Timezone)
+	if err != nil {
+		return fmt.Errorf("таймзона профиля %q: %w", p.Timezone, err)
+	}
+	night, said := hb.LastNight(loc)
+	if !said {
+		return nil
+	}
+	var stored []models.DeviceEvent
+	if err := a.DB.WithContext(ctx).
+		Where("chat_id = ? AND kind = ? AND occurred_at > ? AND occurred_at < ?", hb.ChatID, logic.PhoneSleep, night.From.Add(-logic.HealthLookback), night.To).
+		Order("occurred_at DESC").Find(&stored).Error; err != nil {
+		return fmt.Errorf("записанная ночь: %w", err)
+	}
+	if slices.ContainsFunc(logic.HealthSessions(stored), func(s logic.HealthSession) bool { return !s.End.Before(night.To) }) {
+		return nil
+	}
+	for _, ev := range stored {
+		if longer, grown := logic.Prolonged(ev, night, hb.BandWrittenAt(), now); grown {
+			a.Log.Info("ночь продлена по сигналу телефона", zap.Int64("chat_id", hb.ChatID), zap.Time("до", night.To))
+			return a.DB.WithContext(ctx).Save(&longer).Error
+		}
+	}
+	return nil
 }
 
 func (a *App) PhoneAppStatus(ctx context.Context, chatID int64) *logic.PhoneAppState {

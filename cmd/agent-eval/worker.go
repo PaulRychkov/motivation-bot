@@ -229,11 +229,20 @@ func (s *session) turn(in CaseTurn) (out TurnResult, err error) {
 	}
 	s.seen.turn()
 	sent := time.Now()
+	if len(in.Arrive) > 0 {
+		out.Say = arrivedTitle
+		if err := s.arrive(ctx, in.Arrive); err != nil {
+			return out, err
+		}
+	}
 	update := contracts.TgUpdate{
 		UpdateID: sent.UnixNano(), ChatID: s.job.ChatID, Text: in.Say, Attachments: attachments,
 		Channel: contracts.ChannelApp, Date: sent.UTC(),
 	}
-	handleErr := s.deliver(ctx, kafkax.TopicTgUpdates, update)
+	var handleErr error
+	if in.Say != "" || len(attachments) > 0 {
+		handleErr = s.deliver(ctx, kafkax.TopicTgUpdates, update)
+	}
 	out.Attempts = 1
 	for handleErr == nil && out.Attempts <= s.job.Retries {
 		id, again, err := s.unfinished()
@@ -277,6 +286,23 @@ func (s *session) deliver(ctx context.Context, topic string, payload any) error 
 		return err
 	}
 	return s.stand.settle(ctx)
+}
+
+const arrivedTitle = "(с телефона дошли новые данные)"
+
+func (s *session) arrive(ctx context.Context, events []json.RawMessage) error {
+	now := time.Now().UTC()
+	raw, err := json.Marshal(map[string]any{
+		"specversion": "1.0", "id": uuid.NewString(), "source": "phone", "type": "phone.activity.events", "time": now, "datacontenttype": "application/json",
+		"data": map[string]any{"device_id": "PKX110", "chat_id": s.job.ChatID, "timezone": zoneName, "from": now.Add(-time.Hour), "to": now, "events": events},
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := s.stand.app.IngestPhoneUsage(ctx, raw); err != nil {
+		return err
+	}
+	return s.stand.db.Exec("UPDATE dialog_orders SET status = ?, next_at = ?, attempts = 0 WHERE awaits <> '' AND "+ofThisChat, models.OrderOpen, now, s.job.ChatID).Error
 }
 
 const ofThisChat = "chat_profile_id IN (SELECT id FROM chat_profiles WHERE chat_id = ?)"

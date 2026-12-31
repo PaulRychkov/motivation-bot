@@ -96,6 +96,7 @@ func (a *App) SaveOrder(ctx context.Context, chatID int64, in models.Order) (mod
 		if found {
 			in.CreatedAt = previous.CreatedAt
 		}
+		in.Awaits = a.stillAwaited(ctx, p, in)
 		if in.Status == models.OrderOpen {
 			in.ClosedAt = nil
 			if err := dropIdleOrders(tx, p.ID, in.ID, now); err != nil {

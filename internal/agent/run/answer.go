@@ -35,6 +35,7 @@ const (
 	draftsArgued    = 2
 
 	stillUnanswered = "[ответа на эти слова ещё не было]\n"
+	dataCame        = "[На эти слова ты уже ответил, но не хватило данных: %s. Они дошли только что. Напиши одно короткое сообщение: о каком вопросе речь и то, чего тогда не хватило. Сказанное раньше не повторяй, о том, чего нет и сейчас, не пиши. Если на вопрос эти данные ничего нового не дают, ответь одной строкой «НЕ ПИСАТЬ: причина».]\n"
 	questionDraft   = "(вопрос кнопками) "
 	doneWord        = "готово"
 
@@ -43,12 +44,18 @@ const (
 	nothingReady = "Верного ответа на это у меня пока нет: ни один вариант не прошёл проверку по твоим данным."
 )
 
+var awaitedData = map[string]string{
+	models.AwaitsBand:  "сна и тренировок с браслета",
+	models.AwaitsPhone: "экрана и приложений телефона",
+}
+
 var showing = map[string]bool{tools.ChoiceTool: true, "show_dishes": true, "show_workout_form": true}
 
 type turn struct {
 	service *Service
 	attempt *attempt
 	keeper  *gate.Keeper
+	known   knowledge
 	model   string
 	reply   reply
 	shown   bool
@@ -67,10 +74,10 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 	if a.order.Attempts%2 == 1 && s.Cfg.LLMFallbackModel != "" {
 		engine.Model = s.Cfg.LLMFallbackModel
 	}
-	t := &turn{service: s, attempt: a, model: engine.Model}
+	t := &turn{service: s, attempt: a, model: engine.Model, known: known}
 	t.keeper = &gate.Keeper{
 		Ask: t.ask, Model: s.Cfg.LLMCheckModel, Prompt: s.Prompts.Get("judge"),
-		Order: a.order, Dialog: transcript.ForCheck(history, loc), State: known.text, Before: calledBefore(recent), Replied: repliedIn(history),
+		Order: a.order, Dialog: transcript.ForCheck(history, loc), State: known.text, Before: calledBefore(recent), Replied: repliedIn(history), Late: a.late(),
 	}
 	src := consulted{s.dialogTools(t.scope(history, known), known.hours, engine.Model != s.Cfg.LLMHelperModel, a), &gate.Consent{
 		Ask: t.ask, Model: s.Cfg.LLMCheckModel, Prompt: s.Prompts.Get("consent"), Dialog: t.keeper.Dialog, Said: saidIn(a.order),
@@ -82,6 +89,10 @@ func (s *Service) fulfil(ctx context.Context, a *attempt) (reply, error) {
 	})
 	var unfulfilled *react.Unfulfilled
 	if errors.As(err, &unfulfilled) && ctx.Err() == nil {
+		if a.late() {
+			a.order.Awaits = ""
+			return reply{}, nil
+		}
 		return t.cutShort(), nil
 	}
 	return t.reply, err
@@ -138,7 +149,9 @@ func (s *Service) conversation(ctx context.Context, a *attempt, history []models
 		s.Log.Warn("заметки недоступны", zap.Error(err))
 	}
 	talk := transcript.Conversation(history, recent, a.order, known.at.Location())
-	if last := talk[len(talk)-1].Role; last != models.RoleUser && last != "tool" {
+	if a.late() {
+		talk = append(talk, openrouter.Message{Role: models.RoleUser, Content: fmt.Sprintf(dataCame, awaitedData[a.order.Awaits]) + saidIn(a.order)})
+	} else if last := talk[len(talk)-1].Role; last != models.RoleUser && last != "tool" {
 		talk = append(talk, openrouter.Message{Role: models.RoleUser, Content: stillUnanswered + saidIn(a.order)})
 	}
 	asked := lastSaid(talk)
@@ -268,6 +281,9 @@ func (t *turn) rule(ctx context.Context, draft string) (react.Ruling, error) {
 	if saysDone(text) {
 		text = ""
 	}
+	if _, refused := refusal(text); refused && t.attempt.late() {
+		return react.Ruling{Pass: true}, nil
+	}
 	if text == "" && t.shown {
 		return react.Ruling{Pass: true}, nil
 	}
@@ -279,13 +295,14 @@ func (t *turn) rule(ctx context.Context, draft string) (react.Ruling, error) {
 		return react.Ruling{Pass: true}, nil
 	}
 	if ruling.Passed() {
+		t.attempt.order.Awaits = t.known.awaited(ruling.Text)
 		t.reply.text, t.reply.permit = ruling.Text, ruling.Permit
 		return react.Ruling{Pass: true, Text: ruling.Text}, nil
 	}
 	if t.best == nil || better(ruling, *t.best) {
 		t.best = &ruling
 	}
-	if t.held++; t.settled(ruling) {
+	if t.held++; t.settled(ruling) && !t.attempt.late() {
 		t.reply = t.cutShort()
 		return react.Ruling{Pass: true, Text: t.reply.text}, nil
 	}

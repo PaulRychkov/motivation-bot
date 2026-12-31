@@ -144,6 +144,9 @@ type DaySnapshot struct {
 	Facts      []string `json:"facts,omitempty"`
 	DataStatus []string `json:"data_status,omitempty"`
 	MutedUntil string   `json:"muted_until,omitempty"`
+
+	BandUntil  *time.Time `json:"band_known_until,omitempty"`
+	PhoneUntil *time.Time `json:"phone_known_until,omitempty"`
 }
 
 type EventStartRequest struct {

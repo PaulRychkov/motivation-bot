@@ -29,3 +29,22 @@ func TestASessionLeftOpenEndsWhenItsTimeIsUp(t *testing.T) {
 }
 
 func ptr(t time.Time) *time.Time { return &t }
+
+func TestWorkEndsWhereThePomodoroWasPaused(t *testing.T) {
+	now := time.Date(2027, 1, 2, 19, 37, 0, 0, time.UTC)
+	began, paused, ended := now.Add(-2*time.Hour), now.Add(-102*time.Minute), now.Add(-95*time.Minute)
+	for name, tc := range map[string]struct {
+		s     Session
+		until time.Time
+		ok    bool
+	}{
+		"running":  {Session{Kind: "focus", StartedAt: began}, now, true},
+		"paused":   {Session{Kind: "focus", StartedAt: began, PausedAt: &paused}, paused, true},
+		"finished": {Session{Kind: "focus", StartedAt: began, EndedAt: &ended}, ended, true},
+		"a break":  {Session{Kind: "break", StartedAt: began, EndedAt: &ended}, time.Time{}, false},
+	} {
+		if got, ok := tc.s.WorkedUntil(now); ok != tc.ok || !got.Equal(tc.until) {
+			t.Errorf("%s: %v, %v", name, got, ok)
+		}
+	}
+}

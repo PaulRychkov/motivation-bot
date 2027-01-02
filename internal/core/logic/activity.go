@@ -5,6 +5,8 @@ import (
 	"time"
 )
 
+const snapshotFresh = 15 * time.Minute
+
 type DayApp struct {
 	Package           string
 	Label             string
@@ -134,6 +136,10 @@ func ComputeRecent(history []Sample, cur Sample, lookback time.Duration, labels,
 	}
 	ra.TopApps = apps
 	return ra
+}
+
+func SnapshotTimely(taken, now time.Time, loc *time.Location) (today, justNow bool) {
+	return LocalDate(taken, loc) == LocalDate(now, loc), now.Sub(taken) <= snapshotFresh
 }
 
 func RecentSignificant(ra RecentActivity, thresholdMin int) bool {

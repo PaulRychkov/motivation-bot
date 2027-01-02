@@ -95,14 +95,16 @@ const (
 	stallNudgeSubject = "Не писал о простое"
 
 	unsentNudgePauseMin = 60
+	lastWorkLooksBack   = 12 * time.Hour
 	laptopRestSubject   = "Не писал об отдыхе за ноутбуком"
 
-	reasonMuted      = "ты просил не напоминать"
-	reasonRestWindow = "время без напоминаний"
-	reasonNoPending  = "дел на сегодня нет"
-	reasonRecentWork = "недавно шла работа"
-	reasonLaptopBusy = "ноутбук занят"
-	reasonTooSoon    = "слишком рано после прошлого напоминания"
+	reasonMuted        = "ты просил не напоминать"
+	reasonRestWindow   = "время без напоминаний"
+	reasonLateSnapshot = "сводка с телефона пришла с опозданием"
+	reasonNoPending    = "дел на сегодня нет"
+	reasonRecentWork   = "недавно шла работа"
+	reasonLaptopBusy   = "ноутбук занят"
+	reasonTooSoon      = "слишком рано после прошлого напоминания"
 )
 
 const (
@@ -480,6 +482,15 @@ func (a *App) lastActivityAt(ctx context.Context, day logic.EventDay, now time.T
 	last := a.lastPomodoroAt(ctx)
 	if useful, ok := day.LastUseful(now); ok && useful.After(last) {
 		last = useful
+	}
+	sessions, err := a.sessions(ctx, now.Add(-lastWorkLooksBack), now)
+	if err != nil {
+		return last
+	}
+	for _, s := range sessions {
+		if worked, ok := s.WorkedUntil(now); ok && worked.After(last) {
+			last = worked
+		}
 	}
 	return last
 }

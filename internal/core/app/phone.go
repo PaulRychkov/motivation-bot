@@ -139,7 +139,12 @@ func (a *App) evaluateDistraction(ctx context.Context, value []byte) {
 	}
 
 	a.evaluatePhoneEffect(ctx, &state, cur, windowEnd)
-	if !a.warnPhoneLimit(ctx, profile, loc, &state, payload, cur, windowEnd) {
+	today, justNow := logic.SnapshotTimely(windowEnd, time.Now(), loc)
+	switch {
+	case today && a.warnPhoneLimit(ctx, profile, loc, &state, payload, cur, windowEnd):
+	case !justNow:
+		a.holdBack(ctx, profile, loc, kindPhoneAdvice, phoneAdviceSubject, reasonLateSnapshot)
+	default:
 		a.recommendRecent(ctx, profile, loc, &state, payload, cur, windowEnd, labels, cats)
 	}
 

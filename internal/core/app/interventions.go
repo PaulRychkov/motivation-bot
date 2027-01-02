@@ -247,15 +247,17 @@ func (a *App) sendIntervention(ctx context.Context, iv models.Intervention, runI
 		return fmt.Errorf("load profile: %w", err)
 	}
 	loc := a.location(p)
-	if reason := a.writeHold(ctx, heedingHisRequest(p, askedByHim(iv.Stage)), loc, time.Now().UTC(), interventionTopic(iv)); reason != "" {
-		a.skipped(ctx, p.ChatID, loc, models.KindThread(iv.Kind), kindHeld, "Не отправил «"+texts.KindTitle(iv.Kind)+"»: "+reason)
-		return errWriteHeld
-	}
-	ivID := iv.ID
 	shown, err := a.shownInDialog(ctx, iv.ID)
 	if err != nil {
 		return err
 	}
+	if reason := a.writeHold(ctx, heedingHisRequest(p, askedByHim(iv.Stage)), loc, time.Now().UTC(), interventionTopic(iv)); reason != "" {
+		if shown == nil {
+			a.skipped(ctx, p.ChatID, loc, models.KindThread(iv.Kind), kindHeld, "Не отправил «"+texts.KindTitle(iv.Kind)+"»: "+reason)
+		}
+		return errWriteHeld
+	}
+	ivID := iv.ID
 	if shown != nil {
 		if err := a.sendTelegram(contracts.TgOutgoing{
 			CorrelationID: iv.ID.String(), ChatID: p.ChatID, Text: shown.Text(), ReplyToMessageID: a.replyTarget(ctx, iv), DialogID: shown.ID.String(),

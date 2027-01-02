@@ -123,6 +123,18 @@ func (s Session) Credit() float64 {
 	return 0
 }
 
+func (s Session) WorkedUntil(now time.Time) (time.Time, bool) {
+	switch {
+	case s.Kind != "focus":
+		return time.Time{}, false
+	case s.EndedAt != nil:
+		return *s.EndedAt, true
+	case s.PausedAt != nil:
+		return *s.PausedAt, true
+	}
+	return now, true
+}
+
 func (s Session) Title() string {
 	if s.TaskTitleSnapshot != nil && *s.TaskTitleSnapshot != "" {
 		return *s.TaskTitleSnapshot

@@ -201,3 +201,24 @@ func TestNormalizeCategory(t *testing.T) {
 		}
 	}
 }
+
+func TestASnapshotKeptInTheQueueIsNotTheLastTwoHours(t *testing.T) {
+	loc := time.FixedZone("", 5*3600)
+	at := func(day, hour, minute int) time.Time { return time.Date(2027, 1, day, hour, minute, 0, 0, loc) }
+	now := at(2, 16, 35)
+	for name, tc := range map[string]struct {
+		taken          time.Time
+		today, justNow bool
+	}{
+		"just taken":             {at(2, 16, 30), true, true},
+		"waited since the lunch": {at(2, 14, 45), true, false},
+		"from the day before":    {at(1, 23, 50), false, false},
+	} {
+		if today, justNow := SnapshotTimely(tc.taken, now, loc); today != tc.today || justNow != tc.justNow {
+			t.Errorf("%s: today %v, just now %v", name, today, justNow)
+		}
+	}
+	if today, justNow := SnapshotTimely(at(1, 23, 55), at(2, 0, 2), loc); today || !justNow {
+		t.Errorf("over midnight: today %v, just now %v", today, justNow)
+	}
+}

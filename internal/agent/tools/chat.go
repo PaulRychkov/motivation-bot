@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -159,10 +160,21 @@ func JournalText(j models.Journal) string {
 	return b.String()
 }
 
-func NewChatTool(core *coreclient.Client, chatID int64, now Clock) *Static {
+func beforeAsked(msgs []models.DialogMessage, asked []string) []models.DialogMessage {
+	last := len(msgs)
+	for last > 0 && msgs[last-1].Role == models.RoleUser && slices.ContainsFunc(asked, func(said string) bool {
+		text := strings.TrimSpace(msgs[last-1].Text())
+		return text != "" && strings.Contains(said, text)
+	}) {
+		last--
+	}
+	return msgs[:last]
+}
+
+func NewChatTool(core *coreclient.Client, chatID int64, now Clock, asked ...string) *Static {
 	s := NewStatic()
 	s.Add("read_chat",
-		"Прочитать переписку с Павлом, включая сообщения, которые бот прислал сам, и нажатые кнопки: у каждого дата, время и номер. Без аргументов — последние сообщения; можно за день, за промежуток или по словам.",
+		"Прочитать переписку с Павлом, включая сообщения, которые бот прислал сам, и нажатые кнопки: у каждого дата, время и номер. Сообщение, на которое ты сейчас отвечаешь, сюда не входит. Без аргументов — последние сообщения; можно за день, за промежуток или по словам.",
 		obj(periodProps(map[string]any{
 			"text":  prop("string", "искать сообщения с этими словами"),
 			"limit": prop("integer", "сколько последних, по умолчанию 40"),
@@ -191,7 +203,7 @@ func NewChatTool(core *coreclient.Client, chatID int64, now Clock) *Static {
 			if err != nil {
 				return "", err
 			}
-			if text := transcript.Text(msgs, now().Location(), 0); text != "" {
+			if text := transcript.Text(beforeAsked(msgs, asked), now().Location(), 0); text != "" {
 				return text, nil
 			}
 			return "Сообщений нет.", nil

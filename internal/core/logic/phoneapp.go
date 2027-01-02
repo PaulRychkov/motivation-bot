@@ -79,6 +79,15 @@ type PhoneAppState struct {
 	ReceivedAt time.Time         `json:"received_at"`
 	Arrived    []HealthSession   `json:"-"`
 	Chat       *PhoneChatState   `json:"chat,omitempty"`
+
+	ServedSince time.Time `json:"-"`
+}
+
+func (st *PhoneAppState) unheardSince() time.Time {
+	if st.ServedSince.After(st.ReceivedAt) {
+		return st.ServedSince
+	}
+	return st.ReceivedAt
 }
 
 type PhoneAppAlerts struct {
@@ -134,14 +143,14 @@ func PhoneAppNotices(st *PhoneAppState, alerts PhoneAppAlerts, now time.Time, si
 		}
 		return nil
 	}
-	silent := silentAfter > 0 && now.Sub(st.ReceivedAt) > silentAfter
+	silent := silentAfter > 0 && now.Sub(st.unheardSince()) > silentAfter
 	told := map[string]bool{}
 	for _, id := range cur.Missing {
 		told[id] = true
 	}
 	switch {
 	case silent && cur.SilentSent == nil:
-		since := st.ReceivedAt
+		since := st.unheardSince()
 		next := cur
 		next.SilentSince = &since
 		sent := now
@@ -183,12 +192,13 @@ func PhoneAppNotices(st *PhoneAppState, alerts PhoneAppAlerts, now time.Time, si
 }
 
 func silentText(st *PhoneAppState, now time.Time, loc *time.Location) string {
-	mins := int(now.Sub(st.ReceivedAt).Minutes())
+	since := st.unheardSince()
+	mins := int(now.Sub(since).Minutes())
 	facts := fmt.Sprintf("Приложение на телефоне не выходило на связь с %s (%s). Пока оно молчит, бот не видит экран, сон и тренировки.",
-		clockText(st.ReceivedAt, now, loc), DurationText(mins))
+		clockText(since, now, loc), DurationText(mins))
 	if st.Chat != nil {
 		facts = fmt.Sprintf("Focus на телефоне не выходил на связь с %s (%s). %s",
-			clockText(st.ReceivedAt, now, loc), DurationText(mins), st.Chat.whileFocusIsSilent())
+			clockText(since, now, loc), DurationText(mins), st.Chat.whileFocusIsSilent())
 	}
 	if cause := silenceCause(st.Heartbeat); cause != "" {
 		return facts + "\n" + cause
@@ -280,8 +290,8 @@ func PhoneAppIssue(st *PhoneAppState, to time.Time, silentAfter time.Duration, l
 	var parts []string
 	if !st.Heartbeat.Enabled {
 		parts = append(parts, "сбор выключен в приложении с "+clockText(st.ReceivedAt, to, loc))
-	} else if silentAfter > 0 && to.Sub(st.ReceivedAt) > silentAfter {
-		parts = append(parts, "не на связи с "+clockText(st.ReceivedAt, to, loc))
+	} else if since := st.unheardSince(); silentAfter > 0 && to.Sub(since) > silentAfter {
+		parts = append(parts, "не на связи с "+clockText(since, to, loc))
 	}
 	access, stops := splitMissing(st.Heartbeat.MissingRequired())
 	if len(access) > 0 {

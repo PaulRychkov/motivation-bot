@@ -14,6 +14,8 @@ const (
 
 	phoneCauseCleanup = "cleanup"
 
+	keptCollecting = "Focus в это время работал, но не мог отправить данные: не было связи с сервером."
+
 	settingsToCheck = "Чтобы не повторилось, проверь на телефоне:"
 	recentsLock     = "Список недавних приложений → меню карточки Focus: замок включён, тогда очистка его не тронет"
 )
@@ -152,6 +154,9 @@ func atClause(at, now time.Time, loc *time.Location) string {
 }
 
 func exitSentence(hb PhoneAppHeartbeat, since, back, now time.Time, loc *time.Location) string {
+	if tried := phoneTime(hb.LastErrorAt); tried.After(since) {
+		since = tried
+	}
 	exit, at, ok := firstExitBetween(hb.Exits, since.Add(-phoneClockSkew), back.Add(phoneClockSkew))
 	if !ok {
 		return ""
@@ -217,6 +222,8 @@ func recoveryText(st *PhoneAppState, since *time.Time, now time.Time, loc *time.
 	if since != nil {
 		if sentence := exitSentence(st.Heartbeat, *since, st.ReceivedAt, now, loc); sentence != "" {
 			parts = append(parts, sentence)
+		} else if phoneTime(st.Heartbeat.LastErrorAt).After(since.Add(phoneClockSkew)) {
+			parts = append(parts, keptCollecting)
 		}
 		if caughtUp(st.Heartbeat, *since) {
 			parts = append(parts, "Пропущенное за это время догнано.")

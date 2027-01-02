@@ -249,7 +249,11 @@ func (a *App) nextStartAsks(ctx context.Context, p models.ChatProfile, loc *time
 			out = append(out, "Вопрос «начал собираться?» про «"+e.Title+"» сегодня больше не придёт")
 			continue
 		}
-		out = append(out, "Вопрос «начал собираться?» про «"+e.Title+"» придёт снова в "+next.In(loc).Format("15:04")+", если он не начнёт и не откажется раньше")
+		line := "Вопрос «начал собираться?» про «" + e.Title + "» придёт снова в " + next.In(loc).Format("15:04") + ", если он не начнёт и не откажется раньше"
+		if deferred && put.Until.After(h.last) {
+			line += ". Он отложил: скажи ему это время, если ещё не сказал"
+		}
+		out = append(out, line)
 	}
 	return out
 }

@@ -87,6 +87,9 @@ func TestAnAnswerBasedOnFullDataIsNotWaitedFor(t *testing.T) {
 	}{
 		{"По браслету тренировка была 10:10–11:40.", &fresh, nil, ""},
 		{"Браслет ещё не передал тренировку.", &stale, nil, models.AwaitsBand},
+		{"Тренировки в данных нет, браслет передавал записи только до 13:02.", &stale, nil, models.AwaitsBand},
+		{"По браслету ты спал 03:49–09:55, 6 ч 06 мин.", &stale, nil, ""},
+		{"Интернет на телефоне тут ни при чём, экран 3 ч 15 мин.", &fresh, &stale, ""},
 		{"Браслет ещё не передал тренировку.", nil, nil, ""},
 		{"Капучино — 120 ккал.", &stale, &stale, ""},
 		{"Телефон молчит, экран за день неизвестен.", &fresh, &stale, models.AwaitsPhone},

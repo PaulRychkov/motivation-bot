@@ -112,6 +112,13 @@ func (s *Service) lookAtNew(ctx context.Context, a *attempt) {
 
 func photoNumber(id string) string { return id[:min(len(id), photoRef)] }
 
+func (a *attempt) seenPhotos(asked string, before []models.ToolCall) string {
+	if seen := seenOnPhotos(a.order.Calls); seen != "" || !aboutPhotos.MatchString(asked) {
+		return seen
+	}
+	return seenOnPhotos(slices.DeleteFunc(slices.Clone(before), func(c models.ToolCall) bool { return a.order.CreatedAt.Sub(c.At) > saidBefore }))
+}
+
 func seenOnPhotos(calls []models.ToolCall) string {
 	var out []string
 	for _, c := range calls {

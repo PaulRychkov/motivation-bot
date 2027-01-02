@@ -37,6 +37,8 @@ func (a *App) proactiveTick(ctx context.Context) {
 	if len(profiles) == 0 {
 		return
 	}
+	a.markAlive(ctx, time.Now().UTC())
+	a.tellOutage(ctx, profiles, time.Now().UTC())
 	a.checkPhoneApps(ctx, profiles)
 	tasks, err := a.Tasks.Tasks(ctx)
 	if err != nil {

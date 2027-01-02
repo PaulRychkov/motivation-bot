@@ -146,7 +146,7 @@ func (s *Service) dialogSources(chatID int64, at hours, heard ...string) []tools
 	sources := []tools.Source{
 		tools.NewCoreTools(s.Core, chatID, at.now, heard...),
 		tools.NewJournalTool(s.Core, chatID, at.today),
-		tools.NewChatTool(s.Core, chatID, at.today),
+		tools.NewChatTool(s.Core, chatID, at.today, heard...),
 	}
 	var resolve tools.TaskRef
 	if s.TasksBase != "" {

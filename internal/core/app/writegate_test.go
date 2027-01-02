@@ -59,19 +59,21 @@ func TestNothingIsWrittenBeforeHeWakesUp(t *testing.T) {
 }
 
 func TestANightInTwoPiecesIsNotOverWhileTheLastOneLasts(t *testing.T) {
-	f := newGymFixture(t)
-	unlockedAt(t, f.a, f.at(90))
-	handedOver := f.at(237).Add(27 * time.Second).UnixMilli()
-	for id, piece := range map[string][2]int{"first": {110, 163}, "second": {217, 237}} {
-		detail := fmt.Sprintf(`{"end":%q,"record_id":%q,"modified_ms":%d}`, f.at(piece[1]).UTC().Format(time.RFC3339), id, handedOver)
-		ev := models.DeviceEvent{ChatID: testChatID, DeviceID: "PKX110", Kind: logic.PhoneSleep, OccurredAt: f.at(piece[0]).UTC(), Detail: []byte(detail)}
-		if err := f.a.DB.Create(&ev).Error; err != nil {
-			t.Fatal(err)
+	for name, pieces := range map[string][2][2]int{"soon asleep again": {{110, 163}, {217, 237}}, "two hours awake": {{60, 113}, {240, 260}}} {
+		f := newGymFixture(t)
+		unlockedAt(t, f.a, f.at(50))
+		handedOver := f.at(pieces[1][1]).Add(27 * time.Second).UnixMilli()
+		for i, piece := range pieces {
+			detail := fmt.Sprintf(`{"end":%q,"record_id":"%d","modified_ms":%d}`, f.at(piece[1]).UTC().Format(time.RFC3339), i, handedOver)
+			ev := models.DeviceEvent{ChatID: testChatID, DeviceID: "PKX110", Kind: logic.PhoneSleep, OccurredAt: f.at(piece[0]).UTC(), Detail: []byte(detail)}
+			if err := f.a.DB.Create(&ev).Error; err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
-	f.tick(400)
-	if n := len(f.questions(t)); n != 0 {
-		t.Fatalf("asked %d times while he sleeps", n)
+		f.tick(400)
+		if n := len(f.questions(t)); n != 0 {
+			t.Errorf("%s: asked %d times while he sleeps", name, n)
+		}
 	}
 }
 
@@ -206,6 +208,24 @@ func TestARefusalStopsTheStartQuestions(t *testing.T) {
 		if !d.CalledOff["prep"] || !d.CalledOff["gym"] {
 			t.Errorf("%q: called off %v", said, d.CalledOff)
 		}
+	}
+}
+
+func TestNotNowPutsTheStartQuestionOff(t *testing.T) {
+	f := newGymFixture(t)
+	f.tick(400)
+	f.a.DB.Model(&models.BotQuestion{}).Where("1 = 1").Update("asked_at", time.Now().UTC().Add(-2*time.Minute))
+	said := "не сейчас"
+	if err := f.a.deferOnReply(f.a.DB, f.p, &said); err != nil {
+		t.Fatal(err)
+	}
+	put, deferred := f.a.snoozed(context.Background(), testChatID, gymDate, "prep")
+	wait := time.Until(put.Until)
+	if !deferred || wait < 25*time.Minute || wait > 31*time.Minute {
+		t.Fatalf("put off for %s, %v", wait, deferred)
+	}
+	if q := f.questions(t)[0]; q.Answer == nil || *q.Answer != models.AnswerNo {
+		t.Fatalf("the question stays open: %+v", q)
 	}
 }
 

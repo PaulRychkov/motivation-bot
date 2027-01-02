@@ -23,6 +23,9 @@ func (a *App) deferOnReply(tx *gorm.DB, p models.ChatProfile, content *string) e
 	}
 	deferral, ok := logic.ParseDeferral(*content)
 	if !ok {
+		deferral, ok = logic.ParsePutOff(*content)
+	}
+	if !ok {
 		return nil
 	}
 	loc, err := time.LoadLocation(p.Timezone)

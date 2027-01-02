@@ -131,9 +131,9 @@ func (a *App) PhoneAppStatus(ctx context.Context, chatID int64) *logic.PhoneAppS
 }
 
 func (a *App) phoneAppState(ctx context.Context, chatID int64) *logic.PhoneAppState {
-	chat := a.phoneChat(ctx, chatID)
+	chat, served := a.phoneChat(ctx, chatID), a.servedSince(ctx)
 	if st := a.phoneHeartbeat(ctx, chatID); st != nil {
-		st.Chat = chat
+		st.Chat, st.ServedSince = chat, served
 		return st
 	}
 	contact := a.phoneCoveredUntil(ctx, chatID)
@@ -143,7 +143,7 @@ func (a *App) phoneAppState(ctx context.Context, chatID int64) *logic.PhoneAppSt
 	if contact.IsZero() && chat == nil {
 		return nil
 	}
-	return &logic.PhoneAppState{Heartbeat: logic.PhoneAppHeartbeat{ChatID: chatID, Enabled: true}, ReceivedAt: contact, Chat: chat}
+	return &logic.PhoneAppState{Heartbeat: logic.PhoneAppHeartbeat{ChatID: chatID, Enabled: true}, ReceivedAt: contact, Chat: chat, ServedSince: served}
 }
 
 func (a *App) phoneHeartbeat(ctx context.Context, chatID int64) *logic.PhoneAppState {

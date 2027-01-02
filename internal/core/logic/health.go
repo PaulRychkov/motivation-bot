@@ -471,6 +471,19 @@ func NightSleep(sessions []HealthSession, date string, loc *time.Location) *Heal
 	return best
 }
 
+func LastSleep(sessions []HealthSession, date string, loc *time.Location) *HealthSession {
+	last := NightSleep(sessions, date, loc)
+	if last == nil {
+		return nil
+	}
+	for i := range sessions {
+		if s := sessions[i]; s.Kind == PhoneSleep && s.Start.After(last.End) && s.Start.Sub(last.End) < NightGap {
+			last = &sessions[i]
+		}
+	}
+	return last
+}
+
 func Workouts(sessions []HealthSession, from, to time.Time) []HealthSession {
 	var out []HealthSession
 	for _, s := range sessions {

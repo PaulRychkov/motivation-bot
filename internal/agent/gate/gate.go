@@ -100,7 +100,7 @@ func (k *Keeper) ruled(draft string, got Weighed) Ruling {
 	reasons := got.Reasons()
 	spare, whole, cut := without(draft, slices.Concat(got.Extra, got.doubtful))
 	if len(reasons) == 0 {
-		if len(got.Extra) > 0 && cut && whole && (spare != "" || k.Carded) {
+		if len(got.Extra) > 0 && cut && whole && (spare != "" || k.Carded) && !beheaded(draft, spare) {
 			return Pass(k.Order, spare, fulfilled)
 		}
 		return Pass(k.Order, draft, fulfilled)
@@ -110,6 +110,11 @@ func (k *Keeper) ruled(draft string, got Weighed) Ruling {
 		spare, kept = "", 0
 	}
 	return Ruling{Reasons: reasons, Spare: spare, Missing: got.missing, Untrue: len(got.Undone)+len(got.Unasked) == 0, Kept: kept}
+}
+
+func beheaded(draft, spare string) bool {
+	at := strings.Index(draft, firstLine(spare))
+	return at > 0 && !strings.HasSuffix(strings.TrimRight(draft[:at], " \t"), "\n")
 }
 
 func firstLine(text string) string {

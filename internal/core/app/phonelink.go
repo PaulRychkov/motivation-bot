@@ -70,5 +70,6 @@ func (a *App) PhoneLink(ctx context.Context, chatID int64, date string) (models.
 		arrivals = append(arrivals, logic.DataArrival{OccurredAt: e.OccurredAt, CreatedAt: e.CreatedAt})
 	}
 	silences := append(logic.LateData(arrivals, a.phoneAppSilent()), a.phoneSilences(ctx, chatID)...)
-	return logic.PhoneLinkReport(logic.MergeSilences(silences, since, now), a.phoneAppState(ctx, chatID), since, now, a.phoneAppSilent(), loc), nil
+	closed := logic.WithoutOutages(logic.MergeSilences(silences, since, now), a.outages(ctx), a.phoneAppSilent())
+	return logic.PhoneLinkReport(closed, a.phoneAppState(ctx, chatID), since, now, a.phoneAppSilent(), loc), nil
 }

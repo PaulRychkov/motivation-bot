@@ -27,9 +27,13 @@ const dataBehind = time.Hour
 var (
 	aboutBand  = regexp.MustCompile(`(?i)браслет|mi fitness`)
 	aboutPhone = regexp.MustCompile(`(?i)focus|телефон`)
+	saysAbsent = regexp.MustCompile(`(?i)(?:^|[^\p{L}])нет(?:$|[^\p{L}])|(?:^|[^\p{L}])не (?:переда|присыла|прислал|приш|приход|дош|доход|запис|видно|видел|знаю|известн)|неизвестн|молчит|только (?:до|по) \d`)
 )
 
 func (k knowledge) awaited(answer string) string {
+	if !saysAbsent.MatchString(answer) {
+		return ""
+	}
 	behind := func(until *time.Time) bool { return until != nil && k.told.Sub(*until) > dataBehind }
 	switch {
 	case aboutBand.MatchString(answer) && behind(k.bandUntil):

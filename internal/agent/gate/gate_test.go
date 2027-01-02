@@ -87,6 +87,21 @@ func TestOnlyExtraWordsAreCutWithoutAnotherDraft(t *testing.T) {
 	}
 }
 
+func TestAReplyIsNotSentWithoutItsBeginning(t *testing.T) {
+	const draft = "Мапа не потокобезопасна. Для редких записей есть sync.Map, для частых — мьютекс.\n\nСледующий вопрос: что такое канал?"
+	for extra, want := range map[string]string{
+		"Мапа не потокобезопасна.":                                draft,
+		"Следующий вопрос: что такое канал?":                      "Мапа не потокобезопасна. Для редких записей есть sync.Map, для частых — мьютекс.",
+		"Для редких записей есть sync.Map, для частых — мьютекс.": "Мапа не потокобезопасна. \n\nСледующий вопрос: что такое канал?",
+	} {
+		o := &oracle{answers: []string{`{"asks":[{"what":"мапа","done":true}],"extra":["` + extra + `"]}`}}
+		r, err := keeper(o, "мапа потокобезопасная да").Rule(context.Background(), nil, draft)
+		if err != nil || !r.Passed() || plain(r.Text) != plain(want) {
+			t.Errorf("%q: %q, %v", extra, r.Text, err)
+		}
+	}
+}
+
 func TestExtraWordsThatCannotBeCutCleanlyStay(t *testing.T) {
 	const draft = "Записал ножку за вчера (62 г, 239 ккал)."
 	for _, extra := range []string{"(62 г, 239 ккал)", "совет про воду", draft} {

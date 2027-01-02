@@ -31,6 +31,7 @@ const (
 	kindHeld         = "held"
 	kindWithheld     = "withheld"
 	kindPhoneApp     = "phone_app"
+	kindOutage       = "own_outage"
 	kindPhoneAdvice  = "phone_advice"
 	kindSchedule     = "schedule"
 	kindReminder     = "reminder"

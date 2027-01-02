@@ -71,8 +71,8 @@ func PhoneLinkReport(closed []Silence, st *PhoneAppState, since, now time.Time, 
 	}
 	var total time.Duration
 	open := time.Time{}
-	if st != nil && !st.ReceivedAt.IsZero() && silentAfter > 0 && now.Sub(st.ReceivedAt) > silentAfter {
-		open = st.ReceivedAt
+	if st != nil && !st.ReceivedAt.IsZero() && silentAfter > 0 && now.Sub(st.unheardSince()) > silentAfter {
+		open = st.unheardSince()
 	}
 	for _, s := range closed {
 		if !open.IsZero() && !s.To.Before(open) {

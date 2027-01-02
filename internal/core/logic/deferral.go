@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 type Deferral struct {
@@ -68,6 +69,29 @@ func ParseDeferral(text string) (Deferral, bool) {
 		h, _ := strconv.Atoi(m[1])
 		if h < 24 {
 			return Deferral{DelayMin: -1, AtMin: h * 60}, true
+		}
+	}
+	return Deferral{}, false
+}
+
+var putOffPhrases = [][]string{
+	{"не", "сейчас"}, {"не", "сразу"}, {"позже"}, {"попозже"}, {"потом"}, {"занят"}, {"занята"}, {"некогда"},
+}
+
+const (
+	putOffMin      = 30
+	putOffMaxWords = 4
+)
+
+func ParsePutOff(text string) (Deferral, bool) {
+	words := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return unicode.IsSpace(r) || unicode.IsPunct(r) })
+	if len(words) == 0 || len(words) > putOffMaxWords || strings.Contains(text, "?") {
+		return Deferral{}, false
+	}
+	said := " " + strings.Join(words, " ") + " "
+	for _, phrase := range putOffPhrases {
+		if strings.Contains(said, " "+strings.Join(phrase, " ")+" ") {
+			return Deferral{DelayMin: putOffMin, AtMin: -1}, true
 		}
 	}
 	return Deferral{}, false

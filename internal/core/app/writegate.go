@@ -68,7 +68,7 @@ func (a *App) presence(ctx context.Context, chatID int64, loc *time.Location, no
 	}
 	out := logic.Presence{
 		Tracked: len(laptop) > 0 || a.phoneTracked(ctx, chatID),
-		Wake:    logic.WakeTime(midnight, midnight, logic.NightSleep(health, date, loc), signs),
+		Wake:    logic.WakeTime(midnight, midnight, logic.LastSleep(health, date, loc), signs),
 	}
 	for _, s := range signs {
 		at := s.To

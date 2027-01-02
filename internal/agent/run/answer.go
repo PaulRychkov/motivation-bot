@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -42,6 +43,11 @@ const (
 	notDoneText  = "Не вышло: %s."
 	doneList     = "Сделано: %s."
 	nothingReady = "Верного ответа на это у меня пока нет: ни один вариант не прошёл проверку по твоим данным."
+)
+
+var (
+	aboutHim    = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:его|ему|он|нему|павл\p{L}*|помощник\p{L}*|черновик\p{L}*|игнор\p{L}*)(?:$|[^\p{L}])`)
+	aboutPhotos = regexp.MustCompile(`(?i)фото|снимк|скрин|картинк`)
 )
 
 var awaitedData = map[string]string{
@@ -176,7 +182,7 @@ func (t *turn) scope(history []models.DialogMessage, known knowledge) tools.Scop
 		Core: s.Core, Tasks: s.TasksBase, ChatID: a.chatID, Channel: a.order.Channel, RunID: a.run.ID(), Order: a.order.ID,
 		Now: known.hours.now, Told: known.told, Today: known.day, Place: a.profile.Timezone, Log: s.Log,
 		Said: saidBy(history, asked), Asked: asked, JustBefore: saidJustBefore(history, a.order, known.told), Lately: saidLately(history, a.order, known.told), Earlier: transcript.Text(saidShortlyBefore(history, a.order, known.told), known.at.Location(), saidInAppraisal),
-		Attached: photosIn(history, a.order.Attachments), Recognized: func() string { return seenOnPhotos(a.order.Calls) },
+		Attached: photosIn(history, a.order.Attachments), Recognized: func() string { return a.seenPhotos(asked, t.keeper.Before) },
 		Undo: tools.NewMealUndo(), Brands: s.Brands, Page: s.page(), Appraise: t.appraise, MayAsk: t.mayAsk,
 	}
 }
@@ -351,8 +357,8 @@ func (t *turn) cutShort() reply {
 
 func (t *turn) undone(missing []string) string {
 	var parts []string
-	if len(missing) > 0 {
-		parts = append(parts, fmt.Sprintf(notDoneText, strings.Join(missing, "; ")))
+	if told := slices.DeleteFunc(slices.Clone(missing), aboutHim.MatchString); len(told) > 0 {
+		parts = append(parts, fmt.Sprintf(notDoneText, strings.Join(told, "; ")))
 	}
 	if done := changes(t.attempt.order.Calls); len(done) > 0 {
 		parts = append(parts, fmt.Sprintf(doneList, strings.Join(done, ", ")))

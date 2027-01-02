@@ -9,7 +9,7 @@ import (
 const wholeShare = 0.8
 
 var (
-	sentenceRe = regexp.MustCompile(`[^.!?…\n]*(?:[.!?…]+[^\s.!?…\p{Lu}][^.!?…\n]*)*[.!?…]*[ \t]*\n*`)
+	sentenceRe = regexp.MustCompile(`[^.!?…\n]*(?:[.!?…]+[^\s.!?…А-ЯЁ][^.!?…\n]*)*[.!?…]*[ \t]*\n*`)
 	emptyLines = regexp.MustCompile(`\n{3,}`)
 )
 

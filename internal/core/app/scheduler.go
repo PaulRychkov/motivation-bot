@@ -51,6 +51,9 @@ func (a *App) schedulerTick(ctx context.Context) {
 			if held, ok := heldDayReport(p, loc, now, a.dayReportMinute(p)); ok {
 				due = append(due, held)
 			}
+			for _, date := range logic.MissedReportDates(a.outages(ctx), a.dayReportMinute(p), now, loc) {
+				due = append(due, logic.ScheduledDue{Kind: models.KindDayReport, LocalDate: date})
+			}
 		}
 		missing := logic.MissingScheduled(due, func(kind, ld string) bool {
 			var cnt int64

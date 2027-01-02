@@ -333,7 +333,7 @@ func JournalLongerThan(entries []models.JournalEntry, least time.Duration) []mod
 
 var weekdayNames = [...]string{"воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"}
 
-func JournalText(entries []models.JournalEntry, loc *time.Location) string {
+func JournalText(entries []models.JournalEntry, starts map[string]time.Time, loc *time.Location) string {
 	var b strings.Builder
 	date := ""
 	for _, e := range entries {
@@ -342,7 +342,11 @@ func JournalText(entries []models.JournalEntry, loc *time.Location) string {
 			date = day
 			fmt.Fprintf(&b, "%s, %s\n", day, weekdayNames[at.Weekday()])
 		}
-		b.WriteString("- " + JournalLine(e, loc) + "\n")
+		stillBefore := ""
+		if start, known := starts[date]; known && e.Kind != JournalSleep && e.At.Before(start) {
+			stillBefore = "(ещё день " + at.AddDate(0, 0, -1).Format("02.01") + ", до сна) "
+		}
+		b.WriteString("- " + stillBefore + JournalLine(e, loc) + "\n")
 	}
 	return b.String()
 }

@@ -54,14 +54,27 @@ func (a *App) Journal(ctx context.Context, chatID int64, q models.JournalQuery) 
 		return models.Journal{}, fmt.Errorf("%w: период больше %d дней", models.ErrInvalid, journalMaxDays)
 	}
 	entries, missing := a.journalOf(ctx, p, loc, q, from, to, now)
-	return journalText(p, loc, entries, missing, from, to), nil
+	return a.journalText(ctx, p, loc, entries, missing, from, to), nil
 }
 
-func journalText(p models.ChatProfile, loc *time.Location, entries []models.JournalEntry, missing []string, from, to time.Time) models.Journal {
+func (a *App) journalText(ctx context.Context, p models.ChatProfile, loc *time.Location, entries []models.JournalEntry, missing []string, from, to time.Time) models.Journal {
 	return models.Journal{
 		From: from.In(loc), To: to.In(loc), Timezone: p.Timezone,
-		Entries: entries, Text: logic.JournalText(entries, loc), Missing: missing,
+		Entries: entries, Text: logic.JournalText(entries, a.wokeUp(ctx, p.ChatID, from, to, loc), loc), Missing: missing,
 	}
+}
+
+func (a *App) wokeUp(ctx context.Context, chatID int64, from, to time.Time, loc *time.Location) map[string]time.Time {
+	var kept []models.DayStart
+	if err := a.DB.WithContext(ctx).Where("chat_id = ? AND date >= ? AND date <= ? AND source = ?",
+		chatID, logic.LocalDate(from, loc), logic.LocalDate(to, loc), logic.DayStartSleep).Find(&kept).Error; err != nil {
+		a.Log.Warn("журнал: границы дней", zap.Error(err))
+	}
+	out := make(map[string]time.Time, len(kept))
+	for _, d := range kept {
+		out[d.Date] = d.StartsAt
+	}
+	return out
 }
 
 func (a *App) lastJournal(ctx context.Context, p models.ChatProfile, loc *time.Location, q models.JournalQuery, now time.Time) models.Journal {
@@ -90,7 +103,7 @@ func (a *App) lastJournal(ctx context.Context, p models.ChatProfile, loc *time.L
 			}
 		}
 	}
-	return journalText(p, loc, entries[max(0, len(entries)-q.Last):], missing, from, to)
+	return a.journalText(ctx, p, loc, entries[max(0, len(entries)-q.Last):], missing, from, to)
 }
 
 func (a *App) journalOf(ctx context.Context, p models.ChatProfile, loc *time.Location, q models.JournalQuery, from, to, now time.Time) ([]models.JournalEntry, []string) {

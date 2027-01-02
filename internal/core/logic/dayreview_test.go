@@ -62,7 +62,7 @@ func TestALateRiseExplainsTheLostWorkout(t *testing.T) {
 	if r.Review.Headline != want {
 		t.Errorf("headline %q, want %q", r.Review.Headline, want)
 	}
-	if r.Review.Tomorrow != "лечь до 23:10, на час раньше прошлой ночи; для подъёма в 06:00 отбой нужен в 22:00" {
+	if r.Review.Tomorrow != "лечь до 23:10, на час раньше, чем в ночь на 15.12; для подъёма в 06:00 отбой нужен в 22:00" {
 		t.Errorf("the step follows from the cause: %q", r.Review.Tomorrow)
 	}
 	if r.SportMinutes != 0 || r.NeutralMinutes != 0 {

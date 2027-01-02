@@ -113,7 +113,7 @@ func (f reviewFacts) bedtimeStep() string {
 	wake := f.in.PlannedWake.In(f.loc)
 	if night := NightSleep(f.in.Health, f.in.Date, f.loc); night != nil && night.Start.Sub(wake.Add(-neededSleep)) >= lateBedtimeAfter {
 		earlier := night.Start.In(f.loc).Add(-time.Hour).Truncate(10 * time.Minute)
-		return "лечь до " + earlier.Format("15:04") + ", на час раньше прошлой ночи; для подъёма в " + wake.Format("15:04") + " отбой нужен в " + wake.Add(-neededSleep).Format("15:04")
+		return "лечь до " + earlier.Format("15:04") + ", на час раньше, чем в ночь на " + reportDateText(f.in.Date) + "; для подъёма в " + wake.Format("15:04") + " отбой нужен в " + wake.Add(-neededSleep).Format("15:04")
 	}
 	return "лечь до " + wake.Add(-neededSleep).Format("15:04") + ", тогда к подъёму в " + wake.Format("15:04") + " выйдет 8 часов сна"
 }
@@ -299,7 +299,7 @@ func (f reviewFacts) untouchedTasks() (finding, bool) {
 		told = append(told, "Не двигаются: "+strings.Join(stuck, ", "))
 	}
 	if len(fresh) > 0 {
-		told = append(told, "Сегодня не начато: "+strings.Join(fresh, ", "))
+		told = append(told, "В этот день не начато: "+strings.Join(fresh, ", "))
 	}
 	first := tasks[0]
 	step := "первым помидором — «" + first.line.Title + "»"

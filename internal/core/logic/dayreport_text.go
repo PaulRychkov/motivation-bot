@@ -72,7 +72,7 @@ func RenderDayReport(r DayReport) string {
 		bulletBlock("Плохо", r.Review.Bad),
 	)
 	if r.Review.Tomorrow != "" {
-		blocks = append(blocks, "Завтра: "+r.Review.Tomorrow+".")
+		blocks = append(blocks, "Следующий шаг: "+r.Review.Tomorrow+".")
 	}
 	blocks = append(blocks, scoreNote(r), blindText(r.Blind))
 	kept := blocks[:0]
@@ -332,7 +332,7 @@ func studyText(s *StudyLine) string {
 		if s.WeekDays >= s.WeekGoal {
 			return ""
 		}
-		return "Учёба: сегодня не было, " + weekText(*s)
+		return "Учёба: в этот день не было, " + weekText(*s)
 	}
 	parts := make([]string, 0, len(s.Lessons)+2)
 	for _, lesson := range s.Lessons {

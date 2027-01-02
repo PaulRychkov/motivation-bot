@@ -28,6 +28,10 @@ func TestTheBotsOwnOutageIsNotCountedAsThePhonesSilence(t *testing.T) {
 func TestReportsMissedInAnOutageAreNamedByDay(t *testing.T) {
 	loc := time.FixedZone("", 5*3600)
 	down := Outage{Silence: Silence{From: time.Date(2026, 12, 20, 9, 0, 0, 0, loc), To: time.Date(2026, 12, 22, 16, 0, 0, 0, loc)}}
+	if got := MissedReportDates([]Outage{down}, 22*60, down.To.Add(time.Hour), loc); len(got) != 0 {
+		t.Fatalf("the outage is explained first: %v", got)
+	}
+	down.Told = true
 	if got := strings.Join(MissedReportDates([]Outage{down}, 22*60, down.To.Add(time.Hour), loc), " "); got != "2026-12-20 2026-12-21" {
 		t.Fatalf("missed %q", got)
 	}

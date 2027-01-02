@@ -16,7 +16,7 @@ func TestStudyText(t *testing.T) {
 		{"урок и карточки", &StudyLine{Minutes: 25, Answers: 34, Lessons: []string{"Горутины"}, WeekDays: 3, WeekGoal: 5, WeekStreak: 2},
 			"Учёба 25 мин: урок «Горутины», 34 ответа, на этой неделе 3 дня из 5, недель подряд 2"},
 		{"меньше минуты", &StudyLine{Answers: 1, WeekDays: 1, WeekGoal: 5}, "Учёба 1 мин: 1 ответ, на этой неделе 1 день из 5"},
-		{"не занимался, неделя не набрана", &StudyLine{CardsLeft: 34, WeekDays: 2, WeekGoal: 5}, "Учёба: сегодня не было, на этой неделе 2 дня из 5"},
+		{"не занимался, неделя не набрана", &StudyLine{CardsLeft: 34, WeekDays: 2, WeekGoal: 5}, "Учёба: в этот день не было, на этой неделе 2 дня из 5"},
 		{"не занимался, цель недели уже выполнена", &StudyLine{WeekDays: 5, WeekGoal: 5}, ""},
 	}
 	for _, tc := range cases {

@@ -55,7 +55,7 @@ var messageControls = map[string]string{
 	"ping":              "сколько в день — update_profile free_ping_daily_budget",
 }
 
-const messageControlsAll = "любой вид выключается update_profile turn_off и возвращается turn_on; всё на время — mute_nudges, на дни — update_profile pause_until, по часам — quiet_start и quiet_end. Ночью, пока он спит, не пишет. Сигнал конца помидора — не сообщение бота: на ноутбуке выключается pomodoro_update_settings sound_enabled, на телефоне этим не выключается"
+const messageControlsAll = "любой вид выключается update_profile turn_off и возвращается turn_on; всё на время — mute_nudges, на дни — update_profile pause_until, по часам — quiet_start и quiet_end. Пока он спит, не пишет ничего, утром тоже: всё ждёт, пока он проснётся и возьмёт телефон или ноутбук. Сигнал конца помидора — не сообщение бота: на ноутбуке выключается pomodoro_update_settings sound_enabled, на телефоне этим не выключается"
 
 var messageNames = map[string]string{
 	"morning_plan": "утренний план", "evening_review": "вечерний итог", "day_report": "отчёт о дне", "praise": "похвала",

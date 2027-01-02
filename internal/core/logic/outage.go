@@ -54,7 +54,7 @@ func WithoutOutages(silences []Silence, outages []Outage, least time.Duration) [
 func MissedReportDates(outages []Outage, reportMin int, now time.Time, loc *time.Location) []string {
 	var out []string
 	for _, o := range outages {
-		if now.Sub(o.To) >= outageFresh {
+		if now.Sub(o.To) >= outageFresh || o.WorthTelling(now) {
 			continue
 		}
 		for day := o.From.In(loc); LocalDate(day, loc) <= LocalDate(o.To, loc); day = day.AddDate(0, 0, 1) {
